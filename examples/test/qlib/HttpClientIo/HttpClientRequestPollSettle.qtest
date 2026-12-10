@@ -1,0 +1,267 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientRequestPollSettle.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The Future of an HttpClientRequestPollOperation started with startAsync() is settled once the operation released
+    its lock, so that the caller that the Future wakes can delete the operation at once (qore#9101): before, the
+    Future was settled with the lock held, and a delete in the woken caller while the worker still held the lock
+    failed with LOCK-ERROR.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class HttpClientRequestPollSettleTest
+
+# answers every request with a short body; a request to "/hold" is answered once the test releases it
+class SettleHandler inherits AbstractHttpRequestHandler {
+    public {
+        # a request to "/hold" pushes here when it is received
+        Queue held();
+        # the test pushes here to answer a request to "/hold"
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/hold") {
+            held.push(True);
+            release.get(HttpClientRequestPollSettleTest::GuardMs);
+        }
+        return makeResponse(200, "settled", {"Content-Type": MimeTypeText});
+    }
+}
+
+# records, where the operation settles its Future, whether the Future was already settled there (with the lock held)
+class SettleCheckOperation inherits HttpClientRequestPollOperation {
+    public {
+        # the Future of the operation, set by the test before the request is answered
+        *HttpCancellableFuture future;
+        # one entry for the call of complete() or rejectIntern() that settles the Future: whether the Future was
+        # already settled at its end and whether the operation's lock was held by the thread then
+        list<hash<auto>> checks = ();
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url, *hash<HttpClientRequestPollOptions> opts)
+            : HttpClientRequestPollOperation(mgr, url, "GET", NOTHING, NOTHING, opts) {
+    }
+
+    private complete(auto output) {
+        bool was_done = promise_done;
+        HttpClientRequestPollOperation::complete(output);
+        if (!was_done && promise_done) {
+            record("complete");
+        }
+    }
+
+    private rejectIntern(hash<ExceptionInfo> ex) {
+        bool was_done = promise_done;
+        HttpClientRequestPollOperation::rejectIntern(ex);
+        if (!was_done && promise_done) {
+            record("reject");
+        }
+    }
+
+    private record(string kind) {
+        push checks, {
+            "kind": kind,
+            "settled": future ? future.isDone() : NOTHING,
+            "locked": m.lockOwner(),
+        };
+    }
+}
+
+public class HttpClientRequestPollSettleTest inherits QUnit::Test {
+    public {
+        const GuardMs = 30000;
+
+        # the iterations of the delete-after-get loops
+        const Iterations = 100;
+
+        # the option sets of a request that completes, for the checks of the settlement
+        const CheckedOptions = (
+            "plain": <HttpClientRequestPollOptions>{},
+            "headers_only": <HttpClientRequestPollOptions>{"headers_only": True},
+            "keep_stream": <HttpClientRequestPollOptions>{"keep_stream": True},
+        );
+
+        # the option sets of a request that completes, for the delete-after-get loops
+        const CompleteOptions = (
+            "plain": <HttpClientRequestPollOptions>{},
+            "headers_only": <HttpClientRequestPollOptions>{"headers_only": True},
+            "keep_stream": <HttpClientRequestPollOptions>{"keep_stream": True},
+            "connect_only": <HttpClientRequestPollOptions>{"connect_only": True},
+        );
+    }
+
+    private {
+        HttpServer server;
+        SettleHandler handler();
+        string url;
+        HttpClientConnectionManager mgr;
+    }
+
+    constructor() : QUnit::Test("HttpClientRequestPollSettle", "1.0", \ARGV) {
+        addTestCase("the Future is settled after the lock is released when the operation completes",
+            \testCompleteSettlesAfterUnlock());
+        addTestCase("the Future is rejected after the lock is released when the operation fails",
+            \testErrorSettlesAfterUnlock());
+        addTestCase("the Future is rejected after the lock is released when the operation is canceled",
+            \testCancelSettlesAfterUnlock());
+        addTestCase("the Future is rejected after the lock is released when the controller ends the operation",
+            \testOnCompleteSettlesAfterUnlock());
+        addTestCase("an operation deleted right after get() raises no error", \testDeleteAfterGet());
+        addTestCase("an operation deleted right after a failed get() raises no error", \testDeleteAfterFailedGet());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"debug": True});
+        server.setDefaultHandler("settle", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        mgr = new HttpClientConnectionManager();
+    }
+
+    globalTearDown() {
+        if (mgr) {
+            mgr.closeAll();
+        }
+        delete server;
+    }
+
+    # starts an operation whose request the server holds, and stores its Future in it before the request is
+    # answered, so that the operation completes in a worker of the controller with the Future known
+    private HttpCancellableFuture startHeld(SettleCheckOperation op) {
+        HttpCancellableFuture f = op.startAsync();
+        op.future = f;
+        assertTrue(handler.held.get(GuardMs), "the server receives the request");
+        return f;
+    }
+
+    # checks the one settlement of the operation
+    private checkSettlement(SettleCheckOperation op, string kind, string msg) {
+        list<hash<auto>> checks = op.checks;
+        assertEq(1, checks.size(), msg + ": the Future is settled once");
+        assertEq(kind, checks[0].kind, msg + ": the Future is settled by the expected call");
+        assertEq(True, checks[0].locked, msg + ": the settlement is made with the lock held");
+        assertEq(False, checks[0].settled, msg + ": the Future is not settled while the lock is held");
+    }
+
+    testCompleteSettlesAfterUnlock() {
+        foreach hash<auto> i in (CheckedOptions.pairIterator()) {
+            SettleCheckOperation op(mgr, url + "/hold", i.value);
+            HttpCancellableFuture f = startHeld(op);
+            handler.release.push(True);
+            hash<auto> output = f.get(GuardMs);
+            assertEq(200, output.status_code, i.key + ": the operation completes");
+            checkSettlement(op, "complete", i.key);
+            if (i.key == "keep_stream") {
+                op.getStream().cancel();
+            }
+        }
+    }
+
+    testErrorSettlesAfterUnlock() {
+        # a response body larger than the limit fails the request in the step that reads it
+        SettleCheckOperation op(mgr, url + "/hold", <HttpClientRequestPollOptions>{"max_response_body_size": 1});
+        HttpCancellableFuture f = startHeld(op);
+        handler.release.push(True);
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \f.get(), GuardMs);
+        checkSettlement(op, "reject", "a failed request");
+    }
+
+    testCancelSettlesAfterUnlock() {
+        SettleCheckOperation op(mgr, url + "/hold");
+        HttpCancellableFuture f = startHeld(op);
+        on_exit handler.release.push(True);
+        assertTrue(f.cancel(), "the request is canceled");
+        assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
+        checkSettlement(op, "reject", "a canceled request");
+    }
+
+    testOnCompleteSettlesAfterUnlock() {
+        SettleCheckOperation op(mgr, url + "/hold");
+        HttpCancellableFuture f = startHeld(op);
+        on_exit handler.release.push(True);
+        # the call that the async I/O controller makes when it cancels the operation
+        op.onComplete(<SocketPollResultInfo>{
+            "sock": new Socket(),
+            "spop": op,
+            "canceled": True,
+        });
+        assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
+        checkSettlement(op, "reject", "an operation that the controller canceled");
+    }
+
+    testDeleteAfterGet() {
+        foreach hash<auto> i in (CompleteOptions.pairIterator()) {
+            hash<string, int> errors = {};
+            for (int n = 0; n < Iterations; ++n) {
+                HttpClientRequestPollOperation op(mgr, url, "GET", NOTHING, NOTHING, i.value);
+                try {
+                    op.startAsync().get(GuardMs);
+                    # the caller that the Future woke deletes the operation at once (with the keep_stream option,
+                    # the stream that it holds is canceled with it)
+                    delete op;
+                } catch (hash<ExceptionInfo> ex) {
+                    ++errors{ex.err};
+                }
+            }
+            assertEq({}, errors, i.key + ": deleting the operation right after get() raises no error");
+        }
+    }
+
+    testDeleteAfterFailedGet() {
+        hash<string, int> errors = {};
+        int failed = 0;
+        for (int n = 0; n < Iterations; ++n) {
+            HttpClientRequestPollOperation op(mgr, url, "GET", NOTHING, NOTHING,
+                <HttpClientRequestPollOptions>{"max_response_body_size": 1});
+            try {
+                op.startAsync().get(GuardMs);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE") {
+                    ++failed;
+                } else {
+                    ++errors{ex.err};
+                }
+            }
+            try {
+                delete op;
+            } catch (hash<ExceptionInfo> ex) {
+                ++errors{ex.err};
+            }
+        }
+        assertEq(Iterations, failed, "every request fails");
+        assertEq({}, errors, "deleting the operation right after a failed get() raises no error");
+    }
+}

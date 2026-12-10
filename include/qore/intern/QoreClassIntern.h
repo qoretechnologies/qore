@@ -5880,10 +5880,12 @@ public:
 
     //! Returns true if \a p is \a entered, which the caller is in, or the current Program of the thread
     /** The ID of the Program is not compared: while the class has a namespace that \a p owns, \a p is that Program,
-        as a Program clears the namespaces of its classes before it is freed (see enterNamespace())
+        as a Program clears the namespaces of its classes before it is freed (see enterNamespace()).  Uses
+        qore_thread_current_program_if_any() so a foreign thread without ThreadData falls through to
+        enterNamespaceSlow() instead of crashing in ::getProgram() (qore#8837, qore#8995).
     */
     DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool isEnteredProgram(const QoreProgram* p, const QoreProgram* entered) {
-        return p == entered || p == ::getProgram();
+        return p == entered || p == qore_thread_current_program_if_any();
     }
 
     //! Calls \a f with the namespace that declared the class, if any, under dataLock(), which namespaceDeleted() takes
@@ -8573,7 +8575,7 @@ public:
             ExceptionSink* xsink) const {
         const QoreMethod* w;
 
-        const qore_class_private* class_ctx = runtime_get_class();
+        const qore_class_private* class_ctx = runtime_get_class_if_any();
         if (class_ctx && !runtimeCheckPrivateClassAccess(class_ctx)) {
             class_ctx = nullptr;
         }

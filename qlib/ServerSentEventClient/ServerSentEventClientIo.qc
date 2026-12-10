@@ -256,6 +256,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           either validation option is configured
 
         @throw SSE-ERROR missing or invalid option
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
     */
     constructor(hash<auto> opts) {
         url = getString(opts, "url");
@@ -329,7 +330,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
 
         # the credentials are sent in the Authorization header built above; strip userinfo via parse_url()
-        string rest_url = stripUrlUserInfo(url, url_info);
+        string rest_url = RestClientIo::RestClientIo::stripUrlUserInfo(url);
         hash<auto> rest_opts = {
             "url": rest_url,
             "timeout": timeout_ms,
@@ -348,29 +349,6 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
         }
         rest = new RestClientIo::RestClientIo(rest_opts);
-    }
-
-    #! Strips user information from a URL using parsed components so authority boundaries are preserved
-    private static string stripUrlUserInfo(string raw_url, hash<UrlInfo> url_info) {
-        if (!exists url_info.username && !exists url_info.password) {
-            return raw_url;
-        }
-        *list<*string> parts = (raw_url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
-        string prefix = parts ? parts[0] : "";
-        string rest_part = parts ? parts[1] : raw_url;
-        string user_info = (url_info.username ?? "")
-            + (exists url_info.password ? ":" + url_info.password : "") + "@";
-        if (rest_part.startsWith(user_info)) {
-            return prefix + rest_part.substr(user_info.length());
-        }
-        string host = url_info.host ?? "";
-        if (host.find(":") >= 0 && host !~ /^\[/) {
-            host = "[" + host + "]";
-        }
-        return (url_info.protocol.val() ? url_info.protocol + "://" : "")
-            + host
-            + (exists url_info.port ? ":" + url_info.port : "")
-            + (url_info.path ?? "");
     }
 
 %ifdef QoreDebug

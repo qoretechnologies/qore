@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires ConnectionProvider
+%requires HttpClientDataProvider
+%requires ../../BoolOptionTestValues.qm
+
+%exec-class ConnectionOptionInvalidEncodingTest
+
+#! The option errors that give a refused value, given a string that is not valid in its encoding (qore#9006)
+/** Such a string cannot be written as text: writing it with \c "%y" raised \c ENCODING-CONVERSION-ERROR (UTF-16 with a
+    lone surrogate), or put its invalid bytes in the message (invalid UTF-8).  The errors of the date, allowed_values
+    and element_allowed_values options of a connection scheme (ConnectionSchemeCache) and of the options of a data
+    provider (AbstractDataProvider::checkOptions(), which the HttpClientDataProvider constructor runs) describe it
+    instead, and raise their own error code
+*/
+class ConnectionOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        #! the description of a string that is not valid in its encoding
+        const InvalidDesc = "a string that is not valid in its encoding";
+
+        #! a connection scheme with a date option and options with allowed values
+        const Scheme = <ConnectionSchemeInfo>{
+            "display_name": "Example",
+            "options": {
+                "when": <ConnectionOptionInfo>{"type": "date"},
+                "mode": <ConnectionOptionInfo>{
+                    "type": "string",
+                    "allowed_values": (<AllowedValueInfo>{"value": "a"}, <AllowedValueInfo>{"value": "b"}),
+                },
+                "modes": <ConnectionOptionInfo>{
+                    "type": "list",
+                    "element_allowed_values": (<AllowedValueInfo>{"value": "a"}, <AllowedValueInfo>{"value": "b"}),
+                },
+                "secret_when": <ConnectionOptionInfo>{"type": "date", "sensitive": True},
+                "secret_mode": <ConnectionOptionInfo>{
+                    "type": "string",
+                    "sensitive": True,
+                    "allowed_values": (<AllowedValueInfo>{"value": "a"},),
+                },
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("ConnectionOptionInvalidEncoding", "1.0") {
+        addTestCase("connection scheme options", \schemeOptions());
+        addTestCase("sensitive connection scheme options", \sensitiveSchemeOptions());
+        addTestCase("valid strings are still given", \validStrings());
+        addTestCase("HttpClientDataProvider constructor options", \httpClientDataProvider());
+        addTestCase("data provider element values", \dataProviderElementValues());
+        addTestCase("AbstractDataProvider::getErrorValueDesc()", \errorValueDesc());
+        set_return_value(main());
+    }
+
+    #! date, allowed_values and element_allowed_values options of a connection scheme
+    schemeOptions() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkError("CONNECTION-OPTION-ERROR", "^Connection \"example\" \\(type \"Example\"\\) option \"when\" was "
+                "passed with " + InvalidDesc + ", which is not a date$", {"when": str}, label);
+            checkError("CONNECTION-OPTION-ERROR", "^Connection \"example\" \\(type \"Example\"\\) option \"mode\" was "
+                "passed with " + InvalidDesc + ", but allowed values are: \\[\"a\", \"b\"\\]$", {"mode": str}, label);
+            # an element that is not valid among valid ones
+            checkError("CONNECTION-OPTION-ERROR", "^Connection \"example\" \\(type \"Example\"\\) option \"modes\" was "
+                "passed with " + InvalidDesc + ", but allowed element values are: \\[\"a\", \"b\"\\]$",
+                {"modes": ("a", str, "b")}, label);
+        }
+    }
+
+    #! the value of a sensitive option is not given, whatever it is
+    sensitiveSchemeOptions() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkError("CONNECTION-OPTION-ERROR", "option \"secret_when\" was passed with a string, which is not a "
+                "date$", {"secret_when": str}, label);
+            checkError("CONNECTION-OPTION-ERROR", "option \"secret_mode\" was passed with a value that is not allowed, "
+                "but allowed values are", {"secret_mode": str}, label);
+        }
+    }
+
+    #! a valid string that is refused is still given in the error
+    validStrings() {
+        checkError("CONNECTION-OPTION-ERROR", "option \"when\" was passed with string \"" + BoolOptionSentinel
+            + "\", which is not a date$", {"when": BoolOptionSentinel}, "valid date", True);
+        checkError("CONNECTION-OPTION-ERROR", "option \"mode\" was passed with value \"" + BoolOptionSentinel
+            + "\", but allowed values are", {"mode": BoolOptionSentinel}, "valid mode", True);
+        checkError("CONNECTION-OPTION-ERROR", "option \"modes\" was passed with element value \"" + BoolOptionSentinel
+            + "\", but allowed element values are", {"modes": ("a", BoolOptionSentinel)}, "valid modes", True);
+        # a valid UTF-16 string is converted to be written
+        string utf16 = convert_encoding(BoolOptionSentinel, "UTF-16LE");
+        checkError("CONNECTION-OPTION-ERROR", "option \"mode\" was passed with value \"" + BoolOptionSentinel
+            + "\", but allowed values are", {"mode": utf16}, "valid UTF-16 mode", True);
+        # an allowed value in another encoding is accepted
+        assertEq({"mode": convert_encoding("a", "UTF-16LE")}, ConnectionSchemeCache::validateConnectionOptions(
+            "example", Scheme, {"mode": convert_encoding("a", "UTF-16LE")}));
+    }
+
+    #! the generic option errors of a data provider, which the HttpClientDataProvider constructor raises
+    httpClientDataProvider() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            # an option with allowed values
+            checkDataProviderError("option \"http_version\" does not accept " + InvalidDesc + "; possible values: ",
+                sub () { new HttpClientDataProvider({"url": "http://127.0.0.1:1", "http_version": str}); }, label);
+            # an option whose type refuses the value: the type's error, which gives the value, is not given
+            checkDataProviderError("option \"timeout\" of type \"int\" cannot be assigned a value of type \"string\" \\("
+                + InvalidDesc + "\\): [A-Z-]+$",
+                sub () { new HttpClientDataProvider({"url": "http://127.0.0.1:1", "timeout": str}); }, label);
+        }
+        # a valid string is still given, with the type's error
+        *hash<ExceptionInfo> ex = getError(sub () {
+            new HttpClientDataProvider({"url": "http://127.0.0.1:1", "http_version": BoolOptionSentinel});
+        });
+        assertEq("OPTION-VALUE-ERROR", ex.err);
+        assertRegex("does not accept value \"" + BoolOptionSentinel + "\"", ex.desc);
+        ex = getError(sub () {
+            new HttpClientDataProvider({"url": "http://127.0.0.1:1", "timeout": BoolOptionSentinel});
+        });
+        assertEq("OPTION-VALUE-ERROR", ex.err);
+        assertRegex("\\(value \"" + BoolOptionSentinel + "\"\\): [A-Z-]+: ", ex.desc);
+    }
+
+    #! the element_allowed_values check of AbstractDataProvider::checkOptions()
+    dataProviderElementValues() {
+        HttpClientDataProvider dp({"url": "http://127.0.0.1:1"});
+        hash<string, hash<DataProviderOptionInfo>> desc = {
+            "modes": <DataProviderOptionInfo>{
+                "type": AbstractDataProviderTypeMap."list",
+                "element_allowed_values": (<AllowedValueInfo>{"value": "a"}, <AllowedValueInfo>{"value": "b"}),
+            },
+        };
+        foreach string str in (bool_option_invalid_strings()) {
+            checkDataProviderError("Option \"modes\" does not accept " + InvalidDesc + "; possible element values: ",
+                sub () { dp.checkOptions("TEST-ERROR", desc, {"modes": ("a", str)}); }, bool_option_label(str));
+        }
+        assertEq({"modes": ("a", "b")}, dp.checkOptions("TEST-ERROR", desc, {"modes": ("a", "b")}));
+    }
+
+    #! the shared description of a value in an error
+    errorValueDesc() {
+        assertEq("value \"x\"", AbstractDataProvider::getErrorValueDesc("value", "x"));
+        assertEq("value 1", AbstractDataProvider::getErrorValueDesc("value", 1));
+        assertEq("value [\"x\"]", AbstractDataProvider::getErrorValueDesc("value", ("x",)));
+        assertEq("string \"x\"", AbstractDataProvider::getErrorValueDesc("string", convert_encoding("x", "UTF-16LE")));
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            assertTrue(AbstractDataProvider::isEncodingInvalid(str), label);
+            assertEq(InvalidDesc, AbstractDataProvider::getErrorValueDesc("value", str), label);
+            assertEq("a list that holds " + InvalidDesc, AbstractDataProvider::getErrorValueDesc("value",
+                ("x", str)), label);
+            assertEq("a hash that holds " + InvalidDesc, AbstractDataProvider::getErrorValueDesc("value",
+                {"x": str}), label);
+        }
+        assertFalse(AbstractDataProvider::isEncodingInvalid("x"));
+        assertFalse(AbstractDataProvider::isEncodingInvalid(1));
+        assertFalse(AbstractDataProvider::isEncodingInvalid(("x",)));
+    }
+
+    #! checks the error of ConnectionSchemeCache::validateConnectionOptions() for the options given
+    private checkError(string err, string regex, hash<auto> opts, string label, *bool valid) {
+        *hash<ExceptionInfo> ex = getError(sub () {
+            ConnectionSchemeCache::validateConnectionOptions("example", Scheme, opts);
+        });
+        checkException(err, regex, ex, label, valid);
+    }
+
+    #! checks the error of a data provider option
+    private checkDataProviderError(string regex, code c, string label) {
+        checkException("OPTION-VALUE-ERROR", regex, getError(c), label);
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding and has no invalid value
+    private checkException(string err, string regex, *hash<ExceptionInfo> ex, string label, *bool valid) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (!ex.desc.isEncodingValid()) {
+            return;
+        }
+        assertRegex(regex, ex.desc, label);
+        if (!valid) {
+            # the value is not given
+            assertFalse(ex.desc =~ /SENTINEL/, label + ": no value");
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

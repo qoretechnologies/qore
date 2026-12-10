@@ -20,6 +20,10 @@
 %define NoSqlite3
 %endtry
 
+%try-module oracle
+%define NoOracle
+%endtry
+
 %exec-class SqlUtilMaskedDatasourceDescTest
 
 #! a datasource that answers queries with the results given by a responder; it needs no server
@@ -321,9 +325,9 @@ class SqlUtilMaskedDatasourceDescTest inherits QUnit::Test {
     }
 
     oracleTableError() {
-        if (!get_module_hash().oracle) {
-            testSkip("the oracle module is not available");
-        }
+%ifdef NoOracle
+        testSkip("the oracle module is not available");
+%endif
         ScriptedDatasource ds("oracle", "oracle", "19.0.0.0", auto sub (string m, string sql, *list<auto> args) {
             # no system views and no table
             if (m == "select") {
@@ -331,7 +335,10 @@ class SqlUtilMaskedDatasourceDescTest inherits QUnit::Test {
             }
         });
         # the default schema of the table would be the user name, which names the table; the schema is given
-        hash<ExceptionInfo> ex = catchEx(sub () { new Table(ds, "SCH." + Table).getTable(); }, "oracle");
+        hash<ExceptionInfo> ex = catchEx(sub () {
+            AbstractTable t = new Table(ds, "SCH." + Table).getTable();
+            t.describe();
+        }, "oracle");
         checkTableError(ex, "oracle", "oracle");
     }
 

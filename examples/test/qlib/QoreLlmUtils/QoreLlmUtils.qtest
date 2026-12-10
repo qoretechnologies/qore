@@ -3308,6 +3308,18 @@ public class QoreLlmUtilsTest inherits QUnit::Test {
             assertTrue(facts.validation_errors[0].message.val(), "a type rule's message names only types");
             assertTrue(exists ex.arg._qore_llm_response, "accounting metadata is still carried");
         }
+        # a response that is no JSON has no location to give: the failure of the parse has no argument, and the failure
+        # facts are the cause only (qore#9047: the argument is read only where it is a hash with the facts)
+        installGeminiHandler({"/v1/chat/completions": {"code": 200,
+            "body": {"choices": ({"finish_reason": "stop", "message": {"content": "{not json"}},)}}});
+        try {
+            llm.complete("extract", "fixture", schema);
+            assertTrue(False, "the invalid response is refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OPENAI-STRUCTURED-OUTPUT-ERROR", ex.err);
+            assertEq({"cause": "JSON-PARSE-ERROR"}, ex.arg.structured_output);
+            assertTrue(exists ex.arg._qore_llm_response, "accounting metadata is still carried");
+        }
         # a rule whose message quotes the response's value lists only where and which rule
         installGeminiHandler({"/v1/chat/completions": {"code": 200,
             "body": {"choices": ({"finish_reason": "stop", "message": {

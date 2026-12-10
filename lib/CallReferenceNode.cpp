@@ -3417,10 +3417,11 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         return -1;
     }
 
-    // check class capabilities against parse options
-    if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options",
-            qc->getName());
+    // check class capabilities against parse options; the error names the domains that the parse options deny, and
+    // the options that deny them (qore#152)
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
+        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options; "
+            "functional domain: %s", qc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
         return -1;
     }
 

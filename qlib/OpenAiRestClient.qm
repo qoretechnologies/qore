@@ -2071,7 +2071,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         response contains one
     */
     private static string requestErrorDetail(hash<ExceptionInfo> ex) {
-        auto body = ex.arg.typeCode() == NT_HASH ? ex.arg.body : NOTHING;
+        auto body = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("body") ? ex.arg.body : NOTHING;
         if (body.typeCode() == NT_BINARY) {
             body = body.toString("UTF-8");
         }
@@ -2342,7 +2342,8 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 "_qore_llm_response": {"id": response.id, "model": response.model,
                     "created": response.created, "usage": response.usage ?? {},
                     "service_tier": response.service_tier},
-                "structured_output": ex.arg.typeCode() == NT_HASH && ex.arg.structured_output.typeCode() == NT_HASH
+                "structured_output": ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("structured_output")
+                    && ex.arg.structured_output.typeCode() == NT_HASH
                     ? ex.arg.structured_output
                     : {},
             };
@@ -2808,7 +2809,7 @@ public class OpenAiEmbedder inherits AbstractEmbedder {
     */
     private bool isPermanentEmbedderConfigError(hash<ExceptionInfo> ex) {
         # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         *int status_code = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
         if (status_code != 400 && status_code != 404) {
             return False;

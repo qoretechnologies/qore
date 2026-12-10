@@ -430,7 +430,7 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
                 // for the rollback is allocated before the setting is changed, so that the change is always recorded
                 std::string export_name(i.first);
                 if (pending_exports) {
-                    pending_exports->reserve(pending_exports->size() + 1);
+                    q_reserve_one(*pending_exports);
                 }
                 if (ns.classList.setExported(i.first, true) && pending_exports) {
                     pending_exports->push_back(std::move(export_name));

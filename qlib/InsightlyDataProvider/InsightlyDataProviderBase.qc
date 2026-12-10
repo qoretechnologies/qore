@@ -295,8 +295,9 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
         The helper normalises all the JSON-ish shapes and ignores anything that's not meaningful.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         switch (body.typeCode()) {
             case NT_LIST: {
                 if (!body) {

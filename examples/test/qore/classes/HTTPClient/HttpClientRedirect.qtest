@@ -82,8 +82,12 @@ hashdecl ReceivedRequest {
     *string cookie;
     *string host;
     *string custom;
+    *string api_key;
+    *string custom_cred;
     *string content_type;
     auto body;
+    #! All headers received, with lower-case names
+    hash<auto> headers;
 }
 
 #! A test server handler with configurable redirect routes that records every request
@@ -136,8 +140,11 @@ class RedirectPeer inherits AbstractHttpRequestHandler {
                 "cookie": hdr.cookie,
                 "host": hdr.host,
                 "custom": hdr."x-custom",
+                "api_key": hdr."x-api-key",
+                "custom_cred": hdr."x-custom-cred",
                 "content_type": hdr."content-type",
                 "body": body,
+                "headers": hdr,
             };
             route = routes{cx.raw_path};
         }
@@ -336,6 +343,7 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         addTestCase("redirect passthru", \passthruTest());
         addTestCase("invalid Location values", \locationErrorTest());
         addTestCase("cross-origin credentials", \crossOriginTest());
+        addTestCase("credential headers by name", \credentialHeaderTest());
         addTestCase("streamed request bodies", \streamedBodyTest());
         addTestCase("content decoding", \contentDecodingTest());
         addTestCase("async I/O controller", \controllerTest());
@@ -450,7 +458,8 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         peer_a.setRedirect("/loop", 302, "#x");
         HTTPClient hc({"url": url_a, "max_redirects": 3});
         peer_a.clear();
-        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "maximum redirections \\(3\\) exceeded.*'#x'",
+        # the fragment of the location is masked in the message as a query is (qore#9001)
+        assertThrows("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "maximum redirections \\(3\\) exceeded.*'#<masked>'",
             \hc.get(), "/loop");
         assertEq(4, peer_a.getRequests().size());
         assertTrue((foldl $1 && $2, (map $1.target == "/loop", peer_a.getRequests())));
@@ -715,6 +724,212 @@ public class HttpClientRedirectTest inherits QUnit::Test {
             assertEq(200, r.code);
             assertEq(("Basic dXNlcjpwYXNz", "Basic dXNlcjpwYXNz"), (map $1.authorization, peer_a.getRequests()));
         }
+
+        # declared sensitive_headers are bound to the original origin in both blocking and poll APIs
+        peer_a.setRedirect("/xo307", 307, url_b + "/xo307-b");
+        peer_b.setRedirect("/xo307-b", 307, url_a + "/xo307-final");
+        peer_a.setRedirect("/so307", 307, "/so307-final");
+        HTTPClient shc({
+            "url": url_a,
+            "headers": {"X-Api-Key": "default-key"},
+            "sensitive_headers": ("X-Api-Key",),
+        });
+        shc.addSensitiveHeaders("X-Custom-Cred");
+        assertEq(("x-api-key", "x-custom-cred"), sort(shc.getSensitiveHeaders()));
+        foreach hash<RequestResult> r in (requestBoth(shc, "POST", "/xo307", "body",
+                {"X-Custom-Cred": "req-cred", "X-Custom": "keep"}, \peer_a.clear(), \peer_b.clear())) {
+            string msg = "sensitive " + r.info.api;
+            assertEq(200, r.code, msg);
+            list<hash<ReceivedRequest>> a = peer_a.getRequests();
+            list<hash<ReceivedRequest>> b = peer_b.getRequests();
+            assertEq(2, a.size(), msg);
+            assertEq(("default-key", "default-key"), (map $1.api_key, a), msg);
+            assertEq(("req-cred", "req-cred"), (map $1.custom_cred, a), msg);
+            assertEq(1, b.size(), msg);
+            assertNothing(b[0].api_key, msg);
+            assertNothing(b[0].custom_cred, msg);
+            assertEq("keep", b[0].custom, msg);
+        }
+        # same-origin 307 keeps declared sensitive headers
+        foreach hash<RequestResult> r in (requestBoth(shc, "POST", "/so307", "body",
+                {"X-Custom-Cred": "req-cred", "X-Custom": "keep"}, \peer_a.clear())) {
+            string msg = "same-origin sensitive " + r.info.api;
+            assertEq(200, r.code, msg);
+            assertEq(("default-key", "default-key"), (map $1.api_key, peer_a.getRequests()), msg);
+            assertEq(("req-cred", "req-cred"), (map $1.custom_cred, peer_a.getRequests()), msg);
+        }
+        # sendUrl() to another origin suppresses configured sensitive default headers
+        peer_b.clear();
+        hash<auto> su_info;
+        shc.sendUrl(NOTHING, "GET", url_b + "/direct", {"X-Custom": "keep"}, False, \su_info);
+        assertEq(1, peer_b.getRequests().size());
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertEq("keep", peer_b.getRequests()[0].custom);
+        # serialization preserves sensitive_headers
+        HTTPClient restored = Serializable::deserialize(shc.serialize());
+        assertEq(("x-api-key", "x-custom-cred"), sort(restored.getSensitiveHeaders()));
+        peer_a.clear();
+        peer_b.clear();
+        restored.send("body", "POST", "/xo307", {"X-Custom-Cred": "req-cred", "X-Custom": "keep"});
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertNothing(peer_b.getRequests()[0].custom_cred);
+        # invalid sensitive_headers values raise SENSITIVE-HEADER-ERROR (including short/empty inline strings)
+        string empty_str = "";
+        string short_key = ("X-Key").lwr();
+        assertThrows("SENSITIVE-HEADER-ERROR", \shc.addSensitiveHeaders(), (empty_str,));
+        assertThrows("SENSITIVE-HEADER-ERROR", \shc.addSensitiveHeaders(), ((1,),));
+        assertThrows("SENSITIVE-HEADER-ERROR", sub () {
+            HTTPClient bad({"url": url_a, "sensitive_headers": (1,)});
+        });
+        # a header name never contains a control character
+        foreach string name in (("X-A\r\nB", "X-A\rB", "X-A\nB", "X-A\tB", "X-A" + chr(0x7f), "\n")) {
+            assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \shc.addSensitiveHeaders(), (name,), name);
+            assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+                HTTPClient bad({"url": url_a, "sensitive_headers": ("X-Valid", name)});
+            }, NOTHING, name);
+        }
+        # a rejected list declares none of its names
+        assertThrows("SENSITIVE-HEADER-ERROR", \shc.addSensitiveHeaders(), (("X-Valid-First", "X-A\r\nB"),));
+        assertEq(("x-api-key", "x-custom-cred"), sort(shc.getSensitiveHeaders()));
+        # dynamically produced short strings (<= 6 bytes) work cleanly in all execution modes
+        HTTPClient short_hc({
+            "url": url_a,
+            "sensitive_headers": (short_key, "APIKEY"),
+        });
+        short_hc.addSensitiveHeaders(("x-key", "X-Key"));
+        assertEq(("apikey", "x-key"), sort(short_hc.getSensitiveHeaders()));
+        # duplicate case-variant keys: an undeclared credential header is stripped by its name on short_hc, and both
+        # variants are stripped on shc
+        peer_a.clear();
+        peer_b.clear();
+        short_hc.send("body", "POST", "/xo307", {"x-api-key": "k1", "X-API-KEY": "k2", "X-Custom": "keep"});
+        assertEq(1, peer_b.getRequests().size());
+        assertNothing(peer_b.getRequests()[0].api_key, "undeclared x-api-key must not reach the other origin");
+        assertEq("keep", peer_b.getRequests()[0].custom);
+        # which of the two case variants is sent is not specified, but the same one is sent again on return
+        list<*string> a_keys = map $1.api_key, peer_a.getRequests();
+        assertEq(2, a_keys.size());
+        assertTrue(a_keys[0] == "k1" || a_keys[0] == "k2");
+        assertEq(a_keys[0], a_keys[1], "x-api-key restored on return");
+        peer_a.clear();
+        peer_b.clear();
+        shc.send("body", "POST", "/xo307", {"x-api-key": "k1", "X-API-KEY": "k2", "X-Custom": "keep"});
+        assertEq(1, peer_b.getRequests().size());
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertEq("keep", peer_b.getRequests()[0].custom);
+    }
+
+    credentialHeaderTest() {
+        # the shared definition of credential headers
+        foreach string name in (keys HttpCredentialHeaders) {
+            assertEq(name.lwr(), name);
+            assertTrue(HTTPClient::isCredentialHeader(name), name);
+            assertTrue(HTTPClient::isCredentialHeader(name.upr()), name);
+        }
+        assertTrue(HttpCredentialHeaders{"ocp-apim-subscription-key"});
+        assertTrue(HttpCredentialHeaders{"x-key"});
+        assertTrue(HttpCredentialHeaders{"proxy-authorization"});
+        list<string> cred = ("Authorization", "COOKIE", "Set-Cookie", "X-Api-Key", "Api-Key", "APIKEY", "X-Auth-Token",
+            "X-Amz-Security-Token", "Unstructured-Api-Key", "Ocp-Apim-Subscription-Key", "X-Key", "X-Vendor-Token",
+            "X-Client-Secret", "xi-api-key", "X-Goog-Api-Key", "X-My-Password", "Api-Auth-Id", "X-Tableau-Auth",
+            "X-BLToken", "Proxy-Authorization", "Token", "TOKEN-X", "X-Last-TOKEN", "MYSECRET", "Proxy-Authorization-Id");
+        list<string> other = ("Host", "X-Custom", "Accept", "Content-Type", "X-Sfdc-Session", "X-Keys", "X-Api-Ke",
+            "Api_Key", "Cookies-Enabled", "Autorization", "", "X-Pass-Word", "Cooki", "Cookies", "X-Ke", "Hosts", "Hos",
+            "Tok", "Secre");
+        foreach string name in (cred) {
+            assertTrue(HTTPClient::isCredentialHeader(name), name);
+        }
+        foreach string name in (other) {
+            assertFalse(HTTPClient::isCredentialHeader(name), name);
+        }
+        # the names that carry credentials are those in HttpCredentialHeaders and those matching the pattern
+        foreach string name in (cred + other) {
+            bool exp = HttpCredentialHeaders{name.lwr()} || regex(name, HttpCredentialHeaderPattern, RE_Caseless);
+            assertEq(exp, HTTPClient::isCredentialHeader(name), name);
+        }
+        # origin-bound: Host and every credential header except Proxy-Authorization, which belongs to the proxy
+        foreach string name in (cred) {
+            assertEq(name.lwr() != "proxy-authorization", HTTPClient::isOriginBoundHeader(name), name);
+        }
+        assertTrue(HTTPClient::isOriginBoundHeader("HOST"));
+        foreach string name in (other) {
+            assertEq(name == "Host", HTTPClient::isOriginBoundHeader(name), name);
+        }
+
+        # undeclared credential headers, given as default headers and in the request, are sent only to the original
+        # origin; Proxy-Authorization and other headers are sent everywhere
+        peer_a.setRedirect("/cn307", 307, url_b + "/cn307-b");
+        peer_b.setRedirect("/cn307-b", 307, url_a + "/cn307-final");
+        peer_a.setRedirect("/cn303", 303, url_b + "/cn303-b");
+        peer_a.setRedirect("/cn302", 302, url_b + "/cn302-b");
+        peer_a.setRedirect("/cnso", 307, "/cnso-final");
+        HTTPClient hc({
+            "url": url_a,
+            "headers": {"X-Vendor-Token": "dflt-token"},
+        });
+        assertEq((), hc.getSensitiveHeaders());
+        hash<auto> req_hdr = {
+            "X-Client-Secret": "secret",
+            "Ocp-Apim-Subscription-Key": "subkey",
+            "X-Key": "xkey",
+            "X-Api-Key": "apikey",
+            "Proxy-Authorization": "Basic cHJveHk6cHc=",
+            "X-Custom": "keep",
+        };
+        list<string> creds = ("x-vendor-token", "x-client-secret", "ocp-apim-subscription-key", "x-key", "x-api-key");
+        # each API is checked after its own request
+        foreach string api in (("sync", "async")) {
+            peer_a.clear();
+            peer_b.clear();
+            hash<RequestResult> r = requestApi(api, hc, "POST", "/cn307", "body", req_hdr);
+            string msg = "credential names 307 " + api;
+            assertEq(200, r.code, msg);
+            list<hash<ReceivedRequest>> a = peer_a.getRequests();
+            list<hash<ReceivedRequest>> b = peer_b.getRequests();
+            assertEq(2, a.size(), msg);
+            assertEq(1, b.size(), msg);
+            # sent to the original origin, and restored when the chain returns to it
+            foreach hash<ReceivedRequest> req in (a) {
+                foreach string h in (creds) {
+                    assertTrue(req.headers{h}.val(), msg + ": A " + h);
+                }
+            }
+            foreach string h in (creds) {
+                assertNothing(b[0].headers{h}, msg + ": B " + h);
+            }
+            assertEq("Basic cHJveHk6cHc=", b[0].headers."proxy-authorization", msg);
+            assertEq("keep", b[0].custom, msg);
+        }
+        foreach string path in (("/cn303", "/cn302")) {
+            foreach string api in (("sync", "async")) {
+                peer_a.clear();
+                peer_b.clear();
+                hash<RequestResult> r = requestApi(api, hc, "POST", path, "body", req_hdr);
+                string msg = "credential names " + path + " " + api;
+                assertEq(200, r.code, msg);
+                list<hash<ReceivedRequest>> b = peer_b.getRequests();
+                assertEq(1, b.size(), msg);
+                assertEq("GET", b[0].method, msg);
+                foreach string h in (creds) {
+                    assertTrue(peer_a.getRequests()[0].headers{h}.val(), msg + ": A " + h);
+                    assertNothing(b[0].headers{h}, msg + ": B " + h);
+                }
+                assertEq("keep", b[0].custom, msg);
+            }
+        }
+        # a same-origin redirect keeps them
+        foreach string api in (("sync", "async")) {
+            peer_a.clear();
+            hash<RequestResult> r = requestApi(api, hc, "POST", "/cnso", "body", req_hdr);
+            string msg = "credential names same-origin " + api;
+            assertEq(200, r.code, msg);
+            assertEq(2, peer_a.getRequests().size(), msg);
+            foreach hash<ReceivedRequest> req in (peer_a.getRequests()) {
+                foreach string h in (creds) {
+                    assertTrue(req.headers{h}.val(), msg + ": " + h);
+                }
+            }
+        }
     }
 
     streamedBodyTest() {
@@ -940,27 +1155,32 @@ public class HttpClientRedirectTest inherits QUnit::Test {
             if (reset2) {
                 reset2();
             }
-            if (api == "sync") {
-                hash<auto> info;
-                hash<auto> resp = hc.send(body, method, path, hdr, False, \info);
-                rv += <RequestResult>{
-                    "code": resp.status_code,
-                    "body": resp.body ?? binary(),
-                    "info": info + {"api": api},
-                };
-            } else {
-                AbstractPollOperation op = exists body
-                    ? hc.startPollSendRecv(method, path, body, hdr)
-                    : hc.startPollSendRecv(method, path, NOTHING, hdr);
-                hash<auto> out = drive(op);
-                rv += <RequestResult>{
-                    "code": out.code,
-                    "body": out."response-body" ?? binary(),
-                    "info": out.info + {"api": api},
-                };
-            }
+            rv += requestApi(api, hc, method, path, body, hdr);
         }
         return rv;
+    }
+
+    #! Makes a request with the blocking (\c "sync") or the poll (\c "async") API
+    private hash<RequestResult> requestApi(string api, HTTPClient hc, string method, string path, *string body,
+            *hash<auto> hdr) {
+        if (api == "sync") {
+            hash<auto> info;
+            hash<auto> resp = hc.send(body, method, path, hdr, False, \info);
+            return <RequestResult>{
+                "code": resp.status_code,
+                "body": resp.body ?? binary(),
+                "info": info + {"api": api},
+            };
+        }
+        AbstractPollOperation op = exists body
+            ? hc.startPollSendRecv(method, path, body, hdr)
+            : hc.startPollSendRecv(method, path, NOTHING, hdr);
+        hash<auto> out = drive(op);
+        return <RequestResult>{
+            "code": out.code,
+            "body": out."response-body" ?? binary(),
+            "info": out.info + {"api": api},
+        };
     }
 
     #! Serves a single raw HTTP response on a connection and reports the request target received

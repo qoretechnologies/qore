@@ -4883,20 +4883,55 @@ void QoreIRFunction::computeSlotIdsAndEmbed() {
     // parameter/argv/self slots here so direct-parameter calls cannot collide
     // with scoped body locals; handler IR uses the same path for parent slots.
     std::unordered_set<uint32_t> used_local_slots;
+    bool shared_slot = false;
     for (const auto& [lvar, slot_id] : local_var_slots) {
         if (lvar) {
-            uint32_t sid = slot_id;
-            if (!used_local_slots.insert(sid).second) {
-                while (used_local_slots.find(next_local_slot) != used_local_slots.end()) {
-                    ++next_local_slot;
-                }
-                sid = next_local_slot++;
-                used_local_slots.insert(sid);
+            if (!used_local_slots.insert(slot_id).second) {
+                shared_slot = true;
+                break;
             }
-            slot_map[lvar] = sid;
-            if (sid >= next_local_slot) {
-                next_local_slot = sid + 1;
+            slot_map[lvar] = slot_id;
+            if (slot_id >= next_local_slot) {
+                next_local_slot = slot_id + 1;
             }
+        }
+    }
+    if (shared_slot) {
+        // a slot given to more than one local: no caller is known to give one (the native slots that the debug IR of
+        // AOT top-level code takes are seeded with the slots that it has already), but it would be kept by the local
+        // declared first, and the others would get new slots after all of those given, in the order of their
+        // declarations: the map is keyed by the addresses of the locals, whose order follows the layout of the heap
+        // (qore#8907); only the self variable of a class copied into another Program shares the declaration number
+        // of another local, which the IR of one function does not reference with it
+        printd(1, "computeSlotIdsAndEmbed '%s': a local slot is given to more than one local\n", name.c_str());
+        std::vector<std::pair<const LocalVar*, uint32_t>> seeded;
+        seeded.reserve(local_var_slots.size());
+        for (const auto& [lvar, slot_id] : local_var_slots) {
+            if (lvar) {
+                seeded.emplace_back(lvar, slot_id);
+            }
+        }
+        std::sort(seeded.begin(), seeded.end(), [](const auto& a, const auto& b) {
+            return a.second != b.second ? a.second < b.second
+                : a.first->getDeclarationSeq() < b.first->getDeclarationSeq();
+        });
+        slot_map.clear();
+        used_local_slots.clear();
+        next_local_slot = 0;
+        std::vector<const LocalVar*> renumbered;
+        for (const auto& [lvar, slot_id] : seeded) {
+            if (!used_local_slots.insert(slot_id).second) {
+                renumbered.push_back(lvar);
+                continue;
+            }
+            slot_map[lvar] = slot_id;
+            if (slot_id >= next_local_slot) {
+                next_local_slot = slot_id + 1;
+            }
+        }
+        for (const LocalVar* lvar : renumbered) {
+            slot_map[lvar] = next_local_slot;
+            used_local_slots.insert(next_local_slot++);
         }
     }
 
@@ -4953,7 +4988,9 @@ void QoreIRFunction::computeSlotIdsAndEmbed() {
                 // must use lexical names rather than allocator-dependent collection order.
                 std::stable_sort(expr_locals.begin(), expr_locals.end(),
                     [](const LocalVar* lhs, const LocalVar* rhs) {
-                        return strcmp(lhs->getName(), rhs->getName()) < 0;
+                        int cmp = strcmp(lhs->getName(), rhs->getName());
+                        // locals of the same name in the order of their declarations (qore#8907)
+                        return cmp ? cmp < 0 : lhs->getDeclarationSeq() < rhs->getDeclarationSeq();
                     });
                 for (const LocalVar* lv : expr_locals) {
                     assign_slot(lv);

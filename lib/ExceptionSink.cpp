@@ -1427,16 +1427,48 @@ QoreHashNode* qore_make_runtime_diagnostic(const char* id, const char* hint, con
     return h.release();
 }
 
-void qore_raise_deleted_object(ExceptionSink* xsink, const char* fmt, ...) {
+static bool qore_exception_err_is(const QoreValue& v, const char* str) {
+    // the value can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper sv(v);
+    return sv && !strcmp(sv.c_str(), str);
+}
+
+void qore_es_private::markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj) {
+    if (!xsink || !obj || !xsink->priv->tail) {
+        return;
+    }
+    QoreException* tail = xsink->priv->tail;
+    if (qore_exception_err_is(tail->err, "OBJECT-ALREADY-DELETED")) {
+        tail->deleted_obj = obj;
+    }
+}
+
+bool qore_es_private::isDeletedObjectExceptionOnly(const ExceptionSink* xsink, const QoreObject* obj) {
+    if (!xsink || !obj || xsink->priv->thread_exit) {
+        return false;
+    }
+    const QoreException* e = xsink->priv->head;
+    if (!e) {
+        return false;
+    }
+    for (; e; e = e->next) {
+        if (e->deleted_obj != obj || !qore_exception_err_is(e->err, "OBJECT-ALREADY-DELETED")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void qore_raise_deleted_object_v(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, va_list args) {
     if (!xsink) {
         return;
     }
     SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
     while (true) {
-        va_list args;
-        va_start(args, fmt);
-        int rc = desc->vsprintf(fmt, args);
-        va_end(args);
+        va_list copy;
+        va_copy(copy, args);
+        int rc = desc->vsprintf(fmt, copy);
+        va_end(copy);
         if (!rc) {
             break;
         }
@@ -1449,4 +1481,27 @@ void qore_raise_deleted_object(ExceptionSink* xsink, const char* fmt, ...) {
         {"keep a reference to the object, as in a member or a local variable, while the call can happen",
          "call the method directly, as in \"background obj.method()\", which keeps the object alive"}), nullptr);
     xsink->raiseExceptionArg("OBJECT-ALREADY-DELETED", diag.release(), desc.release());
+    if (obj) {
+        qore_es_private::markDeletedObjectException(xsink, obj);
+    }
+}
+
+void qore_raise_deleted_object(ExceptionSink* xsink, const char* fmt, ...) {
+    if (!xsink) {
+        return;
+    }
+    va_list args;
+    va_start(args, fmt);
+    qore_raise_deleted_object_v(xsink, nullptr, fmt, args);
+    va_end(args);
+}
+
+void qore_raise_deleted_object_for(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, ...) {
+    if (!xsink) {
+        return;
+    }
+    va_list args;
+    va_start(args, fmt);
+    qore_raise_deleted_object_v(xsink, obj, fmt, args);
+    va_end(args);
 }

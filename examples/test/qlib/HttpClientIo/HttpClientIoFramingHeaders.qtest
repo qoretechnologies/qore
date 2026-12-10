@@ -37,6 +37,7 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+%requires ../../EncodingCapability.qm
 
 %exec-class HttpClientIoFramingHeadersTest
 
@@ -48,6 +49,11 @@ class FramingHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         count.inc();
+        # the values of the fields that the request names, as received
+        if (*string echo = hdr."x-echo") {
+            list<string> fields = map sprintf("%s=%s", $1, hdr{$1} ?? "-"), echo.split(",");
+            return makeResponse(200, fields.join("|"), {"Content-Type": "text/plain"});
+        }
         return makeResponse(200, sprintf("cl=%s te=%s body=%d", hdr."content-length" ?? "-", hdr.te ?? "-",
             body ? body.size() : 0), {"Content-Type": "text/plain"});
     }
@@ -62,6 +68,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
 
         #! a value that must never appear in an error
         const Marker = "zqvMARKERzqv";
+
+        #! the connection managers of the cases below the client, closed at the end
+        list<HttpClientConnectionManager> managers;
+
+        #! a NEL character (U+0085)
+        const Nel = binary_to_string(<c285>, "UTF-8");
 
         #! fields refused on every protocol, with the body that the request has
         const Refused = (
@@ -85,6 +97,20 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
             ({"Proxy-Connection": "upgrade"}, NOTHING),
             ({"proxy-connection": Marker}, NOTHING),
+            # a field that Connection names is removed by a proxy as hop-by-hop: only Upgrade and TE can be named
+            ({"Connection": "Content-Length", "Content-Length": "3"}, "abc"),
+            ({"Connection": "close, Proxy-Connection", "Proxy-Connection": "close"}, NOTHING),
+            # a variant that a server mapping "_" (or other characters) to "-" reads as the field
+            ({"Transfer_Encoding": "chunked"}, "abc"),
+            ({"content_length": "3"}, "abc"),
+            ({"Content.Length": "3"}, "abc"),
+            ({"Keep_Alive": "timeout=5"}, NOTHING),
+            ({"proxy_connection": "close"}, NOTHING),
+            # a value that is not sent as text, which would be an empty field
+            ({"X-H": {"a": Marker}}, NOTHING),
+            ({"X-H": binary(Marker)}, NOTHING),
+            ({"X-H": ("ok", {"a": Marker})}, NOTHING),
+            ({"X-H": ("ok", ("a", Marker))}, NOTHING),
             ({"Expect": "100-continue"}, "abc"),
             ({"expect": Marker}, "abc"),
         );
@@ -96,6 +122,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
         addTestCase("a name that is not a token is not given", \testNotToken());
         addTestCase("streamed bodies", \testStreaming());
         addTestCase("fields that say what the client does are sent", \testAllowed());
+        addTestCase("control characters in values", \testControlCharacters());
+        addTestCase("control characters through the Socket API of HTTP/2 and HTTP/3", \testSocketControlCharacters());
+        addTestCase("a name with a secret is not given by the C++ checks", \testSecretNames());
+        addTestCase("a name that is not a token is refused below the client", \testNotTokenBelowClient());
+        addTestCase("text that is not valid in its encoding is refused below the client", \testInvalidText());
+        addTestCase("non-ASCII text values arrive", \testNonAscii());
         set_return_value(main());
     }
 
@@ -123,10 +155,6 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             }
         }
         server.waitForAsyncIo();
-    }
-
-    globalTearDown() {
-        server.stop();
     }
 
     private HttpClientConnectionManager getManager(string protocol) {
@@ -218,6 +246,10 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 assertEq(-1, get_exception_string(ex).find("0123456789abcdef"), "the name is given");
             }
         }
+        # an empty name has no character that is not allowed: it is refused as empty, with no offset, as by the C++
+        # writers
+        assertThrows("HTTPCLIENT-REQUEST-HEADER-ERROR", "^an HTTP header field name is empty \\(0 bytes\\); a name "
+            "is an HTTP token$", \mgr.request(), (urls.h1, "GET", "/", {"": "1"}));
         assertEq(before, handler.count.getCount(), "nothing reaches the server");
     }
 
@@ -229,6 +261,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a streamed body has no length that the caller can give
             assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "3"}, True); },
                 "Content-Length", protocol + " streamed Content-Length");
+            # nor a length of 0, which matches no body: over HTTP/1.1 it would be sent with the chunked coding of the
+            # streamed body (CL.TE)
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "0"}, True); },
+                "Content-Length", protocol + " streamed Content-Length: 0");
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"content-length": 0}, True); },
+                "content-length", protocol + " streamed int Content-Length 0");
             # the chunked coding with which HTTP/1.1 streams a body is the client's own; HTTP/2 and HTTP/3 stream it in
             # frames, and the field is left out
             HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/",
@@ -282,6 +320,16 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 protocol + " TE: trailers");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Host": "127.0.0.1", "Trailer": "X-T"}).body,
                 protocol + " end-to-end fields");
+            # a name with "_" that is not a variant of a field that frames the message
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X_Request_Id": "1",
+                "Content_Type_X": "1"}).body, protocol + " other names with _");
+            # values that are sent as text
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X-I": 1, "X-F": 1.5, "X-N": 2n,
+                "X-B": True, "X-D": 2026-01-01, "X-L": ("a", 1), "X-E": NOTHING}).body, protocol + " scalar values");
+            # and the fields arrive, a date as its text on every protocol, as the HTTP/1.1 client writes it
+            assertEq(sprintf("x-i=1|x-b=1|x-d=%s", string(2026-01-01T10:20:30Z)),
+                mgr.request(url, "GET", "/", {"X-I": 1, "X-B": True, "X-D": 2026-01-01T10:20:30Z,
+                "X-Echo": "x-i,x-b,x-d"}).body, protocol + " scalar values arrive");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
                 "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
             if (protocol == "h1") {
@@ -292,5 +340,285 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                     "Connection": "TE"}).body, "h1 Connection: TE");
             }
         }
+    }
+
+    testControlCharacters() {
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            string url = urls{protocol};
+            # a CR or LF would end the field in an HTTP/1.1 message, also one written by an intermediary from an
+            # HTTP/2 or HTTP/3 request
+            foreach hash<auto> hdr in ({"X-Foo": "a\r\nX-Zqv: " + Marker}, {"X-Foo": Marker + "\n"},
+                    {"X-Foo": ("ok", Marker + "\r")}, {"X-Foo": Marker + chr(1)}, {"X-Foo": Marker + Nel}) {
+                string label = sprintf("%s %y", protocol, hdr);
+                foreach code call in ((sub () { mgr.request(url, "POST", "/", hdr, "abc"); },
+                        sub () { mgr.acquireAndStartStreaming(url, "POST", "/", hdr, True).cancel(); })) {
+                    int before = handler.count.getCount();
+                    try {
+                        call();
+                        fail(label + ": not refused");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-HEADER-ERROR", ex.err, label);
+                        assertRegex("(control|NEL) character", ex.desc, label);
+                        assertFalse(ex.desc =~ /zqvMARKERzqv|X-Zqv/, label + ": the value is not given");
+                    }
+                    assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
+                }
+            }
+            # the connection is still usable after the refusals
+            assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", {"X-Foo": "a\tb"}, "abc").body, protocol);
+        }
+    }
+
+    #! returns the socket of a connection that has answered a request
+    private Socket getSocket(HttpClientConnectionManager mgr, string url) {
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        assertEq("cl=- te=- body=0", sh.request("GET", "/").body, url);
+        return sh.getConnection().getSocket();
+    }
+
+    #! asserts that a submission of the Socket API is refused before anything is sent
+    private assertSocketRefused(code call, string label) {
+        int before = handler.count.getCount();
+        try {
+            call();
+            fail(label + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-HEADER-ERROR", ex.err, label);
+            assertRegex("(control|NUL|NEL) character|name is not an HTTP token", ex.desc, label);
+            assertFalse(ex.desc =~ /zqvMARKERzqv|X-Zqv/, label + ": the value is not given");
+        }
+        assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
+    }
+
+    testSocketControlCharacters() {
+        # the fields of a request are checked where the HTTP/2 and HTTP/3 sessions submit it, so that the Socket API
+        # below the client refuses them as the client does
+        list<hash<auto>> bad = (
+            {"x-foo": "a\r\nX-Zqv: " + Marker},
+            {"x-foo": Marker + "\n"},
+            {"x-foo": ("ok", Marker + "\r")},
+            {"x-foo": Marker + chr(1)},
+            {"x-foo": Marker + "\0"},
+            {"x-foo\r\nX-Zqv": "1"},
+            # a NEL character, which some parsers read as a line end, is refused by the same text rule as over
+            # HTTP/1.1 (qore#9022)
+            {"x-foo": Marker + Nel},
+            {"x-foo" + Nel + "X-Zqv": "1"},
+        );
+        # the fields are checked as text: in EBCDIC, the LF of the value is another byte, which is converted to LF
+        # before the value is sent
+        if (*string why = encoding_cannot_encode("IBM037", "a\nb")) {
+            if (m_options.verbose) {
+                printf("no EBCDIC row: %s\n", why);
+            }
+        } else {
+            bad += {"x-foo": convert_encoding(Marker + "\nX-Zqv: 1", "IBM037")};
+        }
+        if (urls.h2) {
+            HttpClientConnectionManager mgr = getManager("h2");
+            on_exit mgr.closeAll();
+            Socket sock = getSocket(mgr, urls.h2);
+            hash<auto> req = {":method": "GET", ":scheme": "https", ":authority": "127.0.0.1", ":path": "/"};
+            foreach hash<auto> hdr in (bad) {
+                assertSocketRefused(sub () { sock.submitHttp2Request(req + hdr); },
+                    sprintf("h2 submitHttp2Request() %y", hdr));
+            }
+            # a pseudo-header is kept whole, so that a NUL character is refused and does not cut it
+            assertSocketRefused(sub () { sock.submitHttp2Request(req + {":path": "/\0" + Marker}); },
+                "h2 submitHttp2Request() :path with NUL");
+            # the connection is still usable after the refusals
+            assertEq("cl=3 te=- body=3", mgr.request(urls.h2, "POST", "/", NOTHING, "abc").body, "h2");
+        }
+        if (urls.h3) {
+            HttpClientConnectionManager mgr = getManager("h3");
+            on_exit mgr.closeAll();
+            Socket sock = getSocket(mgr, urls.h3);
+            foreach hash<auto> hdr in (bad) {
+                assertSocketRefused(sub () { sock.submitQuicRequest("GET", "/", hdr); },
+                    sprintf("h3 submitQuicRequest() %y", hdr));
+                assertSocketRefused(sub () { sock.submitQuicRequestStreaming("POST", "/", hdr); },
+                    sprintf("h3 submitQuicRequestStreaming() %y", hdr));
+            }
+            assertEq("cl=3 te=- body=3", mgr.request(urls.h3, "POST", "/", NOTHING, "abc").body, "h3");
+        }
+    }
+
+    #! asserts that header fields are refused below the client on each protocol, without a character of the name
+    /** Through Socket::sendHTTPMessage() and the HTTP/1.1 poll operation, Socket::submitHttp2Request() and
+        Socket::submitQuicRequest(); nothing reaches the server
+    */
+    private assertRefusedBelowClient(list<hash<auto>> rows, string label) {
+        foreach hash<auto> hdr in (rows) {
+            hash<string, code> calls;
+            # HTTP/1.1: the raw Socket API and the poll operation of the client's connection
+            {
+                Socket s();
+                s.connect(urls.h1.substr(7), 30s);
+                calls."h1 Socket::sendHTTPMessage()" = sub () {
+                    on_exit s.close();
+                    s.sendHTTPMessage("GET", "/", "1.1", hdr, "");
+                };
+            }
+            HttpClientConnectionManager mgr1 = getManager("h1");
+            on_exit mgr1.closeAll();
+            HttpClientConnection conn = mgr1.acquireStream(urls.h1).getConnection();
+            assertTrue(conn.waitForReady(30s), "the HTTP/1.1 connection is ready");
+            object op = conn.getPollOperation();
+            calls."h1 poll operation" = sub () { op.submitRequest("GET", "/", hdr, NOTHING, new Promise(), 1); };
+            *HttpClientConnectionManager mgr2;
+            on_exit if (mgr2) { mgr2.closeAll(); }
+            if (urls.h2) {
+                mgr2 = getManager("h2");
+                Socket s2 = getSocket(mgr2, urls.h2);
+                calls."h2 Socket::submitHttp2Request()" = sub () {
+                    s2.submitHttp2Request({":method": "GET", ":scheme": "https", ":authority": "127.0.0.1",
+                        ":path": "/"} + hdr);
+                };
+            }
+            *HttpClientConnectionManager mgr3;
+            on_exit if (mgr3) { mgr3.closeAll(); }
+            if (urls.h3) {
+                mgr3 = getManager("h3");
+                Socket s3 = getSocket(mgr3, urls.h3);
+                calls."h3 Socket::submitQuicRequest()" = sub () { s3.submitQuicRequest("GET", "/", hdr); };
+            }
+            foreach hash<auto> i in (calls.pairIterator()) {
+                string what = sprintf("%s %s: %s", label, i.key, (keys hdr)[0].length());
+                int before = handler.count.getCount();
+                try {
+                    i.value();
+                    fail(what + ": not refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("^(SOCKET-SEND-ERROR|HTTP-HEADER-ERROR)$", ex.err, what);
+                    assertEq(-1, get_exception_string(ex).find("SECRET"), what + ": no character of the name");
+                }
+                assertEq(before, handler.count.getCount(), what + ": nothing reaches the server");
+            }
+        }
+    }
+
+    testSecretNames() {
+        # a value with a control character in a field whose name carries a secret (a field given as "name: value"):
+        # the error names the field only if its name is a token
+        assertRefusedBelowClient(({"X-S: SECRETzz": "a\r\nb"}, {"X-S: SECRETzz": Marker + chr(1)},
+            {"X-S SECRETzz": "a\nb"}), "value");
+    }
+
+    testNotTokenBelowClient() {
+        # a name that is not a token is refused by the HTTP/1.1 poll operation and the HTTP/2 and HTTP/3 sessions
+        # themselves, with only its length and the offset of its first byte that is not allowed
+        list<hash<auto>> rows = ({"X-S: SECRETzz": "1"}, {"X SECRET": "1"}, {"SECRET:": "1"}, {"Host ": "x"});
+        foreach hash<auto> hdr in (rows) {
+            foreach list<auto> call in (getBelowClientCalls(hdr, False)) {
+                assertRefusedCall(call[1], sprintf("%s (name of %d bytes)", call[0], (keys hdr)[0].size()),
+                    "not an HTTP token");
+            }
+        }
+        # an empty name is refused with no offset (it has no byte that is not allowed)
+        foreach list<auto> call in (getBelowClientCalls({"": "SECRET"}, False)) {
+            assertRefusedCall(call[1], call[0] + " empty name", "name is empty \\(0 bytes\\)");
+        }
+        # over HTTP/2 and HTTP/3 a name is an ASCII token (RFC 9113 section 8.2.1, RFC 9114 section 4.2): a character
+        # that is not ASCII could be folded to another field by a peer (ex: U+017F, "long s", to "S")
+        foreach hash<auto> hdr in ({"x-\u00e9": "1"}, {"ho\u017ft": "x"}, {"Tran\u017ffer-Encoding": "chunked"},
+                {"X-\u00e9SECRET": "1"}) {
+            foreach list<auto> call in (getBelowClientCalls(hdr, True)) {
+                assertRefusedCall(call[1], call[0] + " non-ASCII name", "not an HTTP token");
+            }
+        }
+        # a pseudo-header field is allowed only where it is valid: one that a request cannot have is refused over
+        # HTTP/2 and HTTP/3 (over HTTP/1.1 it is not sent)
+        foreach hash<auto> hdr in ({":SECRET": "1"}, {":status": "200"}) {
+            foreach list<auto> call in (getBelowClientCalls(hdr, True)) {
+                assertRefusedCall(call[1], call[0] + " pseudo-header field", "pseudo-header field");
+            }
+        }
+    }
+
+    testInvalidText() {
+        # a string that cannot be converted from its encoding is refused on every protocol (over HTTP/2 and HTTP/3,
+        # where it would be sent as UTF-8 text, as over HTTP/1.1), without the value; a string in UTF-8 is sent as
+        # its bytes, also bytes that are not valid UTF-8 (obs-text: qore#9022)
+        hash<auto> hdr = {"X-I": binary_to_string(<81ff41>, "SHIFT_JIS")};
+        foreach list<auto> call in (getBelowClientCalls(hdr, False)) {
+            assertRefusedCall(call[1], call[0] + " Shift_JIS", "is not valid in its encoding");
+        }
+        # the error of such a value can be made before the name is checked, and names the field only if its name is
+        # an ASCII token: not one with a NEL or another character that is not ASCII, which could carry a secret
+        foreach string name in ("X-\u0085SECRET", "X-\u00e9SECRET", "X-SECRET: x") {
+            foreach list<auto> call in (getBelowClientCalls({name: binary_to_string(<81ff41>, "SHIFT_JIS")}, True)) {
+                assertRefusedCall(call[1], call[0] + " Shift_JIS with a name that is not a token",
+                    "is not valid in its encoding|not an HTTP token|NEL");
+            }
+        }
+    }
+
+    testNonAscii() {
+        # a non-ASCII value in UTF-8 arrives on every protocol, and one in another encoding arrives over HTTP/2 and
+        # HTTP/3 as UTF-8 text, to which it is converted
+        string u = "caf\u00e9 \u65e5\u672c";
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            assertEq("x-u=" + u, mgr.request(urls{protocol}, "GET", "/", {"X-U": u, "X-Echo": "x-u"}).body,
+                protocol);
+            if (protocol != "h1") {
+                assertEq("x-l=caf\u00e9", mgr.request(urls{protocol}, "GET", "/",
+                    {"X-L": convert_encoding("caf\u00e9", "ISO-8859-1"), "X-Echo": "x-l"}).body, protocol);
+            }
+        }
+    }
+
+    #! returns the submissions of the Socket API (and the HTTP/1.1 poll operation) for header fields, with labels
+    private list<list<auto>> getBelowClientCalls(hash<auto> hdr, bool multiplexed_only) {
+        list<list<auto>> rv;
+        if (!multiplexed_only) {
+            HttpClientConnectionManager mgr1 = getManager("h1");
+            managers += mgr1;
+            HttpClientConnection conn = mgr1.acquireStream(urls.h1).getConnection();
+            assertTrue(conn.waitForReady(30s), "the HTTP/1.1 connection is ready");
+            object op = conn.getPollOperation();
+            rv += list(("h1 poll operation", sub () { op.submitRequest("GET", "/", hdr, NOTHING, new Promise(), 1); }));
+        }
+        if (urls.h2) {
+            HttpClientConnectionManager mgr2 = getManager("h2");
+            managers += mgr2;
+            Socket s2 = getSocket(mgr2, urls.h2);
+            rv += list(("h2 Socket::submitHttp2Request()", sub () {
+                s2.submitHttp2Request({":method": "GET", ":scheme": "https", ":authority": "127.0.0.1", ":path": "/"}
+                    + hdr);
+            }));
+        }
+        if (urls.h3) {
+            HttpClientConnectionManager mgr3 = getManager("h3");
+            managers += mgr3;
+            Socket s3 = getSocket(mgr3, urls.h3);
+            rv += list(("h3 Socket::submitQuicRequest()", sub () { s3.submitQuicRequest("GET", "/", hdr); }));
+            rv += list(("h3 Socket::submitQuicRequestStreaming()", sub () {
+                s3.submitQuicRequestStreaming("POST", "/", hdr);
+            }));
+        }
+        return rv;
+    }
+
+    #! asserts that a submission is refused with HTTP-HEADER-ERROR before anything is sent, without the name
+    private assertRefusedCall(code call, string what, string text) {
+        int before = handler.count.getCount();
+        try {
+            call();
+            fail(what + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-HEADER-ERROR", ex.err, what);
+            assertRegex(text, ex.desc, what);
+            assertEq(-1, get_exception_string(ex).find("SECRET"), what + ": no character of the name");
+        }
+        assertEq(before, handler.count.getCount(), what + ": nothing reaches the server");
+    }
+
+    globalTearDown() {
+        map $1.closeAll(), managers;
+        server.stop();
     }
 }

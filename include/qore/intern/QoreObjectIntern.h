@@ -1474,7 +1474,7 @@ public:
         QoreAutoVarRWReadLocker al(rml);
 
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return nullptr;
         }
 
@@ -1510,7 +1510,7 @@ public:
         QoreAutoVarRWReadLocker al(rml);
 
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return nullptr;
         }
 
@@ -1553,7 +1553,7 @@ public:
     DLLLOCAL bool raiseIfDeleted(const AutoVLock& vl, ExceptionSink* xsink) const {
         QoreSafeVarRWReadLocker sl(rml, qore_auto_vlock_ops(&vl).getRWL() != &rml);
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return true;
         }
         return false;
@@ -2291,7 +2291,7 @@ public:
     DLLLOCAL AbstractPrivateData* getAndRemovePrivateData(qore_classid_t key, ExceptionSink* xsink) {
         QoreSafeVarRWWriteLocker sl(rml);
         if (status == OS_DELETED) {
-            makeAccessDeletedObjectException(xsink, theclass->getName());
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
             return nullptr;
         }
         return privateData ? privateData->getAndRemovePtr(key) : nullptr;

@@ -371,6 +371,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_6 HttpServerUtil 1.6
+    - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+      "AbstractHttpRequestHandler::upgradeAbandoned()",
+      called once for a protocol upgrade or dedicated connection that the handler answered for but that was never
+      started
+      (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
     - @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "AbstractHttpRequestHandler::decodeRequestBody()"
       now translates \c UNSUPPORTED-CONTENT-ENCODING to the request-only \c HTTP-UNSUPPORTED-CONTENT-ENCODING error (so
       servers map only request-decoding errors to HTTP 415 with \c Accept-Encoding, leaving handler-raised
@@ -617,6 +622,9 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     - added @ref HttpServer::StreamResponseProducer "StreamResponseProducer", which streams a response body from a
       worker thread for @ref Qore::InputStream "InputStream" bodies that cannot be read in the I/O thread on HTTP/2
       and HTTP/3
+    - the errors of @ref HttpServer::http_get_ssl_objects() "http_get_ssl_objects()" give the certificate and
+      private key locations with any password masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section httputil1_3 HttpServerUtil 1.3
     - allow authentication methods to set the call context
@@ -2964,17 +2972,17 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
             : FileLocationHandler::getTextFileFromLocation(cert_loc);
         if (cert_data.size() > MaxSslFileLen) {
             throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("certificate file %y is %d bytes, exceeding the maximum "
-                "length of %d bytes", cert_loc, cert_data.size(), MaxSslFileLen);
+                "length of %d bytes", get_masked_url(cert_loc), cert_data.size(), MaxSslFileLen);
         } else if (!cert_data.size()) {
             throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("certificate file %y is empty; cannot setup X.509 "
-                "certificate from empty file", cert_loc);
+                "certificate from empty file", get_masked_url(cert_loc));
         }
         # create certificate object
         cert = new SSLCertificate(cert_data);
     } catch (hash<ExceptionInfo> ex) {
-        # rethrow user-friendly exception
+        # rethrow user-friendly exception; the location is given with any password masked (qore#9022)
         throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup X.509 certificate from location %y: %s: %s",
-            cert_loc, ex.err, ex.desc);
+            get_masked_url(cert_loc), ex.err, ex.desc);
     }
 
     SSLPrivateKey key;
@@ -2988,10 +2996,10 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
                 : FileLocationHandler::getTextFileFromLocation(key_loc);
             if (key_data.size() > MaxSslFileLen) {
                 throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("private key file %y is %d bytes, exceeding the "
-                    "maximum length of %d bytes", key_loc, key_data.size(), MaxSslFileLen);
+                    "maximum length of %d bytes", get_masked_url(key_loc), key_data.size(), MaxSslFileLen);
             } else if (!key_data.size()) {
                 throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("private key file %y is empty; cannot setup private "
-                    "key from empty file", key_loc);
+                    "key from empty file", get_masked_url(key_loc));
             }
             # create private key
             key = der ? new SSLPrivateKey(key_data) : new SSLPrivateKey(key_data, pwd);
@@ -2999,9 +3007,9 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
             key = new SSLPrivateKey(cert_data, pwd);
         }
     } catch (hash<ExceptionInfo> ex) {
-        # rethrow user-friendly exception
-        throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup private key from from location %y: %s: %s",
-            key_loc.val() ? key_loc : cert_loc, ex.err, ex.desc);
+        # rethrow user-friendly exception; the location is given with any password masked (qore#9022)
+        throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup private key from location %y: %s: %s",
+            get_masked_url(key_loc.val() ? key_loc : cert_loc), ex.err, ex.desc);
     }
 
     return <HttpCertInfo>{
@@ -3394,8 +3402,9 @@ public class AbstractAuthenticator {
 
     #! returns the default Content-Type for a 401 response based on the request's Accept header
     /** Default behaviour: returns @ref Mime::MimeTypeHtml "MimeTypeHtml" when
-        the request's \c Accept header explicitly includes \c text/html
-        (browsers always do); otherwise returns
+        the request's \c Accept header gives \c text/html a higher quality value than \c application/json (content
+        negotiation, RFC 9110 section 12.5.1; see @ref HttpUtil::http_accept_quality() "http_accept_quality()"), as
+        browsers do; otherwise returns
         @ref Mime::MimeTypeJson "MimeTypeJson". This covers the common cases
         without forcing API clients to opt in:
         - browser request (\c text/html , \c application/xhtml+xml , ...) - HTML
@@ -3405,6 +3414,7 @@ public class AbstractAuthenticator {
         - explicit \c application/yaml or other non-HTML type - JSON
           (closer-to-JSON envelope is more useful than text/html for
           machine consumers)
+        - \c text/html with a quality value of 0 (not acceptable), or an \c Accept header that is not valid - JSON
 
         Subclasses can override this method to force a specific content type
         for their auth surface.
@@ -3416,16 +3426,22 @@ public class AbstractAuthenticator {
         @since HttpServerUtil 1.6
     */
     string getDefault401ContentType(*hash<auto> cx) {
-        *string accept = http_get_list_field(cx.hdr, "accept") ?? cx.hdr.Accept;
-        if (accept && accept =~ /text\/html/i) {
-            return MimeTypeHtml;
+        list<string> accept = http_get_list_field_elements(cx.hdr, "accept");
+        if (!accept && cx.hdr.Accept.typeCode() == NT_STRING) {
+            # a header hash built by user code with the field name as sent
+            accept = http_get_list_field_elements({"accept": cx.hdr.Accept}, "accept");
         }
-        return MimeTypeJson;
+        if (!accept) {
+            return MimeTypeJson;
+        }
+        *float html = http_accept_quality(accept, "text/html");
+        # a field that is not valid states no preference
+        return exists html && html > http_accept_quality(accept, "application/json") ? MimeTypeHtml : MimeTypeJson;
     }
 
     #! returns the response body for a 401 response with the given message and content type
-    /** Default behaviour: returns \a msg as-is for
-        @ref Mime::MimeTypeHtml "MimeTypeHtml"; returns a JSON envelope
+    /** Default behaviour: returns \a msg with its HTML markup escaped (@ref Qore::html_encode() "html_encode()") for
+        @ref Mime::MimeTypeHtml "MimeTypeHtml", as the message can contain data of the request; returns a JSON envelope
         <tt>{"err": "AUTH-REQUIRED", "desc": &lt;msg&gt;}</tt> when the content type is
         @ref Mime::MimeTypeJson "MimeTypeJson", so API clients that expect
         JSON deserialisation get a parseable response.
@@ -3446,6 +3462,10 @@ public class AbstractAuthenticator {
                 "desc": msg,
             });
         }
+        # HTML and XHTML, also with parameters or whitespace that an override can give
+        if (content_type =~ /^\s*(text\/html|application\/xhtml\+xml)\s*($|;)/i) {
+            return html_encode(msg);
+        }
         return msg;
     }
 
@@ -3453,8 +3473,8 @@ public class AbstractAuthenticator {
     /** The response body and \c Content-Type are negotiated from the request's
         \c Accept header via @ref getDefault401ContentType() and
         @ref format401Body(); API clients that accept JSON receive a JSON
-        envelope, while browser/HTML clients receive the bare-string body for
-        back-compat.
+        envelope, while browser/HTML clients receive the message with its HTML markup escaped; use the other variant
+        of this method to send a body of a given type as it is.
 
         @param msg message body to return
         @param cx the call context hash; see @ref httpserverutil_request_context for information about this value
@@ -3465,7 +3485,11 @@ public class AbstractAuthenticator {
     }
 
     #! returns a 401 response with the given string argument as the message body
-    /** @param msg message body to return
+    /** The message is sent as it is, labelled with \a content_type: it must not contain data of the request unless it
+        is escaped for that type (ex: with @ref Qore::html_encode() "html_encode()" for HTML); the other variant of
+        this method escapes it
+
+        @param msg message body to return
         @param content_type the Content-Type header value to return
         @param hdr additional headers to return
         @param cx the call context hash; see @ref httpserverutil_request_context for information about this value
@@ -8902,6 +8926,89 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     restoreThreadLocalData(*hash<auto> data) {
     }
 
+    #! Called once for a protocol upgrade or dedicated connection that this handler answered for but that never started
+    /** The server calls this method when @ref handleRequest() answered a request with a handoff of the connection to
+        a socket handler, but the handoff ended before the handler's
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "start()" (or
+        @ref WebSocketHandler::WebSocketHandler::startAsyncWebSocketForRequest() "startAsyncWebSocketForRequest()")
+        was called.  A handoff is:
+        - a \c 101 (Switching Protocols) response, on any connection; and
+        - a streaming response (\c streaming set in the response) to an HTTP/2 or HTTP/3 extended \c CONNECT request
+          (RFC 8441, RFC 9220)
+
+        It is abandoned, for example, when:
+        - the server is stopping or the listener is draining, and the request is answered with \c 503
+        - a \c 101 response is returned for an HTTP/2 or HTTP/3 request, or for a request that does not ask for a
+          protocol upgrade, and the request is answered with \c 500
+        - the handler cannot take the connection (it is not a socket handler, the response's \c close flag is set,
+          or it gets the socket of its request and cannot set up the connection without the connection's socket)
+        - the listener is stopping, so the dedicated connection cannot be registered
+        - an error occurs before the handler is started, such as a failure to send the \c 101 response or the
+          response to the extended \c CONNECT request
+        - @ref WebSocketHandler::WebSocketHandler::startAsyncWebSocketForRequest() "startAsyncWebSocketForRequest()"
+          finds a connection with the same ID already being set up (the same handler serves two servers, whose
+          connection IDs can be equal, or the handler's own code calls the method); it then calls this method itself,
+          with the context that it was given, before it raises its error
+
+        It is called exactly once for each handoff that was not started, and never for one that was: once
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "start()" has been called, the handler is
+        responsible for the connection, also if \c start() raises an exception.  This lets a handler that counts or
+        reserves resources for an upgrade in @ref handleRequest() release them when the upgrade does not happen,
+        without a timeout.
+
+        The method is called in the thread that served the request (or, if an exit of the server did not settle the
+        handoff, in the thread that releases the request's last reference), with the handler's thread-local data as
+        for @ref handleRequest() (see @ref saveThreadLocalData()), and with no lock of the server held.  An exception
+        that it raises is logged and ignored: it changes neither the response nor the server's cleanup of the
+        request.
+
+        @param cx the context of the request, as given to @ref handleRequest() (without its credentials for a handler
+        of restricted code); for a stream of an HTTP/2 or HTTP/3 connection, \c cx."header-info".stream_id is the
+        stream's ID, and the ID of the dedicated connection that \c start() would have got is
+        \c "<cx.id>:<stream_id>"
+        @param reason a description of why the handoff was abandoned, for logging only: its text is not a stable API
+        value and can change in any release
+
+        @par Example:
+        @code{.py}
+class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
+    private {
+        Counter pending();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<auto> rv = WebSocketHandler::handleRequest(cx, hdr, b);
+        # a handoff: a 101 response (HTTP/1.1), or a streaming response to an extended CONNECT (HTTP/2, HTTP/3)
+        if (rv.code == 101 || rv.streaming) {
+            pending.inc();
+        }
+        return rv;
+    }
+
+    # the handler was started: its connection is made (a start() that fails before this is the handler's own error,
+    # which it handles in startImpl())
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        pending.dec();
+        return new WebSocketConnection(self);
+    }
+
+    # the handler was not started
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        # WebSocketHandler releases what it reserved for the connection
+        WebSocketHandler::upgradeAbandoned(cx, reason);
+        pending.dec();
+        logError("upgrade of connection %y abandoned: %s", cx.id, reason);
+    }
+}
+        @endcode
+
+        @note the default implementation does nothing
+
+        @since HttpServerUtil 1.6
+    */
+    upgradeAbandoned(hash<auto> cx, string reason) {
+    }
+
     #! creates a hash for an HTTP response with the response code and the response message body as a formatted string
     static hash<HttpResponseInfo> makeResponse(int code, string fmt, ...) {
         return <HttpResponseInfo>{
@@ -9398,9 +9505,10 @@ public class AbstractHttpSocketHandlerInterface {
         connection registry should override this method and remove \a cid from
         their registry.
 
-        The server also calls it for an HTTP/1.x event stream whose setup failed, which may have failed before the
-        handler registered the connection: an implementation does nothing for a \a cid that it has not registered
-        (qore#7376).
+        The server also calls it on any HTTP protocol when an SSE stream is refused (503 during stop/drain, 406
+        without \c Accept: \c text/event-stream) or when header sending or async stream setup fails, which may occur
+        before the handler registered the connection: an implementation does nothing for a \a cid that it has not
+        registered (qore#7376, qore#8908).
 
         @param cid the SSE connection ID
     */

@@ -214,8 +214,9 @@ public class SmartSheetDataProviderBase inherits DataProvider::AbstractDataProvi
         the typical dev error message.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         if (body.typeCode() != NT_HASH) {
             return desc;
         }

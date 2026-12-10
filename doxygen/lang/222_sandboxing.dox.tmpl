@@ -1271,6 +1271,52 @@ authenticate();
       such as the \c Type object of \c Mapper::recordType; the members that the class declares, which its own code
       writes, and the objects that the %Program created itself are not affected (an object that a %Program that it
       created, or a module that it loaded by its path, created is another %Program's)
+    - data provider factory and type bulk-registration APIs
+      (@ref DataProvider::DataProvider::registerKnownFactories() "DataProvider::registerKnownFactories()",
+      @ref DataProvider::DataProvider::registerKnownFactoriesWithReport() "DataProvider::registerKnownFactoriesWithReport()",
+      @ref DataProvider::DataProvider::registerKnownTypes() "DataProvider::registerKnownTypes()",
+      @ref DataProvider::DataProvider::loadProvidersFromEnvironment() "DataProvider::loadProvidersFromEnvironment()",
+      @ref DataProvider::DataProvider::loadProvidersFromEnvironmentWithReport() "DataProvider::loadProvidersFromEnvironmentWithReport()",
+      and @ref DataProvider::DataProvider::loadTypesFromEnvironment() "DataProvider::loadTypesFromEnvironment()") are
+      refused to all sandbox-governed callers (\c DATA-PROVIDER-REGISTRATION-DENIED, including uncontrolled-API and
+      code-safety sandboxes and policy barriers);
+      @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()" and
+      @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "DataProviderActionCatalog::getDataProviderForAction()"
+      refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c PROVIDER-ERROR),
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()",
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkAppModule() "checkAppModule()" and
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkSchemeModule() "checkSchemeModule()" return @ref False, and
+      @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" is refused
+      (\c PROVIDER-INDEX-REGISTRATION-DENIED), also when the sandbox or \c PO_NO_MODULES does not let the code load
+      modules itself; where a provider index is configured, metadata lookups
+      (@ref DataProvider::DataProvider::tryGetFactoryInfoAsData() "tryGetFactoryInfoAsData()",
+      @ref DataProvider::DataProviderActionCatalog::getApp() "DataProviderActionCatalog::getApp()",
+      @ref DataProvider::DataProviderActionCatalog::getActionProcessing() "getActionProcessing()", and
+      @ref DataProvider::DataProviderActionCatalog::getActionBilling() "getActionBilling()") answer from the index
+      without loading factory modules; the action getters
+      (@ref DataProvider::DataProviderActionCatalog::getActionHash() "DataProviderActionCatalog::getActionHash()",
+      \c getActions(), \c getAppAction(), \c searchAppAction*() and their \c Ex variants) answer a sandboxed
+      caller's lookup of an app that is not loaded from the index, and
+      @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "getDataProviderForAction()" refuses
+      such a caller a provider for an action of such an app (\c PROVIDER-ERROR): the host loads the apps that its
+      sandboxes use;
+      @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv() "DataProvider::tryLoadProviderForConnectionFromEnv()"
+      loads no module of \c QORE_DATA_PROVIDERS for a sandbox-governed caller, and looks the name up with the modules
+      that are loaded already, and @ref DataProvider::DataProvider::getType() "DataProvider::getType()" and
+      @ref DataProvider::DataProvider::getTypeEx() "getTypeEx()" refuse such a caller a type of a type module of
+      @ref DataProvider::DataProvider::TypeMap "TypeMap" that is not loaded (\c PROVIDER-ERROR) and load no type
+      module of the environment; the provider registries of \c QoreLlmTypes and \c QoreRagTypes
+      (\c LlmProviderRegistry::getFactory() and the \c RagProviderRegistry factory getters) load no provider module
+      for such a caller either (\c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR), and neither does the connection scheme
+      registry: @ref ConnectionProvider::ConnectionSchemeCache::getScheme() "ConnectionSchemeCache::getScheme()"
+      returns @ref nothing for a scheme whose module is not loaded (the module of
+      @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "SchemeMap" or one that the provider index names),
+      @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" and the methods that use it throw
+      \c SCHEME-ERROR (\c "... is not loaded and cannot be loaded from a sandbox" for a scheme of \c SchemeMap), and
+      @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "getLoadAll()" returns the schemes that are
+      registered without loading the modules of \c SchemeMap; so a scheme lookup cannot load a provider module that
+      these registries refuse.  The host loads the modules of the factories, apps, types, schemes and providers that
+      its sandboxes use; a sandbox gets the ones that are loaded in the process
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a
@@ -1297,7 +1343,11 @@ authenticate();
     method or destructor of an object that the sandbox owns while that code served the sandbox (the new object is
     owned as that object is, and the sandboxes that governed the creating code, such as one at the enforcement level
     of code safety, keep governing it; not in a static method or a function, nor in a method of another object, nor
-    while the code serves another sandbox or no sandbox).  The host code of a
+    while the code serves another sandbox or no sandbox).  Reflection construction (\c Class::newObject(),
+    \c Class::newObjectArgs(), \c Class::callConstructor(), \c ConstructorMethod::call(), and
+    \c ConstructorMethod::callArgs()) attributes ownership to the calling code and receiver object just as a direct
+    \c new expression does; in particular, host code instantiating a sandboxed class through reflection creates a
+    host-owned object, not a sandbox-owned one.  The host code of a
     @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call (and the module code that it
     calls) creates its objects for the governed %Program's sandbox, which owns them as it owns those of its own code,
     except in a method of an object that another sandbox owns; so does a
@@ -3082,6 +3132,47 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
 
     @since %Qore 3.0
 
+    @subsection error_message_paths Paths and Names in Error Messages
+
+    An error message (an exception's description or argument, or a warning) that gives a path, a
+    file name, or another string that the calling code passed (a class name, a source label, a time
+    zone region or offset, a socket target, a host name or URL) gives it unchanged when it is valid in the default
+    character encoding.  When its bytes are not valid in that encoding, it is escaped so that the
+    message is always valid text:
+    - each byte that is not valid is shown as \c \\xNN, and each backslash as \c \\\\, so that a
+      literal <tt>\\xe9</tt> in a name differs from the byte \c 0xe9
+    - the escaped text is cut after 256 bytes, followed by \c "..."
+
+    Only text that needs it is escaped: valid text is given unchanged, its backslashes too, so a
+    literal <tt>\\x00</tt> or <tt>\\xe9</tt> in valid text reads like an escape.  In escaped text
+    every backslash is doubled, so there a single backslash always starts an escape (a time zone
+    region or path with a NUL character is escaped in the same way, each NUL character shown as
+    <tt>\\x00</tt>).
+
+    A path is given as the bytes that the operating system gets for it: where a path string in another
+    encoding (ex: \c "ISO-8859-1") is passed to the operating system unconverted, its non-ASCII
+    characters are shown as the escaped bytes that name the file (\c "caf\\xe9"), as the name of a
+    file of the host in another encoding is.  A string that is not a path (a class name, a source label) in another
+    encoding is converted to the default encoding.
+
+    Code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO")
+    gets only the file name of a path, without its directories, in these messages, also for a path
+    that it passed itself:
+    - the messages of a module load for such code (@ref Qore::load_module() "load_module()",
+      @ref requires "%requires" and the modules that they load) and of the commands to a module
+      (@ref module-cmd "%module-cmd"): the module's path and the files that the module loader found
+    - the errors of @ref include "%include"
+    - the errors of AOT-compiled programs, scripts and modules that name their source or module file
+    - the \c file and \c source of the locations of exceptions and call stacks that it gets
+
+    Every other message gives a path that the code passed itself as passed, with its directories
+    (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current
+    directory (see @ref sandbox_fs_dir_cwd), except the description of a file, directory or UNIX
+    domain socket path with a NUL character, which gives such code no path at all (see
+    @ref path_nul_characters).
+
+    @since %Qore 3.0
+
     @subsection path_nul_characters Paths With NUL Characters
 
     An operating system path is a NUL-terminated string, so a string with a NUL character cannot
@@ -3094,17 +3185,24 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
     - an API that raises exceptions raises its own error code (for example \c FILE-OPEN2-ERROR
       from @ref Qore::File::open2() "File::open2()"), with \c EINVAL as the exception argument and a
       description giving the string (escaped, with at most its first 64 characters) and the byte
-      offset of the NUL character
+      offset of the NUL character; for a file or directory path or a UNIX domain socket path (as
+      opposed to a socket target, a module name or a time zone region or path, whose description is
+      the same for all code), code that is sandboxed or restricted from external information
+      (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), including a module that is loaded
+      and initialized for code restricted from external information, gets the description
+      <tt>path contains a NUL character; paths cannot contain NUL characters</tt> instead, without
+      the path and the offset, as it is given no paths of the host in other messages either
     - an API that reports errors with its return value and @ref Qore::errno() "errno()" returns its
       failure value (for example @ref False "False" from @ref Qore::is_file() "is_file()",
       @ref nothing from @ref Qore::hstat() "hstat()", or -1 from @ref Qore::unlink() "unlink()"),
       and @ref Qore::errno() "errno()" returns \c EINVAL
 
-    Because the string is refused before the sandbox check, the result is the same with or without
-    a sandbox: the error is never a \c FILESYSTEM-ACCESS-DENIED for the path cut at the NUL
-    character.  A time zone region (as opposed to a zoneinfo file path) with a NUL character raises
-    the error of every region that cannot be loaded, \c TZINFO-ERROR <tt>unknown time zone region</tt>,
-    showing each NUL character as <tt>\\x00</tt>; see @ref sandbox_fs_tz_regions.
+    Because the string is refused before the sandbox check, the error is the same with or without
+    a sandbox (only the description of a path differs, as above): it is never a
+    \c FILESYSTEM-ACCESS-DENIED for the path cut at the NUL character.  A time zone region (as
+    opposed to a zoneinfo file path) with a NUL character raises the error of every region that
+    cannot be loaded, \c TZINFO-ERROR <tt>unknown time zone region</tt>, showing each NUL character
+    as <tt>\\x00</tt>; see @ref sandbox_fs_tz_regions.
 
     @code{.py}
 string path = "/data/report.csv\x00.txt";
@@ -3714,12 +3812,19 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     closure of that %Program) is refused them as well, except the sandbox introspection and barrier methods described
     below, while its own sandbox still applies its I/O policies, limits and interrupts; such code owns, for the owner
     checks (see @ref sandbox_object_ownership), what its own sandbox owns and what the restricted code that it runs
-    for owns.  The same holds for the work that it continues for restricted code: a thread that it starts, and a
-    closure, call reference or object that it creates while it runs for restricted code, are restricted whenever they
-    run, also when the host or another caller runs them later and in a policy barrier, which lifts the policy of the
-    callers but not that of work created for restricted code.  Work that code creates inside a policy barrier or a
-    system-policy capability, where the policy of its callers outside does not govern it, is not restricted by that
-    policy when it runs (a datasource that the host's code creates with
+    for owns.  Only restricted code that called it counts: a method of another tenant's object that the code calls
+    itself (also a builtin method such as @ref Qore::Serializable::serializeToData() "Serializable::serializeToData()"
+    that serializes its receiver) restricts the code but gives it none of that tenant's objects.  Where such a method
+    calls the code back (a closure or a call reference of the code that the method is given, which it runs with
+    arguments of its choice), the code acts for no restricted code: in the callback it owns only what its own sandbox
+    owns, and none of the objects of the restricted code that called it, which the method could otherwise pass to it.
+    A method of an object of the restricted code that called it is that code's own, so the code still acts for it in
+    a callback of such a method.  The same holds for the work that it continues for restricted code: a thread that it
+    starts, and a closure, call reference or object that it creates while it runs for restricted code, are restricted
+    whenever they run, also when the host or another caller runs them later and in a policy barrier, which lifts the
+    policy of the callers but not that of work created for restricted code.  Work that code creates inside a policy
+    barrier or a system-policy capability, where the policy of its callers outside does not govern it, is not
+    restricted by that policy when it runs (a datasource that the host's code creates with
     @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" for a sandboxed
     request, for example).  So while such code runs for restricted code, it is
     refused what restricted code is refused, also where the host trusts it otherwise: the loading of native modules,

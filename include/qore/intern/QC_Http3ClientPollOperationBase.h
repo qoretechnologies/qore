@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
+#include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 
 #include <algorithm>
@@ -94,23 +95,13 @@ public:
 
     DLLLOCAL virtual ~Http3ClientPollOperationPriv();
 
-    //! Disarms the raw connection_priv back-pointer under stream_lock.
+    //! Disarms the link to the connection
     /** @see Http2ClientPollOperationPriv::disarmConnectionPriv
         @since %Qore 3.0
     */
     DLLLOCAL void disarmConnectionPriv() {
-        // Release the explicit reference taken in the constructor; see the
-        // ctor comment in QC_Http3ClientPollOperationBase.qpp for why.
-        AbstractHttpPollConnectionPriv* cp = nullptr;
-        {
-            AutoLocker al(stream_lock);
-            cp = connection_priv;
-            connection_priv = nullptr;
-        }
-        if (cp) {
-            ExceptionSink xs;
-            cp->deref(&xs);
-            xs.clear();
+        if (connection_link) {
+            connection_link->disarm();
         }
     }
 
@@ -431,11 +422,6 @@ public:
     */
     DLLLOCAL int waitForMigration(int64_t id, int64_t timeout_ms, ExceptionSink* xsink);
 
-    //! Returns the raw connection priv pointer (for I/O-thread calls)
-    DLLLOCAL AbstractHttpPollConnectionPriv* getConnectionPriv() const {
-        return connection_priv;
-    }
-
     //! Get the socket object (returns a referenced QoreObject*)
     DLLLOCAL QoreObject* getReferencedSocket() const {
         if (self) {
@@ -680,7 +666,9 @@ private:
         by @ref disarmConnectionPriv, @ref cleanup, or the first terminal
         direct notification path that clears this member.
     */
-    AbstractHttpPollConnectionPriv* connection_priv = nullptr;
+    //! The weak link to the connection C++ priv (qore#9092): the connection clears it when it is destroyed, and a use
+    //! takes a reference of the connection from it; released in cleanup()
+    AbstractHttpPollConnectionLink* connection_link = nullptr;
 
 
     static constexpr int MAX_DRAIN_ITERATIONS = 100;

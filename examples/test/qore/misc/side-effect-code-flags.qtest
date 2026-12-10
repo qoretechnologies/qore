@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class SideEffectCodeFlagsTest
+
+#! Verifies that side-effecting builtin methods do not carry RET_VALUE_ONLY or CONSTANT (qore#9044)
+class SideEffectCodeFlagsTest inherits QUnit::Test {
+    const StrongWarning = "does not have any side effects and the return value is ignored";
+    const WeakWarning = "does not have any side effects except that it may throw an exception "
+        "and the return value is ignored";
+
+    constructor() : Test("SideEffectCodeFlagsTest", "1.0") {
+        addTestCase("side-effecting methods emit no RETURN-VALUE-IGNORED warning", \noWarningCasesTest());
+        addTestCase("side-effect-free sibling controls still emit RETURN-VALUE-IGNORED", \positiveControlWarningsTest());
+        addTestCase("reflection flags match side-effect semantics", \reflectionFlagsTest());
+        addTestCase("discarded side-effecting calls mutate state cleanly under warnings", \runtimeEffectsTest());
+
+        set_return_value(main());
+    }
+
+    noWarningCasesTest() {
+        list<hash<auto>> cases = (
+            {
+                "label": "Http3ServerPollOperation::getAndClearDataReadyStreams",
+                "body": "class Sub inherits Http3ServerPollOperation { test() { getAndClearDataReadyStreams(); } }",
+            },
+            {
+                "label": "Scanner::advance",
+                "body": "class Sub inherits Scanner { test() { advance(); } }",
+            },
+            {
+                "label": "Scanner::advanceByte",
+                "body": "class Sub inherits Scanner { test() { advanceByte(); } }",
+            },
+            {
+                "label": "Socket::drainHttpConnection",
+                "body": "class Sub inherits Socket { test() { drainHttpConnection(); } }",
+            },
+            {
+                "label": "Socket::drainHttpConnection(True)",
+                "body": "class Sub inherits Socket { test() { drainHttpConnection(True); } }",
+            },
+            {
+                "label": "SQLStatement::fetchColumnar",
+                "body": "class Sub inherits SQLStatement { test() { fetchColumnar(); } }",
+            },
+            {
+                "label": "AbstractSQLStatement::fetchColumnar",
+                "body": "class Sub inherits AbstractSQLStatement { test() { AbstractSQLStatement::fetchColumnar(); } }",
+            },
+            {
+                "label": "Datasource::selectColumnar",
+                "body": "class Sub inherits Datasource { test() { selectColumnar('select 1'); } }",
+            },
+            {
+                "label": "Datasource::vselectColumnar",
+                "body": "class Sub inherits Datasource { test() { vselectColumnar('select 1'); } }",
+            },
+            {
+                "label": "DatasourcePool::selectColumnar",
+                "body": "class Sub inherits DatasourcePool { test() { selectColumnar('select 1'); } }",
+            },
+            {
+                "label": "DatasourcePool::vselectColumnar",
+                "body": "class Sub inherits DatasourcePool { test() { vselectColumnar('select 1'); } }",
+            },
+            {
+                "label": "AbstractDatasource::selectColumnar",
+                "body": "class Sub inherits AbstractDatasource { test() { AbstractDatasource::selectColumnar('select 1'); } }",
+            },
+            {
+                "label": "AbstractDatasource::vselectColumnar",
+                "body": "class Sub inherits AbstractDatasource { test() { AbstractDatasource::vselectColumnar('select 1'); } }",
+            },
+        );
+        foreach hash<auto> c in (cases) {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n" + c.body, c.label, WARN_ALL);
+            assertNothing(w, sprintf("%s: no parse warning", c.label));
+        }
+    }
+
+    positiveControlWarningsTest() {
+        list<hash<auto>> controls = (
+            {
+                "label": "Scanner::peek",
+                "body": "class Sub inherits Scanner { test() { peek(); } }",
+                "pattern": WeakWarning,
+            },
+            {
+                "label": "Scanner::peekByte",
+                "body": "class Sub inherits Scanner { test() { peekByte(); } }",
+                "pattern": StrongWarning,
+            },
+            {
+                "label": "Scanner::atEnd",
+                "body": "class Sub inherits Scanner { test() { atEnd(); } }",
+                "pattern": StrongWarning,
+            },
+            {
+                "label": "Socket::isOpen",
+                "body": "class Sub inherits Socket { test() { isOpen(); } }",
+                "pattern": StrongWarning,
+            },
+            {
+                "label": "SQLStatement::valid",
+                "body": "class Sub inherits SQLStatement { test() { valid(); } }",
+                "pattern": StrongWarning,
+            },
+            {
+                "label": "Datasource::getAutoCommit",
+                "body": "class Sub inherits Datasource { test() { getAutoCommit(); } }",
+                "pattern": StrongWarning,
+            },
+            {
+                "label": "Http3ServerPollOperation::isClosed",
+                "body": "class Sub inherits Http3ServerPollOperation { test() { isClosed(); } }",
+                "pattern": WeakWarning,
+            },
+        );
+        foreach hash<auto> c in (controls) {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n" + c.body, c.label, WARN_ALL);
+            assertTrue(exists w, sprintf("%s: warning raised", c.label));
+            assertEq("RETURN-VALUE-IGNORED", w.err, sprintf("%s: warning code", c.label));
+            assertRegex(c.pattern, w.desc, sprintf("%s: warning text", c.label));
+            assertNothing(w.next, sprintf("%s: single warning", c.label));
+        }
+    }
+
+    reflectionFlagsTest() {
+        list<hash<auto>> expected = (
+            {"cls": "Qore::Http3ServerPollOperation", "meth": "getAndClearDataReadyStreams", "keep": ()},
+            {"cls": "Qore::Scanner", "meth": "advance", "keep": ()},
+            {"cls": "Qore::Scanner", "meth": "advanceByte", "keep": ()},
+            {"cls": "Qore::Socket", "meth": "drainHttpConnection", "keep": ()},
+            {"cls": "Qore::SQL::SQLStatement", "meth": "fetchColumnar", "keep": ("NAMED_ARGS",)},
+            {"cls": "Qore::SQL::AbstractSQLStatement", "meth": "fetchColumnar", "keep": ("NAMED_ARGS",)},
+            {"cls": "Qore::SQL::Datasource", "meth": "selectColumnar", "keep": ("USES_EXTRA_ARGS",)},
+            {"cls": "Qore::SQL::Datasource", "meth": "vselectColumnar", "keep": ("NAMED_ARGS",)},
+            {"cls": "Qore::SQL::DatasourcePool", "meth": "selectColumnar", "keep": ("USES_EXTRA_ARGS",)},
+            {"cls": "Qore::SQL::DatasourcePool", "meth": "vselectColumnar", "keep": ("NAMED_ARGS",)},
+            {"cls": "Qore::SQL::AbstractDatasource", "meth": "selectColumnar", "keep": ("USES_EXTRA_ARGS",)},
+            {"cls": "Qore::SQL::AbstractDatasource", "meth": "vselectColumnar", "keep": ("NAMED_ARGS",)},
+        );
+        foreach hash<auto> e in (expected) {
+            Reflection::Class cls = Reflection::Class::forName(e.cls);
+            Reflection::NormalMethod m = cls.getNormalMethod(e.meth);
+            list<Reflection::NormalMethodVariant> variants = m.getVariants();
+            assertEq(1, variants.size(), sprintf("%s::%s has 1 variant", e.cls, e.meth));
+            list<string> flags = variants[0].getCodeFlagList();
+            assertFalse(inlist("RET_VALUE_ONLY", flags),
+                sprintf("%s::%s has no RET_VALUE_ONLY", e.cls, e.meth));
+            assertFalse(inlist("CONSTANT", flags),
+                sprintf("%s::%s has no CONSTANT", e.cls, e.meth));
+            assertEq(sort(e.keep), sort(flags),
+                sprintf("%s::%s preserves expected flags", e.cls, e.meth));
+        }
+    }
+
+    runtimeEffectsTest() {
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n"
+            "class SubScanner inherits Scanner {\n"
+            "    constructor(string src) : Scanner(src) {}\n"
+            "    hash<auto> step() {\n"
+            "        advanceByte();\n"
+            "        advance();\n"
+            "        return {'pos': getBytePos(), 'line': getLine(), 'col': getColumn(), 'next': peekByte()};\n"
+            "    }\n"
+            "}\n"
+            "class SubSocket inherits Socket {\n"
+            "    doDrain() {\n"
+            "        drainHttpConnection();\n"
+            "        drainHttpConnection(True);\n"
+            "    }\n"
+            "}\n"
+            "hash<auto> sub run_test() {\n"
+            "    SubScanner sc(\"a\\nb\");\n"
+            "    hash<auto> r = sc.step();\n"
+            "    SubSocket sock();\n"
+            "    sock.doDrain();\n"
+            "    return r;\n"
+            "}\n", "runtime-side-effects", WARN_ALL);
+        assertNothing(w, "runtime-side-effects: no parse warnings");
+        hash<auto> res = p.callFunction("run_test");
+        assertEq({"pos": 2, "line": 2, "col": 1, "next": ord("b")}, res);
+    }
+}

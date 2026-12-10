@@ -1,0 +1,488 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+# removes the ambient credentials of the AWS and Azure clients from the environment unless live calls are enabled;
+# the test connects to nothing
+%requires ../../LiveProviderTest.qm
+%requires RestClientIo
+%requires AwsRestClient
+%requires AnthropicDataProvider
+%requires BedrockDataProvider
+%requires BgeM3FastApiDataProvider
+%requires DeepgramDataProvider
+%requires HuggingFaceDataProvider
+%requires OllamaDataProvider
+%requires SGLangDataProvider
+%requires TavilyDataProvider
+%requires VoyageDataProvider
+%requires OpenAiDataProvider
+%requires PerplexityDataProvider
+%requires GrokDataProvider
+%requires SegmentDataProvider
+
+%exec-class AiProviderExceptionArgReadsTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl AiErrArgOther {
+    string other;
+}
+
+class AiErrArgObject {
+}
+
+#! the shapes of the argument of an exception: the error that is raised must reach the caller whatever it is
+const ArgShapes = (
+    "hashdecl": <AiErrArgOther>{"other": "x"},
+    "hash": {"other": "x"},
+    "object": new AiErrArgObject(),
+    "string": "text",
+    "int": 5,
+    "nothing": NOTHING,
+);
+
+# a REST client whose requests fail with the given argument before anything is sent
+class AiThrowingRest inherits RestClientIo::RestClientIo {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    private ensureToken() {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+class AiThrowingAws inherits BedrockDataProvider::BedrockEndpointRestClientIo {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : BedrockDataProvider::BedrockEndpointRestClientIo({"url": "http://127.0.0.1:1",
+        "aws_region": "us-east-1", "aws_service": "bedrock", "aws_keyid": "AKIA-TEST", "aws_secret": "test-secret",
+        "aws_imds_disabled": True}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
+            *hash<auto> hdr) {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+class AnthropicProbe inherits AnthropicDataProvider::AnthropicDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : AnthropicDataProvider::AnthropicDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class BedrockProbe inherits BedrockDataProvider::BedrockConverseDataProvider {
+    constructor(AwsRestClient::AwsRestClientIo rest) : BedrockDataProvider::BedrockConverseDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class BgeM3FastApiProbe inherits BgeM3FastApiDataProvider::BgeM3FastApiDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : BgeM3FastApiDataProvider::BgeM3FastApiDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class DeepgramProbe inherits DeepgramDataProvider::DeepgramDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : DeepgramDataProvider::DeepgramDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class HuggingFaceProbe inherits HuggingFaceDataProvider::HuggingFaceDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : HuggingFaceDataProvider::HuggingFaceDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class OllamaProbe inherits OllamaDataProvider::OllamaDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : OllamaDataProvider::OllamaDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class SGLangProbe inherits SGLangDataProvider::SGLangDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : SGLangDataProvider::SGLangDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class TavilyProbe inherits TavilyDataProvider::TavilyDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : TavilyDataProvider::TavilyDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class VoyageProbe inherits VoyageDataProvider::VoyageDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : VoyageDataProvider::VoyageDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+
+    public {
+        auto fail_arg;
+    }
+
+    private *hash<auto> getRateLimitedRequest(string path, auto body) {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+
+    auto probePost() {
+        return doRestCommand("POST", "x", {});
+    }
+}
+
+class OpenAiProbe inherits OpenAiDataProvider::OpenAiDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : OpenAiDataProvider::OpenAiDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+
+    auto probeRaw() {
+        return doRestRawCommand("POST", "x", binary("a"), "application/octet-stream");
+    }
+}
+
+class PerplexityProbe inherits PerplexityDataProvider::PerplexityDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : PerplexityDataProvider::PerplexityDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class GrokProbe inherits GrokDataProvider::GrokDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : GrokDataProvider::GrokDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class SegmentProbe inherits SegmentDataProvider::SegmentDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : SegmentDataProvider::SegmentDataProvider(rest) {
+    }
+
+    auto probe() {
+        return doRestCommand("GET", "x", NOTHING);
+    }
+}
+
+class AiProviderExceptionArgReadsTest inherits QUnit::Test {
+    private {
+        # the failures of every shape and provider are collected: a test case stops at its first failed assertion
+        list<string> failures = ();
+    }
+
+    constructor() : Test("AiProviderExceptionArgReads", "1.0") {
+        addTestCase("the error of a request is kept", \errorKept());
+        addTestCase("the members of the argument are used", \membersUsed());
+        set_return_value(main());
+    }
+
+    #! @param keeps_arg True if the provider rethrows the argument of the error as it was: it must reach the caller
+    #! unchanged, not as the hash copy that the description is read from
+    private checkShapes(string what, code<nothing(auto)> run, bool keeps_arg = True) {
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            try {
+                run(i.value);
+                failures += sprintf("%s: %s: no error", what, i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "REQUEST-FAILED") {
+                    failures += sprintf("%s: %s: %s: %s", what, i.key, ex.err, ex.desc);
+                } else if (keeps_arg && !(ex.arg === i.value)) {
+                    failures += sprintf("%s: %s: the argument was changed: %y", what, i.key, ex.arg);
+                }
+            }
+        }
+    }
+
+    errorKept() {
+        failures = ();
+        {
+            AiThrowingRest rest();
+            AnthropicProbe prov(rest);
+            checkShapes("Anthropic", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingAws rest();
+            BedrockProbe prov(rest);
+            checkShapes("Bedrock", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            BgeM3FastApiProbe prov(rest);
+            checkShapes("BgeM3FastApi", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            DeepgramProbe prov(rest);
+            checkShapes("Deepgram", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            HuggingFaceProbe prov(rest);
+            checkShapes("HuggingFace", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            OllamaProbe prov(rest);
+            checkShapes("Ollama", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            SGLangProbe prov(rest);
+            checkShapes("SGLang", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            TavilyProbe prov(rest);
+            checkShapes("Tavily", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            VoyageProbe prov(rest);
+            # the client of the provider raises the error again with the argument that its retry builds
+            checkShapes("Voyage", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); }, False);
+            checkShapes("Voyage before the request", nothing sub (auto arg) { prov.fail_arg = arg; prov.probePost(); });
+        }
+        {
+            AiThrowingRest rest();
+            OpenAiProbe prov(rest);
+            checkShapes("OpenAi", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+            checkShapes("OpenAi raw", nothing sub (auto arg) { rest.fail_arg = arg; prov.probeRaw(); });
+        }
+        {
+            AiThrowingRest rest();
+            PerplexityProbe prov(rest);
+            checkShapes("Perplexity", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            GrokProbe prov(rest);
+            checkShapes("Grok", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        {
+            AiThrowingRest rest();
+            SegmentProbe prov(rest);
+            checkShapes("Segment", nothing sub (auto arg) { rest.fail_arg = arg; prov.probe(); });
+        }
+        assertEq((), failures);
+    }
+
+    # the status code and the request path of a hash argument reach the description of the error
+    membersUsed() {
+        failures = ();
+        {
+            AiThrowingRest rest();
+            AnthropicProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "Anthropic: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("Anthropic: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingAws rest();
+            BedrockProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "Bedrock: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("Bedrock: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            BgeM3FastApiProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "BgeM3FastApi: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("BgeM3FastApi: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            DeepgramProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "Deepgram: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("Deepgram: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            HuggingFaceProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "HuggingFace: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("HuggingFace: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            OllamaProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "Ollama: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("Ollama: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            SGLangProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "SGLang: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("SGLang: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            TavilyProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "Tavily: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("Tavily: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            VoyageProbe prov(rest);
+            rest.fail_arg = {"request_path": "/the/path"};
+            try {
+                prov.probe();
+                failures += "Voyage: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /\/the\/path/) {
+                    failures += sprintf("Voyage: the request path is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            OpenAiProbe prov(rest);
+            rest.fail_arg = {"status_code": 500};
+            try {
+                prov.probe();
+                failures += "OpenAi: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /500/) {
+                    failures += sprintf("OpenAi: the status code is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            PerplexityProbe prov(rest);
+            rest.fail_arg = {"status_code": 500};
+            try {
+                prov.probe();
+                failures += "Perplexity: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /500/) {
+                    failures += sprintf("Perplexity: the status code is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            GrokProbe prov(rest);
+            rest.fail_arg = {"status_code": 500};
+            try {
+                prov.probe();
+                failures += "Grok: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /500/) {
+                    failures += sprintf("Grok: the status code is not in %y", ex.desc);
+                }
+            }
+        }
+        {
+            AiThrowingRest rest();
+            SegmentProbe prov(rest);
+            rest.fail_arg = {"status_code": 500};
+            try {
+                prov.probe();
+                failures += "Segment: no error";
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /500/) {
+                    failures += sprintf("Segment: the status code is not in %y", ex.desc);
+                }
+            }
+        }
+        assertEq((), failures);
+    }
+}

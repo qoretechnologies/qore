@@ -64,6 +64,9 @@ module HttpUtil {
     @ref HttpUtil::http_get_fields() "http_get_fields()" and @ref HttpUtil::http_set_field() "http_set_field()", which
     read and write the fields of the hash of an HTTP message (see @ref httputil_message_fields).
 
+    @ref HttpUtil::http_accept_quality() "http_accept_quality()" gives the quality value that the media ranges of an
+    \c Accept field give a media type (content negotiation, RFC 9110 section 12.5.1).
+
     @section httputil_message_fields The Fields of an HTTP Message Hash
 
     The hash of an HTTP message, such as the header hash of a request that @ref Qore::Socket::readHTTPHeader()
@@ -243,39 +246,151 @@ public list<string> sub http_split_list(*string value) {
     if (!value.val()) {
         return rv;
     }
+    # the value is scanned once, in time linear in its length also with multi-byte characters (the field can be as
+    # long as the server's header size limit and is read for an error response): its tokens are runs of characters
+    # that are neither a comma nor a quote, quoted strings (with their quoted pairs; an unterminated one ends at the end
+    # of the value), and the commas that separate the elements
     string elem = "";
-    bool quoted = False;
-    int len = value.length();
-    for (int i = 0; i < len; ++i) {
-        string c = value[i];
-        if (quoted) {
-            elem += c;
-            if (c == "\\") {
-                # a quoted pair: the next character is taken as it is
-                if (++i < len) {
-                    elem += value[i];
-                }
-            } else if (c == "\"") {
-                quoted = False;
-            }
-            continue;
-        }
-        if (c == ",") {
+    foreach string token in (value =~ x/([^,"]++|"(?:[^"\\]++|\\[\s\S]?)*+(?:"|\z)|,)/g) {
+        if (token == ",") {
             trim elem;
             if (elem.val()) {
                 push rv, elem;
             }
             elem = "";
-            continue;
+        } else {
+            elem += token;
         }
-        if (c == "\"") {
-            quoted = True;
-        }
-        elem += c;
     }
     trim elem;
     if (elem.val()) {
         push rv, elem;
+    }
+    return rv;
+}
+
+#! Returns the quality value that the media ranges of an \c Accept field give a media type
+/** Content negotiation (RFC 9110 section 12.5.1): the media range that matches the media type most specifically gives
+    its quality value (its \c q parameter, 1.0 without one):
+    - <tt>type/subtype</tt> (the media type itself, compared case-insensitively) is more specific than
+      <tt>type/</tt><tt>*</tt>, which is more specific than <tt>*</tt><tt>/</tt><tt>*</tt>
+    - a media range with parameters other than \c q (ex: <tt>text/html;level=1</tt>) matches only a media type with
+      those parameters, and so never the media type given here, which has none
+    - of several media ranges of the same specificity, the first one counts
+    - a quality value of 0 means that the media type is not acceptable
+
+    @param ranges the elements of the \c Accept field, as @ref http_get_list_field_elements() gives them
+    @param media_type the media type, <tt>type/subtype</tt> of token characters without parameters (ex:
+    \c "text/html"); not a media range with a wildcard
+
+    @return the quality value of the media type, from 0 (not acceptable, also if no media range matches it) to 1, or
+    @ref nothing if an element is not a valid media range: a media range that is not <tt>type/subtype</tt>,
+    <tt>type/</tt><tt>*</tt> or <tt>*</tt><tt>/</tt><tt>*</tt> with token characters, a parameter that is not
+    <tt>name=value</tt> with a token or a quoted string as its value, or a \c q parameter that is not a quality
+    value (\c 0 to \c 1 with at most three decimals, RFC 9110 section 12.4.2); the field then states no preference
+    that can be relied on.  Whitespace is allowed around the semicolons, but not around the \c = of a parameter
+    (RFC 9110 section 5.6.6): <tt>text/html; q=0.5</tt> is valid, <tt>text/html;q = 0.5</tt> is not
+
+    @par Example:
+    @code{.py}
+# the quality value that the request gives HTML
+*float q = http_accept_quality(http_get_list_field_elements(hdr, "accept"), "text/html");
+    @endcode
+
+    @since %HttpUtil 1.0
+*/
+public *float sub http_accept_quality(list<string> ranges, string media_type) {
+    # a media type, not a media range: token characters (RFC 9110 section 5.6.2), and no wildcard
+    (*string type, *string subtype) = (media_type.lwr() =~ x/^([-!#$%&'*+.^_`|~0-9a-z]+)\/([-!#$%&'*+.^_`|~0-9a-z]+)$/);
+    if (!type || type == "*" || subtype == "*") {
+        throw "HTTP-ACCEPT-ERROR", sprintf("%y is not a media type (type/subtype)", media_type);
+    }
+    # the quality value of the most specific match so far, and its specificity (3: type/subtype, 2: type/*, 1: */*)
+    float quality = 0.0;
+    int specificity = 0;
+    foreach string element in (ranges) {
+        *hash<auto> range = http_parse_media_range(element);
+        if (!range) {
+            return;
+        }
+        if (range.params) {
+            continue;
+        }
+        int spec;
+        if (range.type == "*") {
+            spec = 1;
+        } else if (range.type != type) {
+            continue;
+        } else if (range.subtype == "*") {
+            spec = 2;
+        } else if (range.subtype == subtype) {
+            spec = 3;
+        } else {
+            continue;
+        }
+        if (spec > specificity) {
+            specificity = spec;
+            quality = range.q;
+        }
+    }
+    return quality;
+}
+
+# Returns a media range of an Accept field (RFC 9110 sections 12.5.1 and 5.6.6): "type" and "subtype" in lower case,
+# "params": the parameters before the weight, if any, keyed by their names in lower case, and "q": the quality value;
+# nothing if the element is not a valid media range
+*hash<auto> sub http_parse_media_range(string element) {
+    # the parts separated by semicolons that are not in a quoted string, scanned once (see http_split_list()); a
+    # quoted string that is not terminated, also after a backslash at the end, makes the element invalid
+    list<string> parts = ();
+    string part = "";
+    foreach string token in (element =~ x/([^;"]++|"(?:[^"\\]++|\\[\s\S]?)*+(?:"|\z)|;)/g) {
+        if (token == ";") {
+            push parts, trim(part);
+            part = "";
+            continue;
+        }
+        if (token[0] == "\"" && token !~ /^"(?:[^"\\]++|\\[\s\S])*+"$/) {
+            return;
+        }
+        part += token;
+    }
+    push parts, trim(part);
+
+    (*string type, *string subtype) = (parts[0].lwr() =~ x/^([-!#$%&'*+.^_`|~0-9a-z]+)\/([-!#$%&'*+.^_`|~0-9a-z]+)$/);
+    if (!type || (type == "*" && subtype != "*")) {
+        return;
+    }
+    hash<auto> rv = {
+        "type": type,
+        "subtype": subtype,
+        "q": 1.0,
+    };
+    bool weight;
+    for (int i = 1; i < parts.size(); ++i) {
+        # an empty parameter is allowed (RFC 9110 section 5.6.6)
+        if (!parts[i].val()) {
+            continue;
+        }
+        (*string name, *string value) = (parts[i] =~
+            x/^([-!#$%&'*+.^_`|~0-9a-zA-Z]+)=([-!#$%&'*+.^_`|~0-9a-zA-Z]+|"(?:[^"\\]|\\.)*")$/);
+        if (!name) {
+            return;
+        }
+        name = name.lwr();
+        if (name == "q") {
+            if (weight) {
+                return;
+            }
+            if (value !~ /^(0(\.[0-9]{0,3})?|1(\.0{0,3})?)$/) {
+                return;
+            }
+            rv.q = float(value);
+            weight = True;
+        } else if (!weight) {
+            # a parameter of the media range; what follows the weight is not part of the range
+            rv.params{name} = value;
+        }
     }
     return rv;
 }
@@ -608,9 +723,11 @@ public string sub compute_default_path(string request_path) {
     - a 303 redirect is retrieved with \c GET (a \c HEAD request stays \c HEAD), a \c POST redirected with 301 or
       302 is changed to \c GET, and 307 and 308 repeat the request; a request that changes to \c GET is sent without
       its body and content headers
-    - the \c Authorization, \c Cookie, and \c Host request headers are sent only to the origin (scheme, host, and
-      port) of the original request; origins are compared case-insensitively and with default ports applied, so
-      \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
+    - the \c Host request header and every request header that carries credentials (see
+      @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()"), as well as the headers
+      declared sensitive, are sent only to the origin (scheme, host, and port) of the original request;
+      \c Proxy-Authorization belongs to the proxy and is kept; origins are compared case-insensitively and with
+      default ports applied, so \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
     - user information in a redirect location is never used as credentials
     - only \c http and \c https locations are followed, and only a request on a UNIX domain socket can be
       redirected to a UNIX domain socket
@@ -658,6 +775,8 @@ public class HttpRedirectFollower {
         string original_key;
         #! Origin-bound headers of the original request
         hash<auto> origin_headers = {};
+        #! Additional lower-case names of sensitive headers bound to the original origin
+        hash<string, bool> extra_origin_headers = {};
         #! The maximum number of redirects to follow
         int max_redirects;
         #! If redirects are returned to the caller instead of being followed
@@ -672,19 +791,23 @@ public class HttpRedirectFollower {
     /** @param url the URL of the request; only the scheme, host, and port are used; user information and any path
         are ignored.  A URL without a scheme is an \c https URL, except for a UNIX domain socket (a
         <tt>socket=</tt> host with a URL-encoded absolute path), which is an \c http URL.
-        @param path the request target of the request; percent-encoded if necessary
+        @param path the request target of the request; percent-encoded if necessary, and any fragment is removed (see
+        @ref encodeTarget())
         @param method the request method
         @param headers the request headers
         @param body the request body
         @param max_redirects the maximum number of redirects to follow; with 0, any redirect that would be followed
         raises an exception
         @param redirect_passthru if @ref True, redirects are not followed; see @ref isFollowed()
+        @param sensitive_headers optional list of additional header names carrying credentials, compared
+        case-insensitively, that are bound to the original origin alongside the headers for which
+        @ref isOriginBoundHeader() returns @ref True; \c Proxy-Authorization is never origin-bound
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
         @throw HTTP-CLIENT-REDIRECT-ERROR \a max_redirects is negative
     */
     constructor(string url, string path, string method, *hash<auto> headers, *data body, int max_redirects = 5,
-            bool redirect_passthru = False) {
+            bool redirect_passthru = False, *softlist<string> sensitive_headers) {
         if (max_redirects < 0) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("invalid maximum number of redirects %d", max_redirects);
         }
@@ -698,8 +821,19 @@ public class HttpRedirectFollower {
         self.method = method;
         self.headers = headers;
         self.body = body;
+        if (sensitive_headers) {
+            foreach string h in (sensitive_headers) {
+                if (h.val()) {
+                    string lh = h.lwr();
+                    # Proxy-Authorization authenticates the proxy, not the origin server (RFC 9110 section 11.7.2)
+                    if (lh != "proxy-authorization") {
+                        extra_origin_headers{lh} = True;
+                    }
+                }
+            }
+        }
         origin_headers = (map {$1.key: $1.value}, headers.pairIterator(),
-            HttpRedirectFollower::isOriginBoundHeader($1.key)) ?? {};
+            HttpRedirectFollower::isOriginBoundHeader($1.key, extra_origin_headers)) ?? {};
         self.max_redirects = max_redirects;
         self.redirect_passthru = redirect_passthru;
     }
@@ -782,6 +916,13 @@ public class HttpRedirectFollower {
     #! Returns the maximum number of redirects to follow
     int getMaxRedirects() {
         return max_redirects;
+    }
+
+    #! Returns the lower-case names of the additional sensitive headers bound to the original origin
+    /** @since HttpUtil 1.0
+    */
+    list<string> getSensitiveHeaders() {
+        return keys extra_origin_headers;
     }
 
     #! Returns @ref True if a response with the given status code is a redirect to follow
@@ -906,7 +1047,7 @@ public class HttpRedirectFollower {
         }
 
         # origin-bound headers are sent only to the origin of the original request
-        headers -= (map $1, keys headers, HttpRedirectFollower::isOriginBoundHeader($1));
+        headers -= (map $1, keys headers, HttpRedirectFollower::isOriginBoundHeader($1, extra_origin_headers));
         if (HttpRedirectFollower::getOriginKey(next_info) == original_key && origin_headers) {
             headers += origin_headers;
         }
@@ -934,13 +1075,19 @@ public class HttpRedirectFollower {
     }
 
     #! Returns @ref True if the given request header is bound to the origin of the request
-    /** \c Authorization, \c Cookie, and \c Host name or authenticate the origin of a request; when a redirect leads
-        to another origin, they are not sent there
+    /** Origin-bound headers name or authenticate the origin of a request: \c Host and every header that carries
+        credentials except \c Proxy-Authorization (see @ref Qore::HTTPClient::isOriginBoundHeader()
+        "HTTPClient::isOriginBoundHeader()"); when a redirect leads to another origin, they are not sent there.  When
+        \a extra is given, header names in that lower-case set are treated as origin-bound as well.
 
         @param name the header name, compared case-insensitively
+        @param extra optional set of lower-case names of additional sensitive headers bound to the origin
     */
-    static bool isOriginBoundHeader(string name) {
-        return name =~ /^(authorization|cookie|host)$/i;
+    static bool isOriginBoundHeader(string name, *hash<string, bool> extra) {
+        if (HTTPClient::isOriginBoundHeader(name)) {
+            return True;
+        }
+        return extra ? (extra{name.lwr()} ?? False) : False;
     }
 
     #! Returns the parsed origin of a URL with the default scheme and port applied
@@ -973,8 +1120,10 @@ public class HttpRedirectFollower {
             throw "HTTP-CLIENT-URL-ERROR", "invalid URL: the URL scheme is not valid";
         }
         if (!info.host) {
+            # the query and fragment values are masked: the URL can be a request URL whose query carries a credential
+            # (qore#9001)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("invalid URL %y: missing host",
-                HttpRedirectFollower::removeUserInfo(url));
+                HttpRedirectFollower::maskQueryValues(HttpRedirectFollower::removeUserInfo(url)));
         }
         info -= ("username", "password", "path");
         if (HttpRedirectFollower::isUnixSocket(info)) {
@@ -1029,12 +1178,33 @@ public class HttpRedirectFollower {
         return !info.port && info.host =~ /^\//;
     }
 
-    #! Percent-encodes the octets that cannot appear in an HTTP request target
-    /** Control characters, space, octets outside of ASCII (non-ASCII text is encoded in UTF-8), and the characters
-        <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt> are percent-encoded; percent-encoded octets and URI delimiters are
-        kept exactly as given, so an encoded delimiter is never decoded
+    #! Returns a target as it is sent in an HTTP request: without any fragment, and with the octets that cannot appear
+    #! in a request target percent-encoded
+    /** A fragment (the text from the first raw \c "#") is never part of a request target (RFC 9110 section 7.1,
+        RFC 9112 section 3.2), so it is removed, as it is from the path of a parsed URL; an encoded \c "%23" is part of
+        the path or query and is kept (qore#8827).
+
+        Control characters, space, octets outside of ASCII (non-ASCII text is encoded in UTF-8), and the characters
+        <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt> are percent-encoded; percent-encoded octets and the other URI
+        delimiters are kept exactly as given, so an encoded delimiter is never decoded.
+
+        Every request target given separately from the URL of a request is sent as this method returns it, by
+        @ref HttpRedirectFollower, the \c HttpClientIo module (\c HttpClientConnectionManager::request() and
+        \c requestAsync(), the \c path option of \c HttpClientRequestPollOperation) and the handlers of the
+        \c FileLocationHandler module that are bound to a client.  The lower-level request APIs of the
+        \c HttpClientIo module (ex: \c HttpClientConnectionManager::submitRequestAsync()) send a target exactly as it
+        is given; a caller encodes it first, ex: with \c HttpClientIo::encode_http_request_target().
+
+        @param target the request target: a path with any query and fragment
+
+        @return the request target to send
     */
     static string encodeTarget(string target) {
+        # a fragment is never sent to the server (qore#8827)
+        int frag = target.find("#");
+        if (frag >= 0) {
+            target = target.substr(0, frag);
+        }
         if (target !~ /[^\x21-\x7e]|["<>\\^`{|}]/) {
             return target;
         }
@@ -1060,6 +1230,26 @@ public class HttpRedirectFollower {
     private static string removeUserInfo(string url) {
         url = get_masked_url(url);
         return url =~ x/^([^:\/?#]+:\/\/)[^\/?#]*@/ ? regex_subst(url, "^([^:/?#]+://)[^/?#]*@", "$1") : url;
+    }
+
+    #! Returns the URL with every value of its query and fragment parameters masked, for error messages
+    /** A parameter value, which ends at the next \c "&", \c ";" or \c "#", is replaced by \c "<masked>"; an empty
+        value is kept, and a parameter without a \c "=" is replaced as a whole.  This module cannot use the sensitive
+        parameter names of HttpServer::mask_sensitive_url_query_values(), as its module requires this one, so every
+        value is masked (qore#9001); a URL that cannot be masked, as it is not valid in its encoding, is given as
+        \c "<masked>".
+    */
+    private static string maskQueryValues(string url) {
+        try {
+            *list<*string> parts = (url =~ x/^([^?#]*)([?#].*)$/s);
+            if (!parts) {
+                return url;
+            }
+            string tail = regex_subst(parts[1], "([?#&;][^=&;#]*=)[^&;#]+", "$1<masked>", RE_Global);
+            return parts[0] + regex_subst(tail, "([?#&;])[^=&;#]+(?=[&;#]|$)", "$1<masked>", RE_Global);
+        } catch () {
+            return "<masked>";
+        }
     }
 }
 

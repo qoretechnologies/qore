@@ -531,6 +531,11 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
         if (name == "large") {
             assertEq(AfterSendHandler::LargeSize, resp.body.size(), name);
+        } else if (name == "error") {
+            # the error text that the handler returns: the client prefers HTML (its default Accept field), so the
+            # text is sent in the escaped HTML page
+            assertRegex("^<html>.*<pre>" + Cases{name} + "</pre>", resp.body.typeCode() == NT_BINARY
+                ? resp.body.toString() : resp.body, name);
         } else if (exists Cases{name}) {
             assertEq(Cases{name}, resp.body.typeCode() == NT_BINARY ? resp.body.toString() : resp.body, name);
         }

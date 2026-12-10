@@ -86,7 +86,8 @@ class HttpServerNarrowedCallerHashTest inherits QUnit::Test {
                 assertEq(404, ex.arg.status_code);
                 assertEq("1", ex.arg."x-instance");
                 assertEq("1", ex.arg."x-count");
-                assertEq("not here", ex.arg.body);
+                # the client prefers HTML (its default Accept field), so the text is sent in the escaped HTML page
+                assertRegex("^<html>.*<pre>not here</pre>", ex.arg.body);
             }
         }
     }

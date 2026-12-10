@@ -380,9 +380,13 @@ public hashdecl ProviderIndexDiagnosticsInfo {
     #! The number of different records that were reported, including those that are not in \c records
     /** An inspection tracks at most four times
         @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" different records that are reported to it;
-        the different records reported after that are not counted, so this is then the least number of different
-        records that were reported.  The records that the index workers of a build counted and did not return, and the
-        invalid records that they returned, are added to it
+        the different records reported after that are not counted.  The records that the index workers of a build
+        counted and did not return, and the invalid records that they returned, are added to it: a worker returns at
+        most @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" records and its count of the others
+        is taken up to four times that limit, so with workers this can be greater than the number of records that
+        the inspection tracks, and records counted by different workers may be the same.  Without workers, this is
+        the least number of different records that were reported.  It is never greater than four million
+        (@ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" times four times that limit)
     */
     int total = 0;
 
@@ -638,6 +642,12 @@ thread_local *ProviderIndexDiagnosticScope active_diagnostic_scope;
     records that an index worker left out, which never counts more.
 */
 const MaxTrackedDiagnostics = MaxDiagnosticsLimit * 4;
+
+#! The largest total of an inspection
+/** The counts that index workers return are added to the total, so that a build with many workers could otherwise
+    make it grow without bound; it stops at this value (see @ref ProviderIndexDiagnosticsInfo::total "total").
+*/
+const MaxDiagnosticsTotal = MaxTrackedDiagnostics * MaxDiagnosticsLimit;
 
 #! The reasons of the diagnostic records: their severity, their text, and whether they are about the host
 /** The key of each reason is its value as a @ref ProviderIndexDiagnosticReason; its value is a hash with the
@@ -946,7 +956,8 @@ class ProviderIndexDiagnosticScope {
                 string key = SHA256(sprintf("%s\n%s\n%s\n%s", record.reason.toString(), record.module ?? "",
                     record.app ?? "", record.action ?? ""));
                 # a record that is not tracked once the scope tracks as many as it may is not counted, so that a
-                # record is never counted twice: the total is then the least number of different records reported
+                # record reported here is never counted twice: without the counts of index workers (merge()), the
+                # total is then the least number of different records reported
                 if (!seen{key} && seen.size() < MaxTrackedDiagnostics) {
                     seen{key} = True;
                     total = ProviderIndexDiagnosticScope::addCount(total, 1);
@@ -1023,9 +1034,9 @@ class ProviderIndexDiagnosticScope {
         }
     }
 
-    #! Returns the sum of two counts that are not negative, or the largest integer if it is larger (qore#8838)
+    #! Returns the sum of two counts that are not negative, or MaxDiagnosticsTotal if it is larger (qore#8838)
     static private:internal int addCount(int total, int count) {
-        return count > MAXINT - total ? MAXINT : total + count;
+        return count > MaxDiagnosticsTotal - total ? MaxDiagnosticsTotal : total + count;
     }
 
     #! Returns an identifier on one line and shortened
@@ -2507,9 +2518,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required module is loaded for the given factory
     /** @param factory the data provider factory name
 
-        @return @ref True if the module was loaded, @ref False if it was not
+        @return @ref True if the module was loaded, @ref False if it was not (always @ref False for sandbox-governed
+        callers, which cannot load factory modules on demand; see qore#9062)
     */
     static bool checkFactoryModule(string factory) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (exists (*string mod = index.factorymap{factory})) {
@@ -2521,9 +2536,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given data provider application
     /** @param app the data provider application
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load application modules on demand; see qore#9062)
     */
     static bool checkAppModule(string app) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.appmap{app}) {
@@ -2541,9 +2560,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given connection scheme
     /** @param scheme the scheme
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load connection scheme modules on demand; see qore#9062)
     */
     static bool checkSchemeModule(string scheme) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.schememap{scheme}) {
@@ -2562,8 +2585,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @param mod the module to load
 
         @return @ref True if the module was loaded, @ref False if it was not
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is governed by a sandbox: sandboxed code cannot load
+        modules through this module, also when its sandbox or its parse options (\c PO_NO_MODULES) do not let it load
+        them itself (qore#9062)
     */
     static bool tryLoadModule(string mod) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        if (SandboxManager::isSandboxed()) {
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot load module %y with "
+                "ProviderIndexUtil::tryLoadModule(); module loading is restricted to trusted host code", mod);
+        }
         return ProviderIndexUtil::loadIndexModule(mod);
     }
 
@@ -6294,7 +6325,10 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
         functionality (see @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
         "SandboxManager::isProcessWideRegistrationAllowed()") or that is restricted from any functional domain (see
         @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"), and so sandboxed or
-        restricted code, gets @ref nothing: such code cannot add records to an inspection (qore#8838).
+        restricted code, gets @ref nothing: such code cannot add records to an inspection (qore#8838).  Only the
+        functional domains of @ref Qore::DomainCodeMap "DomainCodeMap" count: a parse option that is not one of them,
+        such as @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING", which keeps the Program from being debugged, does not
+        limit what its code can do, and a Program restricted only by such options gets the reporters.
 
         @return @ref nothing for a sandboxed or restricted caller, otherwise a hash of call
         references with the following keys:

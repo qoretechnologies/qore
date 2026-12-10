@@ -3674,6 +3674,10 @@ ws.connect();
         @ref WebSocketUtil::WSCC_MessageTooBig "WSCC_MessageTooBig" (1009) when a message was larger than the maximum
         message size configured by the receiving endpoint. Called in the closing callback, it
         returns the code of the connection being reported closed, even when a new connection was started meanwhile.
+        Note that if @ref disconnect() is called from the raw frame callback (\c raw_callback / \c eventRaw(), the
+        thread processing the connection's frames), it does not wait for the close handshake, so \c getCloseCode() in
+        the closing callback still returns the pre-handshake value (\c 0 on HTTP/2 and HTTP/3, or the pre-handshake
+        default or client-sent code on HTTP/1.1).
 
         @return the close status code; 0 if no connection was closed
 
@@ -7192,6 +7196,15 @@ ws.setEventQueue();
         # Validate status code BEFORE setting protocol flags — if validation
         # fails, the flags must remain False so fallback to H1 works correctly
         int status_code = rh.status_code ?? rh.headers.":status".toInt();
+        if (!status_code) {
+            if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
+                raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                    "WebSocket CONNECT request (%s: %s)", is_h3 ? "HTTP/3" : "HTTP/2",
+                    get_masked_url(http_opts.url), rh.error.err, rh.error.desc);
+            }
+            raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
+                "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
+        }
         # any 2xx response to CONNECT establishes the tunnel (RFC 9110 section 9.3.6)
         if (status_code < 200 || status_code >= 300) {
             raiseError("%s server at URL %y returned status code '%d' to our WebSocket "
@@ -7237,8 +7250,8 @@ ws.setEventQueue();
             stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
-                "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
-                get_masked_url(http_opts.url), ex.err, ex.desc);
+                "the resource is not a WebSocket endpoint, or the server reset the stream after accepting the CONNECT",
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;
         # the queue belongs to this handshake's stream: a failure after this point leaves no queue for a later

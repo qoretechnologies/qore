@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires LlamaParseRestClient
+
+%exec-class RestClientIoExceptionArgReadsTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl RioErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with some of the members of a REST error
+hashdecl RioErrArgStatus {
+    int status_code;
+    string body;
+}
+
+class RioErrArgObject {
+}
+
+#! the shapes of the argument of an exception that has no status code
+const ArgShapes = (
+    "hashdecl": <RioErrArgOther>{"other": "x"},
+    "hash": {"other": "x"},
+    "object": new RioErrArgObject(),
+    "string": "text",
+    "int": 5,
+    "nothing": NOTHING,
+);
+
+# a client whose event stream cannot be opened: the request fails with the given argument
+class SseFailingRest inherits RestClientIo::RestClientIo {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    HttpClientStreamingIo::SseStreamReader restSseReaderTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *hash<auto> hdr, *data body, *int timeout_ms,
+            *code<nothing(HttpClientIo::HttpClientStreamHandle)> on_stream) {
+        throw "REST-RESPONSE-ERROR", "HTTP 500 response received", fail_arg;
+    }
+}
+
+# gives the private test of a rejected API key to the test
+class LlamaProbe inherits LlamaParseRestClient::LlamaParseRestConnection {
+    static bool rejected(hash<ExceptionInfo> ex) {
+        return LlamaParseRestClient::LlamaParseRestConnection::isApiKeyRejection(ex);
+    }
+}
+
+class RestClientIoExceptionArgReadsTest inherits QUnit::Test {
+    private {
+        # the failures of every shape are collected: a test case stops at its first failed assertion
+        list<string> failures = ();
+    }
+
+    constructor() : Test("RestClientIoExceptionArgReads", "1.0") {
+        addTestCase("the error of an event stream that cannot be opened", \sseTest());
+        addTestCase("the rejection of an API key", \llamaTest());
+        set_return_value(main());
+    }
+
+    private hash<ExceptionInfo> catchStream(auto arg) {
+        SseFailingRest rest();
+        rest.fail_arg = arg;
+        RestClient::RestClient sync_rest({"url": "http://127.0.0.1:1"}, True);
+        try {
+            new RestClientIo::RestClientSyncSseStream(sync_rest, rest, "GET", "/events");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", "the stream was opened";
+    }
+
+    sseTest() {
+        failures = ();
+        # an argument without a status code: the error of the request reaches the caller as it is
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            try {
+                hash<ExceptionInfo> ex = catchStream(i.value);
+                if (ex.err != "REST-RESPONSE-ERROR" || !(ex.arg === i.value)) {
+                    failures += sprintf("%s: %s: %s", i.key, ex.err, ex.desc);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                failures += sprintf("%s: %s: %s", i.key, ex.err, ex.desc);
+            }
+        }
+        assertEq((), failures);
+
+        # a hashdecl instance and a hash that have the status code are an error response
+        foreach auto arg in (<RioErrArgStatus>{"status_code": 503, "body": "down"},
+                {"status_code": 503, "body": "down"}) {
+            hash<ExceptionInfo> ex = catchStream(arg);
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+            assertEq(503, ex.arg.status_code);
+            assertEq("down", ex.arg.body);
+        }
+    }
+
+    llamaTest() {
+        failures = ();
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            try {
+                throw "REST-RESPONSE-ERROR", "rejected", i.value;
+            } catch (hash<ExceptionInfo> ex) {
+                try {
+                    if (LlamaProbe::rejected(ex)) {
+                        failures += sprintf("%s: rejected", i.key);
+                    }
+                } catch (hash<ExceptionInfo> ex1) {
+                    failures += sprintf("%s: %s: %s", i.key, ex1.err, ex1.desc);
+                }
+            }
+        }
+        assertEq((), failures);
+
+        foreach auto arg in (<RioErrArgStatus>{"status_code": 401, "body": ""}, {"status_code": 403},
+                <RioErrArgStatus>{"status_code": 403, "body": ""}) {
+            try {
+                throw "REST-RESPONSE-ERROR", "rejected", arg;
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(LlamaProbe::rejected(ex), sprintf("%y", arg));
+            }
+        }
+        try {
+            throw "REST-RESPONSE-ERROR", "failed", <RioErrArgStatus>{"status_code": 500, "body": ""};
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(LlamaProbe::rejected(ex));
+        }
+        try {
+            throw "OTHER-ERROR", "failed", {"status_code": 401};
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(LlamaProbe::rejected(ex));
+        }
+    }
+}

@@ -592,7 +592,7 @@ buffer<int64> ids = result.getColumn("id");
 
     @since %Qore 3.0
 */
-ColumnarResult AbstractSQLStatement::fetchColumnar(softint rows = -1) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+ColumnarResult AbstractSQLStatement::fetchColumnar(softint rows = -1) [flags=NAMED_ARGS] {
     return qore_abstract_sqlstatement_fetch_columnar(self, (int)rows, xsink);
 }
 

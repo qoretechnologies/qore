@@ -610,8 +610,8 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
             return conn;
         }
         if (!*xsink) {
-            xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms", host, port,
-                b->opts_.connect_timeout_ms);
+            xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms",
+                qore_msg_text(host).c_str(), port, b->opts_.connect_timeout_ms);
         }
         // the caller gets no connection: the reservation taken for it (with the streaming-send slot, for a
         // streaming-send acquisition) and its reference are released here, once (qore#7309); the connection is not
@@ -1104,7 +1104,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                 if (opts_.protocol_required) {
                     xsink->raiseException("HTTPCLIENT-HTTP3-SSL-REQUIRED", "HTTP/3 was required for this client, "
                         "but it runs over QUIC, which requires TLS, and the request target 'http://%s:%d' is not "
-                        "a TLS target", host, port);
+                        "a TLS target", qore_msg_text(host).c_str(), port);
                     return nullptr;
                 }
                 // an opportunistic HTTP/3 upgrade applies to the origin that advertised it, not to a plaintext one
@@ -1118,7 +1118,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     if (opts_.protocol_required) {
                         xsink->raiseException("HTTPCLIENT-PROXY-ERROR", "HTTP/2 was required for this client, but "
                             "the request target 'http://%s:%d' is not a TLS target, and cleartext HTTP/2 cannot be "
-                            "sent through an HTTP proxy", host, port);
+                            "sent through an HTTP proxy", qore_msg_text(host).c_str(), port);
                         return nullptr;
                     }
                     protocol = HttpClientProtocol::H1;
@@ -1239,7 +1239,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                         xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                             "ALPN negotiation through proxy to %s:%d "
                             "timed out after %d ms",
-                            host, port, opts_.connect_timeout_ms);
+                            qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
                     }
                     ExceptionSink dx;
                     h1->setManager(nullptr);
@@ -1326,7 +1326,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                         "ALPN negotiation with %s:%d timed out after %d ms "
                         "(neg state: %s)",
-                        host, port, opts_.connect_timeout_ms, neg_state);
+                        qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms, neg_state);
                 }
                 ExceptionSink dx;
                 neg->closeConnection(&dx);
@@ -1390,7 +1390,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
             if (!*xsink) {
                 xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                     "connection to %s:%d timed out after %d ms",
-                    host, port, opts_.connect_timeout_ms);
+                    qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
             }
             conn->setManager(nullptr);
             ExceptionSink dx;

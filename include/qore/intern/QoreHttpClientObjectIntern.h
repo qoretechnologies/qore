@@ -76,6 +76,16 @@ DLLLOCAL void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client
 DLLLOCAL void qore_httpclient_set_connection_path(QoreHttpClientObject& client, const char* path, ExceptionSink* xsink);
 DLLLOCAL void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, ExceptionSink* xsink);
 
+//! The case-insensitive regular expression matching the names of HTTP headers that carry credentials
+DLLLOCAL extern const char* QORE_HTTP_CREDENTIAL_HEADER_PATTERN;
+//! Returns true if the HTTP header carries credentials (see Qore::HTTPClient::isCredentialHeader())
+DLLLOCAL bool qore_http_is_credential_header(const char* name, size_t len);
+//! Returns true if the HTTP request header is bound to the origin of the request
+//! (see Qore::HTTPClient::isOriginBoundHeader())
+DLLLOCAL bool qore_http_is_origin_bound_header(const char* name, size_t len);
+//! Returns a new hash of the lower-case names of the HTTP headers that always carry credentials
+DLLLOCAL QoreHashNode* qore_http_get_credential_headers();
+
 struct con_info {
     int port;
     std::string host,
@@ -181,6 +191,14 @@ struct con_info {
         // part of the request target (qore#8827)
         const QoreString* tmp = url.getPath();
         path = tmp ? std::string(tmp->c_str(), strcspn(tmp->c_str(), "#")) : "";
+        // the credentials are written to the header of a Digest or Basic authorization: a line break, NUL or NEL
+        // character in them would add header lines to the request (qore#9093); the password is not shown
+        if ((url.getUserName() && q_check_http_string(*url.getUserName(), "URL user name", "URL user names",
+                "HTTP-CLIENT-URL-ERROR", false, xsink))
+            || (url.getPassword() && q_check_http_string(*url.getPassword(), "URL password", "URL passwords",
+                "HTTP-CLIENT-URL-ERROR", true, xsink))) {
+            return -1;
+        }
         tmp = url.getUserName();
         username = tmp ? tmp->c_str() : "";
         tmp = url.getPassword();

@@ -65,6 +65,7 @@ class BedrockRoleAlternationTest inherits QUnit::Test {
         addTestCase("mixed content part types", \mixedPartsTest());
         addTestCase("tool results after a user message", \toolResultsAfterUserTest());
         addTestCase("reasoning blocks of merged assistant messages", \assistantReasoningTest());
+        addTestCase("text content when content parts give no block", \contentFallbackTest());
         set_return_value(main());
     }
 
@@ -270,6 +271,52 @@ class BedrockRoleAlternationTest inherits QUnit::Test {
         assertEq(("reasoningContent", "text", "reasoningContent", "toolUse"), map (keys $1)[0], msgs[1].content);
         assertEq(("s1", "s2"), map $1.reasoningContent.reasoningText.signature, msgs[1].content,
             $1.reasoningContent);
+    }
+
+    contentFallbackTest() {
+        # content parts that give no block: the text content is sent
+        hash<QoreLlmUtils::ChatMessage> msg = <QoreLlmUtils::ChatMessage>{
+            "role": "user",
+            "content": "hello",
+            "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+        };
+        assertEq(({"role": "user", "content": ({"text": "hello"},)},), send((msg,)));
+        msg.content_parts = (<QoreLlmUtils::ContentPart>{"type": "image", "mime_type": "image/png"},);
+        assertEq(({"role": "user", "content": ({"text": "hello"},)},), send((msg,)));
+        msg.content_parts = (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},);
+        assertEq(({"role": "user", "content": ({"text": "hello"},)},), send((msg,)));
+        # also when the message joins a user turn or a tool-results turn
+        assertEq(({"role": "user", "content": ({"text": "hi"}, {"text": "hello"})},), send((user("hi"), msg)));
+        list<hash<auto>> msgs = send((
+            user("hi"),
+            assistantCalls(("k1",)),
+            toolResult("k1", "x"),
+            msg,
+        ));
+        assertEq(({"toolResult": {"toolUseId": "k1", "content": ({"text": "x"},)}}, {"text": "hello"}),
+            msgs[2].content);
+        # assistant message with reasoning blocks still falls back to text when content_parts gives no block
+        msgs = send((
+            user("hi"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "hello",
+                "reasoning_blocks": ({"type": "thinking", "thinking": "t1", "signature": "s1"},),
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq(("reasoningContent", "text"), map (keys $1)[0], msgs[1].content);
+        assertEq("hello", msgs[1].content[1].text);
+        # when content_parts gives a block, content is not appended
+        hash<QoreLlmUtils::ChatMessage> with_part = <QoreLlmUtils::ChatMessage>{
+            "role": "user",
+            "content": "fallback",
+            "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+        };
+        assertEq(({"role": "user", "content": ({"text": "from part"},)},), send((with_part,)));
+        # no text content: an empty text block
+        msg.content = NOTHING;
+        assertEq(({"role": "user", "content": ({"text": ""},)},), send((msg,)));
     }
 
     private checkAlternation(list<hash<auto>> msgs) {

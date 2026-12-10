@@ -4207,6 +4207,11 @@ private:
 };
 }
 
+// the module name equality and the committed feature are defensive: a definition of a binary module is in the root
+// namespace of a Program only if the Program merged the module, which commits its feature (only the Program's own load
+// does, an inherited or imported feature is never committed), and a name that differs from the importing Program's own
+// module would be another module's definition, which is a real conflict; no state is reachable where a test could tell
+// either condition from the other (qore#8863)
 bool qore_import_is_own_module_definition(const char* source_module, const char* target_module) {
     return source_module && target_module && !strcmp(source_module, target_module) && import_target_pgm
         && import_target_pgm->hasCommittedFeature(source_module);
@@ -4341,13 +4346,13 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         const char* new_name, bool inject, q_setpub_t set_pub, bool reexport) {
     if (&from_pgm == this) {
         xsink->raiseException("CLASS-IMPORT-ERROR", "cannot import class \"%s\" with the same source and target " \
-            "Program objects", path);
+            "Program objects", qore_msg_text(path).c_str());
         return;
     }
 
     if (inject && !(pwo.parse_options & PO_ALLOW_INJECTION)) {
         xsink->raiseException("CLASS-IMPORT-ERROR", "cannot import class \"%s\" with the injection flag set in a " \
-            "Program object without PO_ALLOW_INJECTION set", path);
+            "Program object without PO_ALLOW_INJECTION set", qore_msg_text(path).c_str());
         return;
     }
 
@@ -4391,7 +4396,8 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
     }
 
     if (!c) {
-        xsink->raiseException("CLASS-IMPORT-ERROR", "can't find class \"%s\" in the source Program", path);
+        xsink->raiseException("CLASS-IMPORT-ERROR", "can't find class \"%s\" in the source Program",
+            qore_msg_text(path).c_str());
         return;
     }
 
@@ -4434,7 +4440,7 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         const char* new_name, q_setpub_t set_pub, bool reexport) {
     if (&from_pgm == this) {
         xsink->raiseException("HASHDECL-IMPORT-ERROR", "cannot import hashdecl \"%s\" with the same source and " \
-            "target Program objects", path);
+            "target Program objects", qore_msg_text(path).c_str());
         return;
     }
 
@@ -4450,7 +4456,8 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
     }
 
     if (!hd) {
-        xsink->raiseException("HASHDECL-IMPORT-ERROR", "can't find hashdecl \"%s\" in source Program", path);
+        xsink->raiseException("HASHDECL-IMPORT-ERROR", "can't find hashdecl \"%s\" in source Program",
+            qore_msg_text(path).c_str());
         return;
     }
 
@@ -6909,7 +6916,8 @@ void qore_program_private_base::describeModernSetConflict(const QoreParseOptions
 
 void qore_program_private_base::describeModernSourceDefaultConflict(const char* filename,
         const QoreParseOptions& conflict, QoreString& desc) {
-    desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ", filename);
+    desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ",
+        qore_msg_path(filename).c_str());
     describeParseOptions(conflict, desc);
     desc.concat(" is in effect");
     desc.concat(qore_modern_conflict_reason);

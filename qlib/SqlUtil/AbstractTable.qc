@@ -139,6 +139,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "superquery": Type::Hash,
             "forupdate": Type::Boolean,
             "forupdate_no_key": Type::Boolean,
+            "forshare": Type::Boolean,
             # the lock wait of a locking select (since SqlUtil 3.11.0)
             "lock_wait": Type::NothingType,
             "partition": Type::String,
@@ -168,13 +169,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryRefusedOptions = ("superquery", "forupdate", "forupdate_no_key",
-            "lock_wait", "partition");
+            "forshare", "lock_wait", "partition");
 
         #! the select options that the anchor and the step of a recursive query cannot have
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryMemberRefusedOptions = ("recursive", "superquery", "forupdate",
-            "forupdate_no_key", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all", "intersect", "except");
+            "forupdate_no_key", "forshare", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all",
+            "intersect", "except");
 
         #! the default name of the common table expression of a recursive query
         /** @since %SqlUtil 3.11.0
@@ -736,6 +738,15 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # sandbox, so its creation is recorded here: when it is constructed and when it is deserialized (a transient
         # member is never taken from the data), and copy() keeps it
         transient bool created_for_confined = sqlutil_caller_lacks_host_data_access();
+
+        # True if the object was created for such code with a datasource that the code gave itself (qore#8947): a
+        # template table, a table that a Tables cache or a schema alignment created with the datasource given to it,
+        # or a target table that the table cache of such an object gets (the internal option "caller_datasource" of
+        # getTable()); the code reaches every table of that connection by its name with the datasource, so the table
+        # caches of the foreign constraints of the object get the target tables as for other code (see
+        # checkCallerTableCacheName()).  A copy keeps it (the members of the object are copied), as a copy gives no
+        # more than the object; an object that is deserialized is not such an object
+        transient bool caller_datasource = False;
     }
 
     #! creates the object; private constructor
@@ -867,6 +878,23 @@ table.create();
     }
 
     private bool supportsNonKeyUpdateLocksImpl() {
+        return False;
+    }
+
+    #! Returns whether the driver supports shared row locks through the @ref select_option_forshare "forshare" select option
+    /** @return @ref True if the driver supports the @c forshare select option (emitting @c FOR @c SHARE or
+        @c LOCK @c IN @c SHARE @c MODE); @ref False if @c forshare raises @c FORSHARE-NOT-SUPPORTED
+
+        @note Shared row locks allow concurrent transactions to hold shared locks on the same rows while
+        excluding conflicting exclusive row locks and updates until the holding transaction ends.
+
+        @since %SqlUtil 3.11.0
+    */
+    bool supportsSharedRowLocks() {
+        return supportsSharedRowLocksImpl();
+    }
+
+    private bool supportsSharedRowLocksImpl() {
         return False;
     }
 
@@ -3135,6 +3163,11 @@ printf("%s;\n", sql);
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
         @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
+        application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
+        that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
+        gets no table object of another table of a connection that it does not own, also not in its cache (since
+        %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
@@ -3163,6 +3196,11 @@ printf("%s;\n", sql);
 
         @throw OPTION-ERROR invalid or unsupported option passed
         @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
+        application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
+        that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
+        gets no table object of another table of a connection that it does not own, also not in its cache (since
+        %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
 
@@ -3197,12 +3235,41 @@ printf("%s;\n", sql);
         }
         if (cache.hasKey(table))
             return cache{table}.describe();
-        Table t(ds, table);
+        # a table object of another table goes into the caller's table cache only if the caller could get it from
+        # the table's name (qore#8947); its description alone is read for the foreign constraint
+        if (cache) {
+            checkCallerTableCacheName(table);
+        }
+        # a target table of an object that the calling code created with a datasource that it gave is such an object
+        # as well
+        Table t(ds, table, caller_datasource ? {"caller_datasource": True} : NOTHING);
         if (cache) {
             #printf("*** adding %s to cache\n", name);
             cache.add(table, t.getTable());
         }
         return t.describe();
+    }
+
+    # the policy of getSubtableFromString() for a table object of the table with the given name that this object
+    # creates for the calling code in a table cache that the code gave: code without access of its own to the
+    # application's data gets no other table of a connection that it does not own (qore#8947), unless it created this
+    # object with a datasource that it gave itself, with which it reaches the table by its name anyway
+    private:internal checkCallerTableCacheName(string table) {
+        if (caller_datasource || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
+                || callerOwnsConnection()) {
+            return;
+        }
+        throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so "
+            "no table object of the table %y on this connection is added to the table cache that it gave (see "
+            "AbstractTable::getSubtableFromString())", getDesc(), table);
+    }
+
+    # returns True if the calling code, which has no access of its own to the application's data, may access a
+    # database and its sandbox created this table's connection, so that it gets the connection's tables from their
+    # names (qore#8947): code that may not access a database has no connection of its own; otherwise the code is
+    # restricted, and its sandbox tells the connections that it created from those that it was given
+    private:internal bool callerOwnsConnection() {
+        return !SandboxManager::isCallerRestricted(DOM_DATABASE) && SandboxManager::isObjectOwnedByCaller(ds);
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlocked(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
@@ -5988,6 +6055,7 @@ AbstractSQLStatement i = table.getRowIterator(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
     */
@@ -6039,6 +6107,7 @@ AbstractSQLStatement i = table.getRowIterator();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
     */
@@ -6064,6 +6133,7 @@ AbstractSQLStatement i = table.getStatement(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
@@ -6090,6 +6160,7 @@ AbstractSQLStatement i = table.getStatement();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
@@ -6126,6 +6197,9 @@ hash<SqlResultInfo> info = table.getStatementWithInfo(sh);
           object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or
           @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any
           database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread
+          is not already in a transaction, a transaction is started implicitly and rolled back automatically if
+          preparing or executing the statement fails
 
         @see getStatementNoExecWithInfo()
 
@@ -6230,6 +6304,17 @@ AbstractSQLStatement i = table.getStatement();
 
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
+        bool rollback_on_error = False;
+        if (!no_exec && (sh.forupdate || sh.forshare)) {
+            rollback_on_error = !ds.currentThreadInTransaction();
+            if (rollback_on_error) {
+                ds.beginTransaction();
+            }
+        }
+        on_error if (rollback_on_error) {
+            ds.rollback();
+        }
+
         AbstractSQLStatement stmt = ds.getSQLStatement();
         stmt.prepare(sql);
         if (no_exec) {
@@ -6263,7 +6348,7 @@ AbstractSQLStatement i = table.getStatement();
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectRowIntern(sh, \sql, opt);
@@ -6282,7 +6367,7 @@ AbstractSQLStatement i = table.getStatement();
         }
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6314,7 +6399,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since SqlUTil 1.7
@@ -6343,7 +6428,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
@@ -6362,7 +6447,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6394,7 +6479,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6423,7 +6508,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectIntern(sh, \sql, opt);
@@ -6435,7 +6520,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6467,7 +6552,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6495,7 +6580,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *hash<auto> opt) {
         return selectRowIntern(sh, NOTHING, opt);
@@ -6517,7 +6602,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *hash<auto> opt) {
         return selectRowsIntern(sh, NOTHING, opt);
@@ -6539,7 +6624,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \sh);
@@ -6553,7 +6638,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6720,6 +6805,17 @@ string sql = table.getSelectSql(sh, \args);
         *list<string> setop_keys = map $1, keys info.query_hash, SetOperatorSql{$1};
         if (setop_keys) {
             prepareSetOperationsIntern(\info);
+        }
+
+        if (info.query_hash.forshare) {
+            if (info.query_hash.forupdate || info.query_hash.forupdate_no_key || info.query_hash.superquery) {
+                throw "OPTION-ERROR", "forshare cannot be combined with forupdate, forupdate_no_key, or superquery";
+            }
+            if (!supportsSharedRowLocks()) {
+                throw "FORSHARE-NOT-SUPPORTED",
+                    sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                        getDesc(), ds.getDriverName());
+            }
         }
 
         if (info.query_hash.forupdate_no_key) {
@@ -7102,8 +7198,10 @@ string sql = table.getSelectSql(sh, \args);
 
         #printf("SQL: %s\nargs: %y\n", sql, args);
 
-        if (info.query_hash.forupdate && !info.query_hash.superquery) {
-            if (info.query_hash.forupdate_no_key) {
+        if ((info.query_hash.forupdate || info.query_hash.forshare) && !info.query_hash.superquery) {
+            if (info.query_hash.forshare) {
+                doForShare(\sql);
+            } else if (info.query_hash.forupdate_no_key) {
                 doForNonKeyUpdate(\sql);
             } else {
                 doForUpdateQueryIntern(info, \sql);
@@ -7138,6 +7236,9 @@ string sql = table.getSelectSql(sh, \args);
 
         if (info.query_hash.superquery) {
             validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \info.query_hash.superquery);
+            if (info.query_hash.superquery.forshare) {
+                throw "OPTION-ERROR", "forshare cannot be used in a superquery";
+            }
             if (exists info.query_hash.superquery.partition) {
                 throw "PARTITION-ERROR", sprintf("%s: the named partition select qualifier cannot be applied to "
                     "a derived superquery table reference", getDesc());
@@ -7155,13 +7256,13 @@ string sql = table.getSelectSql(sh, \args);
     /** The ordering and paging options of a select with set operators apply to the combined result, which is selected
         from as a superquery
 
-        @throw SELECT-ERROR the select has the \c "superquery" or \c "forupdate" option, which cannot be combined with
-        set operators
+        @throw SELECT-ERROR the select has the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare",
+        or \c "lock_wait" option, which cannot be combined with set operators
 
         @since %SqlUtil 3.11.0
     */
     private prepareSetOperationsIntern(reference<hash<QueryInfo>> info) {
-        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "lock_wait") {
+        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "forshare", "lock_wait") {
             if (info.query_hash{opt}) {
                 throw "SELECT-ERROR", sprintf("%s: the %y select option cannot be combined with the set operators "
                     "(%y)", getDesc(), opt, keys info.query_hash{keys SetOperatorSql});
@@ -7229,6 +7330,10 @@ string sql = table.getSelectSql(sh, \args);
                 }
                 if (sh) {
                     t.validateOptionsIntern("OPTION-ERROR", t.getSelectOptions(), \sh);
+                }
+                if (sh.forshare) {
+                    throw "SELECT-ERROR", sprintf("%s: a select of the %y select option cannot have the \"forshare\" "
+                        "select option", getDesc(), key);
                 }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
                 if (exists sh.recursive) {
@@ -7581,7 +7686,11 @@ string sql = table.getSelectSql(sh, \args);
             desc_columns{depth} = {"qore_type": Type::Int, "notnull": True};
             cols += depth;
         }
-        AbstractTable cte = new Table(ds, {"columns": desc_columns}, name).getTable();
+        # the template of the CTE is created by this table on its connection, not by the calling code with a
+        # datasource that it gave (qore#8947): it is created without the internal option "caller_datasource"
+        Tables cte_cache();
+        AbstractTable cte = AbstractTable::getTable(ds, name, {"template": cte_cache});
+        cte.setupTable({"columns": desc_columns}, {"table_cache": cte_cache});
         cte.setRecursiveCte();
 
         # the step references the CTE by a join
@@ -7886,7 +7995,7 @@ string sql = table.getSelectSql(sh, \args);
             }
             # code that may not access a database has no connection of its own; otherwise the code is restricted, and
             # its sandbox tells the connections that it created from those that it was given
-            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::isObjectOwnedByCaller(ds)) {
+            if (!callerOwnsConnection()) {
                 throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
                     "database, so it cannot resolve the table name %y on this connection; give a table object that "
                     "it was given on this connection instead (see AbstractTable::getSubtableFromObject())",
@@ -7904,8 +8013,9 @@ string sql = table.getSelectSql(sh, \args);
 
     #! Returns the given table object if the calling code may use it in a query of this table
     /** A table object that is used in a query of this table (a join table, an \c in_select sub-select, the table of a
-        set operation or of a member of a recursive query, the source of an insert-select or a create-as-select)
-        has its name, and for a class of the caller any SQL, written in SQL that runs on this table's connection.
+        set operation or of a member of a recursive query, the source of an insert-select or a create-as-select, the
+        table that a partition exchange moves the data of a partition into) has its name, and for a class of the
+        caller any SQL, written in SQL that runs on this table's connection.
         Code that has no access of its own to the application's data (the code that getSubtableFromString() resolves
         no other name for; see @ref sqlutil_sandbox_table_names) may therefore use only:
         - this table
@@ -8175,13 +8285,19 @@ string sql = table.getSelectSql(sh, \args);
         throw "NONKEY-UPDATE-LOCK-NOT-SUPPORTED", "non-key update locks are not implemented by this driver";
     }
 
+    private doForShare(reference<string> sql) {
+        throw "FORSHARE-NOT-SUPPORTED",
+            sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                getDesc(), ds.getDriverName());
+    }
+
     #! Checks the @ref select_option_lock_wait "lock_wait" select option of a select
     /** @param qh the select option hash, which has the \c "lock_wait" option
 
         @return a hash with \c mode (\c "nowait", \c "skip_locked" or \c "wait") and, for \c "wait", \c seconds
 
-        @throw SELECT-ERROR the select is not a locking select (it has no \c "forupdate" option, or it has a
-        \c "superquery"), the value of the option is not valid, or the database does not support the mode
+        @throw SELECT-ERROR the select is not a locking select (it has neither \c "forupdate" nor \c "forshare", or
+        it has a \c "superquery"), the value of the option is not valid, or the database does not support the mode
 
         @since %SqlUtil 3.11.0
     */
@@ -8205,9 +8321,9 @@ string sql = table.getSelectSql(sh, \args);
                 "\"skip_locked\" or a number of seconds to wait for a lock (an integer greater than or equal to 0)",
                 getDesc(), v);
         }
-        if (!qh.forupdate || qh.superquery) {
+        if ((!qh.forupdate && !qh.forshare) || qh.superquery) {
             throw "SELECT-ERROR", sprintf("%s: the \"lock_wait\" select option (%y) needs a locking select: the "
-                "\"forupdate\" option without a \"superquery\"", getDesc(), v);
+                "\"forupdate\" or \"forshare\" option without a \"superquery\"", getDesc(), v);
         }
         if (!supportsLockWait(rv.mode)) {
             throw "SELECT-ERROR", sprintf("%s: the database (driver %y) does not support the %y mode of the "
@@ -11621,6 +11737,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or the partition does not exist
         @throw OPTION-ERROR invalid or unsupported option
@@ -11647,6 +11765,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or no matching partition exists
         @throw OPTION-ERROR invalid or unsupported option
@@ -11677,6 +11797,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or the partition does not exist
         @throw OPTION-ERROR invalid or unsupported option
@@ -11710,6 +11832,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or no matching partition exists
         @throw OPTION-ERROR invalid or unsupported option
@@ -11718,6 +11842,10 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     */
     exchangePartition(hash<auto> spec, AbstractTable exchange_table, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getExchangePartitionOptions(), \opt);
+        # the policy of the caller for the exchange table before the partition is resolved (qore#8947), which queries
+        # the database for a caller that may not use the exchange table otherwise; the string variant that is called
+        # once it is resolved checks it again, deliberately, as it does for its own callers
+        getSubtableFromObject(exchange_table);
 
         string partition_name;
         {
@@ -12102,6 +12230,14 @@ Indexes ix = table.getIndexes();
     }
 
     #! returns a ForeignConstraints object describing the foreign constraints that the table has on other tables
+    /** @param opt options; a \c table_cache key gives a @ref SqlUtil::Tables "Tables" cache, which gets a table object
+        for each target table that it does not have
+
+        @throw TABLE-ACCESS-DENIED the calling code has no access of its own to the application's data (see
+        @ref sqlutil_sandbox_table_names), it did not create this object with a datasource that it gave, a target
+        table is not in the cache, and the code could not get it from its name (see getSubtableFromString()): such
+        code gets no table object of another table of a connection that it does not own, also not in its cache
+    */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
         if (!foreignConstraints) {
             l.lock();
@@ -13343,6 +13479,9 @@ string sql = table.getCreateTableSql();
     }
 
     private validatePartitionExchangeTarget(AbstractTable exchange_table) {
+        # the policy of the caller for a table object first, as for the source of an insert-select: the exchange
+        # moves the data of the partition into the table of the object (qore#8947)
+        getSubtableFromObject(exchange_table);
         {
             l.lock();
             on_exit l.unlock();
@@ -15546,11 +15685,30 @@ on_exit printf("SQL> %s\n", sql);
         @ref SqlUtil::Tables::populate() "Tables::populate()"): the table describes a table to create or align,
         not an existing one, so a driver reads nothing from the catalog for it but values of the connection, which it
         reads once for the cache with @ref SqlUtil::Tables::getConnectionValue() "Tables::getConnectionValue()";
-        the option is not validated and not kept by the table
+        the option is not validated and not kept by the table; the internal option \c caller_datasource
+        (@ref bool_type "bool") is given by the code that creates a table with a datasource that the calling code gave
+        it (the @ref SqlUtil::Table "Table" constructor with a description,
+        @ref SqlUtil::AbstractDatabase::makeTable() "AbstractDatabase::makeTable()", the methods of
+        @ref SqlUtil::Tables "Tables" that take a datasource and the schema alignment of
+        @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"): for code without access of
+        its own to the application's data, the table caches of the foreign constraints of the table then get their
+        target tables (see @ref sqlutil_sandbox_table_names); it is not passed to the driver
 
         @throw TABLE-DRIVER-ERROR no driver module could be loaded for the datasource, or it raised an error
     */
     static AbstractTable getTable(AbstractDatasource nds, string nname, *hash<auto> opts) {
+        # the internal option "caller_datasource" is for this method only (qore#8947): an object that is created for
+        # code without access of its own to the application's data with a datasource that it gave (see the member
+        # caller_datasource)
+        if (exists opts.caller_datasource) {
+            bool given_ds = (remove opts.caller_datasource).toBool();
+            AbstractTable t = AbstractTable::getTable(nds, nname, opts);
+            if (given_ds) {
+                t.caller_datasource = t.created_for_confined;
+            }
+            return t;
+        }
+
         string drv;
         string mn = AbstractDatabase::loadModule(nds, \drv);
 
@@ -15663,13 +15821,25 @@ on_exit printf("SQL> %s\n", sql);
         }
 
         getColumnsUnlocked();
-        foreignConstraints @= getForeignConstraintsImpl(opt);
+        ForeignConstraints fcs = getForeignConstraintsImpl(opt);
+        # the targets that the table cache gets are under the policy of getSubtableFromString(), as in
+        # getReferencedTableColumnsUnlocked() (qore#8947); they are checked before the constraints are stored, so that
+        # a refusal leaves them undescribed and a later call is checked again
+        if (opt.table_cache) {
+            foreach AbstractForeignConstraint fk in (fcs.iterator()) {
+                if (!opt.table_cache.hasKey(fk.target.table)) {
+                    checkCallerTableCacheName(fk.target.table);
+                }
+            }
+        }
+        foreignConstraints @= fcs;
 
         # update cached tables with foreign constraint source info
         if (opt.table_cache) {
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
-                    Table t(ds, fk.target.table);
+                    # see getReferencedTableColumnsUnlocked()
+                    Table t(ds, fk.target.table, caller_datasource ? {"caller_datasource": True} : NOTHING);
                     opt.table_cache.add(fk.target.table, t.getTable());
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
                     #    getName());

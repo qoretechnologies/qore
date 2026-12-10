@@ -25,7 +25,7 @@
 # minimum qore version
 %requires qore >= 2.0
 %requires json
-%requires Util
+%requires Util >= 3.0
 
 %modern
 

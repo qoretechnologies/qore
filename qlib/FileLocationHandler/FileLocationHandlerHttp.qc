@@ -63,8 +63,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         @param url the target URL for requests made with a connection manager; any user information is sent with
         HTTP basic authentication, and any path is ignored, as locations are URI paths
         @param opts request options for a connection manager: \c headers (default request headers),
-        \c error_passthru, \c redirect_passthru, \c max_redirects, \c timeout (in milliseconds), and
-        \c encoding_passthru
+        \c error_passthru, \c redirect_passthru, \c max_redirects (at most the manager's own \c max_redirects
+        option, which bounds every request of the manager), \c timeout (in milliseconds), and \c encoding_passthru
 
         @throw LOCATION-ERROR \a client is neither an \c HTTPClient nor a connection manager, or no URL was given
         for a connection manager
@@ -868,27 +868,34 @@ class HttpIoSupport {
             "x-method-override": True,
             # the identity of the client, asserted by a trusted proxy or the TLS terminator, or another user that the
             # request acts as
-            "remote-user": True,
             "sudo": True,
             "x-middleware-subrequest": True,
             "x-client-cert": True,
             "x-ssl-cert": True,
             "x-goog-iap-jwt-assertion": True,
             "x-arr-clientcert": True,
+            # the consumer authenticated by Kong, and the user of oauth2-proxy (legacy)
+            "x-credential-identifier": True,
+            "x-anonymous-consumer": True,
+            "gap-auth": True,
         };
 
         #! The lower-case prefixes of the names of the headers that a location of a bound handler cannot give
         /** Proxy routing and credentials (\c proxy-, \c x-forwarded, \c x-original-), the trusted control headers of
             Envoy (\c x-envoy-, which can choose the upstream host or rewrite the path), the client's address or user
             as set by a trusted proxy (\c x-remote-, \c x-auth-request-, \c x-webauth-, \c x-authenticated-), the
-            client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-), the user asserted by a cloud
-            identity proxy (\c x-amzn-oidc-, \c x-goog-authenticated-user-, \c x-ms-client-principal,
-            \c cf-access-, which also covers the \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of
-            a service token) and the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
+            client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-, and the mTLS headers of
+            load balancers: \c x-amzn-mtls- of AWS ALB and \c x-client-cert- of Google Cloud), the user asserted by an
+            identity proxy (\c remote- of Authelia, \c x-authentik-, \c x-pomerium-, \c x-amzn-oidc-,
+            \c x-goog-authenticated-user-, \c x-ms-client-principal, \c cf-access-, which also covers the
+            \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of a service token), the tokens of the
+            Azure App Service token store (\c x-ms-token-), the consumer authenticated by Kong (\c x-consumer-) and
+            the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
         */
         const BoundRefusedHeaderPrefixes = ("proxy-", "x-forwarded", "x-original-", "x-envoy-", "x-remote-",
-            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-oidc-",
-            "x-goog-authenticated-user-", "x-ms-client-principal", "cf-access-", "impersonate-");
+            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-mtls-",
+            "x-client-cert-", "remote-", "x-authentik-", "x-pomerium-", "x-amzn-oidc-", "x-goog-authenticated-user-",
+            "x-ms-client-principal", "cf-access-", "x-ms-token-", "x-consumer-", "impersonate-");
 
         #! The encoding assumed for text responses without a \c charset if no encoding is given
         /** ISO-8859-1, the default character set of text media types in HTTP/1.1 (RFC 2616), as assumed by
@@ -1356,8 +1363,11 @@ class HttpIoRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
         # a handler bound to a connection manager did not load the module yet
         load_module(HttpIoSupport::ModuleName);
         TypedHash th(OptionsType);
-        op = create_object(OperationClass, mgr, info.origin + info.path, info.method, info.headers, info.body,
+        # the request target is given separately and never joined to the origin and parsed with it, where a ':' and
+        # an '@' in it could be read as user information and the text after the '@' as the host (qore#8827)
+        op = create_object(OperationClass, mgr, info.origin, info.method, info.headers, info.body,
             th.doCast({
+                "path": info.path,
                 "goal": sprintf("HTTP %s %s%s", info.method, info.origin, info.path),
                 "keep_stream": stream_mode,
                 "timeout": info.timeout,

@@ -1313,6 +1313,11 @@ struct QoreReflectionCallCheckPriv {
     //! the parse options of the thread's RuntimeConfig to restore, if restore_rc is set
     QoreParseOptions old_rc_po;
     bool restore_rc = false;
+    //! saved reflection creator context for object ownership on reflection construction (qore#8630)
+    const QoreObject* old_refl_self = nullptr;
+    const QoreObject* old_creator_obj = nullptr;
+    const QoreProgram* old_creator_pgm = nullptr;
+    bool restore_creator = false;
 
     //! keeps the thread's runtime parse options (no override)
     QoreReflectionCallCheckPriv() = default;
@@ -1323,6 +1328,12 @@ struct QoreReflectionCallCheckPriv {
         // as it does in a direct call, but not the module call state, which would give the module's own options and
         // its declared domains to code that is not the module's (qore#8670)
         override.setReflectionCall(mask, value);
+    }
+
+    void setReflectionCreator(const QoreProgram* creator_pgm) {
+        qore_set_reflection_creator_context(runtime_get_stack_object(), runtime_get_caller_object(), creator_pgm,
+            old_refl_self, old_creator_obj, old_creator_pgm);
+        restore_creator = true;
     }
 };
 
@@ -1363,7 +1374,11 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
     // override of the module call, which applies those restrictions already and lifts the module's declared domains
     // for its own code (qore#8656); replacing it would drop the module's Program and with it the relief
     if (qore_reflection_call_keeps_module_override(caller, target)) {
-        priv = new QoreReflectionCallCheckPriv;
+        std::unique_ptr<QoreReflectionCallCheckPriv> p(new QoreReflectionCallCheckPriv);
+        if (cls) {
+            p->setReflectionCreator(caller.getProgram());
+        }
+        priv = p.release();
         return;
     }
     // force the caller's restrictions as a runtime override: apply_runtime_po_override re-applies it after the
@@ -1372,6 +1387,9 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
     QoreParseOptions mask, value;
     caller.getCallRestrictionOverride(mask, value);
     std::unique_ptr<QoreReflectionCallCheckPriv> p(new QoreReflectionCallCheckPriv(mask, value));
+    if (cls) {
+        p->setReflectionCreator(caller.getProgram());
+    }
     // the reflection API has entered the target Program already, so a call of a method of a class that the target
     // Program owns without a source Program makes no switch to its options, and a variant selected at run time would
     // be decided against the caller's options only: the options are switched to those of the target Program here, as
@@ -1395,6 +1413,9 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
 
 QoreReflectionCallCheckHelper::~QoreReflectionCallCheckHelper() {
     QoreReflectionCallCheckPriv* p = static_cast<QoreReflectionCallCheckPriv*>(priv);
+    if (p->restore_creator) {
+        qore_restore_reflection_creator_context(p->old_refl_self, p->old_creator_obj, p->old_creator_pgm);
+    }
     if (p->restore_rc) {
         rc_get_current_ref().setParseOptions(p->old_rc_po);
     }

@@ -40,6 +40,24 @@ class PgsqlWhenProbeTable inherits PgsqlTable {
     }
 }
 
+#! A datasource whose read of the deparsed trigger (the statement after the CREATE TRIGGER) fails as given
+class PgsqlDeparseReadFailsDatasource inherits Datasource {
+    public {
+        #! the SQLSTATE of the failure
+        string sqlstate = "42P01";
+    }
+
+    constructor(hash<auto> config) : Datasource(config) {
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql =~ /pg_get_triggerdef/) {
+            throw "DBI:PGSQL:ERROR", "the read of the trigger failed", {"alterr": sqlstate};
+        }
+        return Datasource::vselectRow(sql, argv);
+    }
+}
+
 #! Aligning partitioned PostgreSQL tables whose partitions have catalog rows derived from the partitioned table
 /** PostgreSQL records a foreign constraint that references a partitioned table once more for each partition of the
     referenced table (qore#8773), and clones the triggers of a partitioned table to its partitions with the same
@@ -1351,6 +1369,16 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             assertFalse(ds.inTransaction(), "no transaction is left behind");
             ds.rollback();
         }
+
+        # the same SQLSTATE of the statement after the CREATE TRIGGER (the read of the deparsed trigger) is not an error
+        # of the expression either: the flag of the CREATE TRIGGER is cleared when that statement ends
+        PgsqlDeparseReadFailsDatasource rds(ds.getConfigHash());
+        on_exit { try { rds.rollback(); } catch () {} }
+        PgsqlWhenProbeTable readfail(rds, "pa_wc");
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR",
+            "unexpected server error \\(SQLSTATE 42P01\\): DBI:PGSQL:ERROR: the read of the trigger failed",
+            sub () { readfail.canonicalize("t_w", valid); }, NOTHING, "42P01 of the read after the CREATE TRIGGER");
+        rds.rollback();
 
         # a read-only session cannot create the temporary table: it raises for an invalid expression too
         ds.beginTransaction();

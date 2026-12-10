@@ -93,8 +93,8 @@
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
-    UTF-8 (raising \c ENCODING-CONVERSION-ERROR on invalid input), and on Windows DBCS paths no longer split on a
-    \c 0x5c trail byte (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
+    UTF-8 (raising \c ENCODING-CONVERSION-ERROR on invalid input), and on Windows @ref Qore::basename() and
+    @ref Qore::dirname() no longer split DBCS paths on a \c 0x5c trail byte (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
 
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
@@ -190,6 +190,12 @@
     request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names
     case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
     @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
+
+    @par HttpServer Sends Error Text as Plain Text Unless the Request Prefers HTML
+    @ref HttpServer::HttpServer "HttpServer" sends error text as an HTML page only if the request has no \c Accept field
+    or prefers \c text/html to \c text/plain, and as \c text/plain otherwise (e.g. for <tt>*</tt><tt>/</tt><tt>*</tt>);
+    2.x always sent the HTML page (see @ref httpserver_error_bodies;
+    <a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>).
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
@@ -679,9 +685,9 @@
 
     @par WebSocketHandler gotRawMessage() Ignores Control-Frame Return Values and Joins Fragments
     @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
-    ping, pong, and close frames after handling with its return value ignored, and once per reassembled fragmented
-    message with \c fin set, where 2.x called it per frame before handling and honored its return value
-    (@ref websockethandler_v2_8; issue #9048).
+    ping, pong, and close frames after handling (including the client's close answer after a server-initiated close)
+    with its return value ignored, and once per reassembled fragmented message with \c fin set, where 2.x called it
+    per frame before handling and honored its return value (@ref websockethandler_v2_8; issue #9048).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
@@ -1194,6 +1200,12 @@
     character other than horizontal tab, and FTP commands, remote paths, user names and passwords cannot contain CR
     or LF; such a string raises the API's error before anything is sent; see @ref string_line_characters.
 
+    @par HTTP/1.1 Trailer Sections Sent With a Socket Are Checked as Over HTTP/2 and HTTP/3
+    A trailer field sent with @ref Qore::Socket::sendHTTPChunkedBodyTrailer() "Socket::sendHTTPChunkedBodyTrailer()"
+    or a trailer callback whose name is not an HTTP token, or that frames or routes the message, is specific to the
+    connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
+    \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
@@ -1206,10 +1218,10 @@
     a constant must require the module declaring it, unless a module it requires reexports it; see
     @ref user_module_exports.
 
-    @par A Module Does Not Export the Constants That Its Program Inherited
+    @par A Module Does Not Export the Constants and Functions That Its Program Inherited
     A module loaded with @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" into a
-    @ref Qore::Program "Program" no longer exports the public constants that the Program inherited from the Program
-    that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
+    @ref Qore::Program "Program" no longer exports the public constants and functions that the Program inherited from
+    the Program that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
 
     @par HttpServer::stop() Lets the Requests in Progress Finish
     @ref HttpServer::HttpServer::stop() "HttpServer::stop()" and
@@ -1469,6 +1481,12 @@
     @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" given a string that is not a boolean
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
+
+    @par Option Errors for a String Not Valid in Its Encoding Raise the Option Error
+    A connection or data provider option given a string that is not valid in its encoding raises
+    \c CONNECTION-OPTION-ERROR or \c OPTION-VALUE-ERROR, which describes the string without its value (see
+    @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()"), instead
+    of \c ENCODING-CONVERSION-ERROR (UTF-16) or an error with its invalid bytes (UTF-8) (issue #9006).
 
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
@@ -1788,7 +1806,7 @@
     @par URLs End Their Authority at a Path, a Query or a Fragment and Need Brackets for an IPv6 Host
     @ref Qore::parse_url() "parse_url()" ends user information at \c "#", \c "/" or \c "?" and refuses URLs in which
     %Qore 2 read it up to a later \c "\@", also without credentials (\c "/", \c "?" in a password as \c "%2F", \c "%3F",
-    an \c "\@" after a \c ":" in a path, query or fragment as \c "%40"), unbracketed IPv6 hosts, invalid hosts or zones
+    such an \c "\@" in a path, query or fragment as \c "%40"), unbracketed IPv6 hosts, invalid hosts or zones
     with \c ":" in brackets, \c "[" or \c "]" outside them and schemes without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
@@ -1797,11 +1815,17 @@
     server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
-    @par File::read() Removes a Byte Order Mark Only at the Start of the Text
-    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" of a number of characters in UTF-16 (also \c "UTF-16LE"
-    and \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed
-    from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
-    @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+    @par File::read() and startPollRead() Handle Byte Order Marks at the Start of Text
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" removes a byte order mark only at the start of UTF-16 and
+    UTF-32 text, and @ref Qore::ReadOnlyFile::startPollRead() "startPollRead()" with \a as_string now also strips a
+    leading mark, tags generic \c "UTF-16" or \c "UTF-32" with the explicit byte order, and applies it to later reads
+    (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
+
+    @par FileLocationHandler Refuses a File Location With a NUL Byte
+    The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
+    location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 used the
+    location cut at its first NUL byte (and so could open another file) (see
+    @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>).
 
     @par URLs With an Invalid Scheme Are Refused, and URL Errors Do Not Give a Refused URL
     @ref Qore::parse_url() "parse_url()", the clients and the user modules refuse a URL whose text before the first
@@ -1815,7 +1839,36 @@
     case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
     \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
+    @par Cross-Origin Redirects Do Not Forward Credential Headers
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP clients of the library no longer send the request headers that
+    carry credentials to another origin when they follow a redirect; see @ref httpclient_redirects
+    (<a href="https://github.com/qoretechnologies/qore/issues/9054">issue 9054</a>).
+
+    @par HTTPClient Errors Mask Query Values
+    The redirect and request URL errors of @ref Qore::HTTPClient "HTTPClient" and its error for a request target that
+    is not encoded give the URLs and request targets with the value of every query and fragment parameter, or a
+    parameter without \c "=" as a whole, replaced by \c "<masked>", as a query can carry credentials
+    (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>).
+
+    @par Token Requests of the REST Clients Do Not Follow Redirects
+    Token requests of @ref restclientintro "RestClient" and its subclasses fail on a redirect (configure a token
+    endpoint's final URL); \c startOAuth2PollSendRecv(), \c startOAuth2PollRefreshToken() and
+    \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
+    thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
+
+    @par HTTPClient Refuses Control Characters in Credentials
+    @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
+    "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
+    DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
+    (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Notification of Abandoned Protocol Upgrades
+    @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
+    called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
+    was never started, so that the handler can release what it reserved for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
@@ -1986,9 +2039,9 @@
     @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
 
     @par Sandboxing Errors Name the Restriction
-    The errors of a class or a constant that the sandboxing restrictions refuse name the functional domain and the
-    parse option that refuses it, as those of functions do, for example <tt>functional domain: FILESYSTEM
-    (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
+    The errors of a class (also of a call of its static methods), or of a constant, that the sandboxing restrictions
+    refuse name the functional domain and the parse option that refuses it, as those of functions do, for example
+    <tt>functional domain: FILESYSTEM (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
     <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
 
     @par Deprecated Classes
@@ -2034,6 +2087,11 @@
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
     functional domain and lets the callback wait while only the named thread's flushes skip it
     (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
+
+    @par Waiting in a Poll Operation
+    @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()" reports whether the caller
+    runs a poll operation's continuePoll() or an I/O thread of an async I/O controller, where a wait for another
+    operation of the controller cannot complete (<a href="https://github.com/qoretechnologies/qore/issues/8896">issue 8896</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -2769,6 +2827,11 @@
     @ref httpclient_redirects), and @ref filelocationhandlerintro "FileLocationHandler" can return a resource with
     this metadata (see @ref filelocationhandler_resources).
 
+    @par Credential Headers on HTTP Redirects
+    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", @ref Qore::HTTPClient::isCredentialHeader()
+    "HTTPClient::isCredentialHeader()" and the \c sensitive_headers options define and extend the request headers
+    that carry credentials; see @ref httpclient_redirects.
+
     @par Fixed HTTP Endpoint URLs
     The new @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" function builds the URL of a fixed HTTP
     endpoint with a fallback path; see @ref http_client_migration_urls.
@@ -3163,6 +3226,9 @@
       - see @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
+      - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
+        handler whose protocol upgrade or extended \c CONNECT stream it did not start
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - a streamed HTTP/2 or HTTP/3 response to a client that takes nothing for the stall time fails with
         \c STREAM-SEND-TIMEOUT; the new listener option
         @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate" sets a minimum rate (see
@@ -3203,6 +3269,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+        "AbstractHttpRequestHandler::upgradeAbandoned()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - see @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -3370,9 +3439,10 @@
         (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()",
         @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()"; issues
         <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a>, <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
-      - the logs and exception messages of a client mask the values of sensitive query parameters in its request
-        targets (@ref RestClient::RestClient::maskDiagnosticPath() "maskDiagnosticPath()";
-        <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
+      - the request targets that a client writes in its logs and exception messages have the values of their
+        sensitive query parameters masked, and the redirect errors of the HTTP client that it passes on give the
+        values of every query parameter masked (@ref RestClient::RestClient::maskDiagnosticPath()
+        "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
@@ -3463,6 +3533,13 @@
       - the @ref select_option_lock_wait "lock_wait" select option gives a locking select \c NOWAIT, \c SKIP
         \c LOCKED or \c WAIT \c n on PostgreSQL, Oracle, MySQL and MariaDB, with the classification of the
         lock-not-available error (<a href="https://github.com/qoretechnologies/qore/issues/6803">issue 6803</a>)
+      - the @ref select_option_forshare "forshare" select option acquires shared row locks on PostgreSQL, MySQL and
+        MariaDB, and raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax
+        (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+      - @ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+        @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
+        @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
+        on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
       - see @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
@@ -3473,6 +3550,12 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
+        exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
+      - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
+        \c INVALID-MEMBER, for an exception, a source exception or a chained exception that is a hashdecl instance
+        without the members of an exception, and a chained exception that is not a hash ends the chain instead of
+        raising \c RUNTIME-TYPE-ERROR (see @ref util_3_0)
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
       - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
@@ -3904,10 +3987,27 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
+      @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
+      @ref Qore::RE_Global "RE_Global" at the end of the whole match instead of the last capture, and advance empty
+      matches by one code point (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
       their side effects (<a href="https://github.com/qoretechnologies/qore/issues/9044">issue 9044</a>)
+    - an error message that names a path or another string with bytes that are not valid in the default encoding (a
+      file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
+      \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9064">issue 9064</a>)
+
+    - the OAuth2 and custom token requests of @ref restclientintro "RestClient" and the clients based on it, and the
+      login requests of @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider", do not follow HTTP
+      redirects, which repeated the request with its credentials to the target (see @ref restclient_token_redirects)
+
+    - the login request of @ref zeyosrestclientintro "ZeyosRestClient" and the token revocation request of
+      @ref salesforcerestclientintro "SalesforceRestClient" do not follow HTTP redirects, which repeated the request
+      with its credentials to the target (see @ref restclient_token_redirects)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
@@ -3917,6 +4017,11 @@
     - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
+
+    - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
+      @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
+      other bytes (such as EBCDIC) was not parsed, and connection errors gave its password as the host name; it is now
+      read as text (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
       modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
@@ -3941,6 +4046,11 @@
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
+    - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
+      \c split(), \c join(), \c strmul(), and \c + operands strip it (raising \c ENCODING-CONVERSION-ERROR for a
+      truncated code unit after a BOM or invalid generic \c + operands), BE-BOM strings compare equal to matching text,
+      and BOM-dropped or U+FEFF-led results use explicit tags (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
+
     - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
       methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
       memory and could crash; they now raise \c PROGRAM-ERROR
@@ -3961,8 +4071,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
 
     - a %Program with @ref Qore::PO_NO_SYSTEM_API "PO_NO_SYSTEM_API" now gets the namespaces of a loaded binary module
-      from @ref Qore::Program::loadModule() "Program::loadModule()" and \c %requires (\c UNKNOWN-NAMESPACE before)
-      (<a href="https://github.com/qoretechnologies/qore/issues/8863">issue 8863</a>)
+      from @ref Qore::Program::loadModule() "Program::loadModule()" and \c %requires, no longer lists its parent's
+      binary modules in @ref Qore::Program::getFeatureList() "getFeatureList()" until it loads them, and with
+      @ref Qore::PO_NO_MODULES "PO_NO_MODULES" cannot load them (<a href="https://github.com/qoretechnologies/qore/issues/8863">issue 8863</a>)
 
     - the Server-Sent Events streams of the HTTP server and the responses of its event sources are always sent in
       UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the \c Accept-Charset of the request; before, an
@@ -5710,9 +5821,9 @@
       after the value referring to them, and serialization referring to the wrong container when a released
       container's memory was reused
     - <b>security</b>: fixed @ref Qore::HTTPClient "HTTPClient" redirect handling: relative \c Location values are
-      resolved per RFC 3986, credentials and cookies are not sent to another origin, a redirect from a network server
-      to a UNIX socket or to an invalid host is refused, and response codes and methods follow the HTTP
-      specification; see @ref httpclient_redirects
+      resolved per RFC 3986, credentials, cookies and other credential headers are not sent to another origin, a
+      redirect from a network server to a UNIX socket or to an invalid host is refused, and response codes and
+      methods follow the HTTP specification; see @ref httpclient_redirects
     - fixed crashes when parsing, running or freeing deeply nested code, and when freeing deeply nested lists and
       hashes (see @ref qore_3_0_0_compatibility)
     - fixed @ref garbage_collection "deterministic garbage collection" destroying objects of a cycle that were still
@@ -5813,6 +5924,10 @@
     - @ref restclientintro "RestClient" module
       - fixed non-blocking polling with connections that use basic auth
         (<a href="https://github.com/qoretechnologies/qore/issues/5001">issue 5001</a>)
+      - fixed an error raised during a request (for example by a \c signRequest() override or by the signer of
+        \c doSignedRequest()) whose exception argument is a hashdecl instance or an object being replaced by
+        \c INVALID-MEMBER; the original error is now raised as it is
+        (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator", @ref openapi3intro "OpenApi3", and
@@ -6171,21 +6286,32 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
+    - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
+      \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
+      information; such a location is now refused, and those errors do not give it (see
+      @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
+    - the errors of the @ref filelocationhandlerintro "FileLocationHandler" module for an option string that cannot be
+      parsed or is not a hash gave it, and it can hold credentials; they no longer do, and a \c PERMISSION-DENIED one
+      names the restricted functional domains (see @ref FileLocationHandler::FileLocationHandler::checkOptions();
+      <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - the errors of @ref HttpServer::http_get_ssl_objects() "http_get_ssl_objects()" gave the certificate and
+      private key locations with any user information; any password in them is now masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
     - @ref Qore::parse_url() "parse_url()" took the text after the last \c ":" as the port of an IPv6 address in
       brackets and dropped the rest (as in a URL with several hosts); anything but a port after it is now an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>)
     - @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients ended the host neither at a \c "#" (an \c "\@"
-      in the fragment made another host) nor at a \c "?" followed by a \c "/", took any text in brackets and an IPv6
-      host without brackets as a host (now errors), and the HTTP client sent the fragment, encoded, in the request
-      target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      in the fragment made another host) nor at a \c "?" followed by a \c "/" (such URLs now have the right host or
+      are refused, see below), took any text in brackets and an IPv6 host without brackets as a host (now errors), and
+      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
-    - URLs with a \c ":" before an \c "\@" after the end of the authority (the first \c "/", \c "?" or \c "#"), in which %Qore 2
-      read user information up to that \c "\@", were parsed with the wrong host by @ref Qore::parse_url() "parse_url()" and the HTTP
-      and FTP clients, which connected to it; they are now refused (other URLs with an \c "\@" there are accepted as before), and a
-      raw \c "/" or \c "?" in a password must be percent-encoded (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - URLs in which %Qore 2 read user information up to an \c "\@" after the end of the authority (the first \c "/", \c "?" or \c "#"), as in
+      <tt>https://host/p?t=12:00&e=a\@b.com</tt> or <tt>http://host?x\@evil/p</tt>, were parsed with the wrong host by @ref Qore::parse_url() "parse_url()" and the HTTP
+      and FTP clients, which connected to it; they are now refused (an \c "\@" there that %Qore 2 did not take for the end of user information, as in
+      <tt>https://host/users/a\@b.com</tt>, is accepted as before), and a raw \c "/" or \c "?" in a password must be percent-encoded (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)

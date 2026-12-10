@@ -443,6 +443,9 @@ public class McpClient {
         #! list to a list of strings, which are sent as repeated headers
         hash<string, union<softstring, list<softstring>>> default_headers = {};
 
+        #! Additional lower-case sensitive header names declared via opts.sensitive_headers
+        hash<string, bool> sensitive_headers = {};
+
         #! Logger interface
         *LoggerInterface logger;
 
@@ -568,10 +571,15 @@ public class McpClient {
     /**
         @param url the URL of the MCP server endpoint
         @param opts optional client options; the \c headers option gives extra default headers as a hash: a value
-        that is not a string is converted to a string, and the elements of a list are sent as repeated headers
+        that is not a string is converted to a string, and the elements of a list are sent as repeated headers; the
+        \c sensitive_headers option gives a list of the names of further headers that carry credentials, which are
+        not sent to another origin on a redirect, like the session header and the headers that carry credentials by
+        their names (see @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()")
 
         @throw MCP-CLIENT-ERROR if URL is invalid
         @throw RUNTIME-TYPE-ERROR a value of the \c headers option is a hash, \c NULL or has no value
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is not a non-empty string or contains a
+        control character
     */
     constructor(string url, *hash<auto> opts) {
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
@@ -607,6 +615,13 @@ public class McpClient {
         }
         if (opts.headers.typeCode() == NT_HASH) {
             default_headers += opts.headers;
+        }
+        if (exists opts.sensitive_headers) {
+            # an invalid name is rejected here, not only when the connection manager is created on connecting
+            foreach string lh in (HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+                    opts.sensitive_headers)) {
+                sensitive_headers{lh} = True;
+            }
         }
         if (exists opts.prefer_modern) {
             prefer_modern = opts.prefer_modern;
@@ -2978,11 +2993,13 @@ public class McpClient {
     private HttpClientIo::HttpClientConnectionManager createConnectionManager() {
         # the proof of the code that created the client decides, also for the managers that close() creates again
         # (qore#7262)
+        list<string> mgr_sh = (McpSessionHeader,) + keys sensitive_headers;
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "connect_timeout": connect_timeout,
                 "request_timeout": io_timeout,
                 "protocol": http_protocol ?? "auto",
+                "sensitive_headers": mgr_sh,
             };
         return creator_proof
             ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)

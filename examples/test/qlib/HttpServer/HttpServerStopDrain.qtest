@@ -60,10 +60,10 @@ class DrainHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, "released", {"Content-Type": "text/plain"});
         }
         if (hdr.path == "sse") {
-            # an event stream that the handler starts once it is released
+            # a bodyless event stream that the handler starts once it is released (qore#8851, qore#9042)
             entered.push(hdr.path);
             release.waitForZero();
-            return makeResponse(200, "", {"Content-Type": "text/event-stream"});
+            return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/event-stream"}};
         }
         if (hdr.path == "post") {
             return makeResponse(200, sprintf("%d", body ? body.size() : 0), {"Content-Type": "text/plain"});

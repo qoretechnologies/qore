@@ -35,6 +35,7 @@
 #include "qore/QoreURL.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreUriReference.h"
+#include "qore/intern/qore_encoding_private.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -916,6 +917,89 @@ std::string q_url_message_text(const std::string& url) {
     }
     QoreURL u(url.c_str());
     return u.isValid() ? q_mask_url_password(url) : std::string("<masked>");
+}
+
+bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted) {
+    const QoreEncoding* enc = url.getEncoding();
+    // the bytes are the text of the URL only when every ASCII character is the same byte as in UTF-8 and no byte of
+    // another character is an ASCII byte: in UTF-8, and in such an encoding in text with ASCII characters only (in
+    // EBCDIC, UTF-16 or UTF-7 the delimiters of a URL are other bytes, so that a password in it would not be found;
+    // a trail byte of Shift_JIS can be an ASCII delimiter) (qore#9022)
+    if (enc == QCS_UTF8 || (qore_encoding_private::get(*enc)->isAsciiIdentical() && url.isDataAscii())) {
+        utf8.assign(url.c_str(), url.size());
+        converted = false;
+        return true;
+    }
+    ExceptionSink xsink;
+    TempEncodingHelper tmp(url, QCS_UTF8, &xsink);
+    if (xsink) {
+        // a string that is not valid in its encoding has no text that can be read as a URL
+        xsink.clear();
+        return false;
+    }
+    utf8.assign(tmp->c_str(), tmp->size());
+    converted = true;
+    return true;
+}
+
+bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted, ExceptionSink* xsink) {
+    const QoreEncoding* enc = url.getEncoding();
+    if (enc == QCS_UTF8 || qore_encoding_private::get(*enc)->isAsciiIdentical()) {
+        converted = false;
+        return true;
+    }
+    ExceptionSink conv_xsink;
+    TempEncodingHelper tmp(url, QCS_UTF8, &conv_xsink);
+    if (conv_xsink) {
+        // an exception that is not a conversion error (ex: the cancellation of the thread) is raised as it is
+        QoreStringDataHelper conv_err(conv_xsink.getExceptionErr());
+        if (!conv_err || strcmp(conv_err.c_str(), "ENCODING-CONVERSION-ERROR")) {
+            xsink->assimilate(conv_xsink);
+            return false;
+        }
+        // a string that is not valid in its encoding has no text that can be read as a URL; the error is not given,
+        // as it can show the string
+        conv_xsink.clear();
+        return false;
+    }
+    text.assign(tmp->c_str(), tmp->size());
+    converted = true;
+    return true;
+}
+
+QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const QoreEncoding* enc) {
+    SimpleRefHolder<QoreStringNode> str(new QoreStringNode(utf8, QCS_UTF8));
+    if (enc == QCS_UTF8) {
+        return str.release();
+    }
+    ExceptionSink xsink;
+    QoreStringNode* rv = str->convertEncoding(enc, &xsink);
+    if (!rv) {
+        // the text came from a string in the encoding with ASCII characters added, so this is not expected; the
+        // result is not given in another form
+        xsink.clear();
+        return new QoreStringNode("<masked>", QCS_UTF8);
+    }
+    return rv;
+}
+
+QoreStringNode* q_get_masked_url(const QoreStringNode* url) {
+    std::string utf8;
+    bool converted;
+    if (!q_url_utf8_text(*url, utf8, converted)) {
+        return q_url_text_to_encoding("<masked>", url->getEncoding());
+    }
+    std::string rv = q_url_message_text(utf8);
+    if (!converted) {
+        return new QoreStringNode(rv, url->getEncoding());
+    }
+    // a string that was converted is returned as given when nothing is masked, otherwise the result is given in its
+    // encoding
+    if (rv == utf8) {
+        url->ref();
+        return const_cast<QoreStringNode*>(url);
+    }
+    return q_url_text_to_encoding(rv, url->getEncoding());
 }
 
 std::string q_mask_url_password(const std::string& url) {

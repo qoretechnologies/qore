@@ -1,0 +1,339 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A request target given apart from the URL of a request is sent to the host of the URL, whatever it contains
+    (qore#8827): a ':' and an '@' in its query, or an authority-like start ("//host/x", "host/x"), never make the
+    request go to another host.  Two listeners stand in for the host of the URL (A) and for the host named in the
+    target (B).
+
+    A fragment of a target given apart from the URL is never sent to the server, as it is not with a target taken from
+    the URL (qore#8827).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class HttpClientIoRequestTargetHostTest
+
+class TargetRecorder inherits AbstractHttpRequestHandler {
+    public {
+        string name;
+        # each request received, as "<method> <raw target> <Host header>"
+        Queue q();
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        q.push(sprintf("%s %s %s", hdr.method, cx.raw_path, hdr.host));
+        # a relative redirect from a target ending with "/redir" is resolved against the URL of the request
+        if (cx.raw_path =~ /\/redir(\?|$)/) {
+            return makeResponse(302, "", {"Location": "next", "Content-Type": MimeTypeText});
+        }
+        return makeResponse(200, name, {"Content-Type": MimeTypeText});
+    }
+}
+
+public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
+    private {
+        HttpServer sa;
+        HttpServer sb;
+        TargetRecorder ha("A");
+        TargetRecorder hb("B");
+        # host:port of A and B
+        string a;
+        string b;
+        HttpClientConnectionManager mgr;
+    }
+
+    constructor() : QUnit::Test("HttpClientIoRequestTargetHost", "1.0", \ARGV) {
+        addTestCase("request() without max_response_body_size", \requestTest());
+        addTestCase("request() with max_response_body_size", \requestLimitTest());
+        addTestCase("requestAsync()", \requestAsyncTest());
+        addTestCase("HttpClientRequestPollOperation path option", \pollOperationTest());
+        addTestCase("streaming requests", \streamingTest());
+        addTestCase("ConnectionProvider poll operations", \connectionProviderTest());
+        addTestCase("authority-like targets", \authorityTargetTest());
+        addTestCase("relative redirects", \redirectTest());
+        addTestCase("whole URLs are refused", \wholeUrlTest());
+        addTestCase("fragments are not sent", \fragmentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        sa = new HttpServer(<HttpServerOptionInfo>{"debug": True});
+        sb = new HttpServer(<HttpServerOptionInfo>{"debug": True});
+        sa.setDefaultHandler("a", ha);
+        sb.setDefaultHandler("b", hb);
+        a = sprintf("127.0.0.1:%d", sa.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        b = sprintf("127.0.0.1:%d", sb.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        mgr = new HttpClientConnectionManager();
+    }
+
+    globalTearDown() {
+        if (mgr) {
+            mgr.closeAll();
+        }
+        delete sa;
+        delete sb;
+    }
+
+    # a case that failed leaves no record to the next one
+    setUp() {
+        ha.q.clear();
+        hb.q.clear();
+    }
+
+    # the target of the tests: a ':' before an '@' in the query, and B's address after the '@'
+    private string target() {
+        return "/p?t=12:00&e=a@" + b;
+    }
+
+    # checks that A received exactly the given requests and that B received nothing
+    private checkA(list<string> expected, string msg) {
+        list<string> got;
+        for (int i = 0; i < expected.size(); ++i) {
+            # each request was received before its response was sent; the request of a stream is waited for
+            *string rec = ha.q.get(30s);
+            push got, rec;
+        }
+        assertEq(expected, got, msg + ": A gets the exact target");
+        assertEq(0, ha.q.size(), msg + ": A gets no other request");
+        assertEq(0, hb.q.size(), msg + ": B gets nothing");
+    }
+
+    private checkNone(string msg) {
+        assertEq(0, ha.q.size(), msg + ": A gets nothing");
+        assertEq(0, hb.q.size(), msg + ": B gets nothing");
+    }
+
+    # targets with a fragment or an encoded '#', and the target that A must receive: never a fragment
+    private list<list<string>> getFragmentCases() {
+        return (
+            ("/p#frag", "/p"),
+            ("/p?q=1#frag", "/p?q=1"),
+            ("#frag", "/"),
+            ("/p%23x?q=%23y", "/p%23x?q=%23y"),
+            ("/p%23x#frag", "/p%23x"),
+            ("/p?q#f:x@" + b, "/p?q"),
+        );
+    }
+
+    fragmentTest() {
+        foreach list<string> c in (getFragmentCases()) {
+            string msg = sprintf("%y", c[0]);
+            string expected = "GET " + c[1] + " " + a;
+
+            hash<auto> r = mgr.request("http://" + a, "GET", c[0], NOTHING, NOTHING, 30000);
+            assertEq("A", r.body, msg);
+            assertEq("http://" + a + c[1], r.effective_url, msg);
+            checkA((expected,), msg + " request()");
+
+            r = mgr.request("http://" + a, "GET", c[0], NOTHING, NOTHING, 30000, True,
+                <HttpClientRequestOptions>{"max_response_body_size": 1000});
+            assertEq("A", r.body, msg);
+            assertEq("http://" + a + c[1], r.effective_url, msg);
+            checkA((expected,), msg + " request() with max_response_body_size");
+
+            r = mgr.requestAsync("http://" + a, "GET", c[0]).get(30s);
+            assertEq("A", r.body, msg);
+            assertEq("http://" + a + c[1], r.effective_url, msg);
+            checkA((expected,), msg + " requestAsync()");
+
+            r = new HttpClientRequestPollOperation(mgr, "http://" + a + "/ignored", "GET", NOTHING, NOTHING,
+                <HttpClientRequestPollOptions>{"path": c[0]}).startAsync().get(30s);
+            assertEq("A", r.body, msg);
+            checkA((expected,), msg + " path option");
+
+            # a redirect follower for the lower-level APIs gives the target without the fragment
+            HttpRedirectFollower rf = mgr.getRedirectFollower("http://" + a, c[0], "GET");
+            assertEq(c[1], rf.getPath(), msg + " getRedirectFollower()");
+            assertEq("http://" + a + c[1], rf.getRequestUrl(), msg + " getRedirectFollower()");
+            checkNone(msg + " getRedirectFollower()");
+        }
+    }
+
+    requestTest() {
+        hash<auto> r = mgr.request("http://" + a, "GET", target(), NOTHING, NOTHING, 30000);
+        assertEq(200, r.status_code);
+        assertEq("A", r.body);
+        assertEq("http://" + a + target(), r.effective_url);
+        checkA(("GET " + target() + " " + a,), "request()");
+    }
+
+    requestLimitTest() {
+        hash<auto> r = mgr.request("http://" + a, "GET", target(), NOTHING, NOTHING, 30000, True,
+            <HttpClientRequestOptions>{"max_response_body_size": 1000});
+        assertEq(200, r.status_code);
+        assertEq("A", r.body);
+        assertEq("http://" + a + target(), r.effective_url);
+        checkA(("GET " + target() + " " + a,), "request() with max_response_body_size");
+    }
+
+    requestAsyncTest() {
+        hash<auto> r = mgr.requestAsync("http://" + a, "GET", target()).get(30s);
+        assertEq(200, r.status_code);
+        assertEq("A", r.body);
+        assertEq("http://" + a + target(), r.effective_url);
+        checkA(("GET " + target() + " " + a,), "requestAsync()");
+
+        r = mgr.requestAsync("http://" + a, "GET", target(), NOTHING, NOTHING, True,
+            <HttpClientRequestOptions>{"max_response_body_size": 1000}).get(30s);
+        assertEq("A", r.body);
+        checkA(("GET " + target() + " " + a,), "requestAsync() with max_response_body_size");
+    }
+
+    pollOperationTest() {
+        # the path of the URL is ignored when the target is given
+        hash<auto> r = new HttpClientRequestPollOperation(mgr, "http://" + a + "/ignored", "GET", NOTHING, NOTHING,
+            <HttpClientRequestPollOptions>{"path": target()}).startAsync().get(30s);
+        assertEq(200, r.status_code);
+        assertEq("A", r.body);
+        checkA(("GET " + target() + " " + a,), "path option");
+
+        HttpClientRequestPollOperation op(mgr, "http://" + a, "GET", NOTHING, NOTHING,
+            <HttpClientRequestPollOptions>{"path": target()});
+        assertEq("http://" + a + target(), op.getRequestUrl());
+
+        # headers_only
+        r = new HttpClientRequestPollOperation(mgr, "http://" + a, "GET", NOTHING, NOTHING,
+            <HttpClientRequestPollOptions>{"path": target(), "headers_only": True}).startAsync().get(30s);
+        assertEq(200, r.status_code);
+        checkA(("GET " + target() + " " + a,), "path option with headers_only");
+
+        # keep_stream
+        op = new HttpClientRequestPollOperation(mgr, "http://" + a, "GET", NOTHING, NOTHING,
+            <HttpClientRequestPollOptions>{"path": target(), "keep_stream": True});
+        r = op.startAsync().get(30s);
+        assertEq(200, r.status_code);
+        checkA(("GET " + target() + " " + a,), "path option with keep_stream");
+        delete op;
+    }
+
+    streamingTest() {
+        # submitRequestAsync() and acquireAndStartStreaming() take the target apart from the URL
+        hash<auto> r = mgr.submitRequestAsync("http://" + a, "GET", target()).future.get(30s);
+        assertEq("A", r.body);
+        checkA(("GET " + target() + " " + a,), "submitRequestAsync()");
+
+        HttpClientStreamHandle sh = mgr.acquireAndStartStreaming("http://" + a, "GET", target());
+        checkA(("GET " + target() + " " + a,), "acquireAndStartStreaming()");
+        sh.cancel();
+        delete sh;
+    }
+
+    connectionProviderTest() {
+        hash<auto> r = new HttpRequestPollOperation("http://" + a, "GET", target(), NOTHING).startAsync().get(30s);
+        assertEq(200, r.code);
+        checkA(("GET " + target() + " " + a,), "HttpRequestPollOperation");
+
+        # a relative target is appended to the path of the base URL
+        r = new HttpRequestPollOperation("http://" + a + "/base/", "GET", "rel?t=12:00&e=a@" + b, NOTHING)
+            .startAsync().get(30s);
+        assertEq(200, r.code);
+        checkA(("GET /base/rel?t=12:00&e=a@" + b + " " + a,), "HttpRequestPollOperation with a relative target");
+
+        r = new HttpPingPollOperation("http://" + a, "GET", target()).startAsync().get(30s);
+        assertEq(200, r.code);
+        checkA(("GET " + target() + " " + a,), "HttpPingPollOperation");
+
+        assertEq("http://" + a + target(), HttpClientIoPollOperation::getRequestUrl("http://" + a, target()));
+    }
+
+    authorityTargetTest() {
+        # a target that starts with "//" stays the target on A, as does one without a leading '/', which gets one
+        map testAuthorityTarget($1.target, $1.expected), (
+            {"target": "//" + b + "/x", "expected": "//" + b + "/x"},
+            {"target": b + "/x", "expected": "/" + b + "/x"},
+            {"target": "//u:p@" + b + "/x", "expected": "//u:p@" + b + "/x"},
+        );
+    }
+
+    private testAuthorityTarget(string path, string expected) {
+        string msg = sprintf("target %y", path);
+        hash<auto> r = mgr.request("http://" + a, "GET", path, NOTHING, NOTHING, 30000);
+        assertEq("A", r.body, msg);
+        checkA(("GET " + expected + " " + a,), msg + ", request()");
+
+        r = mgr.request("http://" + a, "GET", path, NOTHING, NOTHING, 30000, True,
+            <HttpClientRequestOptions>{"max_response_body_size": 1000});
+        assertEq("A", r.body, msg);
+        checkA(("GET " + expected + " " + a,), msg + ", request() with max_response_body_size");
+
+        r = mgr.requestAsync("http://" + a, "GET", path).get(30s);
+        assertEq("A", r.body, msg);
+        checkA(("GET " + expected + " " + a,), msg + ", requestAsync()");
+
+        r = new HttpClientRequestPollOperation(mgr, "http://" + a, "GET", NOTHING, NOTHING,
+            <HttpClientRequestPollOptions>{"path": path}).startAsync().get(30s);
+        assertEq("A", r.body, msg);
+        checkA(("GET " + expected + " " + a,), msg + ", path option");
+    }
+
+    redirectTest() {
+        # the location "next" is resolved against the URL of the request on A
+        string path = "/d/redir?t=12:00&e=a@" + b;
+        list<string> expected = ("GET " + path + " " + a, "GET /d/next " + a);
+        hash<auto> r = mgr.request("http://" + a, "GET", path, NOTHING, NOTHING, 30000);
+        assertEq("A", r.body);
+        assertEq("http://" + a + "/d/next", r.effective_url);
+        checkA(expected, "redirect, request()");
+
+        r = mgr.request("http://" + a, "GET", path, NOTHING, NOTHING, 30000, True,
+            <HttpClientRequestOptions>{"max_response_body_size": 1000});
+        assertEq("A", r.body);
+        assertEq("http://" + a + "/d/next", r.effective_url);
+        checkA(expected, "redirect, request() with max_response_body_size");
+
+        r = mgr.requestAsync("http://" + a, "GET", path).get(30s);
+        assertEq("A", r.body);
+        checkA(expected, "redirect, requestAsync()");
+    }
+
+    wholeUrlTest() {
+        # a whole URL with a ':' before an '@' in its query is ambiguous, and is refused before anything is sent
+        string url = "http://" + a + target();
+        assertThrows("HTTPCLIENT-URL-ERROR", \mgr.openStream(), (url,));
+        checkNone("openStream()");
+        assertThrows("HTTPCLIENT-URL-ERROR", \mgr.request(), (url, "GET", "", NOTHING, NOTHING, 30000));
+        checkNone("whole-URL request()");
+        assertThrows("HTTPCLIENT-URL-ERROR", \mgr.request(), (url, "GET", "", NOTHING, NOTHING, 30000, True,
+            <HttpClientRequestOptions>{"max_response_body_size": 1000}));
+        checkNone("whole-URL request() with max_response_body_size");
+        assertThrows("HTTPCLIENT-URL-ERROR", \mgr.requestAsync(), (url, "GET", ""));
+        checkNone("whole-URL requestAsync()");
+        assertThrows("HTTPCLIENT-URL-ERROR", sub () { new HttpClientRequestPollOperation(mgr, url); });
+        checkNone("whole-URL HttpClientRequestPollOperation");
+    }
+}

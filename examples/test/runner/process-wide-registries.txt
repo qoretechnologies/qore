@@ -267,11 +267,16 @@ getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getType
 getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeCache data-provider-types
 getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeEx data-provider-types
 getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeRoot data-provider-types
+entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironment data-provider-factories
 reader - qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironmentWithReport
+entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::loadTypesFromEnvironment data-provider-types
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-types
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
 entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
+entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories data-provider-factories
+entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactoriesWithReport data-provider-factories
+entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerKnownTypes data-provider-types
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerShutdownHandler data-provider-shutdown-handlers
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerStaticInitializer data-provider-static-init
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
@@ -285,10 +290,12 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::setT
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shutdown data-provider-shutdown-handlers
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryGetFactoryInfoAsData
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadProviderForConnectionFromEnv
+gate - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadTypeFromPath
 gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
@@ -436,6 +443,7 @@ getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc Fi
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandler
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlerInfo
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlers
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getRestrictedDomainText  # names the domains for an option string error
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::registerHandler
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::setConnectionFilter
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::tryRegisterHandler
@@ -538,14 +546,14 @@ entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::runIndexWorke
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::addActionToCache
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::addAppToCache
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkActionSummaries
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkChange
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkDataIndex
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkLogAccess
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkPublishedIndexChange
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkRawMetadataIndex
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkSchemeModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkSchemeModule
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getAllAppModulesToLoad provider-index
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getAllCachedActions
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getCachedApps
@@ -576,6 +584,7 @@ getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderInd
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadataForApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetAppInfo
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetConnectionAlternativeActions
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryLoadModule
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndex provider-index
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic
@@ -612,6 +621,7 @@ getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getReran
 getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
 getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
 getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
+gate - qlib/QoreRagTypes.qm RagProviderRegistry::loadProviderModule
 entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
 entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
 entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
@@ -624,6 +634,7 @@ getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::ge
 getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
+gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 gate - qlib/RestClientDataProvider/RestClientDataProvider.qm module::init
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys

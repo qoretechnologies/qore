@@ -268,27 +268,19 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         );
 
         #! Header names that always carry credentials and are redacted in connection information, in lower case
-        /** @since ConnectionProvider 3.1
-        */
-        const hash<string, bool> SensitiveHeaders = {
-            "authorization": True,
-            "proxy-authorization": True,
-            "cookie": True,
-            "set-cookie": True,
-            "x-api-key": True,
-            "api-key": True,
-            "apikey": True,
-            "x-auth-token": True,
-            "x-amz-security-token": True,
-            "unstructured-api-key": True,
-            "ocp-apim-subscription-key": True,
-            "x-key": True,
-        };
+        /** The same header names are bound to the origin of a request on HTTP redirects; this is
+            @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders"
 
-        #! Text of the case-insensitive regex literal used by @ref isSensitiveHeader()
-        /** @since ConnectionProvider 3.1
+            @since ConnectionProvider 3.1
         */
-        const string SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+        const hash<string, bool> SensitiveHeaders = Qore::HttpCredentialHeaders;
+
+        #! Text of the case-insensitive regex matching the names of further sensitive headers
+        /** This is @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern"
+
+            @since ConnectionProvider 3.1
+        */
+        const string SensitiveHeaderPattern = Qore::HttpCredentialHeaderPattern;
     }
 
     private:internal {
@@ -1114,9 +1106,8 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.1
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
-        string lname = name.lwr();
-        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
-        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+        # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
+        return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
     }
 
     #! Returns a byte string: a string in ISO-8859-1 that holds the given bytes, one character per byte
@@ -1510,6 +1501,9 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             if (exists src.token_api_key_header) {
                 push extra, src.token_api_key_header;
+            }
+            if (exists src.sensitive_headers) {
+                extra += src.sensitive_headers;
             }
         }
         return {
@@ -3357,11 +3351,28 @@ scheme://user:pass@hostname:port/path
 
         This method can be overloaded in connections where are options created dynamically for example
 
+        A \c sensitive_headers option (such as the one of @ref HttpConnection, which the connections that take its
+        options have too) is checked here: a name that is not a non-empty string or that contains a control
+        character is rejected when the connection is created, as the clients and connection managers of the
+        connection would reject it, and as the names are used to redact header options in connection information
+
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
-        return ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
+        hash<auto> rv = ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
             check_required);
+        if (exists rv.sensitive_headers) {
+            try {
+                HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(rv.sensitive_headers);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SENSITIVE-HEADER-ERROR") {
+                    rethrow;
+                }
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: invalid \"sensitive_headers\" option: %s",
+                    name, ex.desc);
+            }
+        }
+        return rv;
     }
 
     #! Common construtor implementation

@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreOpenFlags.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/TypedHashDecl.h>
 #include "qore/intern/qore_program_private.h"
@@ -116,13 +117,11 @@ struct QoreSandboxMembers {
 static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
 #endif
 
-//! true if the messages of a file-system policy are for code that is not given the paths of the policy's configuration
-/** The sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
-    external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
-    library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
-    qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
-*/
-static bool qore_fs_policy_msg_restricted() {
+// the sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
+// external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
+// library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
+// qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
+bool qore_fs_policy_msg_restricted() {
     return qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr);
 }
 
@@ -794,7 +793,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
                 qore_msg_path(path).c_str());
         } else {
             xsink->raiseException("SANDBOX-CONFIG-ERROR", "Allowed path '%s' is outside sandbox root '%s'",
-                canon.c_str(), outside_root.c_str());
+                qore_msg_path(canon.c_str()).c_str(), qore_msg_path(outside_root.c_str()).c_str());
         }
     }
     return rc;
@@ -935,8 +934,12 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
     }
     // Canonicalize the path; a path that cannot be resolved is a resolution failure and not a
     // policy decision, so SANDBOX-PATH-ERROR is propagated rather than reported as a denial
-    std::string canon = priv->canonicalize(path, xsink);
-    if (*xsink) {
+    // canonicalized into a sink of its own: the caller's sink can hold an exception already, which is no failure of
+    // this check (qore#8669)
+    ExceptionSink canon_xsink;
+    std::string canon = priv->canonicalize(path, &canon_xsink);
+    if (canon_xsink) {
+        xsink->assimilate(canon_xsink);
         return false;
     }
 
@@ -1553,8 +1556,9 @@ struct qore_net_security_private {
 #ifndef _Q_WINDOWS
         } else if (addr->sa_family == AF_UNIX) {
             const struct sockaddr_un* sun = reinterpret_cast<const struct sockaddr_un*>(addr);
-            return std::string("UNIX socket ") + std::string(sun->sun_path,
-                strnlen(sun->sun_path, sizeof(sun->sun_path)));
+            // the path is shown valid in the default encoding (qore#9064)
+            return std::string("UNIX socket ") + qore_msg_path(std::string(sun->sun_path,
+                strnlen(sun->sun_path, sizeof(sun->sun_path))).c_str());
 #endif
         } else {
             return "<unknown>";
@@ -8659,12 +8663,6 @@ int q_sandbox_pinned_statvfs(QoreSandboxManager& sm, const char* name, struct st
 #endif
 }
 #endif
-
-//! the access mode bits of open(2) flags: exactly O_RDONLY, O_WRONLY and O_RDWR
-/** O_ACCMODE is not used for this: musl defines it as (03 | O_SEARCH), and its O_SEARCH is O_PATH, so with it the
-    pinned-path code would accept O_PATH as part of the access mode (glibc defines O_ACCMODE as 03)
-*/
-static constexpr int QORE_OPEN_ACCESS_MODE = O_RDONLY | O_WRONLY | O_RDWR;
 
 int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, int amode, ExceptionSink* xsink) {
 #ifdef _Q_WINDOWS

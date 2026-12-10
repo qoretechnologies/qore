@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../EncodingCapability.qm
 
 %exec-class GetMaskedUrlSchemeTest
 
@@ -35,12 +36,44 @@ class GetMaskedUrlSchemeTest inherits QUnit::Test {
         # the string is returned as given: its encoding too
         string s = convert_encoding("ftp", "ISO-8859-1");
         assertEq("ISO-8859-1", get_masked_url_scheme(s).encoding());
+        # a scheme in an encoding whose bytes are not those of its characters in UTF-8 is read as text and returned as
+        # given (qore#9022)
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
+        foreach string enc in ("UTF-16LE", "UTF-16BE", "IBM037") {
+            *string reason = encoding_cannot_convert(enc, "http");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string e = convert_encoding("http", enc);
+            string rv = get_masked_url_scheme(e);
+            assertEq(binary(e), binary(rv), enc);
+            assertEq(enc, rv.encoding(), enc);
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
+        }
     }
 
     invalidTest() {
         map assertEq("<masked>", get_masked_url_scheme($1), sprintf("%y", $1)), Invalid;
-        # bytes that are not ASCII letters in another encoding are not a scheme
-        assertEq("<masked>", get_masked_url_scheme(convert_encoding("http", "UTF-16LE")));
+        # a string in another encoding is read as text (qore#9022): one whose text is not a scheme gives "<masked>"
+        list<string> skipped = ();
+        foreach string enc in ("UTF-16LE", "UTF-16BE", "IBM037") {
+            *string reason = encoding_cannot_convert(enc, "usr:pw-");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string pw = "pw-" + get_random_string();
+            string rv = get_masked_url_scheme(convert_encoding("usr:" + pw, enc));
+            assertEq(binary("<masked>"), binary(convert_encoding(rv, "UTF-8")), enc);
+            assertEq(-1, binary(rv).find(binary(convert_encoding(pw, enc))), enc + ": no password");
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
+        }
     }
 
     noSchemeTest() {

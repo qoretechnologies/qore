@@ -68,6 +68,10 @@ public hashdecl HttpClientRequestPollOptions {
     *int max_connect_retries;
 
     #! The maximum number of redirects to follow; the \c max_redirects option of the connection manager if not set
+    /** It can only lower the manager's limit: a value above the manager's \c max_redirects option is taken as that
+        option, and a negative value is refused (see @ref HttpClientConnectionManager::getRequestMaxRedirects()
+        "HttpClientConnectionManager::getRequestMaxRedirects()"; qore#9035)
+    */
     *int max_redirects;
 
     #! If @ref True, redirect responses are returned instead of followed; the \c redirect_passthru option of the
@@ -107,6 +111,37 @@ public hashdecl HttpClientRequestPollOptions {
     /** @since HttpClientIo 1.0
     */
     *int max_response_body_size;
+
+    #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
+    #! alongside the headers that carry credentials by their names (see @ref HttpUtil::HttpRedirectFollower)
+    /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
+
+        @since HttpClientIo 1.0
+    */
+    *list<string> sensitive_headers;
+
+    #! The request target (a path with any query), given separately from the URL of the operation
+    /** If set, only the scheme, host, and port of the URL are used, and its path and query are ignored, as with
+        @ref HttpClientConnectionManager::request(): the target is percent-encoded where necessary (see
+        @ref HttpUtil::HttpRedirectFollower::encodeTarget() "HttpRedirectFollower::encodeTarget()"), any fragment is
+        removed, as from the path of the URL, so it is never sent to the server, and a \c "/" is prepended if it does
+        not start with one; it is never parsed as part of a URL, so a \c ":" or an \c "\@"
+        in it (ex: <tt>/p?t=12:00&e=a\@b.example</tt>) or a target that starts with \c "//" cannot change the host
+        that the request is sent to (qore#8827)
+
+        @since HttpClientIo 1.0
+    */
+    *string path;
+}
+
+#! The settlement of the Future of an HttpClientRequestPollOperation, made once the operation's lock is released
+hashdecl HttpClientRequestSettlement {
+    #! The Promise of the operation
+    Promise promise;
+    #! The output, if the operation completed
+    auto output;
+    #! The error, if the operation failed or was canceled
+    *hash<ExceptionInfo> error;
 }
 
 #! A non-blocking HTTP request with an @ref HttpClientConnectionManager that follows redirects
@@ -114,7 +149,9 @@ public hashdecl HttpClientRequestPollOptions {
     the calling thread: connection readiness is waited for with the connection manager's event notifiers, and the
     response is read from the stream as it arrives, so the operation can be driven by
     @ref Qore::Socket::poll() "Socket::poll()" in a loop (see @ref Qore::AbstractPollOperation), or started in the
-    background with @ref startAsync(), which returns a Future for the response.
+    background with @ref startAsync(), which returns a Future for the response.  The Future is settled after the
+    operation released its lock, and the method that settles it uses the operation no more after that, so the caller
+    can delete the operation as soon as the Future returns without a lock error (qore#9101).
 
     The request follows redirects like @ref HttpClientConnectionManager::request(), with the rules of
     @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower": the cookie jar of the connection manager supplies the
@@ -239,14 +276,21 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         *Promise promise;
         #! True once @ref promise was resolved or rejected
         bool promise_done = False;
+        #! The settlement of @ref promise that the method that made it passes on once it released the lock
+        *hash<HttpClientRequestSettlement> settlement;
 
         #! Serializes the caller, async I/O controller workers, and cancellation
+        /** A method that the async I/O controller calls, or that settles the Future, locks it through a local
+            reference (\c m_pin), so that an operation deleted in another thread while the method holds the lock does
+            not destroy the lock with it (\c LOCK-ERROR)
+        */
         Mutex m();
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
     /** @param mgr the connection manager to use; the operation does not close it
-        @param url the absolute URL of the request, including any path and query; user information is not used
+        @param url the absolute URL of the request, including any path and query (unless the \c path option gives
+        the request target); user information is not used
         @param method the HTTP method
         @param headers request headers
         @param body the request body, if any
@@ -257,11 +301,19 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field frames the message or is specific to the connection
         (see @ref httpclientio_request_headers)
+        @throw HTTPCLIENT-OPTION-ERROR the \c max_redirects option is negative
     */
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
+        # a negative redirect limit is refused before any I/O; the limit is capped at the manager's limit when the
+        # redirect follower is created (getFollower()), so that a value that a subclass changes in the options after
+        # construction is capped too; a subclass that overrides getFollower() makes its own follower, as the cap is a
+        # bound for callers of the operation, not a privilege boundary against its subclasses (qore#9035)
+        if (exists self.opts.max_redirects) {
+            mgr.getRequestMaxRedirects(self.opts.max_redirects);
+        }
         check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
             check_http_request_body(method, headers, body, self.opts.body_streaming);
@@ -289,7 +341,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         }
         self.url = url;
         self.method = method;
-        path = HttpRedirectFollower::encodeTarget(parts[2] ?? "");
+        # a target given separately is never joined to the URL and parsed with it, where a ':' and an '@' in it could
+        # be read as user information and the text after the '@' as the host (qore#8827)
+        path = HttpRedirectFollower::encodeTarget(exists self.opts.path ? self.opts.path : (parts[2] ?? ""));
         if (path !~ /^\//) {
             path = "/" + path;
         }
@@ -415,7 +469,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         instead of being raised.
     */
     *hash<SocketPollInfo> continuePoll() {
-        AutoLock al(m);
+        # the Future is settled last, once the lock is released, and nothing of the operation is used then: the
+        # caller that it wakes can delete the operation at once (qore#9101)
+        *hash<HttpClientRequestSettlement> s;
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        on_exit s = remove settlement;
         while (True) {
             try {
                 return continuePollIntern();
@@ -460,7 +521,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     HttpCancellableFuture startAsync() {
         Future f;
         {
-            AutoLock al(m);
+            Mutex m_pin = m;
+            AutoLock al(m_pin);
             if (promise) {
                 throw "HTTPCLIENT-STATE-ERROR", sprintf("operation %y was already started", opts.goal);
             }
@@ -487,7 +549,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         @return @ref True if the operation was canceled, @ref False if it was already complete
     */
     bool cancel() {
-        AutoLock al(m);
+        # the Future is settled once the lock is released (qore#9101)
+        *hash<HttpClientRequestSettlement> s;
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        on_exit s = remove settlement;
         if (done || state == ST_ABORTED) {
             return False;
         }
@@ -502,7 +570,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Aborts the operation
     abort() {
-        AutoLock al(m);
+        Mutex m_pin = m;
+        AutoLock al(m_pin);
         cancelStream();
         if (!done) {
             state = ST_ABORTED;
@@ -511,7 +580,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
 
     #! Called by an async I/O controller when the operation completes, fails, times out, or is canceled
     nothing onComplete(hash<SocketPollResultInfo> result) {
-        AutoLock al(m);
+        # the Future is settled once the lock is released (qore#9101)
+        *hash<HttpClientRequestSettlement> s;
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        m_pin.lock();
+        on_exit m_pin.unlock();
+        on_exit s = remove settlement;
         if (done) {
             return;
         }
@@ -594,8 +669,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 "cookie_jar": opts.cookie_jar,
                 "cookies": opts.cookies,
             });
+            *list<string> sh = mgr.getSensitiveHeaders();
+            if (opts.sensitive_headers) {
+                sh = sh ? sh + opts.sensitive_headers : opts.sensitive_headers;
+            }
             rf = new HttpRedirectFollower(url, path, method, headers, body,
-                opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru());
+                mgr.getRequestMaxRedirects(opts.max_redirects), opts.redirect_passthru ?? mgr.getRedirectPassthru(),
+                sh);
             # the URLs in its errors are given with their sensitive query values masked
             rf.setDiagnosticMask(\http_client_diagnostic_target());
         }
@@ -856,6 +936,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     }
 
     #! Makes the output available
+    /** Called with the operation's lock held; the Future of an operation started with @ref startAsync() is resolved
+        with the output once the lock is released (see @ref settle())
+    */
     private complete(auto output) {
         endStream();
         self.output = output;
@@ -863,16 +946,38 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         state = ST_COMPLETE;
         if (promise && !promise_done) {
             promise_done = True;
-            promise.set(output);
+            settlement = <HttpClientRequestSettlement>{
+                "promise": promise,
+                "output": output,
+            };
         }
     }
 
     #! Rejects the Future of an operation started with @ref startAsync()
+    /** Called with the operation's lock held; the Future is rejected once the lock is released (see @ref settle())
+    */
     private rejectIntern(hash<ExceptionInfo> ex) {
         endStream();
         if (promise && !promise_done) {
             promise_done = True;
-            promise.setError(ex.err, ex.desc, ex.arg);
+            settlement = <HttpClientRequestSettlement>{
+                "promise": promise,
+                "error": ex,
+            };
+        }
+    }
+
+    #! Settles the Future of the operation, if a settlement was made; called once the operation's lock is released
+    /** Uses nothing of the operation: the caller that the Future wakes can delete the operation at once (qore#9101)
+    */
+    private static settle(*hash<HttpClientRequestSettlement> s) {
+        if (!s) {
+            return;
+        }
+        if (s.error) {
+            s.promise.setError(s.error.err, s.error.desc, s.error.arg);
+        } else {
+            s.promise.set(s.output);
         }
     }
 

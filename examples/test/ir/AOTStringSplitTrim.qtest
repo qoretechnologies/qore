@@ -97,6 +97,14 @@ class AOTStringSplitTrimTest inherits QUnit::Test {
         assertLine(out, "text-index: [[\"item_1\", \"item_2\", \"item_3\"], [\"item_4\", \"\", \"item_5\"], []]");
         assertLine(out, "big: [2000, \"f0\", \"f1999\"]");
         assertLine(out, "UTF-16LE-result-encoding: [\"UTF-16LE\", \"UTF-16LE\", \"UTF-16LE\"]");
+        assertLine(out, "generic-utf16-le-bom-enc: [\"UTF-16LE\", \"UTF-16LE\", \"UTF-16LE\"]");
+        assertLine(out, "generic-utf16-le-bom-text: [\"A\", \"B\", \"€\"]");
+        assertLine(out, "generic-utf16-be-bom-enc: [\"UTF-16BE\", \"UTF-16BE\", \"UTF-16BE\"]");
+        assertLine(out, "generic-utf16-be-bom-text: [\"A\", \"\uFEFFB\", \"C\"]");
+        assertLine(out, "generic-utf16-nobom-enc: [\"UTF-16\", \"UTF-16BE\", \"UTF-16\"]");
+        assertLine(out, "generic-utf16-nobom-text: [\"A\", \"\uFEFFB\", \"C\"]");
+        assertRegex("(?m)^generic-utf16-odd-error: \\[\"ENCODING-CONVERSION-ERROR\", .*, \"<string>::split\", "
+            + "\"builtin\"\\]$", out);
         assertLine(out, "ISO-8859-1-multi-byte: [\"é,\", \"b,,\"]");
         assertLine(out, "enum-long-separator: [\"x\", \"y\"]");
         # a text that is not valid UTF-8 is split at the separator with its invalid byte kept

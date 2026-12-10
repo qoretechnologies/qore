@@ -197,7 +197,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
         try {
             rv = doGetAny(path);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.arg.status_code == 404) {
+            if (get_exception_arg_hash(ex.arg).status_code == 404) {
                 throw "CONVERTAPI-UNKNOWN-CONVERTER", sprintf("no converter from %y to %y", from, to), ex.arg;
             }
             rethrow;

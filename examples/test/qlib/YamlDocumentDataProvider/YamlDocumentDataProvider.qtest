@@ -10,6 +10,8 @@
 %requires yaml
 %requires DataProvider
 %requires YamlDocumentDataProvider
+%requires FsUtil
+%requires ../../EncodingCapability.qm
 
 %exec-class YamlDocumentDataProviderTest
 
@@ -28,6 +30,7 @@ class YamlDocumentDataProviderTest inherits QUnit::Test {
         addTestCase("provider from path", \testProviderFromPath());
         addTestCase("provider from stream", \testProviderFromStream());
         addTestCase("provider info", \testProviderInfo());
+        addTestCase("the name and description give no password", \nameUserInfoTest());
         addTestCase("record iteration", \testRecordIteration());
 
         # Options tests
@@ -69,6 +72,9 @@ class YamlDocumentDataProviderTest inherits QUnit::Test {
         addTestCase("write-data action returns the generated data", \testWriteDataAction());
         addTestCase("writer advertises an open record type", \testWriterOpenRecordType());
         addTestCase("write action writes its file when the action completes", \testWriteActionFile());
+        addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
+        addTestCase("the error for a file that cannot be opened gives no password", \openErrorUserInfoTest());
+        addTestCase("a file error with the password in another form is masked whole", \maskPathErrorTest());
         set_return_value(main());
     }
 
@@ -639,5 +645,272 @@ scalar value";
         assertNothing(provider.getRecordType());
         assertEq({}, provider.getOrNothingRecordTypeWithOptions());
         assertNothing(provider.getCreateRecordTypeWithOptions());
+    }
+
+    #! the name and description of the YAML document providers give its location with any password masked (qore#9022)
+    nameUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        TmpDir tmp("qore-name-userinfo-");
+        string dir = tmp.path + "/usr:" + secret + "@hostx";
+        mkdir(dir);
+        string path = dir + "/in.yaml";
+        writeFile(path, "a: 1\n");
+        YamlDocumentReadDataProvider reader({"path": path});
+        checkMasked(reader.getName(), secret, "name");
+        checkMasked(reader.getDesc(), secret, "description");
+        assertRegex("^YAML document provider for file: .*/usr:<masked>@hostx/in\\.yaml$", reader.getDesc());
+        checkNoRecordCreation(reader, secret);
+
+        YamlDocumentWriteDataProvider writer({"path": dir + "/out.yaml"});
+        checkMasked(writer.getName(), secret, "name");
+        checkMasked(writer.getDesc(), secret, "description");
+        assertRegex("^YAML document write provider for file: .*/usr:<masked>@hostx/out\\.yaml$", writer.getDesc());
+
+        # an ordinary path is given as is
+        string plain = tmp.path + "/plain.yaml";
+        writeFile(plain, "a: 1\n");
+        assertEq(plain, (new YamlDocumentReadDataProvider({"path": plain})).getName());
+    }
+
+    #! Creates a file with the given contents
+    private static writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(contents);
+        f.close();
+    }
+
+    #! Checks that a provider name or description gives the location with the password masked
+    private checkMasked(string text, string secret, string label) {
+        assertEq(-1, text.find(secret), label + " gives no password: " + text);
+        assertRegex("usr:<masked>@hostx/", text, label);
+    }
+
+    #! Checks that creating a record in a read-only provider fails with no password in the error
+    private checkNoRecordCreation(AbstractDataProvider provider, string secret) {
+        try {
+            provider.createRecord({"a": 1});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, get_exception_string(ex).find(secret), "the error gives no password: " + ex.desc);
+            assertRegex("usr:<masked>@hostx/", ex.desc);
+        }
+    }
+
+    #! the names, descriptions and errors of the providers give no password of a location in an encoding that is
+    #! not compatible with ASCII (qore#9022)
+    encodedNameTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # a writer can create its file, and the bytes of such a location have no '/', so the file would be made in
+        # the working directory: the test works in a directory of its own
+        TmpDir tmp("qore-name-encoding-");
+        string cwd = getcwd();
+        chdir(tmp.path);
+        on_exit chdir(cwd);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            *string reason = encoding_cannot_convert(enc, "/nodir/usr:pw@hostx/f.yaml");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string path = convert_encoding("/nodir/usr:" + secret + "@hostx/f.yaml", enc);
+            foreach hash<auto> i in (getEncodedProviders().pairIterator()) {
+                string label = enc + ": " + i.key;
+                AbstractDataProvider p;
+                try {
+                    p = i.value(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    checkNoSecret(get_exception_string(ex), secret, enc, label + ": error");
+                    continue;
+                }
+                checkNoSecret(p.getName(), secret, enc, label + ": name");
+                assertRegex("usr:<masked>@hostx/f\\.", convert_encoding(p.getName(), "UTF-8"), label + ": name");
+                checkNoSecret(p.getDesc() ?? "", secret, enc, label + ": description");
+            }
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
+        }
+    }
+
+    #! Returns the providers checked with a location in another encoding
+    private hash<string, code> getEncodedProviders() {
+        return {
+            "YAML read": AbstractDataProvider sub (string path) {
+                return new YamlDocumentReadDataProvider({"path": path});
+            },
+            "YAML write": AbstractDataProvider sub (string path) {
+                return new YamlDocumentWriteDataProvider({"path": path});
+            },
+        };
+    }
+
+    #! Checks that a text gives no password as is, in the given encoding or in UTF-16
+    private checkNoSecret(string text, string secret, string enc, string label) {
+        binary b = binary(text);
+        foreach string form in (secret, convert_encoding(secret, enc), convert_encoding(secret, "UTF-16LE")) {
+            assertEq(-1, b.find(binary(form)), label + ": no password");
+        }
+    }
+
+    #! the error for a file that cannot be opened gives its path with any password masked (qore#9022)
+    openErrorUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string nul = chr(0);
+        string path = "/nodir/usr:" + secret + "@hostx/f.yaml";
+        # why the iconv library of the platform cannot convert to and from IBM037 (musl has no EBCDIC)
+        *string reason = encoding_cannot_convert("IBM037", "/nodir/usr:pw@hostx/f.yaml");
+        # (path, the message expected, or NOTHING for "<masked>"); NOTHING for a case that the platform cannot run
+        list<*list<auto>> cases = (
+            (path, "^cannot open '/nodir/usr:<masked>@hostx/f\\.yaml': "),
+            reason ? NOTHING : (convert_encoding(path, "IBM037"), NOTHING),
+            (convert_encoding(path, "UTF-16LE"), NOTHING),
+            ("/nodir/usr:" + secret + nul + "@hostx/f.yaml", NOTHING),
+        );
+        list<string> forms = (secret,);
+        if (!reason) {
+            forms += convert_encoding(secret, "IBM037");
+        }
+        forms += convert_encoding(secret, "UTF-16LE");
+        foreach *list<auto> c in (cases) {
+            if (!c) {
+                continue;
+            }
+            string label = sprintf("case %d", $#);
+            try {
+                YamlDocumentReadDataProvider p({"path": c[0]});
+                p.searchRecords().next();
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILE-OPEN2-ERROR", ex.err, label);
+                if (c[1]) {
+                    assertRegex(c[1], ex.desc, label);
+                } else {
+                    assertEq("<masked>", ex.desc, label);
+                }
+                binary b = binary(get_exception_string(ex));
+                foreach string form in (forms) {
+                    assertEq(-1, b.find(binary(form)), label + ": no password");
+                }
+            }
+        }
+        # the path of a file without user information is given as is
+        try {
+            YamlDocumentReadDataProvider p({"path": "/nodir/plain.yaml"});
+            p.searchRecords().next();
+            fail("plain: expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-OPEN2-ERROR", ex.err);
+            assertRegex("^cannot open '/nodir/plain\\.yaml': ", ex.desc);
+        }
+        if (reason) {
+            testSkip("%s", reason);
+        }
+    }
+
+    #! a file error that gives the password in another form after the path is masked whole (qore#9022)
+    maskPathErrorTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string path = "/nodir/usr:" + secret + "@hostx/f.yaml";
+        # the path as given is masked in place
+        assertEq("cannot open '/nodir/usr:<masked>@hostx/f.yaml': No such file or directory",
+            YamlMaskProbe::maskError("cannot open '" + path + "': No such file or directory", path));
+        # a message that gives the password a second time, in another form than the path, is masked whole
+        foreach string desc in ("cannot open '" + path + "' (usr:" + secret + "@hostx)",
+                "cannot open '" + path + "' in /nodir/usr:" + secret + "@hostx",
+                "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/",
+                # the password alone, in text that is no URL
+                "cannot open '" + path + "': " + secret,
+                secret + ": cannot open '" + path + "'",
+                "cannot open '" + path + "' (" + secret + ")") {
+            assertEq("<masked>", YamlMaskProbe::maskError(desc, path), sprintf("case %d", $#));
+        }
+        # a message with the path that the URL parser would refuse as a whole (the path's '/' before its ':' and its
+        # '@' is an ambiguous authority in it, and so is a ':' without a port) has the path masked in place
+        # (qore#8827)
+        foreach string desc in ("cannot open '" + path + "': No such file or directory (errno: 2)",
+                path + ": x/y:z@w", "a:b/" + path + "?#@") {
+            assertEq(replace(desc, path, "/nodir/usr:<masked>@hostx/f.yaml"),
+                YamlMaskProbe::maskError(desc, path), sprintf("in-place case %d", $#));
+        }
+        # a path that get_masked_url() masks whole, as the URL parser finds an ambiguous authority in it, has no
+        # password that can be found in the rest of the message, so the message is masked whole, also when it gives
+        # the password alone (qore#8827)
+        foreach string upath in ("usr:" + secret + "/x@hostx/f.yaml", "nodir/usr:" + secret + "?x@hostx/f.yaml",
+                "http://usr:" + secret + "/x@hostx/f.yaml", "usr:" + secret + "#x@hostx/f.yaml") {
+            foreach string desc in ("cannot open '" + upath + "': No such file or directory",
+                    "cannot open '" + upath + "': " + secret,
+                    "cannot open '" + upath + "' (usr:" + secret + "@hostx)") {
+                assertEq("<masked>", YamlMaskProbe::maskError(desc, upath), sprintf("ambiguous path case %d", $#));
+            }
+        }
+        # the fail-safe finds the password in another form than the text that the masking hid in the path (qore#9022)
+        string pw = "Pw" + get_random_string(10);
+        string pw2 = "Qx" + get_random_string(10);
+        # (path, text that gives the password in the rest of the message)
+        list<list<string>> forms = (
+            # the parser reads a longer span than the password, up to a '/' or a later '@'
+            ("/nodir/usr:" + pw + "/x@hostx/f.yaml", pw),
+            ("/nodir/usr:" + pw + "@hostx/qz@vw/f.yaml", pw),
+            ("/nodir/usr:qz@" + pw + "@hostx/f.yaml", pw + "@hostx"),
+            # two user information parts
+            ("/a/u1:" + pw + "@h1/b/u2:" + pw2 + "@h2/f.yaml", pw),
+            ("/a/u1:" + pw + "@h1/b/u2:" + pw2 + "@h2/f.yaml", pw2),
+            # percent-encoded, in the message or in the path
+            ("/nodir/usr:" + pw + "@hostx/f.yaml", "%50" + pw.substr(1)),
+            ("/nodir/usr:" + pw + "@hostx/f.yaml", "usr:%50" + pw.substr(1) + "@hostx"),
+            ("/nodir/usr:%50" + pw.substr(1) + "@hostx/f.yaml", pw),
+            ("/nodir/usr:qz%2Fvw" + pw + "@hostx/f.yaml", "qz/vw" + pw),
+            # in another case
+            ("/nodir/usr:" + pw + "@hostx/f.yaml", pw.upr()),
+            ("/nodir/usr:" + pw + "@hostx/f.yaml", pw.lwr()),
+            # a character composed (NFC) in the path and decomposed (NFD) in the message, and the reverse
+            ("/nodir/usr:p\u00e4" + pw + "@hostx/f.yaml", "pa\u0308" + pw),
+            ("/nodir/usr:pa\u0308" + pw + "@hostx/f.yaml", "p\u00e4" + pw),
+            # escaped
+            ("/nodir/usr:" + pw + "'x@hostx/f.yaml", pw + "\\'x"),
+            ("/nodir/usr:" + pw + "\"x@hostx/f.yaml", sprintf("%y", pw + "\"x")),
+        );
+        foreach list<string> f in (forms) {
+            string label = sprintf("form case %d", $#);
+            string desc = "cannot open '" + f[0] + "': No such file or directory";
+            # the path alone is masked in place, so that the message is masked whole only for the other form
+            assertNeq("<masked>", YamlMaskProbe::maskError(desc, f[0]), label + ": in place");
+            foreach string d in (desc + " (" + f[1] + ")", f[1] + ": " + desc) {
+                assertEq("<masked>", YamlMaskProbe::maskError(d, f[0]), label);
+            }
+        }
+        # an empty password is masked by get_masked_url(), but no text of it can be found: the message is masked
+        # whole
+        assertEq("<masked>", YamlMaskProbe::maskError("cannot open '/nodir/usr:@hostx/f.yaml': x",
+            "/nodir/usr:@hostx/f.yaml"), "empty password");
+        # a password without letters or digits cannot be compared in other forms: the message is masked whole
+        assertEq("<masked>", YamlMaskProbe::maskError("cannot open '/nodir/usr:-.-@hostx/f.yaml': x",
+            "/nodir/usr:-.-@hostx/f.yaml"), "password without letters or digits");
+        # a message that gives the password in a part of the path only, and not the whole path, is masked whole, as
+        # the password cannot be found in it by the path
+        foreach string desc in ("cannot open 'usr:" + secret + "@hostx/f.yaml'",
+                "cannot open '/nodir/usr:" + secret + "@hostx': No such file or directory",
+                "usr:" + secret,
+                # the path cut before the '@', in which no password is found without the path
+                "cannot open '/nodir/usr:" + secret + "': No such file or directory") {
+            assertEq("<masked>", YamlMaskProbe::maskError(desc, path), sprintf("partial case %d", $#));
+        }
+        # a message for a path without a password is given as is
+        assertEq("cannot open '/nodir/f.yaml': x", YamlMaskProbe::maskError("cannot open '/nodir/f.yaml': x",
+            "/nodir/f.yaml"));
+    }
+}
+
+#! gives the masking of file errors of the provider to the test (qore#9022)
+class YamlMaskProbe inherits YamlDocumentReadDataProvider {
+    static string maskError(string desc, string path) {
+        return maskPathError(desc, path);
     }
 }

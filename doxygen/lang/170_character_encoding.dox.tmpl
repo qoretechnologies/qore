@@ -296,13 +296,21 @@ while (i.next()) {
     read after the start.
 
     A string tagged with the byte-order-neutral \c "UTF-16" encoding that starts with a BOM all the same (ex: one
-    made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is converted in the
-    byte order given by the BOM, and the BOM is not converted: @ref Qore::convert_encoding() "convert_encoding()",
-    the concatenation of the string to a string in another encoding, and every other conversion of the string to
-    another encoding (ex: for parsing) give its characters without the BOM; such a string is converted even to its
-    own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()", which give
-    big-endian text without the BOM; without a BOM, the string is big-endian.  The generic \c "UTF-32" encoding
-    behaves the same way: text in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte
+    made with @ref Qore::force_encoding() "force_encoding()" from bytes read without an encoding) is handled in the
+    byte order given by the BOM across string operations as well as conversions: @ref Qore::convert_encoding()
+    "convert_encoding()", concatenation, comparison, and every other conversion of the string to another encoding
+    (ex: for parsing) decode its characters in the BOM's byte order without the BOM; such a string is converted even
+    to its own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()",
+    which give big-endian text without the BOM; without a BOM, the string is big-endian.  Slices and mutations that
+    drop or move a leading BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
+    @ref Qore::split() "split()", @ref Qore::join() "join()", and @ref Qore::strmul() "strmul()") tag the resulting
+    string with the explicit byte-order encoding (\c "UTF-16LE" or \c "UTF-16BE"), and raise
+    \c ENCODING-CONVERSION-ERROR in \c split(), \c join(), and \c strmul() if a truncated code unit follows the BOM
+    (BOM-less odd-length strings keep their raw bytes, matching explicit \c "UTF-16BE").  A slice that does not start
+    at the beginning of the string, a split piece after the first, or a BOM-less @ref Qore::join() "join()" result
+    whose first code unit is U+FEFF or U+FFFE is tagged \c "UTF-16BE" so that character is preserved while ordinary
+    BOM-less slices keep the generic tag.  The generic \c "UTF-32" encoding behaves the same way (using \c "UTF-32LE"
+    and \c "UTF-32BE"): text in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte
     order and is not converted, and no BOM is written when text is converted to it.
 
     The following classes support parsing UTF-16 data by converting it to UTF-8 and processing the UTF-8 data:
