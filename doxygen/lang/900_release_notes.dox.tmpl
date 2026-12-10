@@ -1936,6 +1936,12 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par TLS Exporter Values and Channel Binding
+    @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
+    \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
+    QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that

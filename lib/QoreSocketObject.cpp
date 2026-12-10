@@ -34,6 +34,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/InputStream.h>
 #include <qore/SocketPollOperation.h>
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/qore_socket_private.h"
@@ -1134,6 +1135,8 @@ public:
         StreamAcked,
         SetInputStreamSendBound,
         CheckStreamSendRate,
+        //! an exporter value of the session's TLS connection (qore#9152)
+        TlsExporter,
         //! the number of actions, not an action: every action is declared before it (see actionName() and
         //! dbgQuicQueryAbortValues())
         Count,
@@ -1157,6 +1160,7 @@ public:
             case Action::StreamAcked: return "StreamAcked";
             case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
             case Action::CheckStreamSendRate: return "CheckStreamSendRate";
+            case Action::TlsExporter: return "TlsExporter";
             case Action::Count: break;
         }
         return nullptr;
@@ -1185,6 +1189,11 @@ public:
         min_rate = n_min_rate;
         window_ms = n_window_ms;
         stall_ms = n_stall_ms;
+    }
+
+    //! Sets the arguments of the TlsExporter action (qore#9152)
+    DLLLOCAL void setExporterArgs(QoreTlsExporterArgs&& args) {
+        exporter_args = std::move(args);
     }
 
     //! Sets the arguments of the CheckStreamSendRate action (qore#7280)
@@ -1303,6 +1312,10 @@ public:
                 break;
             }
 
+            case Action::TlsExporter:
+                setTlsExporter(xsink);
+                break;
+
             // not an action
             case Action::Count:
                 assert(false);
@@ -1331,6 +1344,8 @@ private:
     int64_t window_ms = 0;
     int64_t stall_ms = 0;
     bool waiting = false;
+    //! the arguments of the TlsExporter action
+    QoreTlsExporterArgs exporter_args;
 
     DLLLOCAL QoreValue defaultValue() const {
         switch (action) {
@@ -1354,6 +1369,7 @@ private:
             case Action::CipherName:
             case Action::CipherVersion:
             case Action::StreamTrailers:
+            case Action::TlsExporter:
                 return QoreValue();
             // not an action
             case Action::Count:
@@ -1445,6 +1461,18 @@ private:
             return;
         }
         setStringValue(session->getCipherVersion());
+    }
+
+    DLLLOCAL void setTlsExporter(ExceptionSink* xsink) {
+        std::shared_ptr<QuicSession> session = getSession(xsink, "QUIC-SESSION-ERROR",
+            "no QUIC session with id %lld on this socket");
+        if (*xsink) {
+            return;
+        }
+        BinaryNode* b = session->exportKeyingMaterial(exporter_args, "Socket::getQuicTlsExporter", xsink);
+        if (b) {
+            output = b;
+        }
     }
 
     DLLLOCAL void setStringValue(const std::string& str) {
@@ -2675,10 +2703,18 @@ public:
         GetRemoteCertificate,
         SetPinnedCert,
         GetPinnedCert,
+        //! an exporter value of the connection (qore#9152)
+        GetTlsExporter,
     };
 
     DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, Action action)
             : sock(sock), action(action) {
+        sock->ref();
+    }
+
+    //! Returns an exporter value of the connection (qore#9152)
+    DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, QoreTlsExporterArgs&& args)
+            : sock(sock), action(Action::GetTlsExporter), exporter_args(std::move(args)) {
         sock->ref();
     }
 
@@ -2831,6 +2867,15 @@ public:
                     output = b.release();
                 }
                 break;
+
+            case Action::GetTlsExporter: {
+                BinaryNode* b = ssl ? ssl->exportKeyingMaterial(exporter_args, "Socket::getTlsExporter", xsink)
+                    : qore_tls_export_keying_material(nullptr, exporter_args, "Socket::getTlsExporter", xsink);
+                if (b) {
+                    output = b;
+                }
+                break;
+            }
         }
 
         done = true;
@@ -2864,6 +2909,7 @@ private:
             case Action::GetCipherVersion:
             case Action::GetAlpnProtocol:
             case Action::GetRemoteCertificate:
+            case Action::GetTlsExporter:
                 return QoreValue();
         }
         return QoreValue();
@@ -2897,6 +2943,8 @@ private:
     QoreSSLTrustStore* trust_store = nullptr;
     //! the DER bytes of the certificate for Action::SetPinnedCert
     std::string pinned_der;
+    //! the arguments of Action::GetTlsExporter
+    QoreTlsExporterArgs exporter_args;
     bool done = false;
 };
 
@@ -7248,6 +7296,46 @@ QoreObject* qore_socket_object_private::getRemoteCertificate(ExceptionSink* xsin
         return nullptr;
     }
     return rv->take<QoreObject>();
+}
+
+BinaryNode* qore_socket_object_private::getTlsExporter(QoreTlsExporterArgs&& args, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread()) {
+        AutoLocker al(priv->m);
+        qore_socket_private::SslRef ssl = qore_socket_private::get(*priv->socket)->getSsl();
+        return ssl ? ssl->exportKeyingMaterial(args, "Socket::getTlsExporter", xsink)
+            : qore_tls_export_keying_material(nullptr, args, "Socket::getTlsExporter", xsink);
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(so,
+        new QoreSocketObjectTlsStatePollOperation(so, std::move(args)), -1, "getTlsExporter", "tls-state", xsink),
+        xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    if (rv->getType() != NT_BINARY) {
+        // the operation was aborted, as the socket was closed
+        xsink->raiseException("TLS-EXPORTER-ERROR", "Socket::getTlsExporter(): the socket has no TLS connection");
+        return nullptr;
+    }
+    return rv.release().get<BinaryNode>();
+}
+
+BinaryNode* qore_socket_object_private::getQuicTlsExporter(int64_t session_id, QoreTlsExporterArgs&& args,
+        ExceptionSink* xsink) {
+    QoreSocketObjectQuicQueryPollOperation* op = new QoreSocketObjectQuicQueryPollOperation(so,
+        QoreSocketObjectQuicQueryPollOperation::Action::TlsExporter, session_id);
+    op->setExporterArgs(std::move(args));
+    ValueHolder rv(qore_socket_object_exec_quic_query(so, op, "getQuicTlsExporter", xsink), xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    if (rv->getType() != NT_BINARY) {
+        // the operation was aborted, as the socket was closed
+        xsink->raiseException("TLS-EXPORTER-ERROR", "Socket::getQuicTlsExporter(): the QUIC session %lld has no "
+            "TLS connection", static_cast<long long>(session_id));
+        return nullptr;
+    }
+    return rv.release().get<BinaryNode>();
 }
 
 int64 QoreSocketObject::getConnectionId() const {

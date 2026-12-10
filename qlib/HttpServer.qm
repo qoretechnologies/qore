@@ -503,6 +503,10 @@ log("started listener on %s", lh.desc);
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
       request target with a \c "#" is answered with 400, as a request target has no fragment
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+    - the socket of a request gives an exporter value of its TLS connection (or of its HTTP/3 session) with
+      \c getTlsExporter(), with which a handler binds its own authentication to the connection (RFC 9266
+      \c tls-exporter channel binding; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>)
     - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of the
       handler once for each protocol upgrade (\c 101) or HTTP/2 or HTTP/3 extended \c CONNECT stream that it answered
       for but did not start
@@ -14488,10 +14492,11 @@ nothing sub http_send_multiplexed_stream(Socket s, hash<auto> info, int status, 
     handler's own stream only, and raise an exception for another stream, which can be a request of the same client to
     another handler; submitQuicShutdownNotice() and submitQuicShutdown(), which end the whole session, raise an
     exception (qore#7215).  Its other methods are those of its own, unconnected
-    socket, except these, which give what concerns the handler's own request: getQuicSessionId(), getSSLCipherName()
-    and getSSLCipherVersion() (those of its session), and isQuic(), isSecure(), isOpen(), getSocketInfo() and
-    getEncoding() (those of the listener's socket).  shutdown() and close() end the handler's own stream, never its
-    session or the listener's socket.  The class is not exported, so no code outside the module can name it.
+    socket, except these, which give what concerns the handler's own request: getQuicSessionId(), getSSLCipherName(),
+    getSSLCipherVersion() and getTlsExporter() (those of its session), and isQuic(), isSecure(), isOpen(),
+    getSocketInfo() and getEncoding() (those of the listener's socket).  shutdown() and close() end the handler's
+    own stream, never its session or the listener's socket.
+    The class is not exported, so no code outside the module can name it.
 */
 class Http3HandlerSocket inherits Qore::Socket {
     public {
@@ -14570,6 +14575,30 @@ class Http3HandlerSocket inherits Qore::Socket {
     #! Returns the cipher version of the session of the handler's request
     *string getSSLCipherVersion() {
         return real.getQuicSSLCipherVersion(session_id);
+    }
+
+    #! Returns an exporter value of the TLS connection of the session of the handler's request (qore#9152)
+    /** @param label the label of the value; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
+        @param length the length of the value in bytes, from 1 to 1024
+        @param ctx an optional context of at most 65535 bytes
+
+        @return the value of the session, as
+        @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()" gives it
+
+        @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+        @throw QUIC-SESSION-ERROR the session ended
+        @throw HTTP3-HANDLER-SOCKET-ERROR the handler closed the stream of its request
+        @throw TLS-EXPORTER-ERROR the TLS handshake of the session is not complete (a request in 0-RTT early data,
+        which an attacker can replay, gets no value), or OpenSSL could not derive the value
+
+        @note The session carries every request of its client on it, and the value identifies the session, not the
+        request
+
+        @since HttpServer 1.7
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        checkSession(session_id);
+        return real.getQuicTlsExporter(session_id, label, length, ctx);
     }
 
     #! Returns the value of the listener's socket
@@ -14661,6 +14690,11 @@ class Http3HandlerSocket inherits Qore::Socket {
     *string getQuicSSLCipherVersion(int session_id) {
         checkSession(session_id);
         return real.getQuicSSLCipherVersion(session_id);
+    }
+
+    binary getQuicTlsExporter(int session_id, string label, int length, *binary ctx) {
+        checkSession(session_id);
+        return real.getQuicTlsExporter(session_id, label, length, ctx);
     }
 
     AbstractPollOperation<auto> startPollQuicSendStreamingResponse(int session_id, int stream_id, int status_code,
@@ -14941,8 +14975,9 @@ class Http3HandlerSocket inherits Qore::Socket {
     it promised with submitHttp2PushPromise()), and raise an exception for another stream, which can be a request of
     the same client to another handler.  Its other methods are those of its own, unconnected socket, except these,
     which give what concerns the handler's own request: isHttp2(), getHttp2MaxRequestBodySize(), isQuic(),
-    isSecure(), isOpen(), getSocketInfo(), getEncoding(), getSSLCipherName() and getSSLCipherVersion() (those of the
-    connection's socket).  shutdown() and close() end the handler's own stream, never the connection.  Its
+    isSecure(), isOpen(), getSocketInfo(), getEncoding(), getSSLCipherName(), getSSLCipherVersion() and
+    getTlsExporter() (those of the connection's socket).  shutdown() and close() end the handler's own stream,
+    never the connection.  Its
     getPeerInfo() and getRemoteCertificate() are those of its own, unconnected socket: the request context gives the
     peer's information (\c cx."peer-info") and its certificate (\c cx."client-cert"; see
     @ref httpserver_handler_socket).  The class is
@@ -15051,6 +15086,29 @@ class Http2HandlerSocket inherits Qore::Socket {
     #! Returns the value of the connection's socket
     *string getSSLCipherVersion() {
         return real.getSSLCipherVersion();
+    }
+
+    #! Returns an exporter value of the TLS connection of the handler's request (qore#9152)
+    /** @param label the label of the value; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
+        @param length the length of the value in bytes, from 1 to 1024
+        @param ctx an optional context of at most 65535 bytes
+
+        @return the value of the connection's socket
+
+        @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+        @throw TLS-EXPORTER-ERROR the connection is not a TLS connection, or uses TLS 1.2 or earlier without the
+        extended master secret, or OpenSSL could not derive the value
+
+        @throw HTTP2-HANDLER-SOCKET-ERROR the handler closed the stream of its request
+
+        @note The connection carries every request of its client on it, and the value identifies the connection, not
+        the request
+
+        @since HttpServer 1.7
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        checkStream(stream_id);
+        return real.getTlsExporter(label, length, ctx);
     }
 
     # the HTTP/1 message methods raise the error of the connection's socket for them
@@ -15460,7 +15518,8 @@ enum Http1ResponseSend : int {
 
     These give what concerns the handler's own request, from the connection's socket: getPeerInfo(), getSocketInfo(),
     isOpen(), isSecure(), isHttp2(), isQuic(), getSSLCipherName(), getSSLCipherVersion(), getAlpnProtocol(),
-    getRemoteCertificate(), verifyPeerCertificate(), pendingHttpChunkedBody(), unfinishedHttpChunkedBody(), getPort(),
+    getTlsExporter(), getRemoteCertificate(), verifyPeerCertificate(), pendingHttpChunkedBody(),
+    unfinishedHttpChunkedBody(), getPort(),
     getConnectionId(), getNoDelay(), getUserTimeout(), getMaxHeaderSize(), getMaxLineSize(), getSslVerifyMode(),
     isSslVerifyModeSet(), getAcceptAllCertificates() and getSslPinnedCertificate().  isDataAvailable() tells whether
     data of the request's body that was not read is available (its chunked body before it is read, the rest of a body
@@ -15834,6 +15893,10 @@ class Http1HandlerSocket inherits Qore::Socket {
 
     *string getQuicSSLCipherVersion(int session_id) {
         refuse("getQuicSSLCipherVersion");
+    }
+
+    binary getQuicTlsExporter(int session_id, string label, int length, *binary ctx) {
+        refuse("getQuicTlsExporter");
     }
 
     hash<QuicGoawayStateInfo> getQuicSessionGoawayState(int session_id) {
@@ -16403,6 +16466,31 @@ class Http1HandlerSocket inherits Qore::Socket {
     #! Returns the value of the connection's socket
     *string getAlpnProtocol() {
         return real.getAlpnProtocol();
+    }
+
+    #! Returns an exporter value of the TLS connection of the handler's request (qore#9152)
+    /** @param label the label of the value; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
+        @param length the length of the value in bytes, from 1 to 1024
+        @param ctx an optional context of at most 65535 bytes
+
+        @return the value of the connection's socket
+
+        @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+        @throw TLS-EXPORTER-ERROR the connection is not a TLS connection, or uses TLS 1.2 or earlier without the
+        extended master secret, or OpenSSL could not derive the value
+
+        @throw HTTP-HANDLER-SOCKET-ERROR the handler's request has ended: a persistent connection's later requests
+        can be those of other handlers
+
+        @note A persistent connection carries the client's later requests too: the value identifies the connection,
+        not the request
+
+        @since HttpServer 1.7
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        rh.h1Enter(gen, "getTlsExporter");
+        on_exit rh.h1Leave();
+        return real.getTlsExporter(label, length, ctx);
     }
 
     #! Returns the value of the connection's socket

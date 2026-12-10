@@ -57,6 +57,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSSLCertificate.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/Transform.h>
 
@@ -6931,6 +6932,138 @@ const char* SSLSocketHelper::getCipherVersion() const {
 
 X509* SSLSocketHelper::getPeerCertificate() const {
     return SSL_get_peer_certificate(ssl);
+}
+
+BinaryNode* SSLSocketHelper::exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+        ExceptionSink* xsink) const {
+    return qore_tls_export_keying_material(ssl, args, mname, xsink);
+}
+
+// the labels of the PRF of TLS 1.2 and earlier, which an exporter must not use (RFC 5705 section 4: "Labels here
+// have the same definition as in TLS"; RFC 5246 section 5, RFC 7627 section 4); compared without case, so that no
+// spelling of them is accepted
+static constexpr const char* qore_tls_exporter_reserved_labels[] = {
+    "client finished",
+    "server finished",
+    "master secret",
+    "extended master secret",
+    "key expansion",
+};
+
+int QoreTlsExporterArgs::set(const char* mname, const QoreStringNode* n_label, int64_t n_length,
+        const BinaryNode* n_context, ExceptionSink* xsink) {
+    if (n_length < 1 || n_length > static_cast<int64_t>(QORE_TLS_EXPORTER_MAX_LENGTH)) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): invalid length %lld: the length of an exporter value "
+            "must be from 1 to %d bytes", mname, static_cast<long long>(n_length),
+            static_cast<int>(QORE_TLS_EXPORTER_MAX_LENGTH));
+        return -1;
+    }
+    if (!n_label || n_label->empty()) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label of an exporter value must not be empty",
+            mname);
+        return -1;
+    }
+    // the label is the bytes of its ASCII characters whatever the encoding of the string (TLS labels are ASCII);
+    // a string in an encoding that is not ASCII-compatible (UTF-16, EBCDIC) is converted first, so that its bytes
+    // are not taken for those of another label
+    TempEncodingHelper u_label(n_label, QCS_UTF8, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (u_label->size() > QORE_TLS_EXPORTER_MAX_LABEL) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label of an exporter value is %lld bytes long; "
+            "the maximum is %d bytes", mname, static_cast<long long>(u_label->size()),
+            static_cast<int>(QORE_TLS_EXPORTER_MAX_LABEL));
+        return -1;
+    }
+    const char* p = u_label->c_str();
+    for (size_t i = 0, e = u_label->size(); i < e; ++i) {
+        unsigned char c = static_cast<unsigned char>(p[i]);
+        if (c < 0x20 || c > 0x7e) {
+            xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label of an exporter value must consist of "
+                "printable ASCII characters; byte %lld is 0x%02x", mname, static_cast<long long>(i),
+                static_cast<unsigned>(c));
+            return -1;
+        }
+    }
+    // TLS 1.2 and earlier compare each reserved label with the start of label + client random + server random
+    // (RFC 5705 section 4): a label that begins with a reserved label always collides, and a label that is the
+    // beginning of a reserved label collides when the random values happen to continue it; both are refused with
+    // every TLS version, so that whether a label is accepted depends neither on the version nor on chance
+    size_t label_len = u_label->size();
+    for (const char* reserved : qore_tls_exporter_reserved_labels) {
+        size_t reserved_len = strlen(reserved);
+        if (!strncasecmp(p, reserved, label_len < reserved_len ? label_len : reserved_len)) {
+            xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label '%s' %s the reserved label '%s': TLS "
+                "uses it to derive its own keys (RFC 5705 section 4)", mname, p,
+                label_len < reserved_len ? "is the beginning of" : "begins with", reserved);
+            return -1;
+        }
+    }
+    if (n_context && n_context->size() > QORE_TLS_EXPORTER_MAX_CONTEXT) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the context of an exporter value is %lld bytes long; "
+            "the maximum is %d bytes (RFC 5705 section 4)", mname, static_cast<long long>(n_context->size()),
+            static_cast<int>(QORE_TLS_EXPORTER_MAX_CONTEXT));
+        return -1;
+    }
+
+    label.assign(p, u_label->size());
+    length = static_cast<size_t>(n_length);
+    has_context = static_cast<bool>(n_context);
+    if (n_context) {
+        context.assign(static_cast<const char*>(n_context->getPtr()), n_context->size());
+    } else {
+        context.clear();
+    }
+    return 0;
+}
+
+BinaryNode* qore_tls_export_keying_material(SSL* ssl, const QoreTlsExporterArgs& args, const char* mname,
+        ExceptionSink* xsink) {
+    assert(args.length > 0 && args.length <= QORE_TLS_EXPORTER_MAX_LENGTH);
+    assert(!args.label.empty());
+    if (!ssl) {
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the socket has no TLS connection", mname);
+        return nullptr;
+    }
+    if (!SSL_is_init_finished(ssl)) {
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the TLS handshake of the connection is not complete",
+            mname);
+        return nullptr;
+    }
+    // TLS 1.3 exporters are derived from the whole handshake; TLS 1.2 and earlier exporters identify the connection
+    // only with the extended master secret (RFC 7627 section 1, RFC 9266 section 4.2)
+    int version = SSL_version(ssl);
+    if (version != TLS1_3_VERSION && SSL_get_extms_support(ssl) != 1) {
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the connection uses %s without the extended master secret "
+            "(RFC 7627); its exporter values do not identify the connection, as another connection can have the "
+            "same master secret; an exporter value requires TLS 1.3 or the extended master secret", mname,
+            SSL_get_version(ssl));
+        return nullptr;
+    }
+
+    SimpleRefHolder<BinaryNode> b(new BinaryNode);
+    if (b->preallocate(args.length)) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    QoreOpenSSLErrorClearer clear_errors;
+    int rc = SSL_export_keying_material(ssl, static_cast<unsigned char*>(const_cast<void*>(b->getPtr())),
+        args.length, args.label.c_str(), args.label.size(),
+        reinterpret_cast<const unsigned char*>(args.context.data()), args.context.size(), args.has_context ? 1 : 0);
+    if (rc != 1) {
+        char buf[256];
+        unsigned long e = ERR_get_error();
+        if (e) {
+            ERR_error_string_n(e, buf, sizeof(buf));
+        } else {
+            strcpy(buf, "no error was reported");
+        }
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): SSL_export_keying_material() failed: %s", mname, buf);
+        return nullptr;
+    }
+    b->setSize(args.length);
+    return b.release();
 }
 
 long SSLSocketHelper::verifyPeerCertificate() const {

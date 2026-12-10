@@ -48,6 +48,7 @@
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreTlsExporter.h"
 
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QuicSessionTicketCache.h"
@@ -389,6 +390,12 @@ std::string QuicSession::getCipherName() const {
     }
     const char* cipher = SSL_get_cipher_name(ssl_);
     return cipher ? cipher : "";
+}
+
+BinaryNode* QuicSession::exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+        ExceptionSink* xsink) const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    return qore_tls_export_keying_material(ssl_, args, mname, xsink);
 }
 
 std::string QuicSession::getCipherVersion() const {
