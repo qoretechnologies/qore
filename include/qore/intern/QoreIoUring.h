@@ -32,6 +32,8 @@
 #ifndef _QORE_QORE_IO_URING_H
 #define _QORE_QORE_IO_URING_H
 
+#include "qore/intern/config.h"
+
 #if defined(__linux__) && defined(HAVE_IO_URING)
 
 #include <liburing.h>

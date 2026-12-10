@@ -33,6 +33,8 @@
 
 #define _QORE_QORE_NUMBER_PRIVATE_H
 
+#include "qore/intern/config.h"
+
 #include <cmath>
 #include <memory>
 

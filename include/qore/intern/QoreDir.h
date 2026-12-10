@@ -35,6 +35,8 @@
 
 #define _QORE_QOREDIR_H
 
+#include "qore/intern/config.h"
+
 #include <dirent.h>
 #include <string>
 #include <vector>

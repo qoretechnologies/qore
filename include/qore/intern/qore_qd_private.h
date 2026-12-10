@@ -33,6 +33,8 @@
 
 #define _QORE_QORE_QD_PRIVATE_H
 
+#include "qore/intern/config.h"
+
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>

@@ -32,6 +32,8 @@
 #ifndef _QORE_INTERN_QOREPOLLCOMPAT_H
 #define _QORE_INTERN_QOREPOLLCOMPAT_H
 
+#include "qore/intern/config.h"
+
 /** @file QorePollCompat.h
 
     Readiness waits on descriptors that can be named pipes (FIFOs).
