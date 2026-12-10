@@ -12,9 +12,11 @@
 %requires QUnit
 %requires Logger
 %requires FsUtil
+%requires AsyncSocketIo
 %requires HttpServerAsyncIo
 %requires HttpClientIo
 %requires WebSocketClient
+%requires WebSocketHandler
 %requires AioCancelBgLib
 %requires ../../../TestInterpreter.qm
 
@@ -194,12 +196,98 @@ class ThrowingHttp3SseStream inherits Http3SseStream {
 }
 
 class ProbeWebSocketClientHcioPollOp inherits WebSocketClientHcioPollOp {
-    constructor(HttpClientIo::HttpClientStreamHandle stream, *Queue frame_queue)
-            : WebSocketClientHcioPollOp(stream, NOTHING, NOTHING, NOTHING, NOTHING, frame_queue) {
+    constructor(HttpClientIo::HttpClientStreamHandle stream, *Queue frame_queue, *code on_poll_complete)
+            : WebSocketClientHcioPollOp(stream, NOTHING, NOTHING, NOTHING, on_poll_complete, frame_queue) {
+    }
+
+    triggerErrorClose(int code, string reason) {
+        startErrorClose(code, reason);
     }
 
     static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
         return WebSocketClientHcioPollOp::heartbeatCallback(cb, gen);
+    }
+
+    static code<nothing()> wrapCloseTimerCallback(code cb) {
+        return WebSocketClientHcioPollOp::closeTimerCallback(cb);
+    }
+}
+
+class StubWsStreamContext inherits AsyncSocketIo::AbstractStreamContext {
+    private {
+        Socket sock();
+    }
+
+    string getProtocol() {
+        return "http2";
+    }
+
+    int getStreamId() {
+        return 1;
+    }
+
+    Socket getSocket() {
+        return sock;
+    }
+
+    bool isOpen() {
+        return True;
+    }
+
+    sendData(binary data, bool end_stream = False) {
+    }
+
+    *binary readData(int max_bytes = 0) {
+        return NOTHING;
+    }
+}
+
+class ThrowingCloseTimerLogger inherits LoggerWrapper {
+    private {
+        Counter done;
+        bool raise_other_oad;
+        bool armed = True;
+    }
+
+    constructor(Counter done, bool raise_other_oad) {
+        self.done = done;
+        self.raise_other_oad = raise_other_oad;
+    }
+
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        if (armed && message.find("did not answer the close frame") >= 0) {
+            armed = False;
+            on_exit done.dec();
+            if (raise_other_oad) {
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            }
+            throw "PROBE-WSH-CLOSE-ERROR", "post-entry WebSocketStreamProcessor close timer failure";
+        }
+    }
+}
+
+class ProbeWsHandler inherits WebSocketHandler {
+    public {
+        *WebSocketConnection last_wsc;
+        StubWsStreamContext stub_ctx();
+    }
+
+    constructor() : WebSocketHandler() {
+        # Disable the default 20s heartbeat timer so startImpl() arms no stray timer alongside wildcard hold tests
+        heartbeat = 0;
+        setCloseTimeout(1ms);
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        last_wsc = new WebSocketConnection(self);
+        return last_wsc;
+    }
+
+    private streamListenerRegistered(WebSocketConnection wsc) {
+        wsc.setStreamContext(stub_ctx);
     }
 }
 
@@ -364,6 +452,8 @@ main();
             \testProgramShutdownDrainClaimsQueuedTimer());
         addTestCase("Http2SseStream, Http3SseStream, and WebSocketClient preserve pre-entry non-OAD and post-entry "
             "heartbeat exceptions", \testHeartbeatCallbackExceptionPreservation());
+        addTestCase("WebSocketClient and WebSocketHandler preserve pre-entry non-OAD and post-entry close-timer "
+            "exceptions", \testCloseTimerCallbackExceptionPreservation());
 %ifdef QoreDebug
         addTestCase("worker-popped timer cancelled before claim never runs",
             \testWorkerDispatchedTimerCancelledBeforeInvoke());
@@ -371,8 +461,12 @@ main();
             \testOwnerShutdownDiscardInWorkerLeavesNoEntry());
         addTestCase("non-code timer callback cancelled after dispatch never runs",
             \testNonCodeTimerCallbackCancelledAfterDispatch());
+        addTestCase("timer-after-claim hold point sits strictly after claimDispatchedTimer()",
+            \testTimerAfterClaimPremise());
         addTestCase("Http2SseStream, Http3SseStream, and WebSocketClient tolerate delete in claim-to-invoke window",
             \testHeartbeatDeleteAfterClaimNoError());
+        addTestCase("WebSocketClient and WebSocketHandler close timers tolerate delete in claim-to-invoke window",
+            \testCloseTimerDeleteAfterClaimNoError());
 %endif
         set_return_value(main());
     }
@@ -401,6 +495,35 @@ main();
 
     private string makeOwner(string tag) {
         return sprintf("qore-8925-%s-%d", tag, gettid());
+    }
+
+    private hash<auto> startStubH2WebSocketStream(ProbeWsHandler handler) {
+        *object proc;
+        Queue data_q();
+        Socket sock();
+        hash<auto> cx = {
+            "id": sprintf("ws-close-%d", gettid()),
+            "peer-info": {"hostname_desc": "127.0.0.1", "port": 12345},
+            "header-info": {
+                "http2": True,
+                "stream_id": 1,
+                "stream_data_queue": data_q,
+                "stream_uses_frame_state": True,
+                "register_stream_listener": sub (object p) { proc = p; },
+                "ws_end": sub () {},
+                "ws_submit": sub (code<nothing()> cb) {},
+                "ws_accept_end": sub () {},
+            },
+        };
+        hash<auto> hdr = {
+            "method": "CONNECT",
+            ":protocol": "websocket",
+        };
+        handler.startImpl("1", cx, hdr, sock);
+        return {
+            "wsc": handler.last_wsc,
+            "proc": proc,
+        };
     }
 
     #! Timer fires on I/O thread (held before worker enqueue), is cancelled and target deleted -> never runs, 0 errors
@@ -1195,6 +1318,36 @@ auto sub cancel_bg(int id) {
         assertEq((), logger.takeErrors(), "no callback errors");
     }
 
+    #! Premise check: timer-after-claim parks strictly after claimDispatchedTimer(), so cancelTimer() returns False
+    #! while parked and the claimed callback runs once released (kills moving the hold before the claim)
+    testTimerAfterClaimPremise() {
+        string owner = makeOwner("after-claim-premise");
+        Queue ran_q();
+        Counter reached(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            dbg_http_hold_clear();
+            AsyncIoController::flushCallbacksByOwner(owner);
+        }
+
+        dbg_http_hold_at("timer-after-claim", reached, release);
+        int id = AsyncIoController::addTimer(now_us(), sub () {
+            ran_q.push("ran-after-claim");
+        }, owner);
+        assertEq(0, reached.waitForZero(HangGuard),
+            "premise: worker parked at timer-after-claim");
+        assertEq(0, ran_q.size(), "premise: callback has not entered while parked at timer-after-claim");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "timer-after-claim is strictly after claimDispatchedTimer(): cancelTimer() returns False while parked");
+        release.dec();
+        assertEq("ran-after-claim", ran_q.get(HangGuard), "claimed timer callback ran after release");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
     #! Residual claim-to-invoke window: worker claimed the heartbeat timer (cancelTimer() returns False) and is parked
     #! at timer-after-claim before callback->invoke() when the stream/client is deleted (qore#8925)
     testHeartbeatDeleteAfterClaimNoError() {
@@ -1283,6 +1436,107 @@ auto sub cancel_bg(int id) {
             AsyncIoController::flushCallbacks();
             assertEq((), logger.takeErrors(),
                 "WebSocketClientHcioPollOp heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+    }
+
+    #! Residual claim-to-invoke window on WebSocket close timers: worker claimed the close timer and is parked at
+    #! timer-after-claim before callback->invoke() when the poll op / stream processor is deleted (qore#8925)
+    testCloseTimerDeleteAfterClaimNoError() {
+        # 1. WebSocketClientHcioPollOp::sendCloseIntern() deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            *WebSocketClientHcioPollOp ws = new WebSocketClientHcioPollOp(hstream, NOTHING, NOTHING, NOTHING,
+                NOTHING, new Queue());
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (ws) {
+                    ws.clearCallbacks();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.sendClose(WSCC_NormalClosure);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketClientHcioPollOp::sendClose close timer and parked before invoke");
+            ws.clearCallbacks();
+            delete ws;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketClientHcioPollOp sendClose close-timer wrapper suppresses pre-entry OBJECT-ALREADY-DELETED");
+        }
+
+        # 2. WebSocketClientHcioPollOp::startErrorClose() deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            *ProbeWebSocketClientHcioPollOp ws = new ProbeWebSocketClientHcioPollOp(hstream, new Queue());
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (ws) {
+                    ws.clearCallbacks();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.triggerErrorClose(WSCC_ProtocolError, "err");
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketClientHcioPollOp::startErrorClose close timer and parked before "
+                "invoke");
+            ws.clearCallbacks();
+            delete ws;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketClientHcioPollOp startErrorClose close-timer wrapper suppresses pre-entry "
+                "OBJECT-ALREADY-DELETED");
+        }
+
+        # 3. WebSocketStreamProcessor::startClose() deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            ProbeWsHandler handler();
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            *object proc = st.proc;
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                wsc.setStreamProcessor();
+                if (proc) {
+                    proc.forceClose();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketStreamProcessor close timer and parked before invoke");
+            wsc.setStreamProcessor();
+            proc.forceClose();
+            delete proc;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketStreamProcessor close-timer wrapper suppresses pre-entry OBJECT-ALREADY-DELETED");
         }
     }
 %endif
@@ -1428,6 +1682,173 @@ auto sub cancel_bg(int id) {
             AsyncIoController::flushCallbacks();
             list<string> errs = logger.takeErrors();
             assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+    }
+
+    #! Negative controls: closeTimerCallback() wrappers must NOT swallow:
+    #! - pre-entry non-OBJECT-ALREADY-DELETED exceptions (entered == False, kills removing ex.err != "OBJECT-ALREADY-DELETED")
+    #! - post-entry custom exceptions or post-entry OBJECT-ALREADY-DELETED (entered == True, kills removing entered ||)
+    testCloseTimerCallbackExceptionPreservation() {
+        # 0. Pre-entry non-OBJECT-ALREADY-DELETED exception on WebSocketClientHcioPollOp::closeTimerCallback()
+        #    (WebSocketStreamProcessor is module-private and cannot be subclassed externally; its reachable runtime
+        #    paths — pre-entry OAD, post-entry custom exception, and post-entry OAD — are verified end-to-end below)
+        assertThrows("PROBE-WS-CLOSE-PRE-ENTRY", sub () {
+            code<nothing()> fn = ProbeWebSocketClientHcioPollOp::wrapCloseTimerCallback(
+                sub (reference<bool> entered) {
+                    throw "PROBE-WS-CLOSE-PRE-ENTRY", "pre-entry non-OAD on WebSocketClientHcioPollOp close timer";
+                });
+            fn();
+        });
+
+        # 1a. WebSocketClientHcioPollOp::sendCloseIntern() post-entry custom exception
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                throw "PROBE-WS-CLOSE-ERROR", "post-entry WebSocketClient sendClose close-timer failure";
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.sendClose(WSCC_NormalClosure);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (sendClose) entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient sendClose custom error, got: %y", errs));
+            assertRegex("PROBE-WS-CLOSE-ERROR", errs[0]);
+        }
+
+        # 1b. WebSocketClientHcioPollOp::sendCloseIntern() post-entry OBJECT-ALREADY-DELETED
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.sendClose(WSCC_NormalClosure);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (sendClose) entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient sendClose post-entry OAD error, got: %y",
+                errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 2a. WebSocketClientHcioPollOp::startErrorClose() post-entry custom exception
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            ProbeWebSocketClientHcioPollOp ws(hstream, new Queue(), sub () {
+                on_exit done.dec();
+                throw "PROBE-WS-ERRCLOSE-ERROR", "post-entry WebSocketClient startErrorClose close-timer failure";
+            });
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.triggerErrorClose(WSCC_ProtocolError, "err");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (startErrorClose) entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient startErrorClose custom error, got: %y",
+                errs));
+            assertRegex("PROBE-WS-ERRCLOSE-ERROR", errs[0]);
+        }
+
+        # 2b. WebSocketClientHcioPollOp::startErrorClose() post-entry OBJECT-ALREADY-DELETED
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            ProbeWebSocketClientHcioPollOp ws(hstream, new Queue(), sub () {
+                on_exit done.dec();
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            });
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.triggerErrorClose(WSCC_ProtocolError, "err");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (startErrorClose) entered and hit post-entry "
+                "OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient startErrorClose post-entry OAD error, "
+                "got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 3a. WebSocketStreamProcessor::startClose() post-entry custom exception
+        {
+            Counter done(1);
+            ProbeWsHandler handler();
+            handler.setLogger(new ThrowingCloseTimerLogger(done, False));
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            object proc = st.proc;
+            on_exit {
+                wsc.setStreamProcessor();
+                proc.forceClose();
+                AsyncIoController::flushCallbacks();
+            }
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketStreamProcessor handleCloseTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketStreamProcessor custom error, got: %y", errs));
+            assertRegex("PROBE-WSH-CLOSE-ERROR", errs[0]);
+        }
+
+        # 3b. WebSocketStreamProcessor::startClose() post-entry OBJECT-ALREADY-DELETED
+        {
+            Counter done(1);
+            ProbeWsHandler handler();
+            handler.setLogger(new ThrowingCloseTimerLogger(done, True));
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            object proc = st.proc;
+            on_exit {
+                wsc.setStreamProcessor();
+                proc.forceClose();
+                AsyncIoController::flushCallbacks();
+            }
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketStreamProcessor handleCloseTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketStreamProcessor post-entry OAD error, got: %y",
+                errs));
             assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
         }
     }
