@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.8";
+    version = "1.7";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -497,7 +497,7 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
-    @section http1_8 HttpServer 1.8
+    @section http1_7 HttpServer 1.7
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
       that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
@@ -518,8 +518,6 @@ log("started listener on %s", lh.desc);
       \c getTlsExporter(), with which a handler binds its own authentication to the connection (RFC 9266
       \c tls-exporter channel binding; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>)
-
-    @section http1_7 HttpServer 1.7
     - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of the
       handler once for each protocol upgrade (\c 101) or HTTP/2 or HTTP/3 extended \c CONNECT stream that it answered
       for but did not start
@@ -12520,7 +12518,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @throw URL-ENCODING-ERROR the path cannot be decoded
 
-        @since HttpServer 1.8
+        @since HttpServer 1.7
     */
     static string decodeResourcePath(string path) {
         # an encoded "?" is encoded once more, so that decoding it gives "%3F": every step is one pass over the path
