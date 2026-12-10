@@ -698,14 +698,20 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 ("mongodb://user:***@h1:27017,h2:27018/", "replicaset=rs"),
             # a short password that occurs elsewhere in the URI: only the password is replaced
             "mongodb://host:host@host/host?appName=host": ("mongodb://host:***@host", "/host", "appname=host"),
-            # the driver ends the user information at the first '@': a '?' that is not percent-encoded is part of the
-            # password; an '@' in the database is not
-            sprintf("mongodb://u:%s?x@127.0.0.1/", pw): ("mongodb://u:***@127.0.0.1",),
-            sprintf("mongodb://u:%s?x@127.0.0.1/?appName=a", pw): ("mongodb://u:***@127.0.0.1", "appname=a"),
+            # a '/', '?' or ',' before the '@': a 2.x driver ends the user information at the first '@', a 1.x driver
+            # at the first '@' before the first '/' (none if there is none), and reads the rest of the password as
+            # hosts, the database or options (ignored or credential options included): the URI is given as its
+            # scheme only
+            sprintf("mongodb://u:%s?x@127.0.0.1/", pw): ("mongodb://***",),
+            sprintf("mongodb://u:%s?x@127.0.0.1/?appName=a", pw): ("mongodb://***",),
+            sprintf("mongodb://u:123/%s?zzunknown=x@127.0.0.1", pw): ("mongodb://***",),
+            sprintf("mongodb://u:123/%s?tlsCertificateKeyFilePassword=x@127.0.0.1", pw): ("mongodb://***",),
+            sprintf("mongodb://u:1,%s/%s?zz=@127.0.0.1", pw, pw): ("mongodb://***",),
+            sprintf("mongodb://u:27017,%s:27018/%s?appName=%s&zz=y@127.0.0.1/", pw, pw, pw): ("mongodb://***",),
             # options without a '/' after the hosts: libmongoc before 1.28.0 refuses the URI ("A '/' is required
             # between the host list and any options"), 1.28.0 and later accept it (1.28.0 NEWS: "Remove required slash
             # to delimit options in MongoDB URI")
-            sprintf("mongodb://u:%s?x@127.0.0.1?appName=a", pw): ("mongodb://u:***@127.0.0.1", "appname=a"),
+            sprintf("mongodb://u:%s@127.0.0.1?appName=a", pw): ("mongodb://u:***@127.0.0.1", "appname=a"),
             # a URI with more than one '@': the user may have meant the last one to end the user information
             sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): ("mongodb://***",),
             sprintf("mongodb://u:%s@[::1]:27017/", pw): ("mongodb://u:***@[::1]:27017/",),
@@ -761,10 +767,10 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:%s",
                 token):
                 ("authmechanism=MONGODB-AWS", "AWS_SESSION_TOKEN:***"),
-            # every driver ends the user information at its first '@': the rest of a password with an '@' that is not
-            # percent-encoded (or after an escaped '@' that a 2.x driver does not read as one) is read as hosts, the
-            # database or options, wherever its ',', '/' or '?' put it: a URI with more than one '@' is given as its
-            # scheme only
+            # a 2.x driver ends the user information at its first '@' (1.x: the first before the first '/'): the rest
+            # of a password with an '@' that is not percent-encoded (or after an escaped '@' that a 2.x driver does
+            # not read as one) is read as hosts, the database or options, wherever its ',', '/' or '?' put it: a URI
+            # with more than one '@' is given as its scheme only
             sprintf("mongodb://u:p@%s@127.0.0.1/", pw): ("mongodb://***",),
             sprintf("mongodb://u:p\\@%s@127.0.0.1/", pw): ("mongodb://***",),
             sprintf("mongodb://u:p@%s,h2@127.0.0.1/", pw): ("mongodb://***",),
@@ -791,11 +797,11 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 # only the URI without a '/' before its options, and only by a driver before 1.28.0, a URI with a
                 # '&' or '\' in its mechanism properties or options, or with an '@' in an option value and no user
-                # information, by a driver from 2.0.0 on, and a URI with more than one '@', may be refused, with no
-                # part of the credential
+                # information, by a driver from 2.0.0 on, and a URI with more than one '@' or with a '/', '?' or ','
+                # before its '@', may be refused, with no part of the credential
                 assertTrue((i.key =~ /@127\.0\.0\.1\?appName=a$/ && !driverVersionAtLeast(1, 28, 0))
                     || (i.key =~ /(%26|%5C|\\|appName=a@b)/ && driverVersionAtLeast(2, 0, 0))
-                    || i.key =~ /@.*@/,
+                    || i.key =~ /@.*@/ || i.key =~ /^mongodb:\/\/[^@]*[\/?,][^@]*@/,
                     "a URI is refused: " + label);
                 assertFalse(leaks(ex.desc), "the refusal gives a part of the sentinel: " + label);
                 continue;

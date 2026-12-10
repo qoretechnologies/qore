@@ -280,9 +280,10 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
         }
     }
 
-    // the password as the driver reads it, which the mask of the parsed URI also has: the user information ends at
-    // the first '@' of the text, also after a '?' that is not percent-encoded in the password (the driver rejects an
-    // unencoded '/' or '@' there); this mask is used for the warnings that the driver logs while it parses the URI
+    // the password as a 2.x driver reads it, which the mask of the parsed URI also has: the user information ends at
+    // the first '@' of the text, also after a '?' that is not percent-encoded in the password (a 1.x driver looks for
+    // the '@' before the first '/' only; the text from the first ':' to the first '@' is masked whole all the same);
+    // this mask is used for the warnings that the driver logs while it parses the URI
     size_t driver_at = str.find('@', scheme_end);
     if (driver_at != std::string::npos) {
         size_t colon = str.find(':', scheme_end);
@@ -452,8 +453,9 @@ std::string qore_mongo_uri_encode(const char* str) {
 }
 
 //! if a text that the driver parsed has an '@' or a '\': text after the end of a user information that the driver
-//! ended at its first '@', where the user meant a later one (the rest of a password with an '@' that is not
-//! percent-encoded, or after an escaped '@' that a 2.x driver does not read as one)
+//! ended at an earlier '@' than the user meant (the rest of a password with an '@' that is not percent-encoded, or
+//! after an escaped '@' that a 2.x driver does not read as one), or the '@' of a user information that a 1.x driver
+//! did not read
 bool qore_mongo_uri_suspect(const char* str, size_t len) {
     return memchr(str, '@', len) || memchr(str, '\\', len);
 }
@@ -543,27 +545,46 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
     const char* scheme = srv ? "mongodb+srv://" : "mongodb://";
     rv += scheme;
 
-    // every driver ends the user information at its first '@': when the user meant a later one, the rest of the user
-    // information (the end of the password) is read as hosts, the database or options, wherever its '/', '?', ',' or
-    // '&' put it; the URI is then given as its scheme only: when the text that the driver was given has more than one
-    // '@' (mongoc_uri_get_string() gives it as it was given, libmongoc 1.26.0 to 2.5.10), so that the user
-    // information may have one, whatever the driver made of the rest, and when a host, the database or a value that
-    // would be given has an '@' or a '\' (the driver's own reading of such a URI, as for an escaped '@' that a 2.x
-    // driver does not read as one)
+    // a driver from 2.0.0 on ends the user information at the first '@' of the text, and a driver before 2.0.0 at
+    // the first '@' before the first '/' (with none there, it reads no user information at all); when the user meant
+    // another '@' to end it, or when a 1.x driver read none, the password (or a part of it) is read as hosts, the
+    // database or options (ignored or credential options included), wherever its '/', '?', ',' or '&' put it; the
+    // text that the driver was given (mongoc_uri_get_string() gives it as it was given, libmongoc 1.26.0 to 2.5.10)
+    // and the driver's parse are checked, and the URI is given as its scheme only when:
+    // (a) the text has more than one '@', so that the user information may have one;
+    // (b) a host, the database or a value that would be given has an '@' or a '\' (the driver's own reading of such
+    //     a URI, as for an escaped '@' that a 2.x driver does not read as one);
+    // (c) the text has an '@', but the driver read no user name and no password (a 1.x driver that found no '@'
+    //     before the first '/');
+    // (d) the text between "://" and its first '@' has a '/', a '?' or a ',', which no user information has
+    //     unescaped
     const char* text = mongoc_uri_get_string(uri);
     if (!text) {
         return std::string(scheme) + QORE_MONGO_MASK;
     }
+    const char* username = mongoc_uri_get_username(uri);
+    const char* password = mongoc_uri_get_password(uri);
     if (const char* at = strchr(text, '@')) {
+        // (a)
         if (strchr(at + 1, '@')) {
             return std::string(scheme) + QORE_MONGO_MASK;
+        }
+        // (c)
+        if (!username && !password) {
+            return std::string(scheme) + QORE_MONGO_MASK;
+        }
+        // (d)
+        const char* start = strstr(text, "://");
+        start = (start && start < at) ? start + 3 : text;
+        for (const char* p = start; p < at; ++p) {
+            if (*p == '/' || *p == '?' || *p == ',') {
+                return std::string(scheme) + QORE_MONGO_MASK;
+            }
         }
     }
     bool suspect = false;
 
     // the user information: the user name, which is not a credential, and the password replaced
-    const char* username = mongoc_uri_get_username(uri);
-    const char* password = mongoc_uri_get_password(uri);
     if (username || password) {
         if (username) {
             // a user name with a ':' or a '\' is one that a driver read from a user information with an escaped ':'

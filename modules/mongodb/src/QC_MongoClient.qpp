@@ -187,10 +187,13 @@ MongoDatabase MongoClient::getDatabase(string name) {
     \c compressors, which the driver keeps outside its options.  Text that can hold a secret that the user meant to
     give is replaced too: a value of a public property with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or <tt>\\</tt>
     (which a driver before 2.0.0 reads as taking the properties after it), and a user name with a <tt>:</tt> or
-    <tt>\\</tt>.  As the driver ends the user information at its first <tt>@</tt>, the rest of a password with an
-    <tt>@</tt> can be read as any part after it: a URI with more than one <tt>@</tt>, or of which a host, the database
-    or a value that would be given has an <tt>@</tt> or a <tt>\\</tt>, is given as its scheme only
-    (<tt>mongodb://***</tt>); so is a URI with a legitimate <tt>@</tt> in an option value, such as \c appName.  The
+    <tt>\\</tt>.  A libmongoc 2.x driver ends the user information at the first <tt>@</tt> of the URI, and a 1.x
+    driver at the first <tt>@</tt> before the first <tt>/</tt> (it reads none if there is none), so a password can be
+    read as any part of the URI after it: a URI is given as its scheme only (<tt>mongodb://***</tt>) when it has more
+    than one <tt>@</tt>, when a host, the database or a value that would be given has an <tt>@</tt> or a
+    <tt>\\</tt>, when it has an <tt>@</tt> but the driver read no user name and no password, or when the text between
+    <tt>://</tt> and its first <tt>@</tt> has a <tt>/</tt>, <tt>?</tt> or <tt>,</tt>; so is a URI with a legitimate
+    <tt>@</tt> in an option value, such as \c appName.  The
     credentials cannot be retrieved from the client.
 
     @par Example:

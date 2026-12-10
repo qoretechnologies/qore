@@ -159,11 +159,12 @@ list<hash<auto>> docs = users.aggregate((
     them (option names in lower case; \c readPreferenceTags, \c readConcernLevel and \c compressors, which the driver
     keeps outside its options, are left out), but for text that can hold a secret that the user meant to give (a public
     property value with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or a backslash, and a user name with a <tt>:</tt> or a
-    backslash), which is replaced too; a URI with more than one <tt>@</tt>, or with an <tt>@</tt> or a backslash in a
-    host, the database or a value that would be given, is given as its scheme only (the driver ends the user
-    information at its first <tt>@</tt>, so the rest of a password can be in any part after it), as is a URI with a
-    legitimate <tt>@</tt> in an option value such as \c appName; the credentials cannot be retrieved from a
-    client.
+    backslash), which is replaced too; a URI is given as its scheme only when it has more than one <tt>@</tt>, an
+    <tt>@</tt> or a backslash in a host, the database or a value that would be given, an <tt>@</tt> but no user
+    name and no password in the driver's parse, or a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first
+    <tt>@</tt> (libmongoc 2.x ends the user information at the first <tt>@</tt>, 1.x at the first <tt>@</tt> before
+    the first <tt>/</tt>, so a password can be read as any part after it), as is a URI with a legitimate <tt>@</tt>
+    in an option value such as \c appName; the credentials cannot be retrieved from a client.
 
     @section mongodbsandbox Sandboxed Code
 

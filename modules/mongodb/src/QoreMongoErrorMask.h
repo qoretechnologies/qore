@@ -93,10 +93,12 @@ public:
         (escapes, percent-encoding, separators in values; text that the driver ignores is not given either, nor are
         readPreferenceTags, readConcernLevel and compressors, which it keeps outside its options).  Text that can
         hold a secret that the user meant to give is replaced too: a public property value with a ':', ',', '&' or
-        '\', and a user name with a ':' or '\'.  The driver ends the user information at its first '@', so the rest
-        of a password with an '@' can be in any part after it: a URI whose text has more than one '@', or of which a
-        host, the database or a value that would be given has an '@' or a '\', is given as its scheme only (so is one
-        with a legitimate '@' in an option value, such as appName).
+        '\', and a user name with a ':' or '\'.  A 2.x driver ends the user information at the first '@' of the
+        text, and a 1.x driver at the first '@' before the first '/' (it reads none if there is none), so a password
+        can be read as any part of the URI after it; a URI is therefore given as its scheme only when its text has
+        more than one '@', when a host, the database or a value that would be given has an '@' or a '\', when its
+        text has an '@' but the driver read no user name and no password, or when the text between "://" and its
+        first '@' has a '/', a '?' or a ',' (so is one with a legitimate '@' in an option value, such as appName).
 
         @throw std::bad_alloc if memory cannot be allocated
     */

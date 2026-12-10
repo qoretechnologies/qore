@@ -533,16 +533,29 @@ void maskedUris() {
         // know
         {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~kd,Zb~1,SERVICE_NAME:xs~2", {"to~kd", "Zb~1"},
             {}},
-        // the user information ends at its first '@' for every driver: the rest of a password with an '@' that is not
-        // percent-encoded (or after an escaped '@' that a 2.x driver does not read as one) is read as hosts, the
-        // database or options, wherever its ',', '/' or '?' put it: a URI with more than one '@' is given as its
-        // scheme only
+        // a 2.x driver ends the user information at its first '@' (a 1.x driver at the first '@' before the first
+        // '/'): the rest of a password with an '@' that is not percent-encoded (or after an escaped '@' that a 2.x
+        // driver does not read as one) is read as hosts, the database or options, wherever its ',', '/' or '?' put
+        // it: a URI with more than one '@' is given as its scheme only
         {"mongodb://user:p@ss~ab12@host/", {"ss~ab12"}, {"mongodb://***"}},
         {"mongodb://u:pw\\@ta~il@h/", {"ta~il"}, {"mongodb://***"}},
         {"mongodb://u:p@ab~cd,ef@h/", {"ab~cd", "ef"}, {"mongodb://***"}},
         {"mongodb://u:p@ab~cd,h2,ef@h/", {"ab~cd", "h2"}, {"mongodb://***"}},
         {"mongodb://u:p@ss~1/x~y@h", {"ss~1", "x~y"}, {"mongodb://***"}},
         {"mongodb://u:p@h/?appName=x~y@real/", {"x~y"}, {"mongodb://***"}},
+        // a 1.x driver ends the user information at the first '@' before the first '/', and reads none if there is
+        // none: a password with a '/' (or a '?' or a ',') is read as hosts, the database and options, its '@' in an
+        // ignored or a credential option; a URI with a '/', '?' or ',' before its '@', or with an '@' and no user
+        // information in the driver's parse, is given as its scheme only
+        {"mongodb://u:123/se~ka?zzunknown=x@h", {"se~ka"}, {"mongodb://***"}},
+        {"mongodb://u:123/se~ka?tlsCertificateKeyFilePassword=x@h", {"se~ka"}, {"mongodb://***"}},
+        {"mongodb://u:1,se~kb/se~kc?zz=@h", {"se~kb", "se~kc"}, {"mongodb://***"}},
+        {"mongodb://u:27017,se~kb:27018/se~kc?appName=se~kd&zz=y@h/", {"se~kb", "se~kc", "se~kd"},
+            {"mongodb://***"}},
+        // the two rules on their own: a '?' before the '@', which every driver reads as a part of the password, and an
+        // '@' with an empty user information
+        {"mongodb://u:pw~qa?x@h/", {"pw~qa"}, {"mongodb://***"}},
+        {"mongodb://@h/", {}, {"mongodb://***"}},
         // a public value with a ':', ',', '&' or '\' can hold what a 1.x driver reads after it: it is replaced
         {"mongodb://h/?authMechanismProperties=SERVICE_NAME:a:b,AWS_SESSION_TOKEN:to~kz", {"to~kz"}, {}},
         {"mongodb://h/?gssapiServiceName=a:b,AWS_SESSION_TOKEN:to~ky", {"to~ky"}, {}},
@@ -615,14 +628,21 @@ void maskedUriCorpus() {
         }
     }
     // the password, the text after an escaped '@' in the user information, and the text between the first and the
-    // last '@' of a user information with an '@' that is not escaped, with a ',', a '/' or a '?' before it: every
-    // driver ends the user information at its first '@', and reads the rest as hosts, the database or options
+    // last '@' of a user information with an '@' that is not escaped, with a ',', a '/' or a '?' before it: a 2.x
+    // driver ends the user information at its first '@' (a 1.x driver at the first '@' before the first '/', or reads
+    // none), and reads the rest as hosts, the database or options
     const std::vector<std::string> prefixes = {"mongodb://h/", "mongodb://u:qq9~xx@h/db",
         "mongodb://u:qq9~xx\\@zz8~jj@h/", "mongodb://h/?appName=a@b&", "mongodb://u:pp1~aa@pp2~bb,pp3~cc@h/",
         "mongodb://u:pp1~aa@pp2~bb/pp3~cc@h/", "mongodb://u:pp1~aa@h/?appName=pp4~dd@h2/?",
-        "mongodb://u:pp1~aa@pp2~bb,h2/pp3~cc?appName=pp4~dd@h/?"};
+        "mongodb://u:pp1~aa@pp2~bb,h2/pp3~cc?appName=pp4~dd@h/?",
+        // a password with a '/', a '?' or a ',' and one '@': all of the text between "://" and the '@' is the user
+        // information (a 1.x driver finds no '@' before the first '/', and reads none)
+        "mongodb://u:pp5~ee/pp6~ff@h/", "mongodb://u:pp5~ee?pp6~ff@h/", "mongodb://u:pp5~ee,pp6~ff@h/",
+        "mongodb://u:123/pp5~ee?zzunknown=x@h/&", "mongodb://u:123/pp5~ee?tlsCertificateKeyFilePassword=x@h/&",
+        "mongodb://u:27017,pp6~ff:27018/pp5~ee?appName=pp7~gg&zz=y@h/&"};
     // the atoms of the prefixes, all credentials
-    const std::vector<std::string> prefix_atoms = {"qq9~xx", "zz8~jj", "pp1~aa", "pp2~bb", "pp3~cc", "pp4~dd"};
+    const std::vector<std::string> prefix_atoms = {"qq9~xx", "zz8~jj", "pp1~aa", "pp2~bb", "pp3~cc", "pp4~dd",
+        "pp5~ee", "pp6~ff", "pp7~gg"};
     // the options, and if their values are mechanism properties (else the whole value is a credential)
     const std::vector<std::pair<std::string, bool>> options = {{"authMechanismProperties=AWS_SESSION_TOKEN:", true},
         {"authMechanismProperties=", true}, {"tlsCertificateKeyFilePassword=", false},
