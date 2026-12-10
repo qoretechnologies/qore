@@ -325,9 +325,13 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
     #! request makes it in an I/O worker, where the HTTP/3 connection must not be dropped for HTTP/2 alone
     raceInWorkerTest() {
         string url = sprintf("https://127.0.0.1:%d", port_a);
-        string key_b = sprintf("127.0.0.1:%d", port_b);
+        # the connections of the target of a redirect to another origin verify its server whatever the opt-out of the
+        # manager, with the trust options of the manager (the pinned certificate of the servers here), and have a pool
+        # key of their own (qore#9124)
+        string key_b = sprintf("127.0.0.1:%d|verified", port_b);
         foreach string api in (Apis) {
-            RecordingManager mgr = getManager({"protocol": "auto", "enable_http3": True});
+            RecordingManager mgr = getManager({"protocol": "auto", "enable_http3": True,
+                "ssl_pinned_cert": TestCertificates::CertPem});
             on_exit mgr.closeAll();
             int requests = handler.requests.getCount();
             assertEq("reached", get(mgr, url, api, "/redirect"), api);

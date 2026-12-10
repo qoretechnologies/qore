@@ -1004,7 +1004,9 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return leased;
     }
 
-    #! Returns the pool key ("host:port") this connection is stored under, or @ref nothing
+    #! Returns the pool key ("host:port", with the suffix "|verified" for a connection that verifies the server
+    #! whatever the opt-out of its manager; see @ref HttpClientConnectionManager::getPoolKey()) this connection is
+    #! stored under, or @ref nothing
     *string getPoolKey() {
         return pool_key;
     }

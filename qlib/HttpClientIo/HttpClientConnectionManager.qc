@@ -1989,6 +1989,30 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             \expired_before_wait);
     }
 
+    #! Acquires a stream handle for the current target of a redirect chain
+    /** As @ref acquireStream() with the target of the redirect state, for a client that follows redirects itself:
+        the server of a target of another origin than that of the original request is verified whatever the opt-out
+        of this manager (see @ref verifiesRedirectTarget(); qore#9124); other targets are acquired with
+        @ref acquireStream()
+
+        @param rf the redirect state of the request
+        @param timeout_ms the most time to wait for a connection; see @ref acquireStream()
+
+        @return a stream handle ready for submitting requests
+
+        @throw HTTPCLIENT-CONNECT-ERROR the server of a target of another origin was not verified (with the error of
+        the TLS handshake), as well as the errors of @ref acquireStream()
+
+        @since HttpClientIo 1.0
+    */
+    HttpClientStreamHandle acquireRedirectStream(HttpRedirectFollower rf, *timeout timeout_ms) {
+        if (verifiesRedirectTarget(rf)) {
+            return acquireStreamUntil(rf.getOrigin(), NOTHING,
+                timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : NOTHING, NOTHING, True);
+        }
+        return acquireStream(rf.getOrigin(), NOTHING, timeout_ms);
+    }
+
     #! Acquires a stream handle for the given URL by a deadline
     /** @param url the target URL
         @param non_blocking retained plumbing only (see @ref acquireStream())
@@ -2001,7 +2025,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         need no wait (an idle pooled connection, or the pinned connection of a session; qore#8559)
     */
     private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline,
-            *reference<bool> expired_before_wait) {
+            *reference<bool> expired_before_wait, *bool verify_tls) {
         if (exists expired_before_wait) {
             expired_before_wait = False;
         }
@@ -2024,7 +2048,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # takes effect on the next connection
         drainPendingAltSvc();
 
-        hash<UrlInfo> url_info = parseRequestUrl(url);
+        # a target whose server is verified whatever the opt-out of this manager has connections of its own
+        hash<auto> url_info = parseAcquisitionUrl(url, verify_tls);
 
         # no attempt starts once the deadline has passed (qore#8559): getConnection() checks it only before a wait, so
         # an acquisition that needs none (the pinned connection of a session, or an idle pooled connection with a free
@@ -2197,6 +2222,41 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     HttpClientStreamHandle acquireAndStartStreaming(string url, string method, string path,
             *hash<auto> headers, bool body_streaming = False, *data body, *int deadline_us) {
+        return acquireAndStartStreamingIntern(url, method, path, headers, body_streaming, body, deadline_us, False);
+    }
+
+    #! Acquires a stream for the current target of a redirect chain and starts streaming
+    /** As @ref acquireAndStartStreaming() with the target, the method and the body of the redirect state, for a client
+        that follows redirects itself: the server of a target of another origin than that of the original request
+        is verified whatever the opt-out of this manager (see @ref verifiesRedirectTarget(); qore#9124); other
+        targets are acquired with @ref acquireAndStartStreaming()
+
+        @param rf the redirect state of the request
+        @param headers the request headers, as prepared for the target
+        @param body_streaming see @ref acquireAndStartStreaming()
+        @param deadline_us see @ref acquireAndStartStreaming()
+
+        @return the stream handle with the request started
+
+        @throw HTTPCLIENT-CONNECT-ERROR the server of a target of another origin was not verified (also with the
+        error of the TLS handshake), as well as the errors of @ref acquireAndStartStreaming()
+
+        @since HttpClientIo 1.0
+    */
+    HttpClientStreamHandle acquireAndStartRedirectStreaming(HttpRedirectFollower rf, *hash<auto> headers,
+            bool body_streaming = False, *int deadline_us) {
+        if (verifiesRedirectTarget(rf)) {
+            return acquireAndStartStreamingIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(), headers,
+                body_streaming, rf.getBody(), deadline_us, True);
+        }
+        return acquireAndStartStreaming(rf.getOrigin(), rf.getMethod(), rf.getPath(), headers, body_streaming,
+            rf.getBody(), deadline_us);
+    }
+
+    #! The body of acquireAndStartStreaming(); with @a verify_tls, the server is verified whatever the opt-out of
+    #! this manager (qore#9124)
+    private:internal HttpClientStreamHandle acquireAndStartStreamingIntern(string url, string method, string path,
+            *hash<auto> headers, bool body_streaming, *data body, *int deadline_us, bool verify_tls) {
         checkRequestBody(method, headers, body, body_streaming);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
@@ -2226,7 +2286,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             HttpClientStreamHandle stream;
             bool expired_before_wait = False;
             try {
-                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
+                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait, verify_tls);
             } catch (hash<ExceptionInfo> ex) {
                 # an acquisition that the request's deadline ended after a retried attempt gives its error; if the
                 # deadline passed before this acquisition started waiting, report it the same way as when the deadline
@@ -2631,9 +2691,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             ? bool sub (hash<auto> response) { return rf.isFollowed(response.status_code ?? 0); }
             : NOTHING;
         while (True) {
+            # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
             hash<auto> resp = requestIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(),
                 prepareRequestHeadersIntern(rf, auth, \auth_state), rf.getBody(), timeout_ms, decode_text,
-                options.max_response_body_size, discarded);
+                options.max_response_body_size, discarded, verifiesRedirectTarget(rf));
             string request_url = rf.getRequestUrl();
 
             # Process Set-Cookie before checking redirect
@@ -2711,8 +2772,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             "cookies": o.cookies,
         });
         while (True) {
-            HttpClientStreamHandle sh = acquireAndStartStreaming(rf.getOrigin(), rf.getMethod(), rf.getPath(),
-                prepareRequestHeadersIntern(rf, auth, \auth_state, o.decode), False, rf.getBody());
+            # the server of a target of another origin is verified whatever the opt-out of this manager (qore#9124)
+            HttpClientStreamHandle sh = acquireAndStartRedirectStreaming(rf,
+                prepareRequestHeadersIntern(rf, auth, \auth_state, o.decode));
             # the stream is cancelled if the response cannot be returned
             bool keep = False;
             on_exit if (!keep) {
@@ -2899,7 +2961,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         {
             Mutex al = HttpClientDeferredLog::lock(auth_lock);
             on_exit HttpClientDeferredLog::unlock(al);
-            sent = connect_auth{getPoolKey(parseRequestUrl(url))};
+            sent = connect_auth{getEndpointKey(parseRequestUrl(url))};
         }
         return proxy_auth.processChallenge(err.headers, sent);
     }
@@ -2917,7 +2979,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 url_info.port));
             Mutex al = HttpClientDeferredLog::lock(auth_lock);
             on_exit HttpClientDeferredLog::unlock(al);
-            connect_auth{getPoolKey(url_info)} = authorization;
+            connect_auth{getEndpointKey(url_info)} = authorization;
         } else {
             # plain HTTP requests through the proxy carry Digest credentials in each request; see
             # prepareRequestHeaders()
@@ -3290,7 +3352,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     */
     private hash<auto> requestIntern(string url, string method, string path,
             *hash<auto> headers, *data body, *timeout timeout_ms, bool decode_text, *int max_body,
-            *code discarded) {
+            *code discarded, *bool verify_tls) {
         int max_retries = opts.max_request_retries;
         # the decisions to send the request again; see resendRequest()
         hash<HttpClientResendInfo> resend();
@@ -3311,7 +3373,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             try {
                 # the acquisition of the connection is bounded by the request's deadline: the happy-eyeballs race,
                 # the wait for a connection that another request is creating
-                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
+                stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait, verify_tls);
                 stream.setRequestDeadline(request_deadline, request_limit);
                 # every attempt, including a resend after a stale connection was detected, waits until the request's
                 # deadline (the stream ends its waits there); reused pooled connections are not given a shorter
@@ -3422,7 +3484,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         - \c total_usable_connections (int): total number of pooled connections that can accept new streams
         - \c total_active_streams (int): total number of active streams across all connections
         - \c hosts (int): number of distinct host:port entries in the pool
-        - \c per_host (hash<string, hash<auto>>): per-host breakdown keyed by "host:port", where
+        - \c per_host (hash<string, hash<auto>>): per-host breakdown keyed by the pool key ("host:port", or
+          "host:port|verified" for the connections of the targets of redirects to another origin, which verify the
+          server whatever the opt-out of the manager, see getPoolKey()), where
           each value is a hash with:
           - \c connections (int): number of connections to that host
           - \c usable_connections (int): number of connections to that host that can accept new streams
@@ -3534,9 +3598,11 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
-        *string filter_key;
+        # the connections of both pools of the origin: those with the options of the manager, and those that verify the
+        # server whatever its opt-out, of the targets of redirects to another origin (qore#9124)
+        *hash<string, bool> filter_keys;
         if (exists url) {
-            filter_key = getPoolKey(parseRequestUrl(url));
+            filter_keys = map {$1: True}, getOriginPoolKeys(parseRequestUrl(url));
         }
 
         # Snapshot the matching connections under the pool lock, then build the
@@ -3550,7 +3616,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             RWLock al = HttpClientDeferredLog::readLock(pool_lock);
             on_exit HttpClientDeferredLog::readUnlock(al);
             foreach string key in (keys pool) {
-                if (exists filter_key && key != filter_key) {
+                if (filter_keys && !filter_keys{key}) {
                     continue;
                 }
                 conns += pool{key};
@@ -4310,12 +4376,103 @@ printf("%d connection(s) migrated\n", migrated);
 
 
     #! Returns the connection pool key for a URL parsed by @ref parseRequestUrl()
-    /** @param url_info the parsed URL
+    /** The connections of a target whose server is verified whatever the opt-out of the manager (the target of a
+        redirect to another origin, see @ref verifiesRedirectTarget()) have a key of their own, with the suffix
+        \c "|verified", so that they are never shared with the connections that the opt-out applies to (qore#9124)
 
-        @return the pool key: \c host:port, or \c path:0 for a UNIX domain socket
+        @param url_info the parsed URL
+
+        @return the pool key: \c host:port, or \c path:0 for a UNIX domain socket, with the suffix \c "|verified"
+        for a target whose server is verified whatever the opt-out of the manager
     */
     static string getPoolKey(hash<auto> url_info) {
+        return HttpClientConnectionManager::getEndpointKey(url_info)
+            + (HttpClientConnectionManager::verifiesTls(url_info) ? "|verified" : "");
+    }
+
+    #! Returns the pool keys of both pools of the origin of a parsed URL (qore#9124)
+    /** The connections with the options of this manager, and those that verify the server whatever its opt-out (see
+        @ref getPoolKey())
+    */
+    private:internal static list<string> getOriginPoolKeys(hash<auto> url_info) {
+        string key = HttpClientConnectionManager::getEndpointKey(url_info);
+        return (key, key + "|verified");
+    }
+
+    #! Returns the key of the endpoint of a parsed URL: \c host:port, or \c path:0 for a UNIX domain socket
+    private:internal static string getEndpointKey(hash<auto> url_info) {
         return sprintf("%s:%d", url_info.host, url_info.port);
+    }
+
+    #! Returns @ref True if the connections of a parsed URL verify the server whatever the opt-out of the manager
+    private:internal static bool verifiesTls(hash<auto> url_info) {
+        # a parsed URL is a hash<UrlInfo>, which has no such key, unless the key was added by parseAcquisitionUrl()
+        return url_info.hasKey("verify_tls") && url_info{"verify_tls"};
+    }
+
+    #! Parses the URL of a connection acquisition (qore#9124)
+    /** @param url the URL
+        @param verify_tls @ref True if the server of an \c https URL is verified whatever the opt-out of this manager
+
+        @return the parsed URL (see @ref parseRequestUrl()), with the key \c verify_tls set for an \c https URL whose
+        server is verified whatever the opt-out of this manager
+    */
+    private:internal hash<auto> parseAcquisitionUrl(string url, *bool verify_tls) {
+        hash<UrlInfo> url_info = parseRequestUrl(url);
+        if (verify_tls && url_info.protocol == "https" && hasTlsVerificationOptOut()) {
+            return url_info + {"verify_tls": True};
+        }
+        return url_info;
+    }
+
+    #! Returns @ref True if the options of this manager turn off the verification of the server's TLS certificate
+    /** The options turn it off with \c accept_all_certs, or with an \c ssl_verify_mode without
+        @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"; a manager without \c ssl_verify_mode follows the process-wide
+        TLS verification mode (see set_global_tls_verify_mode()), which is not an opt-out of the manager
+
+        @return @ref True if the options of this manager turn off the verification of the server's TLS certificate
+
+        @since HttpClientIo 1.0 (qore#9124)
+    */
+    bool hasTlsVerificationOptOut() {
+        return opts.accept_all_certs || (exists opts.ssl_verify_mode && !(opts.ssl_verify_mode & SSL_VERIFY_PEER));
+    }
+
+    #! Returns @ref True if the server of the current target of a redirect chain is verified whatever the opt-out of
+    #! this manager
+    /** The verification opt-out of this manager (see @ref hasTlsVerificationOptOut()) applies to the origin of the
+        original request of a redirect chain only: the connection to a target of another origin (scheme, host and
+        port), to which the server of the original request redirected the request, verifies the server's TLS
+        certificate with the trust options of this manager (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and
+        \c ssl_pinned_cert, or the system's CA certificates), and a server that cannot be verified fails the request
+        with the error of its TLS handshake (qore#9124).  Such a connection is not shared with the connections that
+        the opt-out applies to (see @ref getPoolKey()); a request whose original target is of that origin keeps the
+        opt-out, as does a redirect to the origin of the original request
+
+        @param rf the redirect state of the request
+
+        @return @ref True if the server of the current target of the redirect chain is verified whatever the opt-out
+        of this manager
+
+        @since HttpClientIo 1.0 (qore#9124)
+    */
+    bool verifiesRedirectTarget(HttpRedirectFollower rf) {
+        return !rf.isOriginalOrigin() && hasTlsVerificationOptOut();
+    }
+
+    #! Returns the TLS verification mode of a new connection to a parsed URL
+    private:internal *int getConnectionVerifyMode(hash<auto> url_info) {
+        if (HttpClientConnectionManager::verifiesTls(url_info)) {
+            # the opt-out does not apply: the server is verified (qore#9124)
+            return (opts.ssl_verify_mode ?? 0) | SSL_VERIFY_PEER;
+        }
+        return opts.ssl_verify_mode;
+    }
+
+    #! Returns the accept_all_certs setting of a new connection to a parsed URL
+    private:internal bool getConnectionAcceptAll(hash<auto> url_info) {
+        # the opt-out does not apply to a target whose server is verified (qore#9124)
+        return opts.accept_all_certs && !HttpClientConnectionManager::verifiesTls(url_info);
     }
 
     #! Internal: resolves the protocol to use for a given URL
@@ -4923,8 +5080,8 @@ printf("%d connection(s) migrated\n", migrated);
     private:internal Http1ClientConnection newHttp1Connection(hash<auto> url_info, *hash<auto> proxy_info) {
         hash<auto> target = getTlsTarget(url_info);
         HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
-        return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, opts.ssl_verify_mode,
-            opts.accept_all_certs, proxy_info, origin_tls_credentials.cert ?? opts.client_cert,
+        return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, getConnectionVerifyMode(url_info),
+            getConnectionAcceptAll(url_info), proxy_info, origin_tls_credentials.cert ?? opts.client_cert,
             origin_tls_credentials.key ?? opts.client_pk, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
             opts.ssl_pinned_cert);
     }
@@ -4937,7 +5094,8 @@ printf("%d connection(s) migrated\n", migrated);
         hash<auto> target = getTlsTarget(url_info);
         HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
         return new Http2ClientConnection(target, opts.connect_timeout, logger,
-            opts.max_streams_per_connection, opts.ssl_verify_mode, opts.accept_all_certs, proxy_info,
+            opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
+            proxy_info,
             origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
             opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, opts.ssl_pinned_cert);
     }
@@ -4949,7 +5107,7 @@ printf("%d connection(s) migrated\n", migrated);
         hash<auto> target = getTlsTarget(url_info);
         HttpClientCallerExemption exemption = getExemption(url_info);
         return new Http3ClientConnection(target, opts.connect_timeout, logger,
-            opts.max_streams_per_connection, opts.ssl_verify_mode, opts.accept_all_certs,
+            opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
             origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
             opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING, avoid_families, opts.ssl_pinned_cert);
     }
@@ -6032,6 +6190,30 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     *EventNotifier acquireConnectionStatusAsync(string url, reference<*HttpClientConnectionStatus> status_out) {
+        return acquireConnectionStatusAsyncIntern(url, \status_out, False);
+    }
+
+    #! Advances the non-blocking connection acquisition for the current target of a redirect chain
+    /** As @ref acquireConnectionStatusAsync() with the target of the redirect state, for a client that follows
+        redirects itself: the server of a target of another origin than that of the original request is verified
+        whatever the opt-out of this manager (see @ref verifiesRedirectTarget(); qore#9124)
+
+        @param rf the redirect state of the request
+        @param status_out set as by @ref acquireConnectionStatusAsync()
+
+        @return as @ref acquireConnectionStatusAsync()
+
+        @since HttpClientIo 1.0
+    */
+    *EventNotifier acquireRedirectConnectionStatusAsync(HttpRedirectFollower rf,
+            reference<*HttpClientConnectionStatus> status_out) {
+        return acquireConnectionStatusAsyncIntern(rf.getOrigin(), \status_out, verifiesRedirectTarget(rf));
+    }
+
+    #! The body of acquireConnectionStatusAsync(); with @a verify_tls, the server is verified whatever the opt-out of
+    #! this manager (qore#9124)
+    private:internal *EventNotifier acquireConnectionStatusAsyncIntern(string url,
+            reference<*HttpClientConnectionStatus> status_out, bool verify_tls) {
         # the state of a candidate of a race that failed gives the race's error, as in acquireConnectionAsyncIntern()
         if (status_out) {
             if (*hash<ExceptionInfo> race_err = status_out.getRaceError()) {
@@ -6040,7 +6222,7 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         *HttpClientConnection conn;
-        *EventNotifier rv = acquireConnectionAsyncIntern(url, \conn);
+        *EventNotifier rv = acquireConnectionAsyncIntern(url, \conn, verify_tls);
         status_out = conn ? HttpClientIoSocketAccess::newStatus(conn) : NOTHING;
         return rv;
     }
@@ -6062,14 +6244,14 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     final *EventNotifier acquireConnectionAsyncFor(object access, string url,
-            reference<*HttpClientConnection> conn_out) {
+            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
         HttpClientIoSocketAccess::check(access);
-        return acquireConnectionAsyncIntern(url, \conn_out);
+        return acquireConnectionAsyncIntern(url, \conn_out, verify_tls);
     }
 
     #! The body of acquireConnectionAsync(), for the callers that were checked
     private:internal *EventNotifier acquireConnectionAsyncIntern(string url,
-            reference<*HttpClientConnection> conn_out) {
+            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
         # a caller that calls again with the connection that it tracked, a candidate of a race that failed, gets the
         # race's error, whichever caller started the race; the connection is cleared, so a caller that tries again
         # starts a new race (qore#8913)
@@ -6087,7 +6269,8 @@ printf("%d connection(s) migrated\n", migrated);
         maybeCleanupIdle();
         drainPendingAltSvc();
 
-        hash<UrlInfo> url_info = parseRequestUrl(url);
+        # a target whose server is verified whatever the opt-out of this manager has connections of its own
+        hash<auto> url_info = parseAcquisitionUrl(url, verify_tls);
         string key = getPoolKey(url_info);
 
         # the pinned connection of a persistent session, read once before any lock is taken, so that pin_lock is never
@@ -6264,7 +6447,10 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
-        abandonAsyncHEByKey(getPoolKey(url_info));
+        # the races of both pools of the origin (qore#9124)
+        foreach string key in (getOriginPoolKeys(url_info)) {
+            abandonAsyncHEByKey(key);
+        }
     }
 
     #! Cancels and tears down any in-flight async happy-eyeballs race for a pool key
@@ -8642,15 +8828,15 @@ printf("%d connection(s) migrated\n", migrated);
         if (shutdown) {
             return;
         }
-        # the same key getConnection() pools the connection under, including the default port
-        string key = getPoolKey(parseRequestUrl(url));
-
+        # the same keys getConnection() pools the connections under, including the default port: those of both pools of
+        # the origin, as the URL does not say whether the request verified the server whatever the opt-out of the
+        # manager (qore#9124)
         list<HttpClientConnection> to_close = ();
-        {
+        foreach string key in (getOriginPoolKeys(parseRequestUrl(url))) {
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
             if (!pool.hasKey(key)) {
-                return;
+                continue;
             }
             int now = clock_get_monotonic_us();
             list<HttpClientConnection> live = ();

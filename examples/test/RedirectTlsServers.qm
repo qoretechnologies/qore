@@ -1,0 +1,142 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file RedirectTlsServers.qm TLS servers of two origins, the first redirecting to the second, for the tests of the TLS verification of redirect targets
+
+/*  RedirectTlsServers.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ./ServiceTlsTestPki.qm
+
+module RedirectTlsServers {
+    version = "1.0";
+    desc = "TLS servers of two origins, the first redirecting to the second, for the tests of the TLS verification of "
+        "redirect targets (qore#9124)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! The servers of origins A and B on 127.0.0.1, whose certificates are issued by two private CAs of their own, which the
+#! process does not trust
+/** Origin A answers:
+    - \c /same: 302 to \c /final of origin A
+    - \c /final: 200 with the body \c "A-OK"
+    - \c /sse: 302 to \c /sse of origin B
+    - any other path: 302 to \c /b of origin B
+
+    Origin B answers \c /sse with an event stream of one event (\c landed), and any other path with 200 and the
+    body \c "B-OK".  Both offer HTTP/1.1, HTTP/2 and HTTP/3.
+*/
+public class RedirectTlsServers {
+    public {
+        #! The PKI of origin A; its CA file (@ref ServiceTlsTestPki::ServiceTlsPki::ca_file "ca_file") verifies only A
+        ServiceTlsPki pki_a;
+        #! The PKI of origin B; its CA file (@ref ServiceTlsTestPki::ServiceTlsPki::ca_file "ca_file") verifies only B
+        ServiceTlsPki pki_b;
+        #! The URL of origin A, without a path
+        string a_url;
+        #! The URL of origin B, without a path
+        string b_url;
+    }
+
+    private {
+        HttpServer a;
+        HttpServer b;
+        TmpDir tmp;
+    }
+
+    #! Returns the reason why the servers cannot be started, or @ref nothing
+    static *string unavailable() {
+        return ServiceTlsPki::unavailable();
+    }
+
+    #! Starts the servers
+    constructor() {
+        tmp = new TmpDir("redirect-tls-");
+        mkdir(tmp.path + "/a");
+        mkdir(tmp.path + "/b");
+        pki_a = new ServiceTlsPki(tmp.path + "/a");
+        pki_b = new ServiceTlsPki(tmp.path + "/b");
+
+        b = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("redirect-tls-b", LoggerLevel::getLevelError())});
+        b.setDefaultHandler("b", new RedirectTlsHandler(hash<HttpResponseInfo> sub (string path) {
+            if (path =~ /^\/?sse/) {
+                return <HttpResponseInfo>{"code": 200, "body": "event: landed\ndata: {\"x\": 1}\n\n",
+                    "hdr": {"Content-Type": "text/event-stream"}};
+            }
+            return <HttpResponseInfo>{"code": 200, "body": "B-OK", "hdr": {"Content-Type": "text/plain"}};
+        }));
+        b_url = sprintf("https://127.0.0.1:%d", b.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki_b.localhost_cert),
+            "key": new SSLPrivateKey(pki_b.localhost_key),
+        }).port);
+
+        a = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("redirect-tls-a", LoggerLevel::getLevelError())});
+        string b_target = b_url + "/b";
+        string b_sse = b_url + "/sse";
+        a.setDefaultHandler("a", new RedirectTlsHandler(hash<HttpResponseInfo> sub (string path) {
+            if (path =~ /^\/?same/) {
+                return <HttpResponseInfo>{"code": 302, "hdr": {"Location": "/final"}, "body": ""};
+            }
+            if (path =~ /^\/?sse/) {
+                return <HttpResponseInfo>{"code": 302, "hdr": {"Location": b_sse}, "body": ""};
+            }
+            if (path =~ /^\/?final/) {
+                return <HttpResponseInfo>{"code": 200, "body": "A-OK", "hdr": {"Content-Type": "text/plain"}};
+            }
+            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": b_target}, "body": ""};
+        }));
+        a_url = sprintf("https://127.0.0.1:%d", a.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki_a.localhost_cert),
+            "key": new SSLPrivateKey(pki_a.localhost_key),
+        }).port);
+    }
+
+    #! Stops the servers and removes the files
+    destructor() {
+        a.stop();
+        b.stop();
+        delete pki_a;
+        delete pki_b;
+        delete tmp;
+    }
+}
+
+#! A handler that answers with a closure of the request path
+class RedirectTlsHandler inherits AbstractHttpRequestHandler {
+    private {
+        code answer;
+    }
+
+    constructor(code answer) {
+        self.answer = answer;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return answer(hdr.path ?? "");
+    }
+}

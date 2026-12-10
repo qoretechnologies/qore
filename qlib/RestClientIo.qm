@@ -224,6 +224,9 @@ resp = rc.restGet("/api/data");
 
     @subsection restclientio_v1_0 Version 1.0
     - initial release
+    - a verification opt-out of the client applies only to the origin of the original request of a redirect chain:
+      the server of a redirect target of another origin is verified, in every request API
+      (@ref restclientio_redirects; <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Main namespace for the RestClientIo module
@@ -781,9 +784,15 @@ hash<RestResponseInfo> resp = f.get(30s);
         @ref Qore::HTTPClient "HTTPClient", up to the \c max_redirects option of the connection manager, unless
         its \c redirect_passthru option is set.  The request is prepared once (serialization, authentication,
         and signing); a redirect repeats it as prepared, sending the \c Host header, the headers that carry
-        credentials and the headers declared sensitive only to the origin of the original request.  The response hash gives the final URL in
-        \c effective_url and the redirects followed in \c redirects; a redirect that cannot be followed raises
-        \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
+        credentials and the headers declared sensitive only to the origin of the original request.  A verification
+        opt-out of the client (\c ssl_verify_cert @ref False "False", an \c ssl_verify_mode without
+        \c SSL_VERIFY_PEER, \c accept_all_certs) applies only to the origin of the original request: the server of a
+        redirect target of another origin is verified with the trust options of the client (\c ssl_ca_file,
+        \c ssl_ca_path, \c ssl_trust_store, \c ssl_pinned_cert), and a server that cannot be verified fails the
+        request with the error of its TLS handshake (see
+        @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() "verifiesRedirectTarget()").  The
+        response hash gives the final URL in \c effective_url and the redirects followed in \c redirects; a redirect
+        that cannot be followed raises \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
         \c HTTP-CLIENT-UNKNOWN-PROTOCOL.  OAuth2 and custom token requests do not follow redirects (see
         @ref restclient_token_redirects).
 
@@ -2858,11 +2867,13 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 string origin = redirected ? rf.getOrigin() : url;
                 string req_path = redirected ? rf.getPath() : path;
 
-                # the cookie jar of the connection manager supplies cookies as with other requests
-                HttpClientIo::HttpClientStreamHandle stream =
-                    mgr.acquireAndStartStreaming(origin, redirected ? rf.getMethod() : method, req_path,
-                        addClientCookiesIntern(origin, req_path, redirected ? rf.getHeaders() : hdr), False,
-                        redirected ? rf.getBody() : prepared.serialized_body);
+                # the cookie jar of the connection manager supplies cookies as with other requests; the server of a
+                # redirect target of another origin is verified whatever the opt-out of the client (qore#9124)
+                HttpClientIo::HttpClientStreamHandle stream = redirected
+                    ? mgr.acquireAndStartRedirectStreaming(rf, addClientCookiesIntern(origin, req_path,
+                        rf.getHeaders()))
+                    : mgr.acquireAndStartStreaming(origin, method, req_path,
+                        addClientCookiesIntern(origin, req_path, hdr), False, prepared.serialized_body);
                 try {
                     if (on_stream) {
                         on_stream(stream);
@@ -3816,9 +3827,33 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param notifier signaled when the response arrives
 
             @return a hash with the \c future and \c stream keys
+
+            @note this method acquires the stream for the origin with the options of this client; use
+            submitRedirectFollowerAttemptWithNotifier() to follow a redirect, so that the server of a target of another
+            origin is verified whatever the opt-out of this client (qore#9124)
         */
         hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path,
                 *hash<auto> hdr, *data body, EventNotifier notifier) {
+            return submitRedirectAttemptIntern(origin, method, path, hdr, body, notifier);
+        }
+
+        #! Submits the current request of a redirect follower for RestClientIoAsyncRequestOperation
+        /** The request was prepared for the original request already, so it is sent as changed by the redirects
+
+            @param rf the redirect state of the request, with which the stream is acquired: the server of a target of
+            another origin is verified whatever the opt-out of this client (qore#9124)
+            @param notifier signaled when the response arrives
+
+            @return a hash with the \c future and \c stream keys
+        */
+        hash<auto> submitRedirectFollowerAttemptWithNotifier(HttpRedirectFollower rf, EventNotifier notifier) {
+            return submitRedirectAttemptIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(), rf.getHeaders(),
+                rf.getBody(), notifier, rf);
+        }
+
+        #! Submits a request that follows a redirect, with the stream of the redirect follower if given
+        private:internal hash<auto> submitRedirectAttemptIntern(string origin, string method, string path,
+                *hash<auto> hdr, *data body, EventNotifier notifier, *HttpRedirectFollower rf) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
@@ -3828,7 +3863,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             log(LoggerLevel::DEBUG, "following redirect: %s %s%s", method,
                 maskDiagnosticUrl(origin), maskDiagnosticPath(path));
-            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(origin);
+            HttpClientIo::HttpClientStreamHandle stream = rf
+                ? mgr.acquireRedirectStream(rf)
+                : mgr.acquireStream(origin);
             stream.setDecodeText(False);
             return stream.submitAsyncWithNotifier(method, path,
                 mgr.addDefaultHeaders(addClientCookiesIntern(origin, path, hdr)), body, notifier) + {
@@ -7188,6 +7225,9 @@ class RestClientIoAsyncConnector {
         #! The target URL
         string url;
 
+        #! The redirect state of a request whose redirect target is connected to, if any (qore#9124)
+        *HttpRedirectFollower rf;
+
         #! The state of the connection handed back by the last acquisition step
         *HttpClientIo::HttpClientConnectionStatus tracked;
 
@@ -7198,10 +7238,15 @@ class RestClientIoAsyncConnector {
     #! Creates the connector for the given client
     /** @param rcio the client whose connection manager is used
         @param url the URL to connect to; if not given, the URL of the client
+        @param rf the redirect state of a request whose redirect target is connected to: the connection is acquired
+        with @ref HttpClientIo::HttpClientConnectionManager::acquireRedirectConnectionStatusAsync()
+        "acquireRedirectConnectionStatusAsync()", which verifies the server of a target of another origin whatever the
+        opt-out of the client (qore#9124)
     */
-    constructor(RestClientIo rcio, *string url) {
+    constructor(RestClientIo rcio, *string url, *HttpRedirectFollower rf) {
         mgr = rcio.getConnectionManager();
-        self.url = url ?? rcio.getUrl();
+        self.url = rf ? rf.getOrigin() : (url ?? rcio.getUrl());
+        self.rf = rf;
     }
 
     #! Advances connection acquisition
@@ -7218,7 +7263,9 @@ class RestClientIoAsyncConnector {
     */
     *EventNotifier acquire() {
         checkFailure();
-        *EventNotifier notifier = mgr.acquireConnectionStatusAsync(url, \tracked);
+        *EventNotifier notifier = rf
+            ? mgr.acquireRedirectConnectionStatusAsync(rf, \tracked)
+            : mgr.acquireConnectionStatusAsync(url, \tracked);
         if (!notifier && tracked && tracked.failed() && !tracked.isUnresolvedRaceLeg(mgr)) {
             # the connection closed synchronously, for example a refused connection to a local endpoint; the
             # next call counts the failure
@@ -7607,7 +7654,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         delete pending_stream;
         # the request is prepared again when it is submitted, as after an authentication challenge
         delete prepared_attempt;
-        connector = new RestClientIoAsyncConnector(rcio, isRedirected() ? rf.getOrigin() : NOTHING);
+        connector = new RestClientIoAsyncConnector(rcio, NOTHING, isRedirected() ? rf : NOTHING);
         connection_ready_notifier = NOTHING;
         waiting_for_connection = False;
         self_signaled_notifier = False;
@@ -7779,7 +7826,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 if (rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});
                     # the next request goes to the origin of the redirect target
-                    connector = new RestClientIoAsyncConnector(rcio, rf.getOrigin());
+                    connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
                     waiting_for_connection = False;
                     self_signaled_notifier = False;
                     state = SPS_CONNECTING;
@@ -7846,8 +7893,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         state = SPS_IO_WAITING;
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
-            hash<auto> result = rcio.submitRedirectAttemptWithNotifier(rf.getOrigin(), rf.getMethod(),
-                rf.getPath(), rf.getHeaders(), rf.getBody(), io_notifier);
+            hash<auto> result = rcio.submitRedirectFollowerAttemptWithNotifier(rf, io_notifier);
             connector.submitted();
             setPendingRequest(result.future, result.stream);
             sent = clock_get_monotonic_us();
@@ -8269,7 +8315,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
-            setPendingStream(mgr.acquireStream(rf.getOrigin()));
+            # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124)
+            setPendingStream(mgr.acquireRedirectStream(rf));
             pending_stream.startStreaming(rf.getMethod(), rf.getPath(),
                 RestClientIoCookieAccess::addClientCookies(rcio, rf.getOrigin(), rf.getPath(), rf.getHeaders()), False,
                 rf.getBody(),
@@ -8403,7 +8450,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             cancelPendingStream();
             clearPendingStream();
             remove response;
-            connector = new RestClientIoAsyncConnector(rcio, rf.getOrigin());
+            connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
             waiting_for_connection = False;
             self_signaled_notifier = False;
             state = SPS_CONNECTING;
