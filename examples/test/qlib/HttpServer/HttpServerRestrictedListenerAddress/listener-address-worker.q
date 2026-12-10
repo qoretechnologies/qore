@@ -110,6 +110,15 @@ bool sub have_ipv6() {
     # a numeric address of another family than the one requested needs the resolver
     printf("restricted/ipv6-as-ipv4=%s\n", add(p, {"node": "::1", "service": 0, "family": AF_INET}));
     printf("restricted/hostname=%s\n", add(p, {"node": "localhost", "service": 0}));
+    # no address: all addresses, the wildcard addresses, without the resolver; the IPv4 one is checked with a request,
+    # as whether the IPv6 one also takes IPv4 connections depends on the host
+    printf("restricted/all-addresses=%s\n", add(p, {"service": 0}));
+    port = p.callFunction("add", {"service": 0, "family": AF_INET});
+    printf("restricted/all-addresses-ipv4=%s\n", port.typeCode() == NT_INT && port > 0 ? "port" : port);
+    if (port.typeCode() == NT_INT) {
+        printf("restricted/all-addresses-ipv4-request=%s\n", request("127.0.0.1:" + port));
+    }
+    printf("restricted/all-addresses-service-name=%s\n", add(p, {"service": "http"}));
     printf("restricted/service-name=%s\n", add(p, {"node": "127.0.0.1", "service": "http"}));
     printf("restricted/bad-octet=%s\n", add(p, {"node": "127.0.0.256", "service": 0}));
     printf("restricted/bad-port=%s\n", add(p, {"node": "127.0.0.1", "service": 65536}));

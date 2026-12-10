@@ -15,8 +15,8 @@
 %exec-class HttpServerRestrictedListenerAddressTest
 
 #! The listeners that code restricted from external information adds (qore#9153)
-/** The resolver is external information: code restricted from it binds a numeric address and port without it, and
-    cannot add a listener that needs it.  The checks are in
+/** The resolver is external information: code restricted from it binds a numeric address and port, or a numeric
+    port on all addresses, without it, and cannot add a listener that needs it.  The checks are in
     HttpServerRestrictedListenerAddress/listener-address-worker.q, which runs in a child process whose module path is
     the repository's qlib directory, so that HttpServer is library code there, as it is in a deployment
 */
@@ -28,6 +28,10 @@ class HttpServerRestrictedListenerAddressTest inherits QUnit::Test {
             "restricted/ipv6": "port",
             "restricted/ipv6-as-ipv4": "INVALID-FUNCTION-ACCESS",
             "restricted/hostname": "INVALID-FUNCTION-ACCESS",
+            "restricted/all-addresses": "port",
+            "restricted/all-addresses-ipv4": "port",
+            "restricted/all-addresses-ipv4-request": "served",
+            "restricted/all-addresses-service-name": "INVALID-FUNCTION-ACCESS",
             "restricted/service-name": "INVALID-FUNCTION-ACCESS",
             "restricted/bad-octet": "INVALID-FUNCTION-ACCESS",
             "restricted/bad-port": "INVALID-FUNCTION-ACCESS",
