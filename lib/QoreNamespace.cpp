@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_set>
 #include <memory>
 #include <mutex>
@@ -5172,15 +5173,22 @@ int qore_ns_private::parseInitConstants() {
     @return true if \a val is the value of the constant
 */
 static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& val, ExceptionSink* xsink) {
-    // a constant whose initializer runs when the parse is committed has no value yet
+    // a constant whose initializer runs when the parse is committed has no value yet; its initializer must not run
+    // here, as it can have side effects (it is not run at all if the redeclaration is refused)
     if (ce.delayed_eval) {
         return false;
     }
     if (!ce.val.needsEval()) {
+        // a placeholder of an AOT constant whose initializer has not run is not its value
+        if (!ce.hasValue()) {
+            return false;
+        }
         val = ce.val.refSelf();
         return true;
     }
-    // a constant of a committed Program refers to its value; reading it does not run any initializer of the parse
+    // a constant of a committed Program refers to its value; reading it does not run any initializer of the parse.
+    // Reading the kept constant of an AOT module whose initializer has not run yet runs it, as any reference to the
+    // constant at parse time does (RuntimeConstantRefNode::evalImpl())
     ExceptionSink eval_xsink;
     ValueEvalOptimizedRefHolder v(ce.val, &eval_xsink);
     if (eval_xsink) {
@@ -5195,6 +5203,28 @@ static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& 
         return false;
     }
     return true;
+}
+
+//! Returns true if the values of a constant and of its redeclaration are the same
+/** A hard comparison (the same type and value), except that a float or a number that is not a number (\@nan\@) is the
+    same as another one, as the same declaration gives the same value (qore#9159)
+*/
+static bool q_same_constant_value(const QoreValue& l, const QoreValue& r) {
+    qore_type_t t = l.getType();
+    if (t == r.getType()) {
+        if (t == NT_FLOAT) {
+            double ld = l.getAsFloat();
+            double rd = r.getAsFloat();
+            if (std::isnan(ld) && std::isnan(rd)) {
+                return true;
+            }
+        } else if (t == NT_NUMBER) {
+            if (l.get<const QoreNumberNode>()->nan() && r.get<const QoreNumberNode>()->nan()) {
+                return true;
+            }
+        }
+    }
+    return l.isEqualHard(r);
 }
 
 int qore_ns_private::parseCheckConstantRedeclarations() {
@@ -5219,7 +5249,7 @@ int qore_ns_private::parseCheckConstantRedeclarations() {
         QoreValue existing_val, redecl_val;
         bool comparable = q_get_comparable_constant_value(*existing, existing_val, &xsink)
             && q_get_comparable_constant_value(*redecl, redecl_val, &xsink);
-        bool equal = comparable && existing_val.isEqualHard(redecl_val);
+        bool equal = comparable && q_same_constant_value(existing_val, redecl_val);
         existing_val.discard(&xsink);
         redecl_val.discard(&xsink);
         if (xsink) {
@@ -5239,7 +5269,8 @@ int qore_ns_private::parseCheckConstantRedeclarations() {
         parse_error(*redecl->loc, "constant \"%s\" has already been defined in namespace \"%s\" by module \"%s\"; %s "
             "cannot declare it again with %s", cname, nspath.c_str(), existing_module, by.c_str(),
             comparable ? "another value"
-                : "a value that cannot be compared with it when it is parsed (ex: one that is only known at run time)");
+                : "a value that cannot be compared at parse time (a value that is only known at run time, ex: the "
+                "value of a call of a user function)");
         err = -1;
     }
     // the redeclarations are no longer needed

@@ -204,10 +204,12 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
                     // only the enum of a module is compared (q_inherited_api_redeclaration())
                     assert(existing_module);
                     const char* new_module = new_priv->getModuleName();
-                    std::string by(new_module ? std::string("module '") + new_module + "'" : "code outside a module");
-                    parse_error(*new_priv->getParseLocation(), "enum '%s' has already been defined in namespace "
-                        "'%s' by module '%s'; %s cannot declare it again with another base type or other members or "
-                        "values", i->first, ns.name.c_str(), existing_module, by.c_str());
+                    std::string by(new_module ? std::string("module \"") + new_module + "\"" : "code outside a module");
+                    std::string nspath;
+                    ns.getPath(nspath, true);
+                    parse_error(*new_priv->getParseLocation(), "enum \"%s\" has already been defined in namespace "
+                        "\"%s\" by module \"%s\"; %s cannot declare it again with another base type or other members "
+                        "or values", i->first, nspath.c_str(), existing_module, by.c_str());
                 }
             } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
                 // the Program declares the enum, so it exports the inherited one as its own from now on; the copy of

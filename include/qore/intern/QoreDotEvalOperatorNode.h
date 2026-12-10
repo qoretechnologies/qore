@@ -122,6 +122,20 @@ protected:
 
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
 
+    //! initializes the call; see parseInitImpl(), which folds a pure call in the initializer of a constant
+    DLLLOCAL int parseInitIntern(QoreValue& val, QoreParseContext& parse_context);
+
+    //! Folds the call to its value in the initializer of a constant when it is a pure builtin pseudo-method call
+    /** The receiver and the arguments must be values, and the variant that the call is resolved to a builtin variant
+        flagged as having no side effects and raising no exception (QCF_CONSTANT, or QCF_RET_VALUE_ONLY with
+        QCF_NO_DOMAIN_THROW), as the operators fold their operands that are values: the value of the constant is then
+        known when it is parsed, which a redeclaration of a constant of another module needs (qore#9159)
+
+        @param val the value of the node, replaced with the value of the call if it is folded
+        @param parse_context the parse context, whose type is set to the type of the value if it is folded
+    */
+    DLLLOCAL void parseFoldPureCall(QoreValue& val, QoreParseContext& parse_context);
+
     //! the sandbox private-access check of the method \a meth that the call binds on an object of the class
     //! \a receiver (qore#6843)
     /** The one check of every path that binds a call through an object, also once the abstract methods are resolved

@@ -408,6 +408,50 @@ bool QoreDotEvalOperatorNode::parseCallsHashMember(const QoreTypeInfo* receiver,
 }
 
 int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    int err = parseInitIntern(val, parse_context);
+    // a pure builtin call on values in the initializer of a constant is folded to its value, as the operators fold
+    // operands that are values (qore#9159)
+    if (!err && (parse_context.pflag & PF_CONST_EXPRESSION) && val.getInternalNode() == this) {
+        parseFoldPureCall(val, parse_context);
+    }
+    return err;
+}
+
+void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext& parse_context) {
+    if (!left.isValue() || !m->isPseudo()) {
+        return;
+    }
+    const AbstractQoreFunctionVariant* variant = m->getVariant();
+    if (!variant || variant->getCallType() != CT_BUILTIN) {
+        return;
+    }
+    int64 flags = variant->getFlags();
+    if ((flags & QCF_CONSTANT) != QCF_CONSTANT
+        && !((flags & QCF_RET_VALUE_ONLY) && (flags & QCF_NO_DOMAIN_THROW))) {
+        return;
+    }
+    if (const QoreListNode* args = m->getArgs()) {
+        for (size_t i = 0, e = args->size(); i < e; ++i) {
+            if (!args->retrieveEntry(i).isValue()) {
+                return;
+            }
+        }
+    }
+    // the node is released when it is replaced with the value
+    SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
+    ExceptionSink xsink;
+    ValueEvalOptimizedRefHolder v(this, &xsink);
+    if (xsink) {
+        // not folded: the call raises its exception when the constant is initialized at run time
+        xsink.clear();
+        del.release();
+        return;
+    }
+    val = v.takeReferencedValue();
+    parse_context.typeInfo = val.getTypeInfo();
+}
+
+int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
     // turn off "return value ignored" flags
     QoreParseContextFlagHelper fh(parse_context);
