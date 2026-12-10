@@ -280,7 +280,11 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns the Track API REST client, creating it lazily if needed
-    /** @return the Track API REST client
+    /** The client takes the TLS options of the App API client for the Track API URL (see
+        RestClientIo::getTlsOptionsForUrl()): its trust options, and its verification options without a pin, or
+        verification with one
+
+        @return the Track API REST client
 
         @throw CUSTOMERIO-API-ERROR if Track API credentials are not configured
     */
@@ -291,12 +295,14 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                     "for Track API operations";
             }
             string base_url = TrackApiUrls{region} ?? TrackApiUrls."us";
+            # the TLS options of the App API client for the Track API, another server: its trust options, and its
+            # verification options without a pin, or verification with one (rest_tls_options_for_url(); qore#9124)
             track_rest = new RestClientIo::RestClientIo({
                 "url": base_url,
                 "username": site_id,
                 "password": tracking_api_key,
                 "data": "json",
-            });
+            } + rest.getTlsOptionsForUrl(base_url));
             if (rest) {
                 *LoggerInterface logger = rest.getLogger();
                 if (logger) {
@@ -357,6 +363,27 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         return response.body;
     }
 
+    #! Returns a new client of the Track API v2
+    /** The client takes the TLS options of the App API client for the Track API v2 URL, as
+        @ref getTrackRestClient() does
+    */
+    private RestClientIo::RestClientIo getTrackV2RestClient() {
+        string base_url = TrackApiV2Urls{region} ?? TrackApiV2Urls."us";
+        # the TLS options of the App API client for the Track API, another server: its trust options, and its
+        # verification options without a pin, or verification with one (rest_tls_options_for_url(); qore#9124)
+        RestClientIo::RestClientIo v2 = new RestClientIo::RestClientIo({
+            "url": base_url,
+            "username": site_id,
+            "password": tracking_api_key,
+            "data": "json",
+        } + rest.getTlsOptionsForUrl(base_url));
+        *LoggerInterface logger = rest.getLogger();
+        if (logger) {
+            v2.setLogger(logger);
+        }
+        return v2;
+    }
+
     #! Makes a POST request to the Customer.io Track API v2
     auto doTrackV2Post(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
@@ -364,19 +391,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             throw "CUSTOMERIO-API-ERROR", "Track API credentials (site_id and tracking_api_key) are required "
                 "for Track API v2 operations";
         }
-        string base_url = TrackApiV2Urls{region} ?? TrackApiV2Urls."us";
-        RestClientIo::RestClientIo v2 = new RestClientIo::RestClientIo({
-            "url": base_url,
-            "username": site_id,
-            "password": tracking_api_key,
-            "data": "json",
-        });
-        if (rest) {
-            *LoggerInterface logger = rest.getLogger();
-            if (logger) {
-                v2.setLogger(logger);
-            }
-        }
+        RestClientIo::RestClientIo v2 = getTrackV2RestClient();
         @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = v2.restPost(path, body);
         checkResponse(response);

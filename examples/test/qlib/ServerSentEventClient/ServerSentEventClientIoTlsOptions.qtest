@@ -34,6 +34,7 @@ class ServerSentEventClientIoTlsOptionsTest inherits QUnit::Test {
     constructor() : QUnit::Test("ServerSentEventClientIo TLS client options", "1.0") {
         addTestCase("constructor options", \constructorOptions());
         addTestCase("connection options", \connectionOptions());
+        addTestCase("connection data provider", \connectionDataProvider());
         addTestCase("options kept by a reconnect", \reconnect());
         set_return_value(main());
     }
@@ -70,6 +71,21 @@ class ServerSentEventClientIoTlsOptionsTest inherits QUnit::Test {
         TlsClientOptionsMatrix m(self, s, "ServerSentEventConnection", sub (string url, hash<auto> opts) {
             ServerSentEventConnection conn("sse-tls", "", regex_subst(url, "^https:", "sses:"), {}, opts);
             ServerSentEventClientIo c = conn.getAsync(False);
+            on_exit c.disconnect();
+            c.connect();
+        });
+        m.invalid_err = "SSE-ERROR|OPTION-ERROR";
+        m.connection = True;
+        m.run();
+    }
+
+    #! the client of the connection's data provider takes the connection's TLS options (qore#9124)
+    connectionDataProvider() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "ServerSentEventConnection data provider", sub (string url, hash<auto> opts) {
+            ServerSentEventConnection conn("sse-tls", "", regex_subst(url, "^https:", "sses:"), {}, opts);
+            ServerSentEventClientDataProvider p = conn.getDataProvider();
+            ServerSentEventClientIo c = p.getClient();
             on_exit c.disconnect();
             c.connect();
         });

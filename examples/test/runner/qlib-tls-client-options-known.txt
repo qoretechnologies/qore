@@ -16,19 +16,6 @@ qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
 # the second clients of a provider, for another base URL of the same service
 qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
 
-# the data providers of the SSE and WebSocket connections, which take no TLS options (new constructor options of
-# each provider)
-qlib/ServerSentEventClient/ServerSentEventConnection.qc:getDataProvider
-qlib/WebSocketClient.qm:getDataProvider
-
-# fail-closed: the client certificate of RestClient::ServiceTlsOptions, and the track API client of Customer.io
-qlib/QoreOcrUtils/OcrEngine.qc:ensureRestClient
-qlib/QoreRagUtils/HttpGatewayReranker.qc:ensureRestClient
-qlib/QoreTokenizerUtils/CrossEncoderReranker.qc:ensureRestClient
-qlib/QoreTokenizerUtils/EmbeddingModel.qc:ensureRestClient
-qlib/CustomerIoDataProvider/CustomerIoDataProviderBase.qc:getTrackRestClient
-qlib/CustomerIoDataProvider/CustomerIoDataProviderBase.qc:doTrackV2Post
-
 # SMTP: SmtpClient takes ssl_verify_cert only, not the pin or the client certificate of the HTTP options that the
 # smtp connection offers (pre-existing; new options of SmtpClient).  The ftp connection drops them too, for the same
 # reason (FtpClient takes ssl_verify_cert only), but the check does not see FtpClient, a builtin class.

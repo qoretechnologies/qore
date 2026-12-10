@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores and pinned certificates of the WebSocket client of the data provider of a WebSocket connection
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The data provider of a WebSocket connection created its client from a selection of the connection's options
+    without its TLS options, so that the client verified the server with the system's CA certificates only, and
+    without the pin of the connection (qore#9124).  The provider now takes the connection's client, with every
+    option of the connection.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class WebSocketDataProviderTlsOptionsTest
+
+class WebSocketDataProviderTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("WebSocket data provider TLS client options", "1.0") {
+        addTestCase("connection data provider", \connectionDataProvider());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new WebSocketHandler());
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    connectionDataProvider() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "WebSocketConnectionObject data provider", sub (string url, hash<auto> opts) {
+            WebSocketConnectionObject conn("ws-tls", "", regex_subst(url, "^https:", "wss:"), {}, opts);
+            WebSocketClientDelayedDataProvider p = conn.getDataProvider();
+            # connects the provider's client: an exception is raised if the connection cannot be made
+            p.observersReady();
+            if (!p.isConnected()) {
+                throw "TEST-ERROR", "the provider's client is not connected";
+            }
+        });
+        m.invalid_err = "WEBSOCKET-ERROR|OPTION-ERROR";
+        m.connection = True;
+        # not the client certificate, which WebSocketClient does not load from its options, also when it is created
+        # directly
+        m.trust();
+        m.pin();
+        m.invalid();
+    }
+}

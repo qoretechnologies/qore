@@ -8177,7 +8177,10 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     }
 
     #! returns an WebSocketClientDelayedDataProvider object for this connection
-    /** @param constructor_options any additional constructor options for the data provider
+    /** The provider's client is created with every option of the connection, also its TLS options (the CA
+        certificates, the trust store, the pinned certificate, the client certificate and the verification options)
+
+        @param constructor_options any additional constructor options for the data provider
 
         @return an WebSocketClientDelayedDataProvider object for this connection
 
@@ -8187,10 +8190,12 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);
+        # the provider's client is the connection's client, with every option of the connection, also its TLS client
+        # options, which a selection of its options dropped (qore#9124)
+        # tls-options: none - the provider takes the connection's client, which has every option of the connection
         return new WebSocketClientDelayedDataProvider({
-            "url": src.url,
-        } + src.opts{"async_io", "connect_timeout", "data", "headers", "http_version", "max_redirects", "password", "proxy",
-            "reconnect", "timeout", "token", "token_type", "username"});
+            "wsclient": cast<WebSocketClientWithSerialization>(cast<WebSocketConnectionObject>(src).getImpl(False)),
+        });
     }
 
     #! returns @ref True, as the connection returns a data provider with the \c getDataProvider() method

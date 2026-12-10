@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the REST clients of the embedding, reranking and OCR services
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The REST clients of the HTTP modes of EmbeddingModel, CrossEncoderReranker and OcrEngine, and of
+    HttpGatewayReranker, took the TLS options of their configuration as a slice of RestClient::ServiceTlsOptions,
+    which has the trust options, the pin and the verification options but not the client certificate and key, so
+    that a server that requires a client certificate refused them (qore#9124).  They now take every TLS client
+    option (HttpClientIo::http_client_tls_client_options()).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires QoreRagUtils
+%requires QoreTokenizerUtils
+%requires QoreOcrUtils
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class ServiceTlsClientCertificateTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+# each class exposes the REST client that it creates from its configuration
+
+class TestEmbeddingModel inherits EmbeddingModel {
+    constructor(hash<EmbeddingConfig> config) : EmbeddingModel(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestCrossEncoderReranker inherits CrossEncoderReranker {
+    constructor(hash<QoreTokenizerUtils::RerankerConfig> config) : CrossEncoderReranker(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestOcrEngine inherits OcrEngine {
+    constructor(hash<OcrConfig> config) : OcrEngine(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestHttpGatewayReranker inherits HttpGatewayReranker {
+    constructor(hash<QoreRagUtils::RerankerConfig> config) : HttpGatewayReranker(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class ServiceTlsClientCertificateTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("service TLS client certificate", "1.0") {
+        addTestCase("EmbeddingModel", \embeddingModel());
+        addTestCase("CrossEncoderReranker", \crossEncoderReranker());
+        addTestCase("OcrEngine", \ocrEngine());
+        addTestCase("HttpGatewayReranker", \httpGatewayReranker());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! runs the TLS client options matrix with a client created by a closure from (url, TLS options)
+    private matrix(string label, code make) {
+        checkPki();
+        code call = sub (string url, hash<auto> opts) {
+            RestClientIo::RestClientIo client = make(url, opts);
+            hash<auto> body = client.restGet("/").body;
+            if (body.ok !== True) {
+                throw "TEST-ERROR", sprintf("unexpected response: %y", body);
+            }
+        };
+        TlsClientOptionsMatrix m(self, s, label, call);
+        m.run();
+    }
+
+    embeddingModel() {
+        matrix("EmbeddingModel", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestEmbeddingModel(<EmbeddingConfig>{"mode": "http", "url": url, "endpoint_format": "openai",
+                "tls_options": opts}).client();
+        });
+    }
+
+    crossEncoderReranker() {
+        matrix("CrossEncoderReranker", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestCrossEncoderReranker(<QoreTokenizerUtils::RerankerConfig>{"mode": "http", "url": url,
+                "tls_options": opts}).client();
+        });
+    }
+
+    ocrEngine() {
+        matrix("OcrEngine", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestOcrEngine(<OcrConfig>{"mode": "http", "url": url, "tls_options": opts}).client();
+        });
+    }
+
+    httpGatewayReranker() {
+        matrix("HttpGatewayReranker", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestHttpGatewayReranker(<QoreRagUtils::RerankerConfig>{"url": url, "options": opts}).client();
+        });
+    }
+}
