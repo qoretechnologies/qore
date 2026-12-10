@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FileLocationHandler
+%requires HttpClientIo
+%requires ../../BoolOptionTestValues.qm
+
+%exec-class FileLocationHandlerInvalidEncodingNamesTest
+
+#! The error of a handler bound to a connection manager for a request option that is not supported, with an option key
+#! that is not valid in its encoding (qore#9006)
+/** The key was written with "%y", which put its invalid bytes in the message (a UTF-16 key cannot exist: creating
+    it raises ENCODING-CONVERSION-ERROR)
+*/
+class FileLocationHandlerInvalidEncodingNamesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FileLocationHandlerInvalidEncodingNames", "1.0") {
+        addTestCase("unsupported request option", \unsupportedOption());
+        addTestCase("invalid http_version", \invalidVersion());
+        set_return_value(main());
+    }
+
+    unsupportedOption() {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+        });
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("LOCATION-ERROR", "^unsupported request option\\(s\\) \\[a string that is not valid in its "
+            "encoding, \"zz\"\\]; supported options: ", getError(sub () {
+                FileLocationHandler::getHttpHandlerForClient(mgr, "http://127.0.0.1:1", {key: 1, "zz": 2});
+            }), "invalid key beside a valid one");
+        # a valid key is given
+        checkException("LOCATION-ERROR", "^unsupported request option\\(s\\) \\[\"proxy\"\\]; supported options: ",
+            getError(sub () {
+                FileLocationHandler::getHttpHandlerForClient(mgr, "http://127.0.0.1:1", {"proxy": "x"});
+            }), "valid key");
+    }
+
+    invalidVersion() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("http");
+        foreach string str in (bool_option_invalid_strings()) {
+            checkException("LOCATION-ERROR", "^invalid http_version a string that is not valid in its encoding; "
+                "expecting one of: ", getError(sub () {
+                    h.getTextFile("http", "127.0.0.1:1/x", {"http_version": str});
+                }), bool_option_label(str));
+        }
+        checkException("LOCATION-ERROR", "^invalid http_version \"9\"; expecting one of: ", getError(sub () {
+            h.getTextFile("http", "127.0.0.1:1/x", {"http_version": "9"});
+        }), "unknown version");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string regex, *hash<ExceptionInfo> ex, string label) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

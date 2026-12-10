@@ -232,6 +232,30 @@ class FileLocationCallerToken {
     }
 }
 
+#! Returns a value for an error message, as \c "%y" writes it (qore#9006)
+/** A string that is not valid in its encoding cannot be written as text: writing it with \c "%y" gives its invalid
+    bytes (UTF-8), or raises \c ENCODING-CONVERSION-ERROR (UTF-16), so it is described instead; the strings of a list
+    are described one by one, so that the others are still given
+*/
+string sub location_error_text(auto value) {
+    if (value.typeCode() == NT_LIST) {
+        return "[" + (value ? (foldl $1 + ", " + $2, (map location_error_text($1), value)) : "") + "]";
+    }
+    try {
+        string text = sprintf("%y", value);
+        if (text.isEncodingValid()) {
+            return text;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "ENCODING-CONVERSION-ERROR") {
+            rethrow;
+        }
+    }
+    return value.typeCode() == NT_STRING
+        ? "a string that is not valid in its encoding"
+        : sprintf("a %s that holds a string that is not valid in its encoding", value.type());
+}
+
 #! The abstract file location handler class
 public class AbstractFileLocationHandler {
     private:internal {
