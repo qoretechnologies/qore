@@ -190,6 +190,19 @@ is recorded without an API increment because both classes are new in Qore 3.0, n
 binary module in the Qore module repositories creates or derives from them (only `libqore`'s own HTTP/1, HTTP/2 and
 HTTP/3 connections do); a module built against the earlier 2.4 headers that derives from either class must be rebuilt.
 
+`QoreExternalProgramHold` (with the feature macro `_QORE_HAS_EXTERNAL_PROGRAM_HOLD`, qore/QoreProgram.h) adds an
+exported class under API 2.4 (#8856), whose constructor and destructor are exported and whose data is private (a
+pointer): it holds a Program against its deletion without entering it, so that the reflection module can read the
+values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
+the previous headers does not use it.
+
+The three overloads of `qore_program_find_decl_namespace()` (for a `QoreClass`, a `TypedHashDecl` and a `QoreEnumDecl`,
+qore/QoreReflection.h) and `TypedHashDecl::getProgramDepRef()` (with the feature macro
+`_QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF`, qore/TypedHashDecl.h) add exported functions and a nonvirtual exported
+member function under API 2.4 (#8591): the reflection module finds the namespace of a declaration in the Program that
+it is in, and retains the Program that declares a typed hash, as either can be deleted in another thread.  The layout
+of `TypedHashDecl` is unchanged, and a module built with the previous headers does not use them.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

@@ -1,0 +1,562 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that read the namespace paths of the declarations of a Program while another thread tears it down
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires reflection
+# a user module, whose namespace the Programs of the test import
+%requires DeclOwnerMod
+
+%exec-class DeclOwnerNsInfoTest
+
+#! The namespace paths of the declarations of a Program read while the Program is deleted (qore#8591, qore#8592)
+/** The teardown of a Program frees its namespace tree while its classes, hashdecls and enums live on (held by values
+    that other Programs hold).  A class, a hashdecl and an enum read their namespace under a lock that the root
+    namespace of the Program takes to clear it before the tree is freed (qore#8155), so that the readers of their paths
+    (serialization, reflection, getNamespacePath()) in other threads never read a freed namespace; reflection objects
+    read the namespace of their declaration when they are used, in their Program, and fail once it is deleted.
+
+    The path of a declaration of a deleted Program is not kept: a hashdecl's is its name, an enum's the path it was
+    declared with and a class's empty (see the "after" checks; a decision on keeping it is pending, qore#8592).
+
+    A reader is held at a hold point of the library after it has found that the declaration has a namespace and
+    before it reads it (dbg_hold_decl_ns_loaded()) while the main thread deletes the Program, and released either when
+    the root namespace of the Program has cleared the namespaces of its declarations (mode 1) or after the destructor
+    of the Program returned (mode 0).  The hold points are debug hooks of the library, so the test needs a library
+    with debugging.
+*/
+public class DeclOwnerNsInfoTest inherits QUnit::Test {
+    public {
+        #! the source of the Program whose declarations are used
+        const Source = "public namespace DbgNsS { "
+            "public hashdecl H { int a = 1; } "
+            "public enum E { A = 1, B = 2 } "
+            "public class C inherits Serializable { public { int v = 1; } } "
+            "namespace Priv { public class D {} public namespace PubIn { public class PIC {} } } "
+            "} "
+            "hash<DbgNsS::H> sub get_h() { return <DbgNsS::H>{}; } "
+            "DbgNsS::E sub get_e() { return DbgNsS::E::B; } "
+            "object sub make(string cls) { return create_object(cls); } ";
+
+        #! the time limit of a wait for another thread in milliseconds, which is never reached unless the test fails
+        const Timeout = 60000;
+        #! the hashdecl of the Programs that are deleted while a typed hash cast reads them (qore#8591)
+        const TypedHashSource = "public namespace DbgRtNs { public hashdecl DbgRtHash { int a = 1; } }";
+
+        #! the namespace info of a declaration in DbgNsS (dbg_decl_ns_info())
+        const NsS = {"path": "DbgNsS", "visible": True};
+    }
+
+    constructor() : QUnit::Test("declaration namespace info", "1.0") {
+        addTestCase("the serialization of values of declarations of a deleted Program", \serializationTest());
+        addTestCase("a path reader held while the Program is deleted", \heldReaderTest());
+        addTestCase("a reflection path reader held while the Program is deleted", \heldReflectionTest());
+        addTestCase("reflection objects of declarations of a deleted Program", \reflectionTest());
+        addTestCase("reflection of a class of a deleted Program shared with another Program",
+            \sharedReflectionTest());
+        addTestCase("a reflection namespace lookup in another Program held while the Program is deleted",
+            \heldCrossProgramLookupTest());
+        addTestCase("a new instance of a generic hashdecl held in the generic's namespace while its Program is "
+            "deleted", \heldGenericInstanceTest());
+        addTestCase("the namespace info of declarations added at run time", \runtimeAttachTest());
+        addTestCase("the visibility of the namespaces of declarations", \visibilityTest());
+        addTestCase("a reflection namespace lookup in its own Program holds the runtime namespace lock",
+            \lockedOwnLookupTest());
+        addTestCase("a typed hash cast whose declaring Program is deleted in another thread", \heldTypedHashCastTest());
+        addTestCase("a typed hash cast whose declaring module Program is deleted in another thread",
+            \heldModuleTypedHashCastTest());
+        set_return_value(main());
+    }
+
+    private skipIfNoDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_hold_decl_ns_loaded")) {
+            testSkip("the library has no debugging");
+        }
+    }
+
+    #! returns a Program with Source and the namespace \a name of dbg_add_runtime_namespace() variant 6 (the class
+    #! DbgRtM, whose objects arm the hold point for the Program)
+    private static Program getProgram(string name) {
+        Program p(PO_NEW_STYLE);
+        call_function("dbg_add_runtime_namespace", name, 6, p);
+        p.parse(Source, "ns-info");
+        return p;
+    }
+
+    #! returns the path of the hashdecl of a serialized typed hash
+    private static string hashPath(hash<SerializationInfo> s) {
+        return s._index.firstValue()._hash;
+    }
+
+    #! returns the path of the class of a serialized object
+    private static string classPath(hash<SerializationInfo> s) {
+        return s._index.firstValue()._class;
+    }
+
+    #! runs \a reader in a background thread, which is held at the hold point \a point while the Program \a p is
+    #! deleted; returns the reader's result or its exception (\c value or \c ex) and how it was released
+    #! (\c released_by)
+    /** @param mode 1: the reader is released when the namespace of a class of the Program is destroyed; 0: when the
+        destructor of the Program has returned
+    */
+    private hash<auto> runHeld(reference<Program> p, object o, int mode, code reader, int point = 3,
+            *string name) {
+        # point 3 (QoreClass::getNamespacePath()), 9 (TypedHashDecl::getNamespacePath()) or 10
+        # (QoreEnumDecl::getNamespacePath()): the reader has found a namespace and has not read it yet; 12
+        # (qore_program_find_namespace()): the reader has read the namespace and has not walked it yet; 14 (a new
+        # instance of a generic hashdecl): the reader has entered the generic's namespace and has not read its root yet
+        call_function("dbg_hold_decl_ns_loaded", o, point, mode, name);
+        # releases the reader if a check below fails
+        on_exit call_function("dbg_release_decl_ns_loaded");
+        hash<auto> rv;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.value = reader();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+        }();
+        if (!call_function("dbg_wait_decl_ns_loaded_held", Timeout)) {
+            throw "TEST-ERROR", "the reader did not reach the hold point";
+        }
+        delete p;
+        if (!mode) {
+            # a reader that entered the Program was released by the teardown's wait for the threads in it
+            call_function("dbg_release_decl_ns_loaded");
+        }
+        done.waitForZero();
+        rv.released_by = call_function("dbg_decl_ns_loaded_info").released_by;
+        return rv;
+    }
+
+    #! the values of a hashdecl, an enum and a class of a Program are serialized with the paths of their declarations
+    #! while the Program is alive, and with the paths that the declarations have without their namespace once it is
+    #! deleted
+    serializationTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgNsInfoS");
+        hash<auto> h = p.callFunction("get_h");
+        auto e = p.callFunction("get_e");
+        object c = p.callFunction("make", "DbgNsS::C");
+        assertEq(NsS, call_function("dbg_decl_ns_info", "object", c, ""));
+        assertEq(NsS, call_function("dbg_decl_ns_info", "hashdecl", p, "DbgNsS::H"));
+        assertEq(NsS, call_function("dbg_decl_ns_info", "enum", p, "DbgNsS::E"));
+        assertEq("DbgNsS::H", hashPath(Serializable::serializeToData(h)));
+        hash<SerializationInfo> s = Serializable::serializeToData(e);
+        assertEq({"_enum": "DbgNsS::E", "_member": "B"}, s._data);
+        assertEq("DbgNsS::C", call_function("dbg_class_namespace_path", c));
+        s = Serializable::serializeToData(c);
+        assertEq("DbgNsS::C", classPath(s));
+        assertTrue(s._index.firstValue()._class_data.hasKey("DbgNsS::C"));
+        delete p;
+        # the hashdecl has its name, the enum the path that it was declared with, and the class no path
+        assertEq("H", hashPath(Serializable::serializeToData(h)), "after");
+        s = Serializable::serializeToData(e);
+        assertEq({"_enum": "DbgNsS::E", "_member": "B"}, s._data, "after");
+        assertEq("", call_function("dbg_class_namespace_path", c), "after");
+        assertNothing(call_function("dbg_decl_ns_info", "object", c, ""), "after");
+    }
+
+    #! a thread that reads the path of a hashdecl, an enum or a class of a Program (serialization,
+    #! QoreClass::getNamespacePath()) without entering it, held after it has found the namespace and before it reads
+    #! it, while the Program is deleted: it reads the path that the declaration has without its namespace
+    heldReaderTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            foreach string kind in ("hashdecl", "enum", "class") {
+                string name = sprintf("DbgNsInfoH%d%s", mode, kind);
+                Program p = getProgram(name);
+                object o = p.callFunction("make", name + "::DbgRtM");
+                hash<auto> h = p.callFunction("get_h");
+                auto e = p.callFunction("get_e");
+                object c = p.callFunction("make", "DbgNsS::C");
+                code reader;
+                switch (kind) {
+                    case "hashdecl": reader = string sub () { return hashPath(Serializable::serializeToData(h)); };
+                        break;
+                    case "enum": reader = string sub () { return Serializable::serializeToData(e)._data._enum; };
+                        break;
+                    default: reader = string sub () { return call_function("dbg_class_namespace_path", c); };
+                        break;
+                }
+                hash<auto> rv = runHeld(\p, o, mode, reader, kind == "hashdecl" ? 9 : (kind == "enum" ? 10 : 3),
+                    kind == "hashdecl" ? "H" : (kind == "enum" ? "E" : NOTHING));
+                string label = sprintf("%s mode %d", kind, mode);
+                assertNothing(rv.ex, label);
+                assertEq(kind == "hashdecl" ? "H" : (kind == "enum" ? "DbgNsS::E" : ""), rv.value, label);
+                assertEq(mode ? "purge" : "test", rv.released_by, label);
+                # read again after the teardown
+                assertEq(rv.value, reader(), label);
+            }
+        }
+    }
+
+    #! a thread that reads the path of a hashdecl or an enum through reflection (TypedHash::getPathName(),
+    #! Enum::getPathName()), which enters the Program, held before it reads the namespace while the Program is
+    #! deleted: the teardown waits for it
+    heldReflectionTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            foreach string kind in ("hashdecl", "enum") {
+                string name = sprintf("DbgNsInfoR%d%s", mode, kind);
+                Program p = getProgram(name);
+                object o = p.callFunction("make", name + "::DbgRtM");
+                code reader;
+                if (kind == "hashdecl") {
+                    TypedHash th = TypedHash::forName(p, "DbgNsS::H");
+                    reader = string sub () { return th.getPathName(); };
+                } else {
+                    Enum en = Enum::forName(p, "DbgNsS::E");
+                    reader = string sub () { return en.getPathName(); };
+                }
+                hash<auto> rv = runHeld(\p, o, mode, reader, kind == "hashdecl" ? 9 : 10,
+                    kind == "hashdecl" ? "H" : "E");
+                string label = sprintf("%s mode %d", kind, mode);
+                assertNothing(rv.ex, label);
+                assertEq(kind == "hashdecl" ? "DbgNsS::H" : "DbgNsS::E", rv.value, label);
+                assertEq("thread-wait", rv.released_by, label);
+                # the reflection object's Program is gone
+                assertThrows("PROGRAM-ERROR", reader, NOTHING, label);
+            }
+        }
+    }
+
+    #! the reflection objects of a typed hash, an enum and a class of a Program made before the Program is deleted
+    #! fail once it is deleted (qore#8591: the reflection objects of a typed hash and an enum read the namespace that
+    #! they kept from their creation)
+    reflectionTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgNsInfoX");
+        object c = p.callFunction("make", "DbgNsS::C");
+        TypedHash th = TypedHash::forName(p, "DbgNsS::H");
+        Enum en = Enum::forName(p, "DbgNsS::E");
+        Class cl = Class::getClass(c);
+        assertEq("DbgNsS::H", th.getPathName());
+        assertEq("DbgNsS", th.getNamespace().getPathName());
+        assertEq("DbgNsS::E", en.getPathName());
+        assertEq("DbgNsS", en.getNamespace().getPathName());
+        assertEq("DbgNsS::C", cl.getPathName());
+        assertEq("DbgNsS", cl.getNamespace().getPathName());
+        delete p;
+        foreach code query in (
+                \th.getPathName(), \th.getNamespace(),
+                \en.getPathName(), \en.getNamespace(),
+                \cl.getPathName(), \cl.getNamespace(),
+            ) {
+            assertThrows("PROGRAM-ERROR", query, NOTHING, "query " + $#);
+        }
+        # the class has no namespace path without its Program's namespace tree
+        assertEq("", call_function("dbg_class_namespace_path", c));
+    }
+
+    #! a class of a Program shared with another Program (a copy of its namespace merged into the other one at run
+    #! time): the reflection object of the other Program reads its path while the Program that declares it is alive,
+    #! and the class has no namespace once it is deleted
+    sharedReflectionTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("public namespace DbgShared { public class DbgSharedC inherits Serializable { public { int v = 1; } } }"
+            " object sub make(string cls) { return create_object(cls); }", "p");
+        Program q(PO_NEW_STYLE);
+        q.parse("public namespace DbgShared { public class DbgSharedQ {} }", "q");
+        object o = p.callFunction("make", "DbgShared::DbgSharedC");
+        call_function("dbg_add_runtime_naming", p, 11, q);
+        Class cl = Class::forName(q, "DbgShared::DbgSharedC");
+        assertEq("DbgShared::DbgSharedC", cl.getPathName());
+        assertEq({"path": "DbgShared", "visible": True},
+            call_function("dbg_decl_ns_info", "class", q, "DbgShared::DbgSharedC"));
+        Namespace ns = cl.getNamespace();
+        assertEq("DbgShared", ns.getPathName());
+        assertEq("DbgSharedQ", ns.getClass("DbgSharedQ").getName());
+        delete p;
+        # the class is the class of the deleted Program, which has no namespace any more
+        assertEq("", cl.getPathName());
+        assertEq("", call_function("dbg_class_namespace_path", o));
+        assertNothing(call_function("dbg_decl_ns_info", "object", o, ""));
+        assertThrows("UNKNOWN-NAMESPACE", \cl.getNamespace());
+    }
+
+    #! the reflection objects of a Program Q of a typed hash and a class of another Program S (a type that Q names at
+    #! run time, a class of a copy of a namespace of S merged into Q at run time) look up the namespace of their
+    #! declaration in Q; held after they have read it and before they walk it (qore_program_find_namespace()) while S
+    #! is deleted, they keep it from being destroyed and find the namespace of Q with its path (qore#8591)
+    /** The reader is released by the teardown of S when it finds that the reader holds the read lock of the runtime
+        namespace of S, which it waits for; a reader that holds nothing is released after the teardown, and walks a
+        namespace that has been destroyed.
+
+        An enum has no such case: a copy of an enum is a declaration of its own, in the namespace of its copy, and no
+        reflection object of an enum is made from a type or a value of another Program.
+    */
+    heldCrossProgramLookupTest() {
+        skipIfNoDebugging();
+        foreach string kind in ("hashdecl", "class") {
+            # S, whose namespace is read, and Q, the Program of the reflection object, which has a namespace with the
+            # path of the namespace of S
+            Program s(PO_NEW_STYLE);
+            Program q(PO_NEW_STYLE);
+            string ns_name;
+            code reader;
+            if (kind == "hashdecl") {
+                ns_name = "DbgRtNs";
+                call_function("dbg_add_runtime_namespace", ns_name, 1, s);
+                s.parse("class DbgXObj {} object sub make() { return new DbgXObj(); }", "s");
+                q.parse("public namespace DbgRtNs { public class DbgRtNsQ {} }", "q");
+                # Q names the hashdecl DbgRtNs::DbgRtHash of S in the type of a member of its hashdecl
+                call_function("dbg_add_runtime_naming", s, 1, q);
+                TypedHash th = TypedHash::forName(q, "DbgRtQ::DbgRtQHash").getMember("h").getType().getTypedHash();
+                assertEq("DbgRtNs::DbgRtHash", th.getPathName());
+                reader = Namespace sub () { return th.getNamespace(); };
+            } else {
+                ns_name = "DbgShared";
+                s.parse("public namespace DbgShared { public class DbgSharedC {} } "
+                    "class DbgXObj {} object sub make() { return new DbgXObj(); }", "s");
+                q.parse("public namespace DbgShared { public class DbgRtNsQ {} }", "q");
+                # the class of the copy of DbgShared merged into Q is the class of S (qore#8565)
+                call_function("dbg_add_runtime_naming", s, 11, q);
+                Class cl = Class::forName(q, "DbgShared::DbgSharedC");
+                assertEq({"path": "DbgShared", "visible": True},
+                    call_function("dbg_decl_ns_info", "class", s, "DbgShared::DbgSharedC"));
+                reader = Namespace sub () { return cl.getNamespace(); };
+            }
+            string label = kind;
+            # Q's namespace of the path of the namespace of S, while S is alive
+            Namespace ns = reader();
+            assertEq(ns_name, ns.getPathName(), label);
+            assertEq("DbgRtNsQ", ns.getClass("DbgRtNsQ").getName(), label);
+            # an object of a class of S, which arms the hold for S
+            object o = s.callFunction("make");
+            hash<auto> rv = runHeld(\s, o, 0, reader, 12, ns_name);
+            assertNothing(rv.ex, label);
+            assertEq("thread-wait", rv.released_by, label);
+            # the namespace of Q, which Q keeps
+            assertEq(ns_name, rv.value.getPathName(), label);
+            assertEq("DbgRtNsQ", rv.value.getClass("DbgRtNsQ").getName(), label);
+            # the declaration of the deleted Program has no namespace any more
+            assertThrows("UNKNOWN-NAMESPACE", "the symbol has no namespace", reader, NOTHING, label);
+        }
+    }
+
+    #! a new instance of a generic hashdecl that a binary module added to a Program at run time, made in another
+    #! Program, held after it has entered the namespace of the generic (QoreNamespaceEntry::enterDeclNamespace()) and
+    #! before it reads its root while the Program is deleted: it holds the read lock of the runtime namespace of the
+    #! Program, which the root namespace waits for before it is destroyed, and takes the references of the instance from
+    #! the intact root (qore#8591)
+    /** A reader that holds nothing is released by the test after the teardown, and reads the root of a namespace that
+        has been destroyed
+    */
+    heldGenericInstanceTest() {
+        skipIfNoDebugging();
+        string name = "DbgNsInfoG";
+        Program p = getProgram(name);
+        call_function("dbg_add_runtime_namespace", name + "G", 1, p);
+        object o = p.callFunction("make", name + "::DbgRtM");
+        string path = name + "G::DbgRtGen";
+        assertTrue(call_function("dbg_generic_hashdecl_instance_of", p, path, "string"));
+        # point 14: the namespace of the generic has been entered and its root is read next
+        hash<auto> rv = runHeld(\p, o, 0,
+            auto sub () { return call_function("dbg_generic_hashdecl_instance_of", p, path, "float"); }, 14,
+            "DbgRtGen");
+        assertNothing(rv.ex);
+        assertEq(True, rv.value);
+        assertEq("thread-wait", rv.released_by);
+    }
+
+    #! the namespace info of declarations added to the namespace tree of a Program at run time: a namespace attached
+    #! with its declarations, a class added to a namespace that is attached already (QoreNamespace::addSystemClass()),
+    #! a class added to a namespace before the namespace is attached, and a subnamespace of an attached namespace
+    runtimeAttachTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("object sub make(string cls) { return create_object(cls); }", "make");
+        # a namespace with a class, a hashdecl, an enum and a generic hashdecl, attached when it is complete
+        call_function("dbg_add_runtime_namespace", "DbgNsA", 1, p);
+        # a namespace attached empty, to which a class is added then
+        call_function("dbg_add_runtime_namespace", "DbgNsE", 5, p);
+        # a namespace to which a class is added after it is attached
+        call_function("dbg_add_runtime_namespace", "DbgNsL", 2, p);
+        # a subnamespace of an attached namespace
+        call_function("dbg_add_runtime_namespace", "DbgNsO::DbgNsI", 0, p);
+        # a namespace whose class is added before it is attached
+        call_function("dbg_add_runtime_namespace", "DbgNsM", 6, p);
+        foreach list<string> decl in ((
+                ("class", "DbgNsA::DbgRtClass", "DbgNsA"),
+                ("hashdecl", "DbgNsA::DbgRtHash", "DbgNsA"),
+                ("hashdecl", "DbgNsA::DbgRtGen", "DbgNsA"),
+                ("enum", "DbgNsA::DbgRtEnum", "DbgNsA"),
+                ("class", "DbgNsE::DbgRtOne", "DbgNsE"),
+                ("class", "DbgNsL::DbgRtLate", "DbgNsL"),
+                # a namespace made with its name alone and added to another one has the path of its location
+                # (qore#8785)
+                ("class", "DbgNsO::DbgNsI::DbgRtClass", "DbgNsO::DbgNsI"),
+                ("class", "DbgNsM::DbgRtM", "DbgNsM"),
+            )) {
+            hash<auto> info = call_function("dbg_decl_ns_info", decl[0], p, decl[1]);
+            assertEq(decl[2], info.path, decl[1]);
+        }
+        object o = p.callFunction("make", "DbgNsM::DbgRtM");
+        hash<auto> info = call_function("dbg_decl_ns_info", "object", o, "");
+        assertEq("DbgNsM", info.path);
+        assertEq("DbgNsM::DbgRtM", call_function("dbg_class_namespace_path", o));
+        delete p;
+        assertNothing(call_function("dbg_decl_ns_info", "object", o, ""));
+        assertEq("", call_function("dbg_class_namespace_path", o));
+    }
+
+    #! the visibility of the namespace of a declaration: True for a public namespace and for one that a module exports
+    #! when it is imported, False for a namespace that is not public and for a public namespace in one that is not
+    visibilityTest() {
+        skipIfNoDebugging();
+        Program p = getProgram("DbgNsInfoV");
+        p.loadModule("DeclOwnerMod");
+        assertEq(NsS, call_function("dbg_decl_ns_info", "class", p, "DbgNsS::C"));
+        assertEq({"path": "DbgNsS::Priv", "visible": False},
+            call_function("dbg_decl_ns_info", "class", p, "DbgNsS::Priv::D"));
+        assertEq({"path": "DbgNsS::Priv::PubIn", "visible": False},
+            call_function("dbg_decl_ns_info", "class", p, "DbgNsS::Priv::PubIn::PIC"));
+        assertEq({"path": "DeclOwnerMod", "visible": True},
+            call_function("dbg_decl_ns_info", "class", p, "DeclOwnerMod::DeclOwnerModClass"));
+        object d = p.callFunction("make", "DbgNsS::Priv::D");
+        delete p;
+        # the class has no namespace after the teardown
+        assertNothing(call_function("dbg_decl_ns_info", "object", d, ""));
+    }
+
+    #! the walk of the namespace of a declaration in the Program that declares it (qore_program_find_decl_namespace()
+    #! through the getNamespace() methods of reflection objects) holds the read lock of the runtime namespace of the
+    #! Program's root namespace, so that a runtime merge into the Program, which adds to the containers that the walk
+    #! reads, waits for it
+    /** The reader is held at point 12 of the walk while the main thread tests whether the lock is held; the test object
+        arms the hold (its Program is only compared; the reader is matched by the name of the namespace).
+    */
+    lockedOwnLookupTest() {
+        skipIfNoDebugging();
+        Program q(PO_NEW_STYLE);
+        q.parse(Source, "own-lookup");
+        hash<string, code> readers = {
+            "hashdecl": Namespace sub () { return TypedHash::forName(q, "DbgNsS::H").getNamespace(); },
+            "class": Namespace sub () { return Class::forName(q, "DbgNsS::C").getNamespace(); },
+            "enum": Namespace sub () { return Enum::forName(q, "DbgNsS::E").getNamespace(); },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            string label = i.key;
+            code reader = i.value;
+            # no thread holds the lock before the walk
+            assertFalse(call_function("dbg_runtime_ns_lock_held", q), label);
+            call_function("dbg_hold_decl_ns_loaded", self, 12, 0, "DbgNsS");
+            # releases the reader if a check below fails
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            hash<auto> rv;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    rv.value = reader();
+                } catch (hash<ExceptionInfo> ex) {
+                    rv.ex = ex;
+                }
+            }();
+            assertTrue(call_function("dbg_wait_decl_ns_loaded_held", Timeout), label);
+            # the reader holds the lock while it walks the namespace
+            assertTrue(call_function("dbg_runtime_ns_lock_held", q), label);
+            assertTrue(call_function("dbg_release_decl_ns_loaded"), label);
+            done.waitForZero();
+            assertNothing(rv.ex, label);
+            assertEq("DbgNsS", rv.value.getPathName(), label);
+            # and releases it after the walk
+            assertFalse(call_function("dbg_runtime_ns_lock_held", q), label);
+        }
+    }
+
+    #! a typed hash cast through reflection by restricted code that cannot name the typed hash retains the Program that
+    #! declares the typed hash while it reads its options, also when the Program is deleted in another thread meanwhile
+    /** The restricted Program Q has a handle of its own for the hashdecl DbgRtNs::DbgRtHash of S (the type of a member
+        of its hashdecl DbgRtQH::DbgRtQHHash) and cannot name it, so the cast is decided on the Program that declares it
+        (reflection_check_typed_hash_init()).  The reader is held at point 13 after the last read of the Program of the
+        hashdecl (TypedHashDecl::getProgramDepRef()), counted in a run without a hold, while the main thread deletes S,
+        which nothing else retains; under valgrind, a Program read without being retained (TypedHashDecl::getProgram())
+        is freed by then and its options are read from freed memory.
+    */
+    heldTypedHashCastTest() {
+        skipIfNoDebugging();
+        # S declares the hashdecl in its own code (one that dbg_add_runtime_namespace() adds is a builtin one, which
+        # any code may use through reflection), and nothing else that Q names: a class of S would keep S
+        Program s(PO_NEW_STYLE);
+        s.parse(TypedHashSource, "s");
+        # the typed hash of a Program that is not a module is not visible to the restricted caller, also once the
+        # Program is deleted
+        heldTypedHashCast(s, "REFLECTION-ACCESS-ERROR", "REFLECTION-ACCESS-ERROR");
+    }
+
+    #! a typed hash cast whose declaring module Program is deleted while the cast holds its dependency reference
+    #! fails with PROGRAM-ERROR when it enters the Program
+    heldModuleTypedHashCastTest() {
+        skipIfNoDebugging();
+        # S is the Program of a module, whose exported hashdecl any code that loads the module can use
+        Program s = call_function("dbg_new_module_program", TypedHashSource, "s");
+        assertTrue(s.getParseOptionStringList().contains("PO_IN_MODULE"));
+        # the cast reads the namespaces of the hashdecl in S, which cannot be entered once it is deleted
+        heldTypedHashCast(s, NOTHING, "PROGRAM-ERROR");
+    }
+
+    #! casts a typed hash of \a s in a restricted Program, with the last read of the Program of the hashdecl held while
+    #! \a s is deleted
+    /** @param s the Program that declares DbgRtNs::DbgRtHash; deleted here
+        @param alive_err the exception of the cast while \a s exists, or @ref nothing if the cast succeeds
+        @param held_err the exception of the cast whose read of \a s is held while \a s is deleted
+    */
+    private heldTypedHashCast(Program s, *string alive_err, string held_err) {
+        # Q is restricted, and its own restrictions apply (not only those of its parent)
+        Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_PROCESS_CONTROL);
+        q.parse("%requires reflection\nauto sub cast_it(TypedHash th) { return th.doCast({}); }", "cast");
+        # Q keeps the hashdecl of S through the type of a member of its own hashdecl, but not S
+        call_function("dbg_add_runtime_naming", s, 13, q);
+        TypedHash th = TypedHash::forName(q, "DbgRtQH::DbgRtQHHash").getMember("h").getType().getTypedHash();
+        assertEq("DbgRtNs::DbgRtHash", th.getPathName());
+        code reader = auto sub () { return q.callFunction("cast_it", th); };
+        # the reads of the Program of the hashdecl in a cast, counted without holding any
+        int reads;
+        {
+            call_function("dbg_hold_decl_ns_loaded", self, 13, 0, "DbgRtHash", MAXINT);
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            if (alive_err) {
+                assertThrows(alive_err, reader);
+            } else {
+                assertEq({"a": 1}, reader());
+            }
+            reads = call_function("dbg_decl_ns_loaded_info").reached;
+            # no reader was held
+            assertFalse(call_function("dbg_release_decl_ns_loaded"));
+        }
+        assertGt(0, reads);
+
+        # the last read is held while S is deleted
+        call_function("dbg_hold_decl_ns_loaded", self, 13, 0, "DbgRtHash", reads - 1);
+        on_exit call_function("dbg_release_decl_ns_loaded");
+        hash<auto> rv;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.value = reader();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+        }();
+        assertTrue(call_function("dbg_wait_decl_ns_loaded_held", Timeout));
+        delete s;
+        assertTrue(call_function("dbg_release_decl_ns_loaded"));
+        done.waitForZero();
+        assertEq(held_err, rv.ex.err);
+        assertNothing(rv.value);
+        # once the Program is deleted, the hashdecl has no Program, and the cast fails without a hold
+        assertThrows("REFLECTION-ACCESS-ERROR", "typed hash 'DbgRtHash' is not visible", reader);
+    }
+}

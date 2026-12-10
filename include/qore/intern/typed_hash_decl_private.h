@@ -40,6 +40,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -270,7 +271,7 @@ public:
 
     //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
     DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return ns;
+        return getNamespace();
     }
 
     //! The parent and the source of a copy
@@ -845,46 +846,56 @@ public:
         return members.find(name);
     }
 
+    //! Sets the namespace of the hashdecl and of the concrete declarations of a generic hashdecl, which share it
+    //! (see ns_cell)
     DLLLOCAL void setNamespace(qore_ns_private* n) {
-        ns = n;
-        // C++ modules may instantiate a generic before attaching it to a namespace. Namespace
-        // publication (under parse ownership) must bind every cached instance as one operation;
-        // cancellation cannot leave only part of the declaration family attached.
-        if (parameterized_base) {
-            // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
-            return;
-        }
-        std::lock_guard<std::mutex> lock(cacheLock());
-        for (auto& i : parameterized_hashdecl_cache) {
-            get(*i.second)->setNamespace(n);
+        std::lock_guard<std::mutex> al(nsLock());
+        ns_cell->ns.store(n, std::memory_order_release);
+    }
+
+    //! Returns the namespace of the hashdecl, or nullptr, for code that keeps it alive
+    /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
+        Program; any other code uses withNamespaceLocked() or enterNamespace() (qore#8591)
+    */
+    DLLLOCAL const qore_ns_private* getNamespace() const {
+        return ns_cell->ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the hashdecl has a namespace; the namespace is not dereferenced
+    DLLLOCAL bool hasNamespace() const {
+        return ns_cell->ns.load(std::memory_order_acquire);
+    }
+
+    //! Calls \a f with the namespace of the hashdecl, if any, under the lock that namespaceDeleted() takes before the
+    //! namespace is destroyed; for code that needs only the namespace's path, its Program or its wrapper (qore#8591)
+    /** \a f takes no lock
+    */
+    template <typename F>
+    DLLLOCAL void withNamespaceLocked(F f) const {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (const qore_ns_private* n = ns_cell->ns.load(std::memory_order_relaxed)) {
+            f(*n);
         }
     }
 
-    DLLLOCAL const qore_ns_private* getNamespace() const {
-        return ns;
-    }
+    //! Returns the namespace of the hashdecl, which the caller can dereference while \a h is in scope, or nullptr if
+    //! it has none or if the Program that owns it has been deleted (see QoreNamespaceEntry::enterDeclNamespace(),
+    //! qore#8591)
+    DLLLOCAL qore_ns_private* enterNamespace(QoreNamespaceEntry& h) const;
 
     //! Invalidates the parent-namespace back-pointer when that namespace is destroyed
     /** A hashdecl can outlive its namespace exactly as a class can (a hash<T> value keeps the
         hashdecl alive while the declaring Program's namespace tree is destroyed), so the
-        back-pointer must be cleared rather than left dangling.
+        back-pointer must be cleared rather than left dangling.  It is cleared under the lock under which the readers
+        in other threads read it (withNamespaceLocked(), enterNamespace()), and for the concrete declarations of a
+        generic hashdecl too, which share it (qore#8591).
 
         @param n the namespace being destroyed; only cleared if the back-pointer points at it
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        if (ns == n) {
-            ns = nullptr;
-        }
-        // Concrete generic declarations are owned by this cache, not by HashDeclList. They can
-        // also survive in hash values after namespace teardown. Cleanup must finish even when
-        // the Program has been cancelled, so this traversal is deliberately not cancellable.
-        if (parameterized_base) {
-            // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
-            return;
-        }
-        std::lock_guard<std::mutex> lock(cacheLock());
-        for (auto& i : parameterized_hashdecl_cache) {
-            get(*i.second)->namespaceDeleted(n);
+        std::lock_guard<std::mutex> al(nsLock());
+        if (ns_cell->ns.load(std::memory_order_relaxed) == n) {
+            ns_cell->ns.store(nullptr, std::memory_order_release);
         }
     }
 
@@ -1161,8 +1172,28 @@ protected:
     std::string name;
     std::string path;
     TypedHashDecl* thd = nullptr;
-    // parent namespace
-    qore_ns_private* ns = nullptr;
+
+    //! The namespace of a hashdecl, which the concrete declarations of a generic hashdecl share with it (qore#8591)
+    struct NamespaceCell {
+        //! the namespace; written under the lock of the cell (nsLock())
+        std::atomic<qore_ns_private*> ns{nullptr};
+    };
+    //! the parent namespace, shared by a generic hashdecl and its concrete declarations, which can outlive it
+    /** A hashdecl can outlive its namespace (a hash<T> value or a Program that imported it keeps it while the namespace
+        tree of its Program is destroyed), and other threads read it then: it is written under nsLock(), by
+        setNamespace() and by namespaceDeleted(), which the root namespace of the Program calls before the tree is
+        destroyed, and dereferenced in other threads only through withNamespaceLocked() and enterNamespace(), like the
+        namespace of a class (qore#8155, qore#8591).  A concrete declaration shares the cell of its generic hashdecl
+        (getParameterizedHashDecl()), so that the namespace of every declaration of the family is set and cleared at
+        once, without taking the lock of each under cacheLock(), which must not take another lock; a copy has its own.
+    */
+    std::shared_ptr<NamespaceCell> ns_cell = std::make_shared<NamespaceCell>();
+
+    //! the lock of the namespace (ns_cell): the data lock stripe of its cell (qore_class_data_lock()), shared by a
+    //! generic hashdecl and its concrete declarations
+    DLLLOCAL std::mutex& nsLock() const {
+        return qore_class_data_lock(ns_cell.get());
+    }
     // the module that defined this class, if any
     std::string from_module;
 
