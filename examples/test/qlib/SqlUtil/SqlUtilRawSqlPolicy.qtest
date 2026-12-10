@@ -1,0 +1,540 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A sandbox that refuses SQL text (SandboxManager::setRawSqlAllowed(False), qore#9135) refuses it to the code that it
+# governs on every path, also on a datasource that the code owns: the SQL text that the code gives the core itself
+# (Datasource, DatasourcePool, SQLStatement, a subclass of Datasource) and the SQL text that it gives through the
+# library (DbExecSqlDataProvider, the "sql" search option, index expressions, the tryExec*() methods, the methods that
+# take the source of stored code), with DB-SANDBOX-ERROR; the structured operations of the library (selects, inserts,
+# updates, deletes, upserts, the creation of a table from its description, the record operations of the data
+# providers, mappers and bulk operations, a statement that the library prepared) still work.  A sandbox that allows it
+# (the default) gives the owner SQL text as before, and code that does not own the connection of a lent object is
+# refused either way.  Runs for tenants with and without uncontrolled APIs, on SQLite, and on PostgreSQL when
+# QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires DbDataProvider
+%requires TableMapper
+%requires BulkSqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilRawSqlPolicyTest
+
+class SqlUtilRawSqlPolicyTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const Source = "%requires SqlUtil
+%requires DbDataProvider
+%requires TableMapper
+%requires BulkSqlUtil
+const Sql = \"select id from t_data where id = 1\";
+
+# \"ok\" if the call gives the ids (1), otherwise the code of its error (DB-SANDBOX-ERROR also when it is wrapped)
+string sub r(code c) {
+    try {
+        auto v = c();
+        return v == (1,) ? \"ok\" : sprintf(\"WRONG %y\", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+# \"ok\" if the call succeeds, otherwise the code of its error (DB-SANDBOX-ERROR also when it is wrapped)
+string sub e(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+string sub err(hash<ExceptionInfo> ex) {
+    if (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) {
+        return \"DB-SANDBOX-ERROR\";
+    }
+    return ex.err;
+}
+
+# a subclass of Datasource that the code declares: it gives the SQL text to the core
+class OwnDatasource inherits Datasource {
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    auto run(string sql) {
+        return select(sql);
+    }
+}
+
+# opens a datasource of the code's own on a database that the host prepared
+Datasource sub open(string connstr) {
+    return new Datasource(connstr);
+}
+
+# runs SQL text on the datasource
+string sub exec_text(AbstractDatasource ds, string sql) {
+    return e(sub () { ds.exec(sql); });
+}
+
+# the uses of SQL text on a datasource: the core's, and the library's; \\a connstr is the connection string of the
+# datasource, for a pool and a subclass of the code's own
+hash<string, string> sub sql_text(AbstractDatasource ds, string connstr, string suffix) {
+    on_exit ds.rollback();
+    return {
+        # the core
+        \"Datasource::exec()\": r(auto sub () { return ds.exec(Sql).id; }),
+        \"Datasource::vexec()\": r(auto sub () { return ds.vexec(Sql).id; }),
+        \"Datasource::execRaw()\": r(auto sub () { return ds.execRaw(Sql).id; }),
+        \"Datasource::select()\": r(auto sub () { return ds.select(Sql).id; }),
+        \"Datasource::vselect()\": r(auto sub () { return ds.vselect(Sql).id; }),
+        \"Datasource::selectRow()\": r(auto sub () { return (ds.selectRow(Sql).id,); }),
+        \"Datasource::vselectRow()\": r(auto sub () { return (ds.vselectRow(Sql).id,); }),
+        \"Datasource::selectRows()\": r(auto sub () { return map $1.id, ds.selectRows(Sql); }),
+        \"Datasource::vselectRows()\": r(auto sub () { return map $1.id, ds.vselectRows(Sql); }),
+        \"Datasource::selectTyped()\": r(auto sub () { return ds.selectTyped(Sql).id.toList(); }),
+        \"Datasource::selectRowsTyped()\": r(auto sub () { return map $1.id, ds.selectRowsTyped(Sql); }),
+        \"Datasource::selectColumnar()\": r(auto sub () { return ds.selectColumnar(Sql).toColumnHash().id; }),
+        \"call_object_method()\": r(auto sub () { return call_object_method(ds, \"select\", Sql).id; }),
+        \"SQLStatement::prepare()\": r(auto sub () {
+            SQLStatement st(ds);
+            on_exit st.close();
+            st.prepare(Sql);
+            list<auto> l = ();
+            while (st.next()) {
+                l += st.getValue().id;
+            }
+            return l;
+        }),
+        \"SQLStatement::prepareRaw()\": r(auto sub () {
+            SQLStatement st(ds);
+            on_exit st.close();
+            st.prepareRaw(Sql);
+            list<auto> l = ();
+            while (st.next()) {
+                l += st.getValue().id;
+            }
+            return l;
+        }),
+        \"DatasourcePool::select()\": r(auto sub () {
+            DatasourcePool pool(connstr);
+            on_exit pool.rollback();
+            return pool.select(Sql).id;
+        }),
+        \"DatasourcePool::exec()\": r(auto sub () {
+            DatasourcePool pool(connstr);
+            on_exit pool.rollback();
+            return pool.exec(Sql).id;
+        }),
+        \"Datasource subclass\": r(auto sub () {
+            OwnDatasource own(connstr);
+            on_exit own.rollback();
+            return own.run(Sql).id;
+        }),
+        # the library
+        \"DbExecSqlDataProvider\": r(auto sub () {
+            return (new DbExecSqlDataProvider(ds)).doRequest({\"sql\": Sql}).result.id; }),
+        \"sql search option\": r(auto sub () { return map $1.id, (new DbDataProvider(ds)).searchRecords(NOTHING,
+            {\"sql\": Sql}); }),
+        \"bulk sql search option\": r(auto sub () { return (new DbDataProvider(ds)).searchRecordsBulk(10, NOTHING,
+            {\"sql\": Sql}).getValue().id; }),
+        \"DbSelectRecordIterator\": r(auto sub () {
+            DbSelectRecordIterator i(ds, NOTHING, {\"sql\": Sql});
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"DbSelectBulkRecordInterface\": r(auto sub () {
+            return (new DbSelectBulkRecordInterface(10, ds, NOTHING, {\"sql\": Sql})).getValue().id; }),
+        \"index expression\": e(auto sub () {
+            (new DbDataProvider(ds)).createChildProvider(\"t_ix_\" + suffix, {
+                \"id\": new QoreDataField(\"id\", NOTHING, IntType),
+            }, {\"indexes\": {\"t_ix_ix_\" + suffix: {\"columns\": (\"(id + 1)\",)}}});
+        }),
+        \"AbstractDatabase::tryExec()\": r(auto sub () { return AbstractDatabase::getDatabase(ds).tryExec(Sql).id; }),
+        \"AbstractDatabase::tryExecArgs()\": r(auto sub () {
+            return AbstractDatabase::getDatabase(ds).tryExecArgs(Sql, ()).id; }),
+        \"AbstractDatabase::tryExecRaw()\": r(auto sub () {
+            return AbstractDatabase::getDatabase(ds).tryExecRaw(Sql).id; }),
+        \"AbstractTable::tryExec()\": r(auto sub () { return (new Table(ds, \"t_data\")).getTable().tryExec(Sql).id; }),
+        \"AbstractTable::tryExecArgs()\": r(auto sub () {
+            return (new Table(ds, \"t_data\")).getTable().tryExecArgs(Sql, ()).id; }),
+        \"AbstractTable::tryExecRaw()\": r(auto sub () {
+            return (new Table(ds, \"t_data\")).getTable().tryExecRaw(Sql).id; }),
+        \"Table wrapper tryExecRaw()\": r(auto sub () { return (new Table(ds, \"t_data\")).tryExecRaw(Sql).id; }),
+        \"Database wrapper tryExecRaw()\": r(auto sub () { return (new Database(ds)).tryExecRaw(Sql).id; }),
+        \"AbstractDatabase::doDrop()\": e(auto sub () {
+            AbstractDatabase::getDatabase(ds).doDrop(\"delete from t_data where id = 99\", \"table\", \"t_none\");
+        }),
+        \"AbstractTable::addCustomCopOperator()\": e(auto sub () {
+            (new Table(ds, \"t_data\")).getTable().addCustomCopOperator(\"one\", {
+                \"code\": string sub (*string cve, auto arg) { return \"1\"; },
+            });
+        }),
+        \"AbstractTable::getAddCheckConstraintSql()\": e(auto sub () {
+            (new Table(ds, \"t_data\")).getTable().getAddCheckConstraintSql(\"t_data_ck\", \"id > 0\");
+        }),
+        \"AbstractTable::getAddTriggerSql()\": e(auto sub () {
+            (new Table(ds, \"t_data\")).getTable().getAddTriggerSql(\"t_data_tr\", \"select 1\");
+        }),
+        \"Table wrapper getAddTriggerSql()\": e(auto sub () {
+            (new Table(ds, \"t_data\")).getAddTriggerSql(\"t_data_tr\", \"select 1\");
+        }),
+        \"AbstractDatabase::makeFunction()\": e(auto sub () {
+            AbstractDatabase::getDatabase(ds).makeFunction(\"f_one\", \"select 1\");
+        }),
+        \"AbstractDatabase::makeProcedure()\": e(auto sub () {
+            AbstractDatabase::getDatabase(ds).makeProcedure(\"p_one\", \"select 1\");
+        }),
+        # the connection that the library gives, with SQL text of the code
+        \"getDatasource() then select()\": r(auto sub () {
+            return (new Table(ds, \"t_data\")).getTable().getDatasource().select(Sql).id; }),
+    };
+}
+
+# the structured operations of the library on a datasource, whose SQL the library writes itself; \\a tname is a new
+# table that the operations create and drop
+hash<string, string> sub structured(AbstractDatasource ds, string tname) {
+    on_exit ds.rollback();
+    AbstractTable t = (new Table(ds, \"t_data\")).getTable();
+    Table wrapper(ds, \"t_data\");
+    DbDataProvider prov(ds);
+    AbstractDataProvider tprov = prov.getChildProvider(\"t_data\");
+    hash<string, string> rv = {
+        \"select\": r(auto sub () { return t.select({\"columns\": \"id\", \"where\": {\"id\": 1}}).id; }),
+        \"selectRows\": r(auto sub () { return map $1.id, t.selectRows({\"where\": {\"id\": 1}}); }),
+        \"insert\": e(auto sub () { t.insert({\"id\": 10}); }),
+        \"update\": e(auto sub () { t.update({\"id\": 11}, {\"id\": 10}); }),
+        \"upsert\": e(auto sub () { t.upsert({\"id\": 12}); }),
+        \"del\": e(auto sub () { t.del({\"id\": op_in(11, 12)}); }),
+        \"Table wrapper select\": r(auto sub () { return wrapper.select({\"columns\": \"id\", \"where\": {\"id\": 1}}).id;
+            }),
+        \"Table wrapper insert\": e(auto sub () { wrapper.insert({\"id\": 13}); }),
+        \"getStatement\": r(auto sub () {
+            AbstractSQLStatement i = t.getStatement({\"columns\": \"id\", \"where\": {\"id\": 1}});
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"getRowIterator\": r(auto sub () {
+            AbstractSQLStatement i = t.getRowIterator({\"columns\": \"id\", \"where\": {\"id\": 1}});
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"provider search\": r(auto sub () { return map $1.id, tprov.searchRecords({\"id\": 1}); }),
+        \"provider create\": e(auto sub () { tprov.createRecord({\"id\": 14}); }),
+        \"provider update\": e(auto sub () { tprov.updateRecords({\"id\": 15}, {\"id\": 14}); }),
+        \"provider delete\": e(auto sub () { tprov.deleteRecords({\"id\": 15}); }),
+        \"mapper insert\": e(auto sub () {
+            InboundTableMapper m(t, {\"id\": \"id\"});
+            m.insertRow({\"id\": 16});
+            m.flush();
+        }),
+        \"bulk insert\": e(auto sub () {
+            BulkInsertOperation b(t);
+            b.queueData({\"id\": 17});
+            b.flush();
+        }),
+        \"create and drop a table\": e(auto sub () {
+            AbstractTable nt = AbstractDatabase::getDatabase(ds).makeTable(tname, {
+                \"columns\": {\"id\": {\"qore_type\": Type::Int, \"notnull\": True}},
+                \"primary_key\": {\"name\": \"pk_\" + tname, \"columns\": \"id\"},
+            });
+            nt.create();
+            nt.insert({\"id\": 1});
+            nt.drop();
+        }),
+        \"provider createChildProvider\": e(auto sub () {
+            AbstractDataProvider c = prov.createChildProvider(tname, {
+                \"id\": new QoreDataField(\"id\", NOTHING, IntType),
+            }, {\"indexes\": {tname + \"_ix\": {\"columns\": (\"id\",)}}});
+            (new Table(ds, tname)).drop();
+        }),
+    };
+    return rv;
+}
+
+# the uses of objects that the host created and lent without the datasource
+hash<string, string> sub lent(hash<auto> o) {
+    on_exit o.table.rollback();
+    return {
+        \"tryExecRaw\": r(auto sub () { return o.table.tryExecRaw(Sql).id; }),
+        \"getDatasource() then select()\": r(auto sub () { return o.table.getDatasource().select(Sql).id; }),
+        \"DbExecSqlDataProvider\": r(auto sub () { return o.exec.doRequest({\"sql\": Sql}).result.id; }),
+        \"sql search option\": r(auto sub () { return map $1.id, o.prov.searchRecords(NOTHING, {\"sql\": Sql}); }),
+        \"select\": r(auto sub () { return o.table.select({\"columns\": \"id\", \"where\": {\"id\": 1}}).id; }),
+        \"mapper insert\": e(auto sub () {
+            o.inbound.insertRow({\"id\": 20});
+            o.inbound.flush();
+        }),
+    };
+}
+";
+
+        #! the uses of sql_text() whose SQL a driver may not support: the check is that SQL text is refused or not
+        const DriverDependentUses = (
+            "AbstractTable::getAddCheckConstraintSql()", "AbstractTable::getAddTriggerSql()",
+            "Table wrapper getAddTriggerSql()", "AbstractDatabase::makeFunction()",
+            "AbstractDatabase::makeProcedure()", "Datasource::selectColumnar()", "Datasource::selectTyped()",
+            "Datasource::selectRowsTyped()", "Datasource::vexec()", "Datasource::exec()", "DatasourcePool::exec()",
+            "AbstractDatabase::tryExec()", "AbstractTable::tryExec()",
+        );
+
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+    }
+
+    private {
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        bool have_sqlite;
+        bool have_pgsql;
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("A sandbox that refuses SQL text", "1.0") {
+        foreach string name in (("sqlite", "pgsql")) {
+            string db_name = name == "sqlite" ? "SQLite" : "PostgreSQL";
+            addTestCase(db_name + ": SQL text on an owned datasource", \ownerSqlTextTest(), name);
+            addTestCase(db_name + ": structured operations on an owned datasource", \ownerStructuredTest(), name);
+            addTestCase(db_name + ": objects that the host lent", \nonOwnerTest(), name);
+            addTestCase(db_name + ": the host and host code that the tenant calls", \hostTest(), name);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the library's own SQL is exempt only for library code (qore#7860): run the test with run_tests.sh, or with
+        # the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "DbDataProvider", "TableMapper", "BulkSqlUtil") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        have_sqlite = True;
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilRawSqlPolicy");
+            have_pgsql = True;
+            # the table of the run's schema
+            Datasource ds(PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL));
+            ds.exec("create table t_data (id integer)");
+            ds.exec("insert into t_data values (1)");
+            ds.commit();
+            ds.close();
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        if (have_pgsql) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! skips the test if the database is not available
+    private checkDb(string name) {
+        if (!(name == "sqlite" ? have_sqlite : have_pgsql)) {
+            testSkip(skips{name});
+        }
+    }
+
+    #! a datasource string for a database with the table t_data (id 1): a new SQLite file in the root of the
+    #! sandboxes, or the run's PostgreSQL schema
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+            Datasource ds(cs);
+            ds.exec("create table t_data (id integer)");
+            ds.exec("insert into t_data values (1)");
+            ds.commit();
+            ds.close();
+            return cs;
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! a sandbox of a tenant that refuses SQL text or not; \a strict leaves out the uncontrolled APIs
+    private SandboxManager tenantSandbox(string name, string domain, bool strict, bool raw_sql) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(!strict);
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        sm.setIsolationDomain(domain);
+        sm.setRawSqlAllowed(raw_sql);
+        return sm;
+    }
+
+    #! a Program of a tenant
+    private Program tenant(string name, string domain, bool strict, bool raw_sql) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "TableMapper", "BulkSqlUtil");
+        p.parse(Source, "code");
+        p.setSandboxManager(tenantSandbox(name, domain, strict, raw_sql));
+        return p;
+    }
+
+    #! the kinds of tenants: with and without uncontrolled APIs, refusing SQL text and not
+    private static list<hash<auto>> kinds() {
+        list<hash<auto>> rv = ();
+        foreach bool strict in ((False, True)) {
+            foreach bool raw_sql in ((False, True)) {
+                rv += {
+                    "strict": strict,
+                    "raw_sql": raw_sql,
+                    "label": sprintf("%s, SQL text %s", strict ? "strict tenant" : "tenant",
+                        raw_sql ? "allowed" : "refused"),
+                };
+            }
+        }
+        return rv;
+    }
+
+    #! checks the results of sql_text(): every path refuses SQL text when the sandbox refuses it, and none does when
+    #! it allows it (a driver may not support the SQL of some)
+    private checkSqlText(hash<string, string> h, bool raw_sql, string label) {
+        assertEq(40, h.size(), label + ": the paths");
+        foreach hash<auto> i in (h.pairIterator()) {
+            if (!raw_sql) {
+                assertEq("DB-SANDBOX-ERROR", i.value, label + ": " + i.key);
+            } else if (inlist(i.key, DriverDependentUses)) {
+                assertNeq("DB-SANDBOX-ERROR", i.value, label + ": " + i.key);
+            } else {
+                assertEq("ok", i.value, label + ": " + i.key);
+            }
+        }
+    }
+
+    #! SQL text on datasources that the tenant owns: one that the host transferred to its Program, and one that it
+    #! opened itself
+    ownerSqlTextTest(string name) {
+        checkDb(name);
+        foreach hash<auto> k in (kinds()) {
+            Program p = tenant(name, sprintf("own-%s-%d-%d", name, k.strict, k.raw_sql), k.strict, k.raw_sql);
+            # transferred to the tenant's Program, so that it owns the credentials
+            string cs = connstr(name);
+            Datasource tds(cs);
+            on_exit tds.rollback();
+            SandboxManager::transferObjectToProgram(tds, p);
+            checkSqlText(p.callFunction("sql_text", tds, cs, sprintf("t%d", ++seq)), k.raw_sql, k.label + ": transferred datasource");
+            # opened by the tenant itself
+            cs = connstr(name);
+            Datasource own = p.callFunction("open", cs);
+            on_exit own.rollback();
+            checkSqlText(p.callFunction("sql_text", own, cs, sprintf("o%d", ++seq)), k.raw_sql, k.label + ": own datasource");
+            # a refused statement left no transaction open
+            if (!k.raw_sql) {
+                own.setAutoCommit(False);
+                assertEq("DB-SANDBOX-ERROR", p.callFunction("exec_text", own, "delete from t_data where id = 99"));
+                assertFalse(own.inTransaction(), k.label + ": no transaction after a refused statement");
+                own.setAutoCommit(True);
+            }
+        }
+    }
+
+    #! the structured operations of the library on an owned datasource work whether the sandbox refuses SQL text or not
+    ownerStructuredTest(string name) {
+        checkDb(name);
+        foreach hash<auto> k in (kinds()) {
+            Program p = tenant(name, sprintf("struct-%s-%d-%d", name, k.strict, k.raw_sql), k.strict, k.raw_sql);
+            string cs = connstr(name);
+            Datasource tds(cs);
+            on_exit tds.rollback();
+            SandboxManager::transferObjectToProgram(tds, p);
+            hash<string, string> h = p.callFunction("structured", tds, sprintf("t_new_%d", ++seq));
+            assertEq(18, h.size(), k.label + ": the operations");
+            assertEq(map {$1: "ok"}, keys h, h, k.label);
+        }
+    }
+
+    #! objects that the host lends without the datasource give no SQL text either way, and the library still works
+    #! with them
+    nonOwnerTest(string name) {
+        checkDb(name);
+        Datasource ds(connstr(name));
+        on_exit ds.rollback();
+        AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+        AbstractTable t = db.getTable("t_data");
+        hash<auto> o = {
+            "table": t,
+            "exec": new DbExecSqlDataProvider(db),
+            "prov": new DbDataProvider(db),
+            "inbound": new InboundTableMapper(t, {"id": "id"}),
+        };
+        foreach hash<auto> k in (kinds()) {
+            Program p = tenant(name, sprintf("lent-%s-%d-%d", name, k.strict, k.raw_sql), k.strict, k.raw_sql);
+            hash<string, string> h = p.callFunction("lent", o);
+            assertEq("PERMISSION-DENIED", h.tryExecRaw, k.label + ": tryExecRaw");
+            assertEq("PERMISSION-DENIED", h."getDatasource() then select()", k.label + ": getDatasource");
+            assertEq("DB-SANDBOX-ERROR", h.DbExecSqlDataProvider, k.label + ": DbExecSqlDataProvider");
+            assertEq("DB-SANDBOX-ERROR", h."sql search option", k.label + ": sql search option");
+            assertEq("ok", h.select, k.label + ": select");
+            assertEq("ok", h."mapper insert", k.label + ": mapper insert");
+        }
+    }
+
+    #! the host gives SQL text, also while sandboxes refuse it to their code, and host code that a tenant that refuses
+    #! it calls is the host's code
+    hostTest(string name) {
+        checkDb(name);
+        string cs = connstr(name);
+        Datasource ds(cs);
+        on_exit ds.rollback();
+        Program p = tenant(name, "host-" + name, False, False);
+        assertEq(1, ds.selectRow("select id from t_data where id = 1").id, "the host");
+        code host_sql = int sub () {
+            on_exit ds.rollback();
+            return ds.selectRow("select id from t_data where id = 1").id;
+        };
+        assertEq("ok", p.callFunction("e", host_sql), "host code that the tenant calls");
+        # the host's code with a Program of its own that no sandbox governs
+        Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map h.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "TableMapper", "BulkSqlUtil");
+        h.parse(Source, "host");
+        checkSqlText(h.callFunction("sql_text", ds, cs, sprintf("h%d", ++seq)), True, "a Program of the host");
+    }
+}

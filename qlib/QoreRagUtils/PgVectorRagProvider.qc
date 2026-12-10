@@ -188,6 +188,10 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
 
     list<hash<VectorSearchResult>> search(list<float> query_vector, int k,
             *hash<auto> filter) {
+        # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+        if (filter.where_sql && !SandboxManager::isCallerRawSqlAllowed()) {
+            PgVectorRagProvider::checkCallerSql(SandboxManager::getImmediateCaller());
+        }
         string vec_lit = formatVectorLiteral(query_vector);
         # SELECT id, payload, embedding <distance_op> $1::vector AS dist
         # FROM <table> [WHERE filter] ORDER BY dist LIMIT $2
@@ -237,6 +241,10 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         @return the number of matching rows
     */
     int countByFilter(*hash<auto> filter) {
+        # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+        if (filter.where_sql && !SandboxManager::isCallerRawSqlAllowed()) {
+            PgVectorRagProvider::checkCallerSql(SandboxManager::getImmediateCaller());
+        }
         list<auto> bind_args = ();
         string sql = sprintf("SELECT count(*) AS cnt FROM %s", quoteIdent(table_name));
         if (filter) {
@@ -253,6 +261,10 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         @throw VECTOR-STORE-FILTER-ERROR the filter is empty or has no \c payload_eq or \c where_sql criteria
     */
     int deleteByFilter(hash<auto> filter) {
+        # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+        if (filter.where_sql && !SandboxManager::isCallerRawSqlAllowed()) {
+            PgVectorRagProvider::checkCallerSql(SandboxManager::getImmediateCaller());
+        }
         list<auto> bind_args = ();
         string clause = buildWhere(filter, \bind_args);
         AbstractVectorStore::requireFilterCriteria(clause.val());
@@ -274,6 +286,10 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         @return the groups ordered by descending count and then by value
     */
     list<hash<VectorFieldSummary>> summarizeBy(string field, *hash<auto> filter, *string timestamp_field) {
+        # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+        if (filter.where_sql && !SandboxManager::isCallerRawSqlAllowed()) {
+            PgVectorRagProvider::checkCallerSql(SandboxManager::getImmediateCaller());
+        }
         list<auto> bind_args = (field,);
         string sql = "SELECT (payload -> %v::text)::text AS val, count(*) AS cnt";
         if (timestamp_field) {
@@ -390,6 +406,23 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
 
         @return the clause, or an empty string if the filter has no criteria
     */
+    #! Refuses the \c where_sql filter of code whose sandbox refuses SQL text (qore#9135)
+    /** The filter is SQL text that the database runs as it is; the code of a library module that gives it decides
+        itself (as in @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()", which this module
+        does not load)
+
+        @param caller the immediate caller of the public method, which it reads itself
+
+        @throw DB-SANDBOX-ERROR the immediate caller is not the code of a library module
+    */
+    private:internal static checkCallerSql(*hash<ImmediateCallerInfo> caller) {
+        if (caller && caller.library && !caller.restricted) {
+            return;
+        }
+        throw "DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give the \"where_sql\" filter: it is SQL "
+            "text, which the database runs as it is (SandboxManager::setRawSqlAllowed())";
+    }
+
     private string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
         list<string> where_clauses = ();
         if (filter.where_sql.typeCode() == NT_STRING && filter.where_sql.val()) {

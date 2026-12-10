@@ -1,0 +1,350 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - module loading by path and by name, and the SQLite driver's connections
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxRawSqlPolicyTest
+
+#! Tests the raw SQL policy of a sandbox (SandboxManager::setRawSqlAllowed(), qore#9135)
+/** A sandbox that refuses SQL text refuses it to the code of every Program that it governs, also on a datasource that
+    the code owns, at the core's SQL text entry points (DB-SANDBOX-ERROR); the code of a library module is not refused,
+    but a module that the code loaded itself, by path or by name from a directory of its own, is not library code.
+    Only code that no sandbox governs allows SQL text for a sandbox; copies and compositions carry the setting.
+*/
+public class SandboxRawSqlPolicyTest inherits QUnit::Test {
+    public {
+        #! the code of the Programs of the test
+        const Source = "
+bool sub allowed() {
+    return SandboxManager::isCallerRawSqlAllowed();
+}
+
+bool sub allowed_background() {
+    Queue q();
+    background q.push(SandboxManager::isCallerRawSqlAllowed());
+    return q.get();
+}
+
+auto sub through(code c) {
+    return c();
+}
+
+code sub closure() {
+    return bool sub () { return SandboxManager::isCallerRawSqlAllowed(); };
+}
+
+string sub set(SandboxManager sm, bool allowed) {
+    try {
+        sm.setRawSqlAllowed(allowed);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub set_copy(SandboxManager sm) {
+    try {
+        SandboxManager c = sm.copy();
+        c.setRawSqlAllowed(True);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a child Program of this code, whose own sandbox allows SQL text
+bool sub child_allowed(string src) {
+    SandboxManager own();
+    own.setRawSqlAllowed(True);
+    Program child(PO_NEW_STYLE);
+    child.setSandboxManager(own);
+    child.parse(src, \"child\");
+    return child.callFunction(\"allowed\");
+}
+
+Program sub new_program() {
+    return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+}
+
+# \"ok\" if the call succeeds, otherwise the code of its error
+string sub e(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+Datasource sub open(string connstr) {
+    return new Datasource(connstr);
+}
+
+# the use of SQL text on a datasource and the operations that take none
+hash<string, string> sub direct(AbstractDatasource ds) {
+    return {
+        \"select\": e(sub () { ds.select(\"select id from t_data\"); }),
+        \"exec\": e(sub () { ds.exec(\"update t_data set id = 1 where id = 99\"); }),
+        \"statement\": e(sub () { SQLStatement st(ds); st.prepare(\"select id from t_data\"); st.close(); }),
+        \"commit\": e(sub () { ds.commit(); }),
+        \"rollback\": e(sub () { ds.rollback(); }),
+        \"getServerVersion\": e(sub () { ds.getServerVersion(); }),
+    };
+}
+
+# loads a module by path, and runs SQL text through it
+string sub module_by_path(string path, string name, AbstractDatasource ds) {
+    return e(sub () {
+        load_module(path);
+        call_function(name + \"::run_select\", ds, \"select id from t_data\");
+    });
+}
+";
+
+        #! a module of the test, which runs the SQL text that it is given
+        const ModuleTemplate = "%modern
+module %s {
+    version = \"1.0\";
+    desc = \"SQL text helper of the raw SQL policy test\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace %s {
+public auto sub run_select(Qore::SQL::AbstractDatasource ds, string sql) {
+    return ds.select(sql);
+}
+}
+";
+    }
+
+    private {
+        TmpDir tmp("rawsqlpolicy");
+        int seq;
+    }
+
+    constructor() : Test("Sandbox raw SQL policy", "1.0") {
+        addTestCase("the setting, its configuration and copies", \settingTest());
+        addTestCase("only code that no sandbox governs allows SQL text", \changeTest());
+        addTestCase("the code that the sandbox governs", \callerTest());
+        addTestCase("a Program that several sandboxes govern", \compositionTest());
+        addTestCase("the core refuses SQL text on an owned datasource", \directTest());
+        addTestCase("a module that the code loaded itself is not library code", \moduleTest());
+        set_return_value(main());
+    }
+
+    #! a Program with the test code and a sandbox that refuses SQL text or not, or no sandbox
+    private Program getProgram(*bool raw_sql, bool strict = False, *string domain) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(Source, "sandbox-raw-sql-policy");
+        if (exists raw_sql) {
+            p.setSandboxManager(getSandbox(raw_sql, strict, domain));
+        }
+        return p;
+    }
+
+    #! a sandbox that refuses SQL text or not; the code reads and writes the test's directory and opens datasources
+    private SandboxManager getSandbox(bool raw_sql, bool strict = False, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(tmp.path);
+        sm.setRawDatasourcePolicy(True);
+        sm.setUncontrolledApiPolicy(!strict);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        if (!raw_sql) {
+            sm.setRawSqlAllowed(False);
+        }
+        return sm;
+    }
+
+    settingTest() {
+        SandboxManager sm();
+        assertTrue(sm.getRawSqlAllowed(), "the default allows it");
+        assertTrue(sm.getConfiguration().raw_sql_policy, "in the configuration");
+        sm.setRawSqlAllowed(False);
+        assertFalse(sm.getRawSqlAllowed());
+        assertFalse(sm.getConfiguration().raw_sql_policy, "in the configuration");
+        assertFalse(sm.copy().getRawSqlAllowed(), "a copy carries a refusal");
+        assertFalse(sm.copy().getConfiguration().raw_sql_policy, "a copy's configuration");
+        sm.setRawSqlAllowed();
+        assertTrue(sm.getRawSqlAllowed(), "the argument's default allows it");
+        assertTrue(sm.copy().getRawSqlAllowed(), "a copy carries an allowance");
+        # the presets keep the default
+        assertTrue(SandboxManager::createLockdown().getRawSqlAllowed(), "lockdown");
+        assertTrue(SandboxManager::createWebSafe().getRawSqlAllowed(), "web-safe");
+        assertTrue(Option::HAVE_SANDBOX_RAW_SQL_POLICY);
+%ifndef HAVE_SANDBOX_RAW_SQL_POLICY
+        fail("the parse define is not set");
+%endif
+    }
+
+    changeTest() {
+        SandboxManager sm = getSandbox(False);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(Source, "sandbox-raw-sql-policy-change");
+        p.setSandboxManager(sm);
+        # the sandbox that governs the code
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set", sm, True), "allowing it for its own sandbox");
+        assertFalse(sm.getRawSqlAllowed(), "unchanged");
+        assertFalse(p.callFunction("allowed"), "still refused");
+        # refusing only adds a restriction
+        assertEq("ok", p.callFunction("set", sm, False), "refusing it");
+        # a copy of its sandbox that it made, which it cannot use to allow it for itself either
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set_copy", sm), "allowing it for a copy");
+        # a child Program whose sandbox allows it is governed by the sandbox of its creator as well
+        assertFalse(p.callFunction("child_allowed", Source), "a child Program with a sandbox that allows it");
+        # a sandbox of another Program of the host that allows it
+        SandboxManager other = getSandbox(True);
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set", other, True), "another sandbox");
+        # the host allows it
+        sm.setRawSqlAllowed(True);
+        assertTrue(p.callFunction("allowed"), "the host allowed it");
+        # a sandbox that allows it: its code cannot change it either
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set", sm, True), "allowing it again");
+    }
+
+    callerTest() {
+        assertTrue(SandboxManager::isCallerRawSqlAllowed(), "the test itself");
+        assertTrue(getProgram().callFunction("allowed"), "no sandbox");
+        Program deny = getProgram(False);
+        Program allow = getProgram(True);
+        assertFalse(deny.callFunction("allowed"), "a sandbox that refuses it");
+        assertTrue(allow.callFunction("allowed"), "a sandbox that allows it");
+        assertFalse(deny.callFunction("allowed_background"), "a thread of the code");
+        assertTrue(allow.callFunction("allowed_background"), "a thread of the code that is allowed it");
+        # host code that the code calls is the host's code
+        assertTrue(deny.callFunction("through", sub () { return SandboxManager::isCallerRawSqlAllowed(); }),
+            "host code that the code calls");
+        # a closure of the code that the host calls is the code's
+        code c = deny.callFunction("closure");
+        assertFalse(c(), "a closure of the code that the host calls");
+        # a strict sandbox and a tenant
+        assertFalse(getProgram(False, True).callFunction("allowed"), "a strict sandbox");
+        assertFalse(getProgram(False, False, "raw-sql-tenant").callFunction("allowed"), "a tenant");
+        assertTrue(getProgram(True, True, "raw-sql-tenant-2").callFunction("allowed"), "a strict tenant allowed it");
+    }
+
+    compositionTest() {
+        # a Program that its creator's sandbox and its own govern: refused if any of them refuses it
+        foreach list<bool> l in (((False, True), (True, False), (False, False), (True, True))) {
+            Program a = getProgram(l[0]);
+            Program c = a.callFunction("new_program");
+            c.parse(Source, "sandbox-raw-sql-policy-composed");
+            c.setSandboxManager(getSandbox(l[1]));
+            assertEq(l[0] && l[1], c.callFunction("allowed"), sprintf("creator %y, own %y", l[0], l[1]));
+        }
+        # the configurations of the sandboxes that govern the code
+        Program a = getProgram(False);
+        Program c = a.callFunction("new_program");
+        c.parse(Source, "sandbox-raw-sql-policy-composed");
+        SandboxManager own = getSandbox(True);
+        c.setSandboxManager(own);
+        assertTrue(own.getRawSqlAllowed(), "the Program's own sandbox");
+        assertFalse(c.callFunction("allowed"), "the creator's sandbox refuses it");
+        # its code cannot allow it for the Program's own sandbox
+        assertEq("SANDBOX-ACCESS-ERROR", c.callFunction("set", own, True), "the composed Program's code");
+        assertEq("SANDBOX-ACCESS-ERROR", a.callFunction("set", own, True), "the creator's code");
+    }
+
+    #! a new SQLite database with t_data (id 1) in the test's directory, and its connection string
+    private string newDb() {
+        string cs = sprintf("sqlite3:x/x@%s/db-%d.db", tmp.path, ++seq);
+        Datasource ds(cs);
+        ds.exec("create table t_data (id integer)");
+        ds.exec("insert into t_data values (1)");
+        ds.commit();
+        ds.close();
+        return cs;
+    }
+
+    directTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+        hash<string, string> ok = {
+            "select": "ok", "exec": "ok", "statement": "ok", "commit": "ok", "rollback": "ok",
+            "getServerVersion": "ok",
+        };
+        hash<string, string> refused = ok + {
+            "select": "DB-SANDBOX-ERROR", "exec": "DB-SANDBOX-ERROR", "statement": "DB-SANDBOX-ERROR",
+        };
+        foreach bool strict in ((False, True)) {
+            foreach bool raw_sql in ((False, True)) {
+                string label = sprintf("%s, SQL text %s", strict ? "strict tenant" : "tenant",
+                    raw_sql ? "allowed" : "refused");
+                Program p = getProgram(raw_sql, strict, sprintf("direct-%d-%d", strict, raw_sql));
+                # a datasource that the code opened itself
+                Datasource own = p.callFunction("open", newDb());
+                assertEq(raw_sql ? ok : refused, p.callFunction("direct", own), label + ": own datasource");
+                # a datasource that the host transferred to the code's Program
+                Datasource tds(newDb());
+                SandboxManager::transferObjectToProgram(tds, p);
+                assertEq(raw_sql ? ok : refused, p.callFunction("direct", tds), label + ": transferred datasource");
+                # the host's datasource that the host passed
+                Datasource hds(newDb());
+                assertEq(raw_sql ? ok : refused, p.callFunction("direct", hds), label + ": the host's datasource");
+                # the host uses the code's datasource as before
+                assertEq(ok, direct(own), label + ": the host");
+            }
+        }
+    }
+
+    #! the code that the test runs as the host
+    private static hash<string, string> direct(AbstractDatasource ds) {
+        Program h(PO_NEW_STYLE);
+        h.parse(Source, "host");
+        return h.callFunction("direct", ds);
+    }
+
+    moduleTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+        string mods = tmp.path + "/mods";
+        mkdir(mods);
+        foreach string name in (("RawSqlByPathRefused", "RawSqlByPathAllowed", "RawSqlByNameRefused")) {
+            File f();
+            f.open2(mods + "/" + name + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf(ModuleTemplate, name, name));
+            f.close();
+        }
+        string cs = newDb();
+        # a module that the code loads by path is not library code: the SQL text that it gives is refused as the code's
+        {
+            Program p = getProgram(False, False, "module-path");
+            Datasource ds = p.callFunction("open", cs);
+            assertEq("DB-SANDBOX-ERROR", p.callFunction("module_by_path", mods + "/RawSqlByPathRefused.qm",
+                "RawSqlByPathRefused", ds), "a module loaded by path");
+        }
+        {
+            Program p = getProgram(True, False, "module-path-allowed");
+            Datasource ds = p.callFunction("open", cs);
+            assertEq("ok", p.callFunction("module_by_path", mods + "/RawSqlByPathAllowed.qm",
+                "RawSqlByPathAllowed", ds), "a module loaded by path, SQL text allowed");
+        }
+        # a module that the code loads by name from a directory of its own is not library code either
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            p.setSandboxManager(getSandbox(False, False, "module-name"));
+            p.parse(sprintf("%%prepend-module-path %s\n%%requires RawSqlByNameRefused\n", mods) + Source
+                + "string sub by_name(AbstractDatasource ds) { return e(sub () { "
+                "RawSqlByNameRefused::run_select(ds, \"select id from t_data\"); }); }\n", "module-name");
+            assertFalse(get_module_hash().RawSqlByNameRefused.library, "the module is not library code");
+            Datasource ds = p.callFunction("open", cs);
+            assertEq("DB-SANDBOX-ERROR", p.callFunction("by_name", ds), "a module loaded by name");
+        }
+    }
+}

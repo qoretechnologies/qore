@@ -554,6 +554,13 @@ list l = db.getAlignSql(schema_hash);
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # the SQL source of a schema description of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *string what = sqlutil_description_sql_text(schema_hash, True);
+            if (what) {
+                sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(), what);
+            }
+        }
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
         validateHashKeysForWhitespaces(schema_hash);
@@ -1207,6 +1214,13 @@ AbstractTable table = db.makeTable("table", th);
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
+        }
+        # the SQL source of a description of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *string what = sqlutil_description_sql_text(desc);
+            if (what) {
+                sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(), what);
+            }
         }
         # issue #4396: convert letters to lower case if necessary
         if (!opts.native_case) {

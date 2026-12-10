@@ -1367,11 +1367,6 @@ on_error table_mapper.rollback();
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
-            # code whose sandbox refuses SQL text (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
-                    "SQL text on the connection of the object");
-            }
             return table.getDatasource();
         }
 
@@ -1657,11 +1652,6 @@ InboundTableMapperIterator i(input, mapper);
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
-            }
-            # code whose sandbox refuses SQL text (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
-                    "SQL text on the connection of the object");
             }
             return mapc.getDatasource();
         }
@@ -2064,11 +2054,6 @@ InboundTableMapperIterator i(input, mapper);
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
-            # code whose sandbox refuses SQL text (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
-                    "SQL text through a statement of the connection");
-            }
             if (!m_stmt)
                 initStatement();
             return m_stmt;
@@ -2090,11 +2075,6 @@ InboundTableMapperIterator i(input, mapper);
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
-            }
-            # code whose sandbox refuses SQL text (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
-                    "SQL text through a statement of the connection");
             }
             if (!m_stmt)
                 initStatement();
@@ -2289,11 +2269,6 @@ InboundTableMapperIterator i(input, mapper);
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
             }
-            # code whose sandbox refuses SQL text (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
-                    "SQL text on the connection of the object");
-            }
             return m_table.getDatasource();
         }
 
@@ -2398,7 +2373,29 @@ printf("%Y\n", m.getDataRows());
         @endcode
          */
         constructor(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> sqlargs, hash<auto> mapv, *hash<auto> opts)
-            : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds, "select": sql, "bind": sqlargs))  {
+            : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds,
+                "select": RawSqlStatementOutboundMapper::checkCallerSql(ds, sql, SandboxManager::isCallerRawSqlAllowed()
+                    ? NOTHING : SandboxManager::getImmediateCaller()), "bind": sqlargs))  {
+        }
+
+        #! Refuses the SQL text of code whose sandbox refuses SQL text (qore#9135)
+        /** @param ds the datasource
+            @param sql the SQL text
+            @param caller the immediate caller of the public method, which it reads itself, if the sandboxes of the
+            calling code refuse it SQL text
+
+            @return \a sql
+
+            @throw DB-SANDBOX-ERROR the calling code's sandbox refuses it SQL text, and its immediate caller is not the
+            code of a library module
+        */
+        private:internal static string checkCallerSql(Qore::SQL::AbstractDatasource ds, string sql,
+                *hash<ImmediateCallerInfo> caller) {
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller,
+                    "an SQL statement of a mapper");
+            }
+            return sql;
         }
 
         private:internal {
@@ -2418,11 +2415,6 @@ printf("%Y\n", m.getDataRows());
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());
-            }
-            # code whose sandbox refuses SQL text (qore#9135)
-            if (!SandboxManager::isCallerRawSqlAllowed()) {
-                SqlUtil::sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(),
-                    "SQL text on the connection of the object");
             }
             return m_ds;
         }
@@ -2464,6 +2456,10 @@ printf("%Y\n", m.getDataRows());
 
         #! returns a description of the input record based on @ref Qore::SQL::AbstractSQLStatement::describe()
         static *hash<string, AbstractDataField> getStaticInputRecord(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> args, *hash<auto> input) {
+            # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                RawSqlStatementOutboundMapper::checkCallerSql(ds, sql, SandboxManager::getImmediateCaller());
+            }
             # AbstractSQLStatement::describe() implicitly starts a transaction,
             # and we have to ensure that no transaction is started here if one is not already in progress
             bool trans = ds.currentThreadInTransaction();

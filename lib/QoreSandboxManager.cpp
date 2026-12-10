@@ -39,6 +39,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
@@ -2624,10 +2625,8 @@ bool QoreSandboxManager::getRawDatasourcePolicySetting() const {
     return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire);
 }
 
-namespace {
 //! true once any manager denied raw SQL: until then every caller may give it, and the check costs nothing (qore#9135)
 std::atomic<bool> qore_raw_sql_denied{false};
-}
 
 void QoreSandboxManager::setRawSqlPolicy(bool allow) {
     if (!allow) {
@@ -4845,6 +4844,21 @@ bool qore_caller_program_allows_raw_sql() {
         // the sandboxes cannot be resolved: fails closed
         return false;
     }
+}
+
+int qore_check_caller_raw_sql_intern(ExceptionSink* xsink) {
+    // the sandboxes of the calling code allow it SQL text
+    if (qore_caller_program_allows_raw_sql()) {
+        return 0;
+    }
+    // the code of a library module (of a trusted module path, not a module that a tenant or restricted code chose) runs
+    // the SQL that it writes itself or that it decided to take from its caller
+    if (qore_builtin_caller_is_library_code()) {
+        return 0;
+    }
+    xsink->raiseException("DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give SQL text to run on a "
+        "connection: it is SQL text, which the database runs as it is (SandboxManager::setRawSqlAllowed())");
+    return -1;
 }
 
 int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, ExceptionSink* xsink) {

@@ -514,6 +514,42 @@ DbDataProvider db(ds);
 db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
     @endcode
 
+    @subsection sqlutil_sandbox_raw_sql_policy A Sandbox That Refuses SQL Text
+
+    Owning a connection (its credentials) and giving SQL text on it are separate permissions: a host whose tenants own
+    their datasources, but must give no SQL text even on them, refuses it with
+    @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" on the sandbox of the
+    tenant (qore#9135).  The code of every %Program that the sandbox governs then gives no SQL text
+    (\c DB-SANDBOX-ERROR), on any connection:
+    - the core refuses it the SQL text that it gives a connection or a statement itself (the \c exec(),
+      \c select*(), \c describe() and \c prepare*() methods of @ref Qore::SQL::Datasource "Datasource",
+      @ref Qore::SQL::DatasourcePool "DatasourcePool" and @ref Qore::SQL::SQLStatement "SQLStatement", also through
+      a class that dispatches to them), but not the SQL that the code of a library module runs: a module of the
+      trusted module path, not a module that the tenant or restricted code loaded from a path of its own
+    - the library refuses it the SQL text that it gives through the library, with
+      @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()": the methods of
+      @ref sqlutil_sandbox_connection_sql_text that run SQL text or take the source of stored code (\c tryExec*(),
+      \c doDrop(), \c addTrigger(), \c addCheckConstraint(), \c addCustomCopOperator(), \c makeFunction(),
+      \c makeProcedure() and their \c getAdd*Sql() and \c getAlign*Sql() variants), also through the
+      @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers, \c DbExecSqlDataProvider requests,
+      the \c "sql" search option of @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators,
+      and index expressions
+
+    The structured operations of the library are not affected: the selects, inserts, updates, deletes and upserts of a
+    table, the creation, alignment and dropping of a table from its description, and the record operations of the data
+    providers, mappers and bulk operations, whose SQL the library writes itself.  A statement that the library prepared
+    (\c getStatement*(), \c getRowIterator*()) still runs, and the connection that \c getDatasource() gives still
+    runs the library's operations, but neither takes SQL text from such code.
+
+    @code{.py}
+SandboxManager sm();
+sm.setIsolationDomain("tenant-1");
+# the tenant owns the credentials of its datasources, but gives no SQL text
+sm.setRawSqlAllowed(False);
+tenant_pgm.setSandboxManager(sm);
+SandboxManager::transferObjectToProgram(ds, tenant_pgm);
+    @endcode
+
     @section sqlutil_sandbox_subclasses Subclasses of the Library's Classes in Restricted Code and Code of a Tenant
 
     Restricted code and code of a tenant that was lent a table or a database object can create the classes of the
@@ -9872,23 +9908,25 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
-    #! Throws \c DB-SANDBOX-ERROR if a method of the library that takes or gives SQL text may not take it from its caller (for the library)
-    /** The methods of the library that run SQL text that their caller gives (\c tryExec*(), \c doDrop()), that take
-        the source of a trigger, a check constraint, a function, a procedure or a column operator, or that give the
-        connection or a statement on it, on which any SQL runs (\c getDatasource(), \c getStatement*(),
-        \c getRowIterator*()), call it when the sandboxes of the calling code refuse it SQL text
-        (@ref Qore::SandboxManager::isCallerRawSqlAllowed() "SandboxManager::isCallerRawSqlAllowed()"), with their
-        immediate caller, which they read themselves: the library's own code (a structured operation of a table, a
-        schema, a mapper or a data provider, which writes its SQL itself) is not refused, and any other caller is
-        decided by sqlutil_caller_may_give_sql(), which refuses SQL text to such code (see
-        @ref sqlutil_sandbox_raw_sql_policy).  A caller that the sandboxes allow SQL text is decided by the owner rule of
-        the method itself.  The function is for the classes of the library: an application does not call it
+    #! Throws \c DB-SANDBOX-ERROR if a method of the library that takes SQL text may not take it from its caller (for the library)
+    /** The core refuses SQL text that code whose sandbox refuses it
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") gives a connection or a
+        statement itself, but not the SQL that the code of a library module runs: the methods of the library that take
+        SQL text from their caller and run it (\c tryExec*(), \c doDrop()), or that take the source of a trigger, a
+        check constraint, a function, a procedure or a column operator, call this function when the sandboxes of the
+        calling code refuse it SQL text (@ref Qore::SandboxManager::isCallerRawSqlAllowed()
+        "SandboxManager::isCallerRawSqlAllowed()"), with their immediate caller, which they read themselves.  The
+        library's own code (a structured operation of a table, a schema, a mapper or a data provider, which writes its
+        SQL itself) is not refused, and any other caller is decided by sqlutil_caller_may_give_sql(), the one rule of
+        SQL text that the caller gives (see @ref sqlutil_sandbox_raw_sql_policy).  A caller that the sandboxes allow
+        SQL text is decided by the owner rule of the method itself.  The function is for the classes of the library:
+        an application does not call it
 
         @param owner the ID of the Program whose code owns the object
         @param ds the connection of the object, if known
         @param caller the immediate caller of the method (see
         @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), as the method got it
-        @param what what the caller gives or takes, for the error message (ex: \c "an SQL statement to execute")
+        @param what what the caller gives, for the error message (ex: \c "an SQL statement to execute")
 
         @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text, and the method's immediate caller is
         not library code
@@ -9897,22 +9935,137 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     */
     public nothing sub sqlutil_check_caller_sql_text(*int owner, *Qore::SQL::AbstractDatasource ds,
             *hash<ImmediateCallerInfo> caller, string what) {
+        if (!sqlutil_caller_may_give_sql_text(owner, ds, caller)) {
+            sqlutil_check_caller_sql(owner, ds, what);
+        }
+    }
+
+    #! Returns @ref True if a method of the library that takes SQL text may take it from its caller (for the library)
+    /** Decides as sqlutil_check_caller_sql_text() does, for a method that refuses SQL text in another way (such as a
+        schema that its caller gives, which is then aligned as a schema at the untrusted access level)
+
+        @param owner the ID of the Program whose code owns the object
+        @param ds the connection of the object, if known
+        @param caller the immediate caller of the method (see
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), as the method got it
+
+        @return @ref True if the method may take SQL text from its caller
+
+        @since %SqlUtil 3.11.0
+    */
+    public bool sub sqlutil_caller_may_give_sql_text(*int owner, *Qore::SQL::AbstractDatasource ds,
+            *hash<ImmediateCallerInfo> caller) {
         # the library's own code, which writes the SQL itself or acts for its caller (qore#9135)
         if (caller && caller.library && !caller.restricted) {
-            return;
+            return True;
         }
         # the one rule of SQL text that the caller gives (qore#9135)
         if (sqlutil_caller_may_give_sql(owner, ds)) {
-            return;
+            return True;
         }
         # code that the sandboxes allow SQL text: the owner rule of the method decides (qore#8977)
-        if (SandboxManager::isCallerRawSqlAllowed()) {
-            return;
-        }
-        sqlutil_check_caller_sql(owner, ds, what);
+        return SandboxManager::isCallerRawSqlAllowed();
     }
 
-    #! The methods of the library's table and database objects that take or give SQL text
+    #! Returns what SQL text a call of a method of a table or database object gives, if any (for the library)
+    /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers call it in their
+        \c methodGate() for code whose sandbox refuses SQL text: a method of SqlTextMethods, and a description with SQL
+        source given to \c setupTable(), \c makeTable() or \c getAlignSql() (see sqlutil_description_sql_text())
+
+        @param meth the name of the method
+        @param argv the arguments of the call
+
+        @return what the call gives, for an error message, or @ref nothing if it gives no SQL text
+
+        @since %SqlUtil 3.11.0
+    */
+    public *string sub sqlutil_method_sql_text(string meth, *list<auto> argv) {
+        if (SqlTextMethods{meth}) {
+            return sprintf("SQL text through %s()", meth);
+        }
+        switch (meth) {
+            case "setupTable":
+                return argv[0].typeCode() == NT_HASH ? sqlutil_description_sql_text(argv[0]) : NOTHING;
+            case "makeTable":
+                return argv[1].typeCode() == NT_HASH ? sqlutil_description_sql_text(argv[1]) : NOTHING;
+            case "getAlignSql":
+                return argv[0].typeCode() == NT_HASH ? sqlutil_description_sql_text(argv[0], True) : NOTHING;
+        }
+    }
+
+    #! The keys of a table description that take no SQL text of the caller (for the library)
+    /** The other keys of a table description (\c triggers, \c check_constraints, \c functions, \c driver and those of
+        the drivers) give SQL source or can replace the description for a driver; see sqlutil_description_sql_text()
+
+        @since %SqlUtil 3.11.0
+    */
+    public const StructuredTableDescriptionKeys = {
+        "columns": True,
+        "primary_key": True,
+        "indexes": True,
+        "unique_constraints": True,
+        "foreign_constraints": True,
+        "comment": True,
+        "partition_strategy": True,
+        "partitions": True,
+    };
+
+    #! The keys of a schema description that take no SQL text of the caller, other than its tables (for the library)
+    /** see sqlutil_description_sql_text()
+
+        @since %SqlUtil 3.11.0
+    */
+    public const StructuredSchemaDescriptionKeys = {
+        "tables": True,
+        "table_map": True,
+        "sequences": True,
+        "sequence_map": True,
+    };
+
+    #! Returns what SQL source a table or schema description gives, if any (for the library)
+    /** The methods of the library that take a description from their caller (\c setupTable(), \c makeTable(),
+        \c getAlignSql() with a schema) give the result to sqlutil_check_caller_sql_text() when the sandboxes of their
+        caller refuse it SQL text: a key that is not one of the structured keys
+        (StructuredTableDescriptionKeys, StructuredSchemaDescriptionKeys) gives the source of database objects (views,
+        functions, procedures, packages, types, triggers, check constraints) or a description for a driver, which the
+        library runs as it is.  The values of the structured keys (such as the native type and the default value of a
+        column, an index expression or a partition bound) are not checked here
+
+        @param desc the description
+        @param schema @ref True for a schema description, @ref False for a table description
+
+        @return the key that gives SQL source, for an error message, or @ref nothing if there is none
+
+        @since %SqlUtil 3.11.0
+    */
+    public *string sub sqlutil_description_sql_text(*hash<auto> desc, bool schema = False) {
+        foreach hash<auto> i in (desc.pairIterator()) {
+            if (!exists i.value || (i.value.typeCode() == NT_HASH && !i.value)) {
+                continue;
+            }
+            if (!schema) {
+                if (!StructuredTableDescriptionKeys{i.key}) {
+                    return sprintf("the %y key of a table description (SQL source)", i.key);
+                }
+                continue;
+            }
+            if (!StructuredSchemaDescriptionKeys{i.key}) {
+                return sprintf("the %y key of a schema description (SQL source)", i.key);
+            }
+            if (i.key == "tables" || i.key == "table_map") {
+                foreach hash<auto> t in (i.value.pairIterator()) {
+                    if (t.value.typeCode() == NT_HASH) {
+                        *string rv = sqlutil_description_sql_text(t.value);
+                        if (rv) {
+                            return sprintf("table %y: %s", t.key, rv);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! The methods of the library's table and database objects that take SQL text from their caller
     /** The @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers refuse them in their
         \c methodGate() to code whose sandbox refuses SQL text, as the methods refuse their own callers (see
         sqlutil_check_caller_sql_text()); the structured operations are not in the list
@@ -9929,13 +10082,6 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         "getAddTriggerSql": True,
         "getAlignFunctionSql": True,
         "getAlignProcedureSql": True,
-        "getDatasource": True,
-        "getRowIterator": True,
-        "getRowIteratorNoExec": True,
-        "getStatement": True,
-        "getStatementNoExec": True,
-        "getStatementNoExecWithInfo": True,
-        "getStatementWithInfo": True,
         "makeFunction": True,
         "makeProcedure": True,
         "tryExec": True,

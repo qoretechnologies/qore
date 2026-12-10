@@ -204,11 +204,13 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         that the sandbox does not control, so a sandbox that allows uncontrolled APIs (ex: one that a host attaches
         for resource limits only) does not restrict it.  It does not know the connection, so it refuses a tenant whose
         sandbox does not allow uncontrolled APIs also on a connection of its own: code that knows the connection uses
-        checkRawSqlAllowed(string, AbstractDatasource) instead
+        checkRawSqlAllowed(string, AbstractDatasource) instead.  Code whose sandbox refuses SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") gives none either
+        (qore#9135)
 
         @param what what the caller gives, for the error message
 
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller
+        @throw DB-SANDBOX-ERROR a sandbox governs the caller, or refuses it SQL text
 
         @since DbDataProvider 2.5
     */

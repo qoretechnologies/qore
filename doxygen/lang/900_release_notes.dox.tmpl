@@ -1873,6 +1873,11 @@
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par A Sandbox Can Refuse SQL Text
+    @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
+    that a sandbox governs, also on datasources that it owns, while the library's structured operations still work
+    (see @ref sandbox_raw_sql; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP

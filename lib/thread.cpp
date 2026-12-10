@@ -12170,6 +12170,22 @@ static bool qore_builtin_call_has_program(ThreadData* td, bool (*pred)(const Qor
     return false;
 }
 
+bool qore_builtin_caller_is_library_code() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    // the frame of the builtin, which records the Program of the code that calls it: the code of a library module (a
+    // module of a trusted module path; not a module that a tenant or restricted code loaded from a path of its own)
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own || !qore_program_is_library_module(own->getProgram())) {
+        return false;
+    }
+    // not code that restricted code created and that runs here, nor a class that restricted code declared
+    // (qore#7202): such code is restricted wherever its code runs
+    return !qore_foreign_calling_code_program() && !qore_calling_class_is_restricted();
+}
+
 bool qore_caller_of_builtin_caller_is_library_code() {
     ThreadData* td = thread_data.get();
     if (!td) {

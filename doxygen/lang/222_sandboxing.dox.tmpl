@@ -1058,6 +1058,35 @@ authenticate();
     (see the DatasourceProvider module); otherwise a host that wants such code to use its datasources lends it a
     datasource or pool.
 
+    @subsection sandbox_raw_sql SQL Text: Owning a Connection Is Not Giving SQL Text
+
+    A sandbox decides separately whether the code that it governs may give SQL text, an SQL statement or query that
+    the database runs as it is (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()",
+    default @ref Qore::True "True"; qore#9135).  A host whose tenants own their datasources, so that they own the
+    credentials (a datasource that the host transferred to them with
+    @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()", for example),
+    but must use them only through the structured operations of the library, refuses it:
+    - every SQL text entry point of the core raises \c DB-SANDBOX-ERROR for such code: the \c exec(), \c vexec(),
+      \c execRaw(), \c select*(), \c vselect*() and \c describe() methods of @ref Qore::SQL::Datasource "Datasource"
+      and @ref Qore::SQL::DatasourcePool "DatasourcePool", and \c prepare() and \c prepareRaw() of
+      @ref Qore::SQL::SQLStatement "SQLStatement", also when a subclass of @ref Qore::SQL::AbstractDatasource
+      "AbstractDatasource" or a binary module's method (such as \c DataFrame::fromQuery()) calls them for it; a
+      statement that was prepared before still runs
+    - the SQL that the code of a library module runs is not refused: the library writes it itself, or decides itself
+      what SQL text it takes from its caller (it refuses SQL text of such code with the same rule, see
+      @ref sqlutil_sandbox_raw_sql_policy).  A library module is a module of the trusted module path; a module that the
+      code, or other restricted code, loaded from a path of its own is not, and its SQL text is refused as the code's
+      own
+    - the code is decided as for the isolation domain of the caller's %Program
+      (@ref Qore::SandboxManager::getCallerProgramIsolationDomain() "SandboxManager::getCallerProgramIsolationDomain()"):
+      host code that such code calls decides itself; code that several sandboxes govern may give SQL text only if
+      every one of them allows it, and a child %Program of such code is governed by its sandbox as well
+    - only code that no sandbox governs allows SQL text for a sandbox: sandboxed code cannot allow it for the sandbox
+      that governs it, for a copy of it or for a composition (\c SANDBOX-ACCESS-ERROR), and \c copy() and
+      @ref Qore::SandboxManager::getConfiguration() "getConfiguration()" carry the setting
+
+    Until a sandbox refuses SQL text, the check costs a single atomic read per statement.
+
     @subsection sandbox_module_state Module State
 
     The public variables of a module and the static members of its classes are shared by every Program that imports

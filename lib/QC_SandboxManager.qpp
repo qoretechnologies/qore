@@ -1713,10 +1713,16 @@ bool SandboxManager::getRawDatasourcePolicy() [flags=RET_VALUE_ONLY] {
     a \c tryExecRaw() call or of a \c DbExecSqlDataProvider request.  A sandbox that allows it (the default) lets the
     code give it where the rules of the library allow it: on a connection that the code was given or owns (see
     @ref sqlutil_sandbox_sql_text).  A sandbox that refuses it refuses the code of every %Program that it governs all SQL
-    text through the library, also on a datasource that the code owns, such as one that the host transferred to it so
-    that it owns its credentials: credential ownership and SQL text are separate permissions.  The SQL that the
-    library writes itself for a structured operation (a select, insert, update or delete, or the DDL of a table
-    description) and the record operations of the data providers are not affected.
+    text (\c DB-SANDBOX-ERROR), also on a datasource that the code owns, such as one that the host transferred to it
+    so that it owns its credentials: credential ownership and SQL text are separate permissions.  The code gives no SQL
+    text to the \c exec(), \c select*(), \c describe() and \c prepare*() methods of
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
+    @ref Qore::SQL::SQLStatement "SQLStatement" (also through a class that dispatches to them, or a binary module's
+    method that runs them), nor to the methods of the library that take SQL text (see
+    @ref sqlutil_sandbox_raw_sql_policy).  The SQL that the code of a library module runs (a module of the trusted
+    module path; not a module that the code or other restricted code loaded from a path of its own) is not refused, so
+    the structured operations of the library (a select, insert, update or delete, the DDL of a table description) and
+    the record operations of the data providers still work.
 
     When more than one sandbox governs the code, it may give SQL text only if every one of them allows it; copy() and
     getConfiguration() carry the setting.  Only code that no sandbox governs allows it: refusing it only adds a
@@ -4845,7 +4851,8 @@ static bool SandboxManager::isRawDatasourceCreationAllowed() [flags=RET_VALUE_ON
     getCallerProgramIsolationDomain(): host code that sandboxed code calls is the host's code.  The sandboxes that
     govern that %Program must all allow it (setRawSqlAllowed()); code that no sandbox governs may give it.  The library
     calls it from its one test for SQL text that the caller gives (see @ref sqlutil_sandbox_sql_text); it decides
-    nothing about the SQL that the library writes itself.
+    nothing about the SQL that the library writes itself.  The core makes the same decision for the SQL text that the
+    code gives a connection or a statement itself.
 
     Like isSandboxed(), it reveals only whether the calling code is restricted, so it is not restricted itself.
 

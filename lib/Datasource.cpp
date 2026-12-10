@@ -2502,6 +2502,10 @@ static void ds_mutation_read_post(qore_ds_private* priv, ExceptionSink* xsink) {
 
 QoreValue Datasource::select(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2523,6 +2527,10 @@ QoreValue Datasource::select(const QoreString* query_str, const QoreListNode* ar
 
 QoreValue Datasource::selectTyped(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2545,6 +2553,10 @@ QoreValue Datasource::selectTyped(const QoreString* query_str, const QoreListNod
 QoreColumnarResult* Datasource::selectColumnar(const QoreString* query_str, const QoreListNode* args,
         ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
@@ -2566,6 +2578,10 @@ QoreColumnarResult* Datasource::selectColumnar(const QoreString* query_str, cons
 
 QoreValue Datasource::selectRows(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2587,6 +2603,10 @@ QoreValue Datasource::selectRows(const QoreString* query_str, const QoreListNode
 
 QoreValue Datasource::selectRowsTyped(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2608,6 +2628,10 @@ QoreValue Datasource::selectRowsTyped(const QoreString* query_str, const QoreLis
 
 QoreHashNode* Datasource::selectRow(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
@@ -2629,6 +2653,10 @@ QoreHashNode* Datasource::selectRow(const QoreString* query_str, const QoreListN
 
 QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (b->priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2846,6 +2874,10 @@ int Datasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
 
 QoreHashNode* Datasource::describe(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
