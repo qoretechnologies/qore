@@ -583,6 +583,11 @@ $function$
       (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
     - the views of a schema description are aligned, their queries compared as PostgreSQL keeps them, with their
       comments (see @ref schema_views) (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
+    - the index option errors
+      (@ref PgsqlSqlUtilBase::PgsqlTable::checkIndexOptions() "PgsqlTable::checkIndexOptions()")
+      describe a value that is not valid in its encoding and raise \c INDEX-OPTION-ERROR for it, where they gave
+      its invalid bytes or raised \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section pgsqlsqlutilbasev18 PgsqlSqlUtilBase v1.8
     - updated to support \c jdbc and \c odbc drivers as well as the native \c pgsql driver
@@ -7311,7 +7316,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         value is not a number, a boolean or a string, or an operator class is not an operator class name
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING || !regex(opt.method, PgsqlIndexOptionNameRegex))) {
+        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
+                || !regex(opt.method, PgsqlIndexOptionNameRegex))) {
             throw "INDEX-OPTION-ERROR", sprintf("index %y: the access method %s is not a name", iname,
                 DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
@@ -7333,7 +7340,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
         }
         foreach hash<auto> i in (opt.opclass.pairIterator()) {
-            if (i.value.typeCode() != NT_STRING || !regex(i.value, PgsqlOpclassRegex)) {
+            if (i.value.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                    || !regex(i.value, PgsqlOpclassRegex)) {
                 throw "INDEX-OPTION-ERROR", sprintf("index %y: the operator class %s of %y is not an operator class "
                     "name", iname, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key);
             }
