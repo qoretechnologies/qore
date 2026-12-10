@@ -7608,6 +7608,19 @@ MethodVariantBase* BCList::runtimeMatchNonAbstractVariant(const std::string& nam
     return nullptr;
 }
 
+//! raises the error of a base class argument list that gives arguments to the constructor of a class that a builtin
+//! constructor of the object has given arguments already (QoreObject::execBaseClassConstructors(), qore#8874)
+/** A cold function: the class of the constructor is passed only here, so that the list is executed with the same
+    arguments as before
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_raise_base_class_arguments_given(const QoreClass& thisclass,
+        const BCANode& node, ExceptionSink* xsink) {
+    const QoreClass* bc = thisclass.getClass(node.classid);
+    xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of class '%s' in "
+        "the base class argument list of a constructor of class '%s': a builtin constructor of the object has given it "
+        "arguments (QoreObject::execBaseClassConstructors())", bc ? bc->getName() : "<unknown>", thisclass.getName());
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE const BCANode* BCAList::execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy,
         BCEAList* bceal, ExceptionSink* xsink) const {
@@ -7625,6 +7638,25 @@ QORE_INTERN_ALWAYS_INLINE const BCANode* BCAList::execBaseClassConstructorArgsIm
         }
     }
     return nullptr;
+}
+
+int BCAList::execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const {
+    const BCANode* given_node = execBaseClassConstructorArgsImpl<false>({}, bceal, xsink);
+    if (given_node) [[unlikely]] {
+        qore_raise_base_class_arguments_given(thisclass, *given_node, xsink);
+        return -1;
+    }
+    return 0;
+}
+
+int BCAList::execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
+        ExceptionSink* xsink) const {
+    const BCANode* given_node = execBaseClassConstructorArgsImpl<true>(policy, bceal, xsink);
+    if (given_node) [[unlikely]] {
+        qore_raise_base_class_arguments_given(thisclass, *given_node, xsink);
+        return -1;
+    }
+    return 0;
 }
 
 QoreProgram* QoreClass::getProgram() const {
@@ -8263,10 +8295,11 @@ int QoreClass::setConstructorRunsBaseClassConstructors() {
     // only for a class of a module, before it is published (the flag is read without a lock by the threads that
     // construct objects of the class) and before its constructors are added: addConstructor() makes the variants of a
     // class with the flag (BuiltinConstructorRunningBaseClassesValueVariant), so that the constructors of other
-    // classes test no flag (qore#8874); a class that is not builtin yet must not be a %Qore class: one that has been
-    // committed or that is in a namespace (being parsed)
-    bool refused = priv->builtin_finalized || priv->constructor
-        || (!priv->sys && (priv->committed || priv->hasNamespace()));
+    // classes test no flag (qore#8874); a class in a namespace or that other threads can reach is refused: a copy
+    // made by Program::importClass() is neither builtin-finalized nor without the system flag, but it is in a
+    // namespace; a class that is not builtin yet must not be a %Qore class that has been committed
+    bool refused = priv->builtin_finalized || priv->constructor || priv->hasNamespace() || priv->isReachable()
+        || (!priv->sys && priv->committed);
     assert(!refused);
     if (refused) {
         return -1;
@@ -18679,30 +18712,18 @@ bool BuiltinExternalConstructorValueVariant::evalConstructor(LexicalSemanticPoli
     return evalConstructorImpl<true>(policy, thisclass, self, ceh, bcl, bceal, xsink);
 }
 
-//! raises the error of a base class argument list that gives arguments to the constructor of a class that a builtin
-//! constructor of the object has given arguments already (QoreObject::execBaseClassConstructors(), qore#8874)
-/** A cold function: the class of the constructor is passed only here, so that the list is executed with the same
-    arguments as before
-*/
-static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_raise_base_class_arguments_given(const QoreClass& thisclass,
-        const BCANode& node, ExceptionSink* xsink) {
-    const QoreClass* bc = thisclass.getClass(node.classid);
-    xsink->raiseException("BASE-CLASS-CONSTRUCTOR-ERROR", "cannot give arguments to the constructor of class '%s' in "
-        "the base class argument list of a constructor of class '%s': a builtin constructor of the object has given it "
-        "arguments (QoreObject::execBaseClassConstructors())", bc ? bc->getName() : "<unknown>", thisclass.getName());
-}
-
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE int ConstructorMethodVariant::constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, RuntimeConfig& rc,
         QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
+    // as before qore#8874, so that the constructor calls, which inline the prelude, cost no more: the base class
+    // argument list is executed out of line, and the loop over the base classes is inlined (it was inlined before as
+    // well; with more callers of BCList::execConstructors(), the compiler no longer inlines it by itself)
     if (bcl) {
         const BCAList* bcal = getBaseClassArgumentList();
         if (bcal) {
-            // the inline forms are called, as the constructor wrappers are inlined only when the compiler chooses to
-            // (qore#8874: the cost of a construction)
-            const BCANode* given_node = bcal->execBaseClassConstructorArgsImpl<Lexical>({}, bceal, xsink);
-            if (given_node) [[unlikely]] {
-                qore_raise_base_class_arguments_given(thisclass, *given_node, xsink);
+            if constexpr (Lexical) bcal->execBaseClassConstructorArgs({}, thisclass, bceal, xsink);
+            else bcal->execBaseClassConstructorArgs(thisclass, bceal, xsink);
+            if (*xsink) {
                 return -1;
             }
         }
@@ -18772,21 +18793,22 @@ QORE_INTERN_ALWAYS_INLINE bool UserConstructorVariant::evalConstructorImpl(Lexic
         return false;
     }
 
-    // instantiate argv and set the call's implicit arguments for the base class constructors, whose arguments
-    // constructorPreludeImpl() evaluates: the implicit arguments are set until then (qore#8550); the body sets its own
-    std::optional<ArgvContextHelper> argv_helper;
+    // Capture completion before argv and UVEH parameter cleanup can raise (#6086).
+    bool completed = false;
+    // the prelude does nothing without base classes; with them, argv is instantiated and the call's implicit arguments
+    // are set for the base class constructors, whose arguments constructorPreludeImpl() evaluates: the implicit
+    // arguments are set until then (qore#8550); the body sets its own.  The helper is scoped to the block rather than
+    // held in a std::optional, so that the call keeps and tests no flag of its state (qore#8874: the cost of a
+    // construction)
+    int prelude_rc = 0;
     if (bcl) {
         ReferenceHolder<QoreListNode>& argv = uveh.getArgv();
         if (qore_instantiate_constructor_argv(signature, argv ? argv->listRefSelf() : nullptr, xsink)) {
             return false;
         }
-        argv_helper.emplace(argv ? argv->listRefSelf() : nullptr, xsink);
+        ArgvContextHelper argv_helper(argv ? argv->listRefSelf() : nullptr, xsink);
+        prelude_rc = constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink);
     }
-
-    // Capture completion before argv and UVEH parameter cleanup can raise (#6086).
-    bool completed = false;
-    int prelude_rc = constructorPreludeImpl<Lexical>({}, thisclass, ceh, self, bcl, bceal, xsink);
-    argv_helper.reset();
     if (!prelude_rc) {
         evalIntern("constructor", uveh.getArgv(), nullptr, xsink,
             QoreConstructorCompletion{completed}).discard(xsink);
@@ -18884,20 +18906,19 @@ bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, Q
         return false;
     }
 
+    bool completed = false;
+    ReferenceHolder<QoreListNode> argv(xsink);
     // argv and the implicit arguments for base class constructors, set until their arguments are evaluated
-    // (qore#8550): the call has no arguments beyond its parameters
-    std::optional<ArgvContextHelper> argv_helper;
+    // (qore#8550): the call has no arguments beyond its parameters; the prelude does nothing without base classes, and
+    // the helper is scoped to the block, as in evalConstructorImpl() (qore#8874)
+    int prelude_rc = 0;
     if (bcl) {
         if (qore_instantiate_constructor_argv(signature, nullptr, xsink)) {
             return false;
         }
-        argv_helper.emplace(nullptr, xsink);
+        ArgvContextHelper argv_helper(nullptr, xsink);
+        prelude_rc = constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink);
     }
-
-    bool completed = false;
-    ReferenceHolder<QoreListNode> argv(xsink);
-    int prelude_rc = constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink);
-    argv_helper.reset();
     if (!prelude_rc) {
         evalIntern("constructor", argv, nullptr, xsink, QoreConstructorCompletion{completed}).discard(xsink);
     }

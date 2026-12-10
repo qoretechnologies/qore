@@ -785,8 +785,9 @@ public:
 
         @return 0 if the flag was set, -1 if it was refused: a constructor has been added to the class already (call
         this before adding its constructors, which are made for a class with the flag), the class has been published
-        already (QoreNamespace::addSystemClass(), finalizeBuiltinWithoutRegistration()), or it is a %Qore class (a
-        class of a Program); a debug build asserts in each case; a class created with <tt>new QoreClass()</tt> is a
+        already (QoreNamespace::addSystemClass(), finalizeBuiltinWithoutRegistration()), it is a class in a namespace
+        (such as a copy of a class made by Program::importClass()) or one that other threads can reach, or it is a
+        %Qore class (a class of a Program); a debug build asserts in each case; a class created with <tt>new QoreClass()</tt> is a
         builtin class afterwards, as when a builtin member is added to it
 
         @note

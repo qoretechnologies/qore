@@ -408,6 +408,16 @@ list<string> sub t() {
         assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'ChildCopy' returned without running the constructors",
             \p.callFunction(), ("t2",));
         assertEq(("Child(skip)",), BaseCtorProbe::Root::takeLog());
+
+        # the getter of a copy gives the flag of the class it was copied from
+        Program p2(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p2.importClass("BaseCtorProbe::Child", "ChildCopy");
+        p2.importClass("BaseCtorProbe::Plain", "PlainCopy");
+        p2.parse("bool sub child_flag() { return BaseCtorProbe::Root::flagOf(new ChildCopy(\"args\", 1)); } "
+            "bool sub plain_flag() { return BaseCtorProbe::Root::flagOf(new PlainCopy()); }", "flags");
+        assertTrue(p2.callFunction("child_flag"));
+        assertEq(("Root(1)", "Child(args)", "Root destructor"), BaseCtorProbe::Root::takeLog());
+        assertFalse(p2.callFunction("plain_flag"));
     }
 
     userBaseTest() {
@@ -513,7 +523,24 @@ list<string> sub t() {
 
     flagOnTest() {
         # a Qore class (one of a Program) is refused
-        string out = runRefusedFlag("class Q {} printf(\"rc=%d\\n\", BaseCtorProbe::Root::flagOn(new Q()));");
+        checkRefusedFlag(runRefusedFlag("class Q {} printf(\"rc=%d\\n\", BaseCtorProbe::Root::flagOn(new Q()));"));
+        # a published builtin class without a constructor is refused
+        checkRefusedFlag(runRefusedFlag("printf(\"rc=%d\\n\", "
+            "BaseCtorProbe::Root::flagOn(new BaseCtorProbe::Plain()));"));
+        # a copy made by Program::importClass() is refused: it is in a namespace of the Program (qore#8874)
+        checkRefusedFlag(runRefusedFlag("Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS); "
+            "p.importClass(\"BaseCtorProbe::Plain\", \"PlainCopy\"); "
+            "p.parse(\"int sub t() { return BaseCtorProbe::Root::flagOn(new PlainCopy()); }\", \"copy\"); "
+            "printf(\"rc=%d\\n\", p.callFunction(\"t\"));"));
+        # also after the Program of the copy has been deleted, while an object of the copy is still alive
+        checkRefusedFlag(runRefusedFlag("object o; { Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS); "
+            "p.importClass(\"BaseCtorProbe::Plain\", \"PlainCopy\"); "
+            "p.parse(\"object sub mk() { return new PlainCopy(); }\", \"copy\"); "
+            "o = p.callFunction(\"mk\"); delete p; } "
+            "printf(\"rc=%d\\n\", BaseCtorProbe::Root::flagOn(o));"));
+    }
+
+    private checkRefusedFlag(string out) {
         if (out =~ /Assertion/) {
             # a debug build
             assertRegex("setConstructorRunsBaseClassConstructors", out);
@@ -521,6 +548,7 @@ list<string> sub t() {
         } else {
             # a release build: the flag is refused and not set (flagOn() raises an error if it is set)
             assertRegex("rc=-1", out);
+            assertNRegex("BASECTORPROBE-ERROR", out);
             assertRegex("exit=0\\s*$", out);
         }
     }

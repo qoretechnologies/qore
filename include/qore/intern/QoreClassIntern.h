@@ -854,7 +854,9 @@ public:
     // the following defines the pure virtual functions that are common to all user variants
     COMMON_USER_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const override {
+    // final: the constructor prelude, inlined into the calls of the variant made through this class, calls it
+    // without a virtual call (qore#8874: the cost of a construction)
+    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const final {
         return bcal;
     }
 
@@ -1143,7 +1145,9 @@ public:
     // the following defines the pure virtual functions that are common to all builtin variants
     COMMON_BUILTIN_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const override {
+    // final: the constructor prelude, inlined into the calls of the variant made through this class, calls it
+    // without a virtual call (qore#8874: the cost of a construction)
+    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const final {
         return nullptr;
     }
 };
@@ -3393,12 +3397,25 @@ public:
     }
 
     //! saves the arguments of the list for the constructors of the base classes of the object
-    /** called by the constructor prelude (ConstructorMethodVariant::constructorPreludeImpl())
+    /** called by the constructor prelude (ConstructorMethodVariant::constructorPreludeImpl()); out of line, so that the
+        constructor calls, which inline the prelude, do not grow (qore#8874: the cost of a construction)
 
-        @return nullptr, or the node of a class that a builtin constructor of the object has given arguments already
-        (QoreObject::execBaseClassConstructors(), qore#8874): the arguments of the list from that node on are not saved,
-        and the caller raises the error with the name of its class (qore_raise_base_class_arguments_given()), so that
-        the path of a list without the error passes no more than the list
+        @param thisclass the class of the constructor, for the error of a list that gives arguments to the constructor
+        of a class that a builtin constructor of the object has given arguments already
+        (QoreObject::execBaseClassConstructors(), qore#8874)
+
+        @return -1 if that error is raised, otherwise 0; an exception raised by the arguments of the list is not
+        reported here: the caller tests \a xsink
+    */
+    DLLLOCAL int execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const;
+
+    //! as above, with the lexical semantic policy of the call
+    DLLLOCAL int execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
+            ExceptionSink* xsink) const;
+
+    //! saves the arguments of the list
+    /** @return nullptr, or the node of a class that a builtin constructor of the object has given arguments already: the
+        arguments of the list from that node on are not saved
     */
     template <bool Lexical>
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE const BCANode* execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, BCEAList* bceal,

@@ -49,6 +49,7 @@
     - \c flagOn(object o): calls QoreClass::setConstructorRunsBaseClassConstructors() for the class of \c o (a %Qore
       class) and returns its result (a debug build asserts)
     - \c flags(): the result of QoreClass::constructorRunsBaseClassConstructors() for \c Root and \c Child
+    - \c flagOf(object o): the result of QoreClass::constructorRunsBaseClassConstructors() for the class of \c o
     - \c constructOnUser(object o, bool root_first = False): creates a builtin class with the flag whose base class
       is the class of \c o (a Qore subclass of \c Root; with \c root_first, \c Root is its first base class and the
       class of \c o its second one), in a namespace of its own; constructs an object of it, whose constructor gives Root
@@ -513,6 +514,13 @@ QoreValue probe_flags(const QoreMethod& method, const void* ptr, const QoreListN
     return rv.release();
 }
 
+//! Root::flagOf(object o): QoreClass::constructorRunsBaseClassConstructors() for the class of \a o
+QoreValue probe_flag_of(const QoreMethod& method, const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    HARD_QORE_VALUE_PARAM(obj, QoreObject, args, 0);
+    return obj->getClass()->constructorRunsBaseClassConstructors();
+}
+
 //! Root::constructOnUser(object o): constructs an object of a builtin class with the flag whose base class is the
 //! class of \a o, and whose constructor gives Root the argument 9
 QoreValue probe_construct_on_user(const QoreMethod& method, const void* ptr, const QoreListNode* args,
@@ -570,6 +578,8 @@ void basectorprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     root->addStaticMethod(nullptr, "flagOn", probe_flag_on, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo,
         {objectTypeInfo}, {QoreValue()}, {"o"});
     root->addStaticMethod(nullptr, "flags", probe_flags, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    root->addStaticMethod(nullptr, "flagOf", probe_flag_of, Public, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo,
+        {objectTypeInfo}, {QoreValue()}, {"o"});
     root->addStaticMethod(nullptr, "constructOnUser", probe_construct_on_user, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
         nothingTypeInfo, {objectTypeInfo, boolTypeInfo}, {QoreValue(), QoreValue(false)}, {"o", "root_first"});
     root_cls = root;
