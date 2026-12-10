@@ -513,7 +513,7 @@ public:
     }
 
     //! returns true if the right operand can change a value that the left operand gave, so that the left operand's
-    //! value is held with a reference of its own (QoreOperandEvalHolder; qore#7722)
+    //! value is held with a reference of its own (QoreLeftOperandEvalHolder; qore#7722, qore#8997)
     /** Any right operand that is evaluated can, except the read of a variable: an assignment, a change operator or a
         call can be nested in any expression (in an argument of a call to a function that has no effect itself, or in
         an element of a list), so the test is not whether the operand has an effect
@@ -523,12 +523,8 @@ public:
         signed char s = snapshot_left.load(std::memory_order_relaxed);
         if (s < 0) {
             // a variable reference that has an effect is a declaration that constructs its value, whose constructor
-            // and arguments can change a variable; a variable whose type allows a reference can hold a ReferenceNode
-            // whose evaluation runs an object accessor or memberGate() (qore#7722, qore#8997)
-            s = right.needsEval()
-                && (right.getType() != NT_VARREF || right.hasEffect()
-                    || QoreTypeInfo::parseAcceptsReturns(right.get<const VarRefNode>()->getTypeInfo(), NT_REFERENCE))
-                ? 1 : 0;
+            // and arguments can change a variable
+            s = right.needsEval() && (right.getType() != NT_VARREF || right.hasEffect()) ? 1 : 0;
             snapshot_left.store(s, std::memory_order_relaxed);
         }
         return s;

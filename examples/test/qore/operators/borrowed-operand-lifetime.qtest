@@ -54,9 +54,22 @@ class GateTrigger {
     }
 }
 
-class PlainReuseObj {
+# reads a weak reference to the new object as the last read of its constructor, so that the object is the most
+# recently weak-borrowed object of the thread when the declaration that constructs it gives it as an operand
+class WeakSelfReader {
+    public {
+        string tag;
+        bool seen;
+    }
+
+    constructor(string tag) {
+        self.tag = tag;
+        auto w := self;
+        seen = exists w;
+    }
+
     destructor() {
-        push g_dtor_log, "dtor:plain";
+        push g_dtor_log, "dtor:" + tag;
     }
 }
 
@@ -90,6 +103,7 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
         addTestCase("reference RHS memberGate side effect", \testReferenceRhsMemberGate());
         addTestCase("list assignment with borrowed RHS", \testListAssignmentBorrowedRhs());
         addTestCase("compound assignment with borrowed RHS", \testCompoundAssignmentBorrowedRhs());
+        addTestCase("hash literal key borrowed across its value", \testHashLiteralKeyBorrowed());
         set_return_value(main());
     }
 
@@ -230,6 +244,27 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             h.a -= (new GuardDtor(sub () { o = NOTHING; w = NOTHING; }) ? w : 0);
             assertEq(10, h.a, "GuardDtor clearing weakref inside QoreMutationOperandHolder does not UAF");
         }
+        # 1b. the operand of an assignment or push to a path (evaluated in a statement scope of its own) is pinned
+        # before its temporaries are released: GuardDtor's destructor clears the last references to the object that
+        # the operand borrowed through the weak reference (without the pin, the value is used after it is freed)
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("guard_assign");
+            auto w := o;
+            hash<auto> h = {};
+            h.a = (new GuardDtor(sub () { o = NOTHING; w = NOTHING; }) ? w : 0);
+            assertEq("object", type(h.a), "assignment to a path pins the operand before its temporaries end");
+        }
+        assertEq(("dtor:guard_assign",), g_dtor_log, "assignment to a path: the object is destroyed once");
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("guard_push");
+            auto w := o;
+            hash<auto> h = {"l": ()};
+            push h.l, (new GuardDtor(sub () { o = NOTHING; w = NOTHING; }) ? w : 0);
+            assertEq("object", type(h.l[0]), "push to a path pins the operand before its temporaries end");
+        }
+        assertEq(("dtor:guard_push",), g_dtor_log, "push to a path: the object is destroyed once");
         # 2. Temporary GuardDtor reading a strong local must not upgrade weak w to strong ref
         g_dtor_log = ();
         {
@@ -263,25 +298,17 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
         }
         assertEq(("guard_dtor", "mark:during_key", "dtor:guard_strong", "mark:next_stmt"), g_dtor_log,
             "GuardDtor weak read does not downgrade strong borrow to weak ref");
-        # 4. VarRefNewObjectNode after weak borrow + freed address reuse (no ctor QV_Node read) must stay strong
-        for (int i = 0; i < 10; ++i) {
-            g_dtor_log = ();
-            {
-                auto o = new PlainReuseObj();
-                auto w := o;
-                bool b = exists w;
-                o = NOTHING;
-                w = NOTHING;
-                auto pad = new PlainReuseObj();
-                auto x = (PlainReuseObj n())
-                    + ((n = new PlainReuseObj()) ? (mark_log("during_rhs").size() + 1) : 0);
-                mark_log("next_stmt");
-                assertEq(1, x);
-            }
-            # order: dtor of o, then mark:during_rhs BEFORE dtor of n, then mark:next_stmt, then dtors of n2 and pad
-            assertEq(("dtor:plain", "mark:during_rhs", "dtor:plain", "mark:next_stmt", "dtor:plain", "dtor:plain"),
-                g_dtor_log, sprintf("VarRefNewObjectNode keeps strong snapshot after weak borrow (iter %d)", i));
+        # 4. a new object declaration (VarRefNewObjectNode) gives a strong borrow, even when the object's constructor
+        # read a weak reference to it last: the snapshot keeps the object alive through the right operand
+        g_dtor_log = ();
+        {
+            auto x = (WeakSelfReader n("vrno")) === ((n = new WeakSelfReader("vrno2")) ? mark_log("during_rhs") : "");
+            mark_log("next_stmt");
+            assertFalse(x);
+            assertTrue(n.seen);
         }
+        assertEq(("mark:during_rhs", "dtor:vrno", "mark:next_stmt", "dtor:vrno2"), g_dtor_log,
+            "new object declaration keeps strong snapshot after a weak read of the object in its constructor");
     }
 
     testAllBinaryOperatorsBorrowedObject() {
@@ -457,7 +484,9 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
     }
 
     testReferenceRhsMemberGate() {
-        # right operand is a plain NT_VARREF holding a ReferenceNode whose evaluation runs memberGate()
+        # right operand is a plain NT_VARREF holding a ReferenceNode whose evaluation runs memberGate(): the left
+        # operand is a closure-bound local, which the AST reads as a temporary of its own (a regression guard; it passes
+        # before the fix too)
         {
             auto o = new LifetimeObj("refgate");
             GateTrigger gt(int sub () { o = NOTHING; return 5; });
@@ -565,6 +594,12 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             h{(o = NOTHING) ?? "a"} &= o;
             assertEq(0, h.a, "&= borrowed object freed by key");
         }
+        {
+            auto n = ownNumber(6);
+            hash<auto> h = {"a": 7};
+            h{(n = NOTHING) ?? "a"} &= n;
+            assertEq(6, h.a, "&= borrowed number freed by key");
+        }
         # specialized QoreIntPlusEqualsOperatorNode: single non-optional int member on cast<LifetimeObj>
         {
             auto o = new LifetimeObj("ipe");
@@ -610,6 +645,35 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             hash<auto> h = {"a": target};
             assertThrows("RUNTIME-TYPE-ERROR", sub () { cast<LifetimeObj>(h{(d = NOTHING) ?? "a"}).v -= d; }, (),
                 "QoreIntMinusEquals int -= borrowed date freed by key raises RUNTIME-TYPE-ERROR cleanly");
+        }
+    }
+
+    testHashLiteralKeyBorrowed() {
+        # the key is read from a variable that the value expression reassigns: the key must stay alive until it is used
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = {k: ((k = NOTHING) ?? 1)};
+            assertEq({"key_read_from_a_variable": 1}, h, "string key freed by its value");
+            assertEq(NOTHING, k);
+        }
+        # a new string of the same size made in the value expression after the key was freed
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = {k: ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))};
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value"}, h, "string key, new value string");
+        }
+        # a non-string key (converted to a string after the value is evaluated)
+        {
+            auto d = date("2026-01-02T00:00:00Z");
+            auto h = {d: ((d = NOTHING) ?? 1)};
+            assertEq(1, h.size(), "date key freed by its value");
+            assertEq(1, h.firstValue(), "date key freed by its value: value");
+        }
+        # the key through ?? and later keys of the same literal
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = {(k ?? "x"): ((k = NOTHING) ?? 1), "b": 2};
+            assertEq({"key_read_from_a_variable": 1, "b": 2}, h, "key through ?? freed by its value");
         }
     }
 }

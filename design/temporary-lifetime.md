@@ -130,6 +130,16 @@ variables](#values-read-from-variables)).  Nor are strings, numbers, binaries, d
 inline range (nodes), which hold no other values, so their lifetime cannot be observed; an operator that returns its
 operand (unary plus) then returns such a value owned, never one that only the scope holds.
 
+The left operand of a binary operator whose right operand is evaluated (`QoreBinaryOperatorNode::snapshotLeft()`)
+gets a reference of its own when it is borrowed (`QoreLeftOperandEvalHolder`), held while the operator runs: the
+right operand can change the value in place (qore#7722) or reassign the variable and free it (qore#8997), as in
+`(o ?? 0) + o.m(o = NOTHING)`.  An object borrowed from a weak reference gets a weak reference (`tRef()`) instead,
+so that it is destroyed when its last strong reference is released, as in the other modes; the weak read marks the
+object in a thread-local variable, which every read that borrows an object strongly clears
+(`qore_last_weak_object_borrow_tls`).  The operand of a change to an lvalue path is pinned the same way while the
+path is evaluated (`QoreScopedEvalHolder::pinBorrowed()`), or before the temporaries of an operand evaluated as a
+statement of its own are released, and so is the key of a hash literal while its value is evaluated.
+
 ## Values read from variables
 
 A read of a variable that gives the code a reference of its own to the value gives a temporary of the statement,

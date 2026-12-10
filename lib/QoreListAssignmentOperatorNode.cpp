@@ -286,7 +286,6 @@ QoreValue QoreListAssignmentOperatorNode::evalCommon(bool& needs_deref, Exceptio
         for the variable assignment - however it does need to be
         copied/referenced for the return value
     */
-    qore_clear_weak_object_borrow();
     ValueEvalOptimizedRefHolder new_value(right, xsink);
     if (*xsink)
         return QoreValue();

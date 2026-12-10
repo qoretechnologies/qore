@@ -33,11 +33,10 @@
 
 QoreValue QoreIntPlusEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     // the operand is a statement of its own where the other execution modes evaluate it so
-    QoreMutationOperandHolder rh(left, right, false, xsink);
+    // a borrowed operand is pinned while the path of the lvalue is evaluated (qore#8997)
+    QoreMutationOperandHolder rh(left, right, false, xsink, true);
     if (*xsink)
         return QoreValue();
-    // a borrowed value can be freed while resolving lvalue path keys or a reference accessor (qore#8997)
-    rh.pinBorrowed();
     LValueHelper v(left, xsink);
     if (*xsink)
         return QoreValue();

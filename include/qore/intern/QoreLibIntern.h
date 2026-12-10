@@ -1840,8 +1840,18 @@ public:
 
 #include "qore/intern/NamedScope.h"
 #include "qore/intern/QoreTypeInfo.h"
+// the weak-borrow mark is declared here, before the headers below (LocalVar.h, QoreLValue.h, WeakReferenceNode.h,
+// ...), whose inline variable reads mark or clear it
+
 //! Tracks the QoreObject* most recently returned as a weak borrow (from NT_WEAKREF with needs_deref == false)
 //! so operand snapshot holders take a weak tRef() instead of upgrading it to a strong ref() (qore#8997)
+/** Invariants: every producer of a weak-borrowed object marks it (qore_mark_weak_object_borrow()); every producer
+    that returns a borrowed object strongly (a variable read, a constant node, an implicit argument, a new object
+    declaration, ...) clears the mark (qore_clear_weak_object_borrow()), so that a value read strongly after a weak
+    read of the same object in the same expression is pinned strongly; the mark is only matched against a value of
+    type NT_OBJECT (qore_take_weak_object_borrow() in QoreStatementTemps.h), so a non-object node that reuses the
+    address of a freed object can never be taken as a weak-borrowed object.
+*/
 DLLLOCAL extern constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls;
 
 //! Records \a obj as the most recent weak-borrowed object on this thread

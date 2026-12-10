@@ -78,6 +78,11 @@ public:
         qore_current_temp_scope = prev;
     }
 
+    //! returns true if the scope holds no temporaries: releasing it then runs no code
+    DLLLOCAL bool empty() const {
+        return !count;
+    }
+
     //! releases the temporaries held so far, in the reverse order of their creation; the scope stays active
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE void release() {
         if (count || site_index) {
@@ -201,6 +206,19 @@ private:
     DLLLOCAL QoreStatementTempScope& operator=(const QoreStatementTempScope&) = delete;
 };
 
+//! returns the object if @p v is the object most recently weak-borrowed on this thread, and consumes the mark
+/** Only a value of type NT_OBJECT can match (see qore_last_weak_object_borrow_tls in QoreLibIntern.h); the caller
+    pins the object returned with tRef(), so that a weak reference is not upgraded to a strong one (qore#8997)
+*/
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreObject* qore_take_weak_object_borrow(const QoreValue& v) {
+    const QoreObject* obj = qore_last_weak_object_borrow_tls;
+    if (obj && v.getType() == NT_OBJECT && v.getInternalNode() == obj) [[unlikely]] {
+        qore_last_weak_object_borrow_tls = nullptr;
+        return const_cast<QoreObject*>(obj);
+    }
+    return nullptr;
+}
+
 //! evaluates an operand of an operator and hands the value to the innermost scope of the thread
 /** A temporary - a value that an expression creates and that nothing else refers to - lives until the end of the
     statement in every execution mode (design/temporary-lifetime.md, David: "all chains, whole statement"); the
@@ -211,7 +229,8 @@ private:
     operator still uses the value, which the scope keeps until the end of the statement; a value that it takes from
     the holder gets a reference of its own.
 */
-class QoreOperandEvalHolder : public ValueEvalOptimizedRefHolder {
+template <bool CanSnapshot>
+class QoreOperandEvalHolderT : public ValueEvalOptimizedRefHolder {
 public:
     //! evaluates \a exp and hands a temporary value to the innermost scope of the thread at once
     /** The value is held when it is created, as the other execution modes register a temporary when the instruction
@@ -223,33 +242,49 @@ public:
         @param exp the operand, which must outlive the holder (the operand of an operator node)
         @param xs the exception sink of the evaluation; null when an operator is folded at parse time (keys), when
         nothing is held
-        @param snapshot true if a later operand of the operator can change or release the value: any heap node value
-        that the operand gives without a reference of its own (borrowed from a variable, directly or through ??, ?*,
-        ?: or a cast) then gets one, which the holder keeps while the operator runs and releases when it returns (it
-        is not a temporary of the statement), so that a later change copies a mutable value first and a later
-        reassignment or removal cannot free the value while the operator still uses it, as in the other execution
-        modes (qore#7722, qore#8997)
 
         Always inlined: every operator of the AST evaluates its operands with it, and whether it is inlined must not
         depend on the size of the code around it in the library's single compilation unit (as for
         ProgramThreadCountContextHelper, qore#7009)
     */
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreOperandEvalHolder(const QoreValue& exp, ExceptionSink* xs,
-            bool snapshot = false) : ValueEvalOptimizedRefHolder(xs) {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreOperandEvalHolderT(const QoreValue& exp, ExceptionSink* xs)
+            requires (!CanSnapshot) : ValueEvalOptimizedRefHolder(xs) {
+        evalOperand(exp, false);
+    }
+
+    //! evaluates \a exp, the left operand of a binary operator, as the other constructor does
+    /** @param exp the operand, which must outlive the holder (the operand of an operator node)
+        @param xs the exception sink of the evaluation; null when an operator is folded at parse time (keys), when
+        nothing is held
+        @param snapshot true if a later operand of the operator can change or release the value: any heap node value
+        that the operand gives without a reference of its own (borrowed from a variable, directly or through ??, ?*,
+        ?: or a cast) then gets one, which the holder keeps while the operator runs and releases when it returns (it
+        is not a temporary of the statement), so that a later change copies a mutable value first and a later
+        reassignment or removal cannot free the value while the operator still uses it, as in the other execution
+        modes (qore#7722, qore#8997); a weak-borrowed object is pinned with tRef(), so that it is not upgraded to a
+        strong reference
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreOperandEvalHolderT(const QoreValue& exp, ExceptionSink* xs,
+            bool snapshot) requires CanSnapshot : ValueEvalOptimizedRefHolder(xs) {
         evalOperand(exp, snapshot);
     }
 
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreOperandEvalHolder() {
-        if (weak_tref_obj) [[unlikely]] {
-            weak_tref_obj->tDeref();
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreOperandEvalHolderT() {
+        if constexpr (CanSnapshot) {
+            if (weak_tref_obj) [[unlikely]] {
+                weak_tref_obj->tDeref();
+            }
         }
     }
 
-    QoreOperandEvalHolder(const QoreOperandEvalHolder&) = delete;
-    QoreOperandEvalHolder& operator=(const QoreOperandEvalHolder&) = delete;
+    QoreOperandEvalHolderT(const QoreOperandEvalHolderT&) = delete;
+    QoreOperandEvalHolderT& operator=(const QoreOperandEvalHolderT&) = delete;
 
 private:
-    QoreObject* weak_tref_obj = nullptr;
+    struct NoWeakPin {};
+    //! a weak-borrowed object pinned with tRef(); only a holder that can snapshot its value has it, so that the
+    //! other operands cost nothing more (qore#8997)
+    [[no_unique_address]] std::conditional_t<CanSnapshot, QoreObject*, NoWeakPin> weak_tref_obj{};
 
     //! evaluates the operand as ValueEvalOptimizedRefHolder::eval() does, and hands a temporary node to the
     //! innermost scope of the thread (QoreStatementTempScope::holdReceiver()); one call, so that an operand that holds
@@ -265,29 +300,25 @@ private:
             return;
         }
         bool nd = true;
-        if (snapshot) {
-            qore_clear_weak_object_borrow();
-        }
         v = exp.eval(nd, xsink);
-        // a borrowed value given without a reference of its own gets one when a later operand can change it in
-        // place or release it (qore#7722, qore#8997); a weak-borrowed object gets a weak tRef() rather than a strong
-        // ref() so a weak reference holder never becomes the last strong reference holder
-        if (snapshot && !nd && v.needsRef() && (!xsink || !*xsink)) {
-            if (qore_last_weak_object_borrow_tls && v.isPointer()
-                    && v.getInternalNode() == qore_last_weak_object_borrow_tls) [[unlikely]] {
-                qore_last_weak_object_borrow_tls = nullptr;
-                weak_tref_obj = const_cast<QoreObject*>(v.get<const QoreObject>());
-                weak_tref_obj->tRef();
-                needs_deref = false;
+        if constexpr (CanSnapshot) {
+            // a borrowed value given without a reference of its own gets one when a later operand can change it in
+            // place or release it (qore#7722, qore#8997); a weak-borrowed object gets a weak tRef() rather than a
+            // strong ref() so a weak reference holder never becomes the last strong reference holder
+            if (snapshot && !nd && v.needsRef()) {
+                if ((weak_tref_obj = qore_take_weak_object_borrow(v))) [[unlikely]] {
+                    weak_tref_obj->tRef();
+                    needs_deref = false;
+                    return;
+                }
+                v.ref();
+                // the reference is the snapshot's, not a temporary of the statement: the holder releases it when the
+                // operator returns, after its later operands ran, as the other execution modes release the value
+                // that they read; held by the statement, it would keep the value (and the objects in it) to the end
+                // of the statement (in a functional operator, until the operand is evaluated again)
+                needs_deref = true;
                 return;
             }
-            v.ref();
-            // the reference is the snapshot's, not a temporary of the statement: the holder releases it when the
-            // operator returns, after its later operands ran, as the other execution modes release the value
-            // that they read; held by the statement, it would keep the value (and the objects in it) to the end
-            // of the statement (in a functional operator, until the operand is evaluated again)
-            needs_deref = true;
-            return;
         }
         needs_deref = nd;
         // a value folded at parse time (no exception sink) is not a temporary of a statement
@@ -297,6 +328,12 @@ private:
     }
 };
 
+//! evaluates an operand of an operator (see QoreOperandEvalHolderT)
+using QoreOperandEvalHolder = QoreOperandEvalHolderT<false>;
+//! evaluates the left operand of a binary operator, whose value is snapshot if a later operand can change or release
+//! it (see QoreBinaryOperatorNode::snapshotLeft())
+using QoreLeftOperandEvalHolder = QoreOperandEvalHolderT<true>;
+
 //! Pins a borrowed value held in a ValueOptionalRefHolder against later reassignment or destruction
 /** A strong borrowed value (heap node or inline enum) gets an owned reference on the holder
     (ensureReferencedValue()); a weak-borrowed QoreObject* gets a weak tRef() released when this guard ends, so a
@@ -304,12 +341,10 @@ private:
 */
 class QoreBorrowedValuePin {
 public:
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE explicit QoreBorrowedValuePin(ValueOptionalRefHolder& h) {
-        if (!h.isTemp() && h->needsRef()) {
-            if (qore_last_weak_object_borrow_tls && h->isPointer()
-                    && h->getInternalNode() == qore_last_weak_object_borrow_tls) [[unlikely]] {
-                qore_last_weak_object_borrow_tls = nullptr;
-                weak_tref_obj = const_cast<QoreObject*>(h->get<const QoreObject>());
+    //! pins the value of @p h if it is borrowed and @p pin is true
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE explicit QoreBorrowedValuePin(ValueOptionalRefHolder& h, bool pin = true) {
+        if (pin && !h.isTemp() && h->needsRef()) {
+            if ((weak_tref_obj = qore_take_weak_object_borrow(*h))) [[unlikely]] {
                 weak_tref_obj->tRef();
             } else {
                 h.ensureReferencedValue();
@@ -370,38 +405,27 @@ DLLLOCAL bool qore_expr_may_create_observable_temp(const QoreValue& expr);
 class QoreScopedEvalHolder : public ValueEvalOptimizedRefHolder {
 public:
     //! evaluates @p exp; if @p own_scope, the temporaries that it creates are released before this returns
-    DLLLOCAL QoreScopedEvalHolder(const QoreValue& exp, bool own_scope, ExceptionSink* xsink)
-            : ValueEvalOptimizedRefHolder(xsink) {
+    /** The pin of a borrowed value (qore#8997) is out of line (pinBorrowed()), so that the constructor costs what it
+        did before it when nothing is pinned
+
+        @param exp the expression
+        @param own_scope true if the expression is evaluated as a statement of its own
+        @param xsink the exception sink
+        @param pin_lvalue if not null, the lvalue changed with the value after it is resolved: if it is not a variable,
+        its path keys are evaluated after the expression, and a borrowed value is pinned (see evalOwnScope())
+    */
+    DLLLOCAL QoreScopedEvalHolder(const QoreValue& exp, bool own_scope, ExceptionSink* xsink,
+            const QoreValue* pin_lvalue = nullptr) : ValueEvalOptimizedRefHolder(xsink) {
         if (own_scope) {
-            QoreStatementTempScope temps(xsink);
-            qore_clear_weak_object_borrow();
-            eval(exp);
-            // pin any borrowed value before ~QoreStatementTempScope() runs temporary destructors that could free it
-            // or overwrite qore_last_weak_object_borrow_tls (qore#8997)
-            pinBorrowed();
+            evalOwnScope(exp, pin_lvalue);
         } else {
-            qore_clear_weak_object_borrow();
             eval(exp);
         }
     }
 
-    DLLLOCAL ~QoreScopedEvalHolder() {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreScopedEvalHolder() {
         if (weak_tref_obj) [[unlikely]] {
             weak_tref_obj->tDeref();
-        }
-    }
-
-    //! Pins a borrowed value so later lvalue path resolution or mutation cannot free it (qore#8997)
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void pinBorrowed() {
-        if (!needs_deref && !weak_tref_obj && v.needsRef() && (!xsink || !*xsink)) {
-            if (qore_last_weak_object_borrow_tls && v.isPointer()
-                    && v.getInternalNode() == qore_last_weak_object_borrow_tls) [[unlikely]] {
-                qore_last_weak_object_borrow_tls = nullptr;
-                weak_tref_obj = const_cast<QoreObject*>(v.get<const QoreObject>());
-                weak_tref_obj->tRef();
-            } else {
-                ensureReferencedValue();
-            }
         }
     }
 
@@ -409,16 +433,38 @@ public:
     QoreScopedEvalHolder& operator=(const QoreScopedEvalHolder&) = delete;
 
 private:
+    //! a weak-borrowed object pinned with tRef(), released by the destructor
     QoreObject* weak_tref_obj = nullptr;
+
+    //! evaluates @p exp as a statement of its own: its temporaries are released before this returns
+    /** A borrowed value is pinned (qore#8997) before the temporaries are released, if there are any, as their
+        destructors can free it (by reassigning the variable that it was read from), and if @p pin_lvalue is an lvalue
+        that is not a variable, whose path keys, evaluated after the value, can free it; a weak-borrowed object is
+        pinned with tRef(), so that it is not upgraded to a strong reference
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void evalOwnScope(const QoreValue& exp, const QoreValue* pin_lvalue) {
+        QoreStatementTempScope temps(xsink);
+        eval(exp);
+        if (!needs_deref && v.needsRef() && (!temps.empty() || pin_lvalue)) [[unlikely]] {
+            pinBorrowed(pin_lvalue, temps.empty());
+        }
+    }
+
+    //! pins the borrowed value if the scope holds temporaries or if @p pin_lvalue is not a variable
+    DLLLOCAL void pinBorrowed(const QoreValue* pin_lvalue, bool no_temps);
 };
 
 //! evaluates the operand of a change to an lvalue, as a statement of its own where the other modes do
 class QoreMutationOperandHolder : public QoreScopedEvalHolder {
 public:
     //! evaluates @p exp, the operand of a change to @p lvalue; see qore_mutation_operand_has_own_scope()
+    /** @param pin_for_path true for an operator that uses the value after the path of @p lvalue was evaluated, which
+        can free a borrowed value (qore#8997)
+    */
     DLLLOCAL QoreMutationOperandHolder(const QoreValue& lvalue, const QoreValue& exp, bool assignment,
-            ExceptionSink* xsink)
-            : QoreScopedEvalHolder(exp, qore_mutation_operand_has_own_scope(lvalue, assignment), xsink) {
+            ExceptionSink* xsink, bool pin_for_path = false)
+            : QoreScopedEvalHolder(exp, qore_mutation_operand_has_own_scope(lvalue, assignment), xsink,
+                pin_for_path ? &lvalue : nullptr) {
     }
 };
 

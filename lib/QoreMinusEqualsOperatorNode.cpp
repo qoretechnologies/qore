@@ -166,12 +166,11 @@ int QoreMinusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext&
 
 QoreValue QoreMinusEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     // the operand is a statement of its own where the other execution modes evaluate it so
-    QoreMutationOperandHolder new_right(left, right, false, xsink);
+    // a borrowed operand is pinned while the path of the lvalue is evaluated (qore#8997)
+    QoreMutationOperandHolder new_right(left, right, false, xsink, true);
     if (*xsink) {
         return QoreValue();
     }
-    // a borrowed value can be freed while resolving lvalue path keys or mutating the lvalue (qore#8997)
-    new_right.pinBorrowed();
 
     // get ptr to current value (lvalue is locked for the scope of the LValueHelper object)
     LValueHelper v(left, xsink);
