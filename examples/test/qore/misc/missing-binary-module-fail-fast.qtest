@@ -1,0 +1,247 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class MissingBinaryModuleFailFastTest
+
+class MissingBinaryModuleFailFastTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+    }
+
+    constructor() : Test("MissingBinaryModuleFailFastTest", "1.0") {
+        tmp = new TmpDir("qore-missing-mod-8988-");
+        addTestCase("flat diamond DAG with missing binary module fails fast", \flatDiamondTest());
+        addTestCase("separated module diamond DAG with missing binary module fails fast", \separatedDiamondTest());
+        addTestCase("multiple top-level %requires sharing failed DAG fail fast", \multipleTopLevelRequiresTest());
+        addTestCase("%try-module then %append-module-path succeeds (cache invalidated)", \tryModuleThenPathChangeTest());
+        addTestCase("new Program::parse() sees newly created module (cache scoped to parse)", \newParseSeesNewModuleTest());
+        addTestCase("version constraint mismatch does not block satisfied constraint", \versionConstraintKeyTest());
+        set_return_value(main());
+    }
+
+    private string buildFlatDiamond(string subdir, int depth, string missing_mod) {
+        string dir = tmp.path + "/" + subdir;
+        mkdir(dir);
+        for (int i = 0; i < depth; ++i) {
+            string code = sprintf("%%modern\nmodule Flat%s_%d {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%%requires Flat%s_%d\n", subdir, i, subdir, i + 1);
+            if (i + 2 <= depth) {
+                code += sprintf("%%requires Flat%s_%d\n", subdir, i + 2);
+            }
+            File f();
+            f.open2(sprintf("%s/Flat%s_%d.qm", dir, subdir, i), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(code);
+        }
+        {
+            string leaf = sprintf("%%modern\nmodule Flat%s_%d {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%%requires %s\n", subdir, depth, missing_mod);
+            File f();
+            f.open2(sprintf("%s/Flat%s_%d.qm", dir, subdir, depth), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(leaf);
+        }
+        return dir;
+    }
+
+    private string buildSeparatedDiamond(string subdir, int depth, string missing_mod) {
+        string dir = tmp.path + "/" + subdir;
+        mkdir(dir);
+        for (int i = 0; i <= depth; ++i) {
+            string mname = sprintf("Sep%s_%d", subdir, i);
+            string mdir = dir + "/" + mname;
+            mkdir(mdir);
+            string code = sprintf("%%modern\nmodule %s {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n", mname);
+            if (i < depth) {
+                code += sprintf("%%requires Sep%s_%d\n", subdir, i + 1);
+                if (i + 2 <= depth) {
+                    code += sprintf("%%requires Sep%s_%d\n", subdir, i + 2);
+                }
+            } else {
+                code += sprintf("%%requires %s\n", missing_mod);
+            }
+            File f();
+            f.open2(sprintf("%s/%s.qm", mdir, mname), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(code);
+            File fc();
+            fc.open2(sprintf("%s/%sHelper.qc", mdir, mname), O_CREAT | O_WRONLY | O_TRUNC);
+            fc.write(sprintf("public class %sHelper {}\n", mname));
+        }
+        return dir;
+    }
+
+    flatDiamondTest() {
+        # Depth 18 has Fibonacci(19) = 4,181 paths through the leaf; without memoization
+        # this takes >10s even in a Release build and >60s in Debug.
+        string dir = buildFlatDiamond("d1", 18, "nonexistent_binary_mod_8988_flat");
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n%%requires Flatd1_0\n", dir);
+        bool caught = False;
+        try {
+            p.parse(src, "flat-diamond");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertRegex("nonexistent_binary_mod_8988_flat", ex.desc);
+        }
+        assertTrue(caught);
+    }
+
+    separatedDiamondTest() {
+        string dir = buildSeparatedDiamond("s1", 16, "nonexistent_binary_mod_8988_sep");
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n%%requires Seps1_0\n", dir);
+        bool caught = False;
+        try {
+            p.parse(src, "sep-diamond");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertRegex("nonexistent_binary_mod_8988_sep", ex.desc);
+        }
+        assertTrue(caught);
+    }
+
+    multipleTopLevelRequiresTest() {
+        string dir = buildFlatDiamond("m1", 18, "nonexistent_binary_mod_8988_multi");
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n", dir);
+        for (int i = 0; i < 10; ++i) {
+            src += sprintf("%%requires Flatm1_%d\n", i);
+        }
+        bool caught = False;
+        try {
+            p.parse(src, "multi-top-level");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertRegex("nonexistent_binary_mod_8988_multi", ex.desc);
+        }
+        assertTrue(caught);
+    }
+
+    tryModuleThenPathChangeTest() {
+        string dir = tmp.path + "/late";
+        mkdir(dir);
+        {
+            File f();
+            f.open2(dir + "/LateMod8988.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule LateMod8988 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public int sub late_val_8988() { return 42; }\n");
+        }
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%try-module LateMod8988\n"
+            "%%define FirstMissing\n"
+            "%%endtry\n"
+            "%%append-module-path \"%s\"\n"
+            "%%requires LateMod8988\n"
+            "int sub run_it() { return late_val_8988(); }\n"
+            "bool sub was_missing() {\n"
+            "%%ifdef FirstMissing\n"
+            "    return True;\n"
+            "%%else\n"
+            "    return False;\n"
+            "%%endif\n"
+            "}\n", dir);
+        p.parse(src, "try-then-append");
+        assertTrue(p.callFunction("was_missing"));
+        assertEq(42, p.callFunction("run_it"));
+    }
+
+    newParseSeesNewModuleTest() {
+        string dir = tmp.path + "/created";
+        mkdir(dir);
+        {
+            Program p1(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            bool caught = False;
+            try {
+                p1.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires CreatedLater8988\n", dir), "p1");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+                assertEq("LOAD-MODULE-ERROR", ex.err);
+            }
+            assertTrue(caught);
+        }
+        {
+            File f();
+            f.open2(dir + "/CreatedLater8988.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule CreatedLater8988 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public int sub created_val_8988() { return 99; }\n");
+        }
+        {
+            Program p2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p2.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires CreatedLater8988\n"
+                "int sub run_it() { return created_val_8988(); }\n", dir), "p2");
+            assertEq(99, p2.callFunction("run_it"));
+        }
+    }
+
+    versionConstraintKeyTest() {
+        string dir = tmp.path + "/ver";
+        mkdir(dir);
+        {
+            File f();
+            f.open2(dir + "/VerMod8988.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule VerMod8988 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public int sub ver_val_8988() { return 7; }\n");
+        }
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n"
+            "%%try-module VerMod8988 >= 2.0\n"
+            "%%define VerTooHigh\n"
+            "%%endtry\n"
+            "%%requires VerMod8988 >= 1.0\n"
+            "int sub run_it() { return ver_val_8988(); }\n"
+            "bool sub was_too_high() {\n"
+            "%%ifdef VerTooHigh\n"
+            "    return True;\n"
+            "%%else\n"
+            "    return False;\n"
+            "%%endif\n"
+            "}\n", dir);
+        p.parse(src, "version-key");
+        assertTrue(p.callFunction("was_too_high"));
+        assertEq(7, p.callFunction("run_it"));
+    }
+}

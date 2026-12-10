@@ -5161,6 +5161,8 @@ public:
     // call must push the current program on the stack and pop it afterwards
     DLLLOCAL int internParsePending(ExceptionSink* xsink, std::string_view code, const char* label,
             const char* orig_src = nullptr, int offset = 0, bool standard_parse = true) {
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         // the scoped options of the parse end with it in any case
         ParseOverlayScope pos(*this);
         // the Program is being parsed: no thread can enter it (incThreadCount()); a parse with beginParse() has set it
@@ -5629,6 +5631,8 @@ public:
     DLLLOCAL void parse(FILE *fp, const char* name, ExceptionSink* xsink, ExceptionSink* wS, int wm,
             bool nested = false, QoreParseCreatorSandbox* outer_pcs = nullptr) {
         assert(xsink);
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         printd(5, "QoreProgram::parse(fp: %p, name: %s, xsink: %p, wS: %p, wm: %d)\n", fp, name, xsink, wS, wm);
 
         // if already at the end of file, then return

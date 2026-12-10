@@ -2482,6 +2482,7 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
     } else {
         target.push_back(std::move(expanded));
     }
+    qore_clear_module_load_fail_cache();
     return 0;
 }
 

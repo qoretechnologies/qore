@@ -30,6 +30,7 @@
     information.
 */
 
+#include <tuple>
 #include "qore/Qore.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 // inherit_module_sandbox_manager() derefs a QoreSandboxManager; QoreProgram.h only forward-declares
@@ -218,6 +219,87 @@ ModuleManager MM;
 // thread-local counter tracking nested module loading depth
 // when > 0, parseLoadModule should not try to acquire the mutex
 static thread_local int module_load_depth = 0;
+
+// thread-local memoization of failed module loads during an active parse or module-load tree (qore#8988)
+// Prevents O(b^d) exponential re-parsing when a missing binary module or broken leaf is required through
+// many paths in a deep module DAG.  Cleared when the outermost parse/load scope ends, whenever module
+// search paths change, or when a new module is registered.
+namespace {
+struct ModuleLoadFailKey {
+    std::string spec;
+    std::string script_dir;
+    mod_op_e op;
+    std::vector<int> version;
+    QoreParseOptions po_restrictions;
+    QoreParseOptions dep_restrictions;
+    int64 aot_relief_dom;
+    unsigned load_opt;
+    int warning_mask;
+    bool has_target_pgm;
+    bool msg_restricted;
+    const void* own_sm;
+    const void* creator_sm;
+    std::vector<std::string> prepended_paths;
+    std::vector<std::string> appended_paths;
+
+    bool operator<(const ModuleLoadFailKey& o) const {
+        return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, aot_relief_dom,
+            load_opt, warning_mask, has_target_pgm, msg_restricted, own_sm, creator_sm,
+            prepended_paths, appended_paths)
+            < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
+                o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
+                o.own_sm, o.creator_sm, o.prepended_paths, o.appended_paths);
+    }
+};
+
+struct ModuleLoadFailEntry {
+    std::string err;
+    std::string desc;
+    std::string arg_str;
+    bool has_arg_str = false;
+    bool was_not_found = false;
+};
+
+static thread_local int module_load_fail_cache_depth = 0;
+static thread_local std::map<ModuleLoadFailKey, ModuleLoadFailEntry> module_load_fail_cache;
+
+static bool is_transient_module_load_error(const ExceptionSink& xsink, const char* err) {
+    if (!err || !*err) {
+        return true;
+    }
+    if (qore_has_thread_stack_error(xsink)) {
+        return true;
+    }
+    return !strcmp(err, "STACK-LIMIT-EXCEEDED")
+        || !strcmp(err, "PARSE-STACK-LIMIT-EXCEEDED")
+        || !strcmp(err, "THREAD-CANCELLED")
+        || !strcmp(err, "PROGRAM-INTERRUPTED")
+        || !strcmp(err, "MEMORY-ALLOCATION-ERROR")
+        || !strcmp(err, "PARSE-LOCK-DEADLOCK")
+        || !strcmp(err, "AOT-MODULE-STALE");
+}
+} // anonymous namespace
+
+QoreModuleLoadFailCacheScope::QoreModuleLoadFailCacheScope() {
+    ++module_load_fail_cache_depth;
+}
+
+QoreModuleLoadFailCacheScope::~QoreModuleLoadFailCacheScope() {
+    assert(module_load_fail_cache_depth > 0);
+    if (--module_load_fail_cache_depth == 0) {
+        module_load_fail_cache.clear();
+    }
+}
+
+void qore_clear_module_load_fail_cache() {
+    module_load_fail_cache.clear();
+}
+
+static QoreParseOptions get_inherited_module_parse_options(const QoreParseOptions& parent_po,
+        const QoreParseOptions& exclude = QoreParseOptions());
+
+static void get_module_load_fail_thread_modifiers(const QoreProgram* ctx_pgm,
+        QoreParseOptions& dep_restrictions, int64& relief_dom, bool& has_po_mask);
 
 // parent modules queued for %try-child-module attachment when the outermost module load in this thread
 // completes; see design/qore-module-structure.md "Child Modules"
@@ -2948,6 +3030,7 @@ void QoreModuleManager::addModule(QoreAbstractModule* m) {
         m->reg_seq = module_reg_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
     }
     map.insert(module_map_t::value_type(m->getName(), m));
+    qore_clear_module_load_fail_cache();
     // the Program of a registered user module (source or AOT) is deleted only by cleanup: it gets module lifetime,
     // so calls into its code from other Programs need no reference to it (see qore_program_set_module_lifetime())
     if (QoreProgram* mpgm = m->getModuleProgram()) {
@@ -3367,6 +3450,7 @@ void QoreModuleManager::addModuleDir(const char* dir) {
     }
     AutoLocker al(mutex);
     moduleDirList.push_back(dir);
+    qore_clear_module_load_fail_cache();
 }
 
 void QoreModuleManager::addModuleDirList(const char* strlist) {
@@ -3378,6 +3462,7 @@ void QoreModuleManager::addModuleDirList(const char* strlist) {
     }
     AutoLocker al(mutex);
     moduleDirList.addDirList(strlist);
+    qore_clear_module_load_fail_cache();
 }
 
 bool QoreModuleManager::mayChangeModulePath(const QoreProgram* pgm) {
@@ -4020,6 +4105,107 @@ static std::string qore_module_found_rel(const QoreString& path, const std::stri
 }
 
 QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
+        QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version, const char* src, QoreProgram* mpgm,
+        unsigned load_opt, int warning_mask, qore_binary_module_desc_t mod_desc_func, QoreProgram* path_pgm,
+        bool* not_found) {
+    QoreModuleLoadFailCacheScope fail_cache_scope;
+
+    bool had_exc = (bool)xsink;
+    QoreProgram* ctx_pgm = pgm ? pgm : path_pgm;
+    QoreParseOptions dep_restrictions;
+    int64 relief_dom = 0;
+    bool has_po_mask = false;
+    get_module_load_fail_thread_modifiers(ctx_pgm, dep_restrictions, relief_dom, has_po_mask);
+
+    bool cacheable = !had_exc && !has_po_mask && !src && !mpgm && !mod_desc_func
+        && !(load_opt & (QMLO_INJECT | QMLO_REINJECT))
+        && (strchrs(name, "./\\") || strcmp(name, "qore") != 0);
+
+    ModuleLoadFailKey fail_key;
+    if (cacheable) {
+        fail_key.spec = name;
+        if (strchrs(name, "./\\") && !q_absolute_path(name)) {
+            QoreProgram* dir_pgm = ctx_pgm ? ctx_pgm : getProgram();
+            if (dir_pgm) {
+                const char* sd = qore_program_ops(dir_pgm).parseGetScriptDir();
+                if (sd) {
+                    fail_key.script_dir = sd;
+                }
+            }
+        }
+        fail_key.op = op;
+        if (version) {
+            fail_key.version.assign(version->begin(), version->end());
+        }
+        fail_key.dep_restrictions = dep_restrictions;
+        fail_key.aot_relief_dom = relief_dom;
+        fail_key.has_target_pgm = (pgm != nullptr);
+        if (ctx_pgm) {
+            QoreParseOptions cpo = ctx_pgm->getParseOptions();
+            fail_key.po_restrictions = (get_inherited_module_parse_options(cpo,
+                PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS | PO_ENABLE_DEBUG) & ~QoreParseOptions::POSITIVE_OPTIONS)
+                | (cpo & (PO_NO_MODULES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO));
+            QoreSandboxManager* own_sm = nullptr;
+            QoreSandboxManager* creator_sm = nullptr;
+            qore_program_private::get(*ctx_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
+            fail_key.own_sm = own_sm;
+            fail_key.creator_sm = creator_sm;
+            if (own_sm) {
+                own_sm->deref();
+            }
+            if (creator_sm) {
+                creator_sm->deref();
+            }
+            qore_program_private::getEffectiveModulePathLists(ctx_pgm, fail_key.prepended_paths,
+                fail_key.appended_paths);
+        } else {
+            fail_key.own_sm = nullptr;
+            fail_key.creator_sm = nullptr;
+        }
+        fail_key.load_opt = load_opt;
+        fail_key.warning_mask = warning_mask;
+        fail_key.msg_restricted = qore_caller_no_external_info(ctx_pgm);
+
+        auto it = module_load_fail_cache.find(fail_key);
+        if (it != module_load_fail_cache.end()) {
+            if (not_found) {
+                *not_found = it->second.was_not_found;
+            }
+            if (it->second.has_arg_str) {
+                xsink.raiseExceptionArg(it->second.err.c_str(), new QoreStringNode(it->second.arg_str), "%s",
+                    it->second.desc.c_str());
+            } else {
+                xsink.raiseException(it->second.err.c_str(), "%s", it->second.desc.c_str());
+            }
+            return nullptr;
+        }
+    }
+
+    bool local_not_found = false;
+    bool* nf_ptr = not_found ? not_found : &local_not_found;
+    QoreAbstractModule* rv = loadModuleInternBody(xsink, wsink, name, pgm, reexport, op, version, src, mpgm,
+        load_opt, warning_mask, mod_desc_func, path_pgm, nf_ptr);
+
+    if (cacheable && !rv && xsink) {
+        QoreStringValueHelper err_str(xsink.getExceptionErr());
+        if (!is_transient_module_load_error(xsink, err_str->c_str())) {
+            QoreStringValueHelper desc_str(xsink.getExceptionDesc());
+            ModuleLoadFailEntry entry;
+            entry.err = err_str->c_str();
+            entry.desc = desc_str->c_str();
+            QoreValue arg = xsink.getExceptionArg();
+            if (arg.getType() == NT_STRING) {
+                entry.arg_str = arg.get<const QoreStringNode>()->c_str();
+                entry.has_arg_str = true;
+            }
+            entry.was_not_found = *nf_ptr;
+            module_load_fail_cache[std::move(fail_key)] = std::move(entry);
+        }
+    }
+    return rv;
+}
+
+QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
         QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version, const char* src, QoreProgram* mpgm,
         unsigned load_opt, int warning_mask, qore_binary_module_desc_t mod_desc_func, QoreProgram* path_pgm,
         bool* not_found) {
@@ -6860,6 +7046,13 @@ void QoreModuleManager::registerUserModuleFromSource(const char* name, const cha
 
 // the mask of the masked module load in progress in this thread, if any; see QoreModuleManager::runTimeLoadModuleMasked()
 static thread_local const QoreModuleParseOptionMask* thread_load_po_mask = nullptr;
+
+static void get_module_load_fail_thread_modifiers(const QoreProgram* ctx_pgm,
+        QoreParseOptions& dep_restrictions, int64& relief_dom, bool& has_po_mask) {
+    dep_restrictions = qore_module_dependency_restrictions;
+    relief_dom = (ctx_pgm && ctx_pgm == aot_dependency_relief_pgm) ? aot_dependency_relief_dom : 0;
+    has_po_mask = (thread_load_po_mask != nullptr);
+}
 
 namespace {
 //! Sets the parse option mask of the masked module load in progress in this thread; nested loads add to it
