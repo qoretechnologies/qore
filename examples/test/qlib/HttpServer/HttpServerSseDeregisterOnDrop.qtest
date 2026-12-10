@@ -445,6 +445,33 @@ class AlreadyRespondedSseHandler inherits HttpServer::AbstractHttpRequestHandler
     }
 }
 
+#! Socket-view handler that sends an error response on its HTTP/2 or HTTP/3 stream and then fails with an SSE error
+/** The server's sendHttpError() submits the error through the stream's error sender, so the server's catch block
+    takes its multiplexed "error already submitted" early return
+*/
+class AlreadyRespondedMultiplexedSseHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor(HttpServer server) {
+        self.server = server;
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        entered.push(sprintf("%d:%d", cx.id, cx."header-info".stream_id));
+        server.sendHttpError(listener, cx, s, 503, "already sent", NOTHING, {"Content-Type": "text/plain"},
+            NOTHING, False);
+        throw "SSE-HANDLER-ERROR", "simulated post-error multiplexed SSE failure";
+    }
+}
+
 #! Verifies HttpServer calls deregisterConnection() exactly once on every dropped SSE stream path (qore#8908)
 class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
     public {
@@ -486,6 +513,10 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
             \testNonSocketHandlerSseRefusalLogsOnce());
         addTestCase("HTTP/1.x already-responded SSE refusal early return logs cid to listener logger (qore#8908)",
             \testAlreadyRespondedH1EarlyReturnLogsCid());
+        addTestCase("HTTP/2 already-responded SSE refusal early return logs cid to listener logger (qore#8908)",
+            \testAlreadyRespondedMultiplexedEarlyReturnLogsCid(), ("h2",));
+        addTestCase("HTTP/3 already-responded SSE refusal early return logs cid to listener logger (qore#8908)",
+            \testAlreadyRespondedMultiplexedEarlyReturnLogsCid(), ("h3",));
         set_return_value(main());
     }
 
@@ -1285,5 +1316,65 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
             "HTTP/1.x already-responded SSE refusal logged once to listener logger");
         assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
             "HTTP/1.x already-responded SSE refusal not duplicated to server logger when listener has its own logger");
+    }
+
+    #! The multiplexed early return of handleRequest()'s catch block (the handler already submitted an error on its
+    #! stream) logs SSE-HANDLER-ERROR through the listener, with the cid, and only once
+    private testAlreadyRespondedMultiplexedEarlyReturnLogsCid(string proto) {
+        string label = sprintf("%s already-responded early return", proto == "h3" ? "HTTP/3" : "HTTP/2");
+        hash<auto> tls = getTlsCertKey();
+        TestLogAppender server_appender();
+        Logger server_logger("sse-already-resp-mux-srv", LoggerLevel::getLevelInfo());
+        server_logger.addAppender(server_appender);
+        TestLogAppender listener_appender();
+        Logger listener_logger("sse-already-resp-mux-lst", LoggerLevel::getLevelInfo());
+        listener_logger.addAppender(listener_appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": server_logger});
+        on_exit hs.stop();
+        AlreadyRespondedMultiplexedSseHandler handler(hs);
+        hs.setDefaultHandler("sse", handler);
+        hash<auto> opts = {
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": tls.cert,
+            "key": tls.key,
+            "logger": listener_logger,
+        };
+        if (proto == "h3") {
+            opts.enable_h3 = True;
+        }
+        int port = hs.addListener(cast<hash<HttpListenerOptionInfo>>(opts)).port;
+        hs.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr = makeClientMgr(proto);
+        on_exit delete mgr;
+        hash<auto> resp = mgr.request("https://127.0.0.1:" + port, "GET", "/sse",
+            {"Accept": "text/event-stream"});
+        string cid = handler.entered.get(Timeout);
+        assertRegex("^[0-9]+:[0-9]+$", cid, label + ": cid has <cx.id>:<stream_id> form");
+        assertEq(503, resp.status_code, label + ": the error that the handler submitted is the response");
+        string body = resp.body.typeCode() == NT_BINARY ? resp.body.toString() : resp.body;
+        assertEq("already sent", body, label + ": the body of the error that the handler submitted");
+
+        mgr.closeAll();
+        hs.stop();
+        if (proto == "h3") {
+            # the HTTP/3 requests are served by the QUIC listener that the server creates for the TCP listener,
+            # which does not take its logger: the QUIC listener's lines go to the server's logger, with the name of
+            # the QUIC listener and the cid
+            assertSseHandlerErrorLine(server_appender, port, cid.split(":")[0], "sse",
+                "simulated post-error multiplexed SSE failure", label);
+            assertEq(1, server_appender.countMessages("simulated post-error multiplexed SSE failure"),
+                label + ": SSE refusal logged once by the QUIC listener");
+            assertEq(0, listener_appender.countMessages("SSE-HANDLER-ERROR"),
+                label + ": SSE refusal not logged by the TCP listener");
+        } else {
+            assertSseHandlerErrorLine(listener_appender, port, cid.split(":")[0], "sse",
+                "simulated post-error multiplexed SSE failure", label);
+            assertEq(1, listener_appender.countMessages("simulated post-error multiplexed SSE failure"),
+                label + ": SSE refusal logged once to listener logger");
+            assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
+                label + ": SSE refusal not duplicated to server logger when listener has its own logger");
+        }
     }
 }
