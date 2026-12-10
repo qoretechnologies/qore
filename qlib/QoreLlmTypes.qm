@@ -1298,7 +1298,8 @@ public class AbstractLlmProvider {
         foreach hash<auto> i in (tls_options.pairIterator()) {
             *list<auto> types = LlmTlsOptionTypes{i.key};
             if (!types) {
-                # a key that is not valid in its encoding cannot be written (qore#9006)
+                # a key that is not valid in its encoding cannot be written; this mirrors
+                # DataProvider::AbstractDataProvider::getErrorName() (qore#9006)
                 throw "LLM-CONFIG-ERROR", sprintf("unknown TLS option %s in LlmBackendConfig::tls_options; "
                     "supported options: %y", i.key.isEncodingValid() ? sprintf("%y", i.key)
                         : "a name that is not valid in its encoding", keys LlmTlsOptionTypes);
