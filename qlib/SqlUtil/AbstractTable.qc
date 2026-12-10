@@ -1184,7 +1184,16 @@ map printf("unique constraint %s\n", $1.getName()), table.getUniqueConstraintIte
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getUniqueConstraintIteratorIntern();
+        Qore::AbstractIterator<AbstractConstraint> i = getUniqueConstraintIteratorIntern();
+        if (!callerGetsDescriptionCopy()) {
+            return i;
+        }
+        # an iterator over copies (qore#9135)
+        list<AbstractConstraint> l = ();
+        while (i.next()) {
+            push l, AbstractTable::copyDescription(i.getValue());
+        }
+        return new ListIterator<AbstractConstraint>(l);
     }
 
     #! getUniqueConstraintIterator() without the check of the caller, for the library's own use (qore#8977)
@@ -2325,7 +2334,7 @@ table.addColumn("name", ("qore_type": Type::String, "size": 50), False);
         l.lock();
         on_exit l.unlock();
 
-        return addColumnUnlocked(cname, opt, nullable, \lsql);
+        return getDescriptionForCaller(addColumnUnlocked(cname, opt, nullable, \lsql));
     }
 
     #! returns a list of SQL strings that can be use to add a column to the table
@@ -2469,7 +2478,7 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
 
         # replaces the column in the internal column representation with the new definition
         addColumnToTableUnlocked(c);
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets a list of SQL strings that can be used to modify an existing column in the table
@@ -2575,7 +2584,7 @@ AbstractColumn col = table.renameColumn("name", "family_name");
 
         renameColumnIntern(c, new_name);
 
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets an SQL string that can be used to rename an existing column in the table
@@ -2705,7 +2714,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addPrimaryKeyUnlocked(pkname, cols, opt, \sql);
+        return getDescriptionForCaller(addPrimaryKeyUnlocked(pkname, cols, opt, \sql));
     }
 
     #! returns the SQL that can be used to add a primary key to the table
@@ -3005,7 +3014,7 @@ printf("%s;\n", sql);
         }
         l.lock();
         on_exit l.unlock();
-        return addUniqueConstraintUnlocked(cname, cols, opt, \sql);
+        return getDescriptionForCaller(addUniqueConstraintUnlocked(cname, cols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a unique constraint to the table
@@ -3136,7 +3145,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addIndexUnlocked(iname, unique, cols, opt, \sql);
+        return getDescriptionForCaller(addIndexUnlocked(iname, unique, cols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add an index to the table
@@ -3328,7 +3337,7 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
         rename();
 
         # return the updated index
-        return ix;
+        return getDescriptionForCaller(ix);
     }
 
     #! drops the given index from the table; if the table is known to be in the database already, then it is also dropped from the database immediately; otherwise it is only removed internally
@@ -3454,7 +3463,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addForeignConstraintUnlocked(cname, cols, table, tcols, opt, \sql);
+        return getDescriptionForCaller(addForeignConstraintUnlocked(cname, cols, table, tcols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a foreign constraint to the table
@@ -3773,7 +3782,7 @@ printf("%s;\n", sql);
         }
         l.lock();
         on_exit l.unlock();
-        return addCheckConstraintUnlocked(cname, src, opt, \sql);
+        return getDescriptionForCaller(addCheckConstraintUnlocked(cname, src, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a check constraint to the table
@@ -3940,7 +3949,7 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
         rename();
 
         # return the updated constraint
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets the SQL that can be used to drop a constraint from the table; this can be any constraint on the table, a primary key, a foreign key constraint, or a generic constraint
@@ -4154,7 +4163,7 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
-        return addTriggerUnlocked(tname, src, opt, \lsql);
+        return getDescriptionForCaller(addTriggerUnlocked(tname, src, opt, \lsql));
     }
 
     #! returns a list of SQL strings that can be used to add a trigger to the table
@@ -7273,7 +7282,7 @@ string sql = table.getSelectSql(sh, \args);
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return matchAnyUniqueIntern(cols);
+        return getDescriptionForCaller(matchAnyUniqueIntern(cols));
     }
 
     #! matchAnyUnique() without the check of the caller, for the library's own use of the description (qore#8977)
@@ -12794,7 +12803,10 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
 Columns cols = table.describe();
         @endcode
 
-        @return an object of class Columns describing the table
+        @return an object of class Columns describing the table; code whose sandbox refuses SQL text, other than library
+        code, gets a copy, so that what it changes in it is not part of the description that the library writes the
+        SQL of the table from (see @ref sqlutil_sandbox_subclasses); the same holds for the other methods that give
+        description objects of the table, such as getIndexes(), getConstraints() and addColumn()
     */
     Columns describe() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
@@ -12807,7 +12819,7 @@ Columns cols = table.describe();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return describeIntern();
+        return getDescriptionForCaller(describeIntern());
     }
 
     #! returns @ref True if the table has a column of the given name
@@ -12827,6 +12839,38 @@ bool has_id = table.hasColumn("id");
     */
     bool hasColumn(string name) {
         return describeIntern().hasKey(name);
+    }
+
+    #! the description objects that a caller gets (qore#9135)
+    /** Code whose sandbox refuses SQL text, other than library code, gets a copy of them: what it changes in them or
+        adds to them (a column or an index that it creates with SQL text of its own) is never part of the description
+        that the library writes the SQL of the table from (getUniqueConstraintIterator() gives an iterator over copies)
+    */
+    private:internal auto getDescriptionForCaller(auto v) {
+        return exists v && callerGetsDescriptionCopy() ? AbstractTable::copyDescription(v) : v;
+    }
+
+    #! if the caller gets copies of the description objects (qore#9135)
+    private:internal static bool callerGetsDescriptionCopy() {
+        if (SandboxManager::isCallerRawSqlAllowed()) {
+            return False;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        return !caller.library || caller.restricted;
+    }
+
+    #! a copy of a description object that shares no description object with it (qore#9135)
+    /** The copy() methods of the description classes and their containers copy the description objects that they
+        hold while the thread data of the module marks the copy (sqlutil_description_copy()); the copies that other
+        code makes keep sharing them, as before
+    */
+    private:internal static object copyDescription(object v) {
+        if (sqlutil_description_copy()) {
+            return v.copy();
+        }
+        save_thread_data(SqlUtilDescriptionCopyKey, True);
+        on_exit delete_thread_data(SqlUtilDescriptionCopyKey);
+        return v.copy();
     }
 
     #! describe() for the drivers: without the check of the caller only when the immediate caller is library code
@@ -12877,7 +12921,7 @@ bool has_id = table.hasColumn("id");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getPrimaryKeyIntern();
+        return getDescriptionForCaller(getPrimaryKeyIntern());
     }
 
     #! getPrimaryKey() for the drivers: without the check of the caller only when the immediate caller is library code
@@ -12929,7 +12973,7 @@ my *AbstractUniqueConstraint uk = table.findUniqueConstraint("uk_table2");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return findUniqueConstraintIntern(name);
+        return getDescriptionForCaller(findUniqueConstraintIntern(name));
     }
 
     #! findUniqueConstraint() without the check of the caller, for the library's own use of the description (qore#8977)
@@ -12994,7 +13038,7 @@ Indexes ix = table.getIndexes();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getIndexesIntern();
+        return getDescriptionForCaller(getIndexesIntern());
     }
 
     #! getIndexes() for the drivers: without the check of the caller only when the immediate caller is library code
@@ -13045,7 +13089,7 @@ Indexes ix = table.getIndexes();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getForeignConstraintsIntern(opt);
+        return getDescriptionForCaller(getForeignConstraintsIntern(opt));
     }
 
     #! getForeignConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
@@ -13070,7 +13114,7 @@ Indexes ix = table.getIndexes();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getConstraintsIntern();
+        return getDescriptionForCaller(getConstraintsIntern());
     }
 
     #! getConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
@@ -13104,7 +13148,7 @@ Triggers trig = table.getTriggers();
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
-        return getTriggersIntern();
+        return getDescriptionForCaller(getTriggersIntern());
     }
 
     #! getTriggers() for the drivers: without the check of the caller only when the immediate caller is library code

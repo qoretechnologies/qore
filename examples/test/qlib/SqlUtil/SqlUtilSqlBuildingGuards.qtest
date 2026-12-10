@@ -41,6 +41,7 @@
 %requires XdbcFirebirdSqlUtilBase
 %requires TableMapper
 %requires QoreRagUtils
+%requires ./PgsqlTestIsolation.qm
 
 %exec-class SqlUtilSqlBuildingGuardsTest
 
@@ -272,6 +273,15 @@ class T inherits RawSqlStatementOutboundMapper {
         addTestCase("a tenant that refuses SQL text creates no table or database object of its own class",
             \ownClassTest());
         addTestCase("a subclass gets the description objects only as describe() gives them", \descriptionTest());
+        addTestCase("a tenant that refuses SQL text creates no description object of its own class",
+            \ownDescriptionClassTest());
+        addTestCase("a tenant that refuses SQL text changes only copies of the description of a table",
+            \descriptionCopyTest());
+        addTestCase("a tenant that refuses SQL text restores no table from serialized data", \deserializationTest());
+        addTestCase("the host gets the description objects themselves, and its copies share them as before",
+            \hostDescriptionTest());
+        addTestCase("PostgreSQL: a tenant that refuses SQL text changes only copies of the description of a table",
+            \pgsqlDescriptionCopyTest());
         addTestCase("the static helpers check the SQL text of their caller", \staticHelperTest());
         addTestCase("PostgreSQL: the static helpers check the SQL text of their caller", \pgsqlStaticHelperTest());
         set_return_value(main());
@@ -286,12 +296,18 @@ class T inherits RawSqlStatementOutboundMapper {
             }
         }
         dir = make_tmp_dir();
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilSqlBuildingGuards");
+        }
+%endif
 %ifndef NoSqlite
         have_sqlite = True;
 %endif
     }
 
     globalTearDown() {
+        PgsqlRunSchema::teardown();
         if (dir) {
             remove_tree(dir);
         }
@@ -578,6 +594,491 @@ hash<string, string> sub run(AbstractTable t) {
                     assertEq(res.describe, res{k}, kind + ": " + k);
                 } else {
                     assertNeq("ok", res{k}, kind + ": " + k);
+                }
+            }
+        }
+    }
+
+    #! the classes of the description objects of tables and databases that code can declare a subclass of: the code
+    #! of the subclass and an expression that creates an object of it
+    const DescriptionSubclasses = {
+        "column": ("class C inherits Sqlite3Column {
+    constructor() : Sqlite3Column(\"x\", \"integer\", \"integer\", True, NOTHING) {}
+}", "new C()"),
+        "index": ("class C inherits Sqlite3Index {
+    constructor() : Sqlite3Index(\"ix\", False, {}) {}
+}", "new C()"),
+        "constraint": ("class C inherits Sqlite3UniqueConstraint {
+    constructor() : Sqlite3UniqueConstraint(\"uk\", {}) {}
+}", "new C()"),
+        "primary key": ("class C inherits Sqlite3PrimaryKey {
+    constructor() : Sqlite3PrimaryKey({}) {}
+}", "new C()"),
+        "trigger": ("class C inherits Sqlite3Trigger {
+    constructor() : Sqlite3Trigger(\"tr\", \"begin end\") {}
+}", "new C()"),
+        "view": ("class C inherits Sqlite3View {
+    constructor() : Sqlite3View(\"v\", \"select 1\") {}
+}", "new C()"),
+        "sequence": ("class C inherits PgsqlSequence {
+    constructor() : PgsqlSequence(\"s\") {}
+}", "new C()"),
+        "column container": ("class C inherits Columns {
+    string getElementName() { return \"column\"; }
+}", "new C()"),
+        "list container": ("class C inherits AbstractListContainer {
+    constructor() : AbstractListContainer(()) {}
+    auto get(softint i) { return l[i]; }
+    string getElementName() { return \"element\"; }
+}", "new C()"),
+        "foreign constraint target": ("class C inherits ForeignConstraintTarget {
+    constructor() : ForeignConstraintTarget(\"t\", new Columns()) {}
+}", "new C()"),
+    };
+
+    #! code whose sandbox refuses SQL text creates no object of a subclass that it declares of a class of the
+    #! description objects (whose methods write the SQL that the library runs); code that a sandbox allows it, and the
+    #! host, do
+    ownDescriptionClassTest() {
+        foreach hash<auto> i in (DescriptionSubclasses.pairIterator()) {
+            string src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+" + i.value[0] + "
+string sub run() {
+    try {
+        " + i.value[1] + ";
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+            foreach *bool raw_sql in ((NOTHING, False, True)) {
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+                map p.loadModule($1), ("Sqlite3SqlUtil", "PgsqlSqlUtilBase");
+                p.parse(src, "desc-class");
+                string label = i.key + ": host";
+                if (exists raw_sql) {
+                    SandboxManager sm();
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain(sprintf("sbdc-%d", ++seq));
+                    sm.setRawSqlAllowed(raw_sql);
+                    p.setSandboxManager(sm);
+                    label = sprintf("%s: tenant, SQL text %s", i.key, raw_sql ? "allowed" : "refused");
+                }
+                assertEq(raw_sql === False ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("run"), label);
+            }
+        }
+    }
+
+    #! the description objects that a tenant whose sandbox refuses SQL text gets from a table are copies: a column of
+    #! a library class with SQL text of its own that it adds, and SQL text that it writes into a member of a column, an
+    #! index or a constraint, are not in the SQL of the table; the host and a tenant that may give SQL text change
+    #! the table's description itself
+    descriptionCopyTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        string src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+# the SQL that creates a new table after the change, or the code of the error
+string sub run(AbstractDatasource ds, string kind) {
+    on_exit ds.rollback();
+    try {
+        Sqlite3Table t(ds, \"t_new\");
+        t.setupTable({
+            \"columns\": {\"id\": {\"qore_type\": \"integer\"}, \"v\": {\"qore_type\": \"integer\"}},
+            # ixv supports the unique constraint ixv
+            \"indexes\": {\"ix\": {\"columns\": \"id\"}, \"ixv\": {\"columns\": \"v\", \"unique\": True}},
+            \"unique_constraints\": {\"uk\": {\"columns\": \"id\"}},
+            \"primary_key\": {\"name\": \"pk\", \"columns\": \"id\"},
+            \"foreign_constraints\": {\"fk\": {\"columns\": \"id\", \"table\": \"t_ref\"}},
+        });
+        switch (kind) {
+            case \"add\":
+                t.describe().add(\"x\", new Sqlite3Column(\"x\", \"integer check (x > 0)\", \"integer\", True, NOTHING));
+                break;
+            case \"column\": {
+                AbstractColumn c = t.describe().memberGate(\"id\");
+                c.native_type = \"integer check (id > 0)\";
+                break;
+            }
+            case \"index\": {
+                AbstractIndex ix = t.getIndexes().memberGate(\"ix\");
+                ix.name = \"ix_planted\";
+                break;
+            }
+            case \"primary key\":
+                t.getPrimaryKey().add(\"planted_pk\", new Sqlite3Column(\"planted_pk\", \"integer\", \"integer\", True, NOTHING));
+                break;
+            case \"constraints\":
+                t.getConstraints().memberGate(\"uk\").rename(\"uk_planted2\");
+                break;
+            case \"find unique\":
+                t.findUniqueConstraint(\"uk\").rename(\"uk_planted3\");
+                break;
+            case \"match unique\":
+                t.matchAnyUnique(\"id\").add(\"planted_mu\", new Sqlite3Column(\"planted_mu\", \"integer\", \"integer\", True, NOTHING));
+                break;
+            case \"foreign constraints\": {
+                AbstractForeignConstraint fk = t.getForeignConstraints().memberGate(\"fk\");
+                fk.target.table = \"t_planted\";
+                break;
+            }
+            case \"added column\": {
+                t.create();
+                AbstractColumn c = t.addColumn(\"y\", {\"qore_type\": \"integer\"});
+                c.native_type = \"integer check (y > 0)\";
+                break;
+            }
+            case \"added index\": {
+                t.create();
+                AbstractIndex ix = t.addIndex(\"ix3\", False, \"id\");
+                ix.name = \"ix_planted3\";
+                break;
+            }
+            case \"index columns\":
+                t.getIndexes().memberGate(\"ix\").columns.add(\"planted_ic\", new Sqlite3Column(\"planted_ic\",
+                    \"integer\", \"integer\", True, NOTHING));
+                break;
+            case \"foreign target columns\":
+                t.getForeignConstraints().memberGate(\"fk\").target.columns.add(\"planted_fc\",
+                    new Sqlite3Column(\"planted_fc\", \"integer\", \"integer\", True, NOTHING));
+                break;
+            case \"supporting constraint\": {
+                # the constraint that an index supports, as the index gives it
+                AbstractColumnSupportingConstraint c = t.getIndexes().memberGate(\"ixv\").getSupportingConstraint();
+                c.add(\"planted_sc\", new Sqlite3Column(\"planted_sc\", \"integer\", \"integer\", True, NOTHING));
+                # the columns of the table's constraint, which is not in the SQL of the table
+                return t.getCreateSqlString() + \"\\n-- \" + t.getConstraints().memberGate(\"ixv\").keys().join(\",\");
+            }
+            case \"source constraints\": {
+                # the foreign constraint of t_src, which the primary key of t_ref gives as one that references it
+                Tables cache();
+                Sqlite3Table r(ds, \"t_ref\");
+                cache.add(\"t_ref\", r);
+                Sqlite3Table src(ds, \"t_src\");
+                src.getForeignConstraints({\"table_cache\": cache});
+                Qore::AbstractIterator i = r.getPrimaryKey().getSourceConstraintIterator();
+                while (i.next()) {
+                    AbstractForeignConstraint fk = i.getValue().fk;
+                    fk.target.table = \"t_planted_src\";
+                }
+                return src.getCreateSqlString();
+            }
+            case \"made table\": {
+                # a table that the library creates
+                AbstractTable mt = AbstractDatabase::getDatabase(ds).makeTable(\"t_new\", {
+                    \"columns\": {\"id\": {\"qore_type\": \"integer\"}},
+                    \"indexes\": {\"ix\": {\"columns\": \"id\"}},
+                });
+                AbstractColumn mc = mt.describe().memberGate(\"id\");
+                mc.native_type = \"integer check (id > 1)\";
+                mt.getIndexes().memberGate(\"ix\").columns.add(\"planted_mt\", new Sqlite3Column(\"planted_mt\",
+                    \"integer\", \"integer\", True, NOTHING));
+                return mt.getCreateSqlString();
+            }
+            case \"renamed column\": {
+                t.create();
+                AbstractColumn c = t.renameColumn(\"id\", \"id2\");
+                c.native_type = \"integer check (id2 > 0)\";
+                break;
+            }
+            case \"renamed index\": {
+                t.create();
+                AbstractIndex ix = t.renameIndex(\"ix\", \"ix2\");
+                ix.name = \"ix_planted5\";
+                break;
+            }
+            case \"added unique constraint\": {
+                t.create();
+                AbstractUniqueConstraint uk = t.addUniqueConstraint(\"uk2\", \"id\");
+                uk.add(\"planted_au\", new Sqlite3Column(\"planted_au\", \"integer\", \"integer\", True, NOTHING));
+                break;
+            }
+            case \"renamed constraint\": {
+                t.create();
+                AbstractColumnConstraint c = t.renameConstraint(\"uk\", \"uk2\");
+                c.add(\"planted_rc\", new Sqlite3Column(\"planted_rc\", \"integer\", \"integer\", True, NOTHING));
+                break;
+            }
+            case \"triggers\":
+                t.getTriggers().add(\"tr\", new Sqlite3Trigger(\"tr\",
+                    \"create trigger planted_tr after insert on t_new begin select 1; end\"));
+                break;
+            case \"constraint iterator\": {
+                Qore::AbstractIterator i = t.getUniqueConstraintIterator();
+                while (i.next()) {
+                    i.getValue().rename(\"uk_planted\");
+                }
+                break;
+            }
+        }
+        return t.getCreateSqlString();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+        hash<string, string> planted = {
+            "primary key": "planted_pk",
+            "constraints": "uk_planted2",
+            "find unique": "uk_planted3",
+            "match unique": "planted_mu",
+            "foreign constraints": "t_planted",
+            "added column": "check (y > 0)",
+            "added index": "ix_planted3",
+            "renamed column": "check (id2 > 0)",
+            "index columns": "planted_ic",
+            "foreign target columns": "planted_fc",
+            "made table": "check (id > 1)",
+            "supporting constraint": "planted_sc",
+            "source constraints": "t_planted_src",
+            "renamed index": "ix_planted5",
+            "added unique constraint": "planted_au",
+            "renamed constraint": "planted_rc",
+            "triggers": "planted_tr",
+            "add": "check (x > 0)",
+            "column": "check (id > 0)",
+            "index": "ix_planted",
+            "constraint iterator": "uk_planted",
+        };
+        foreach hash<auto> i in (planted.pairIterator()) {
+            # the host, tenants that refuse SQL text (one restricted by its sandbox: no uncontrolled APIs) and one
+            # that may give it
+            foreach hash<auto> cfg in (({}, {"raw_sql": False}, {"raw_sql": False, "strict": True},
+                    {"raw_sql": True})) {
+                *bool raw_sql = cfg.raw_sql;
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+                map p.loadModule($1), ("sqlite3", "Sqlite3SqlUtil");
+                p.parse(src, "desc-copy");
+                string label = i.key + ": host";
+                # a database of its own, with the table that the foreign constraint references
+                string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("copies-%d.db", ++seq));
+                {
+                    Datasource hds(cs);
+                    hds.exec("create table t_ref (id integer primary key)");
+                    hds.exec("create table t_src (id integer references t_ref (id))");
+                    hds.commit();
+                    hds.close();
+                }
+                Datasource ds(cs);
+                if (exists raw_sql) {
+                    SandboxManager sm();
+                    sm.setUncontrolledApiPolicy(!cfg.strict);
+                    sm.setRawDatasourcePolicy(True);
+                    sm.setFilesystemSandboxRoot(dir);
+                    sm.setIsolationDomain(sprintf("sbdp-%d", ++seq));
+                    sm.setRawSqlAllowed(raw_sql);
+                    p.setSandboxManager(sm);
+                    SandboxManager::transferObjectToProgram(ds, p);
+                    label = sprintf("%s: %s, SQL text %s", i.key, cfg.strict ? "restricted tenant" : "tenant",
+                        raw_sql ? "allowed" : "refused");
+                }
+                string sql = p.callFunction("run", ds, i.key);
+                string none = p.callFunction("run", ds, "none");
+                assertRegex("^create table t_new", none, label);
+                assertRegex("^create table t_(new|src)", sql, label);
+                if (raw_sql === False) {
+                    # the change is in a copy: the SQL of the table does not have it
+                    assertEq(-1, sql.find(i.value), label + ": " + sql);
+                } else {
+                    assertTrue(sql.find(i.value) >= 0, label + ": " + sql);
+                }
+            }
+        }
+    }
+
+    #! the host, and a tenant that may give SQL text, get the description objects of a table themselves, at each call,
+    #! and a change to them is the table's; the copies that host code makes of them share the description objects that
+    #! they hold, as before; a tenant that refuses SQL text gets a new copy at each call
+    hostDescriptionTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + "host-desc.db");
+        Datasource ds(cs);
+        on_exit ds.rollback();
+        ds.exec("create table t_ref (id integer primary key)");
+        Sqlite3Table t(ds, "t_new");
+        t.setupTable({
+            "columns": {"id": {"qore_type": "integer"}, "v": {"qore_type": "integer"}},
+            "indexes": {"ix": {"columns": "id"}, "ixv": {"columns": "v", "unique": True}},
+            "foreign_constraints": {"fk": {"columns": "id", "table": "t_ref"}},
+        });
+        assertTrue(t.describe() == t.describe(), "describe()");
+        assertTrue(t.getIndexes() == t.getIndexes(), "getIndexes()");
+        assertTrue(t.getForeignConstraints() == t.getForeignConstraints(), "getForeignConstraints()");
+        assertTrue(t.getConstraints() == t.getConstraints(), "getConstraints()");
+        AbstractColumn c = t.describe().memberGate("v");
+        c.native_type = "integer check (v > 5)";
+        assertRegex("check \\(v > 5\\)", t.getCreateSqlString(), "a change to a column");
+
+        # the copies of host code
+        AbstractIndex ix = t.getIndexes().memberGate("ix");
+        assertTrue(ix.copy().columns == ix.columns, "index copy");
+        AbstractIndex ixv = t.getIndexes().memberGate("ixv");
+        assertTrue(exists ixv.getSupportingConstraint(), "supporting constraint");
+        assertTrue(ixv.copy().getSupportingConstraint() == ixv.getSupportingConstraint(), "index copy constraint");
+        AbstractForeignConstraint fk = t.getForeignConstraints().memberGate("fk");
+        assertTrue(fk.copy().target == fk.target, "foreign constraint copy");
+        assertTrue(fk.target.copy().columns == fk.target.columns, "target copy");
+        # a container's copy copies its elements, as before
+        Columns cols = t.describe();
+        assertFalse(cols.copy().memberGate("id") == cols.memberGate("id"), "container copy");
+
+        string src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+bool sub same(AbstractDatasource ds) {
+    on_exit ds.rollback();
+    Sqlite3Table t(ds, \"t_tenant\");
+    t.setupTable({\"columns\": {\"id\": {\"qore_type\": \"integer\"}}});
+    return t.describe() == t.describe();
+}
+";
+        foreach bool raw_sql in ((False, True)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), ("sqlite3", "Sqlite3SqlUtil");
+            p.parse(src, "host-desc");
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setRawDatasourcePolicy(True);
+            sm.setFilesystemSandboxRoot(dir);
+            sm.setIsolationDomain(sprintf("sbhd-%d", ++seq));
+            sm.setRawSqlAllowed(raw_sql);
+            p.setSandboxManager(sm);
+            Datasource tds(cs);
+            SandboxManager::transferObjectToProgram(tds, p);
+            assertEq(raw_sql, p.callFunction("same", tds), sprintf("tenant, SQL text %s",
+                raw_sql ? "allowed" : "refused"));
+        }
+    }
+
+    #! code whose sandbox refuses SQL text restores no table from serialized data, whose description is the SQL that
+    #! the library writes (when the host registered a datasource deserializer); the host does
+    deserializationTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + "deser.db");
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string config) {
+            return new Datasource(cs);
+        });
+        on_exit sqlutil_register_ds_deserializer();
+        hash<SerializationInfo> data;
+        {
+            Sqlite3Table t(new Datasource(cs), "t_new");
+            t.setupTable({"columns": {"id": {"qore_type": "integer"}}});
+            data = Serializable::serializeToData(t);
+        }
+        string src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+string sub run(hash<SerializationInfo> data) {
+    try {
+        AbstractTable t = Serializable::deserialize(data);
+        return t.getSqlName();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+        foreach *bool raw_sql in ((NOTHING, False, True)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), ("sqlite3", "Sqlite3SqlUtil");
+            p.parse(src, "deser");
+            string label = "host";
+            if (exists raw_sql) {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                sm.setRawDatasourcePolicy(True);
+                sm.setFilesystemSandboxRoot(dir);
+                sm.setIsolationDomain(sprintf("sbds-%d", ++seq));
+                sm.setRawSqlAllowed(raw_sql);
+                p.setSandboxManager(sm);
+                label = sprintf("tenant, SQL text %s", raw_sql ? "allowed" : "refused");
+            }
+            assertEq(raw_sql === False ? "DB-SANDBOX-ERROR" : "t_new", p.callFunction("run", data), label);
+        }
+    }
+
+    #! the description objects that the methods of a table that change it give a tenant whose sandbox refuses SQL text
+    #! are copies, also those that SQLite does not change (on PostgreSQL, in the run's schema; the DDL is rolled back)
+    pgsqlDescriptionCopyTest() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        string cs = PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+        string src = "%requires SqlUtil
+%requires PgsqlSqlUtilBase
+# the SQL that creates the table after the change, or the code of the error
+string sub run(AbstractDatasource ds, string kind, string suffix) {
+    on_exit ds.rollback();
+    try {
+        PgsqlTable r(ds, \"t_ref\" + suffix);
+        r.setupTable({\"columns\": {\"id\": {\"qore_type\": \"integer\", \"notnull\": True}},
+            \"primary_key\": {\"name\": \"pk_ref\" + suffix, \"columns\": \"id\"}});
+        r.create();
+        PgsqlTable t(ds, \"t_new\" + suffix);
+        t.setupTable({\"columns\": {\"id\": {\"qore_type\": \"integer\", \"notnull\": True},
+            \"v\": {\"qore_type\": \"integer\"}}});
+        t.create();
+        switch (kind) {
+            case \"modified column\": {
+                AbstractColumn c = t.modifyColumn(\"v\", {\"qore_type\": \"integer\"}, False);
+                c.native_type = \"integer check (v > 0)\";
+                break;
+            }
+            case \"added primary key\": {
+                AbstractPrimaryKey pk = t.addPrimaryKey(\"pk_new\" + suffix, \"id\");
+                pk.rename(\"pk_planted\");
+                break;
+            }
+            case \"added foreign constraint\": {
+                AbstractForeignConstraint fk = t.addForeignConstraint(\"fk_new\" + suffix, \"id\", \"t_ref\" + suffix);
+                fk.target.table = \"t_planted\";
+                break;
+            }
+        }
+        return t.getCreateSqlString();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+        hash<string, string> planted = {
+            "modified column": "check (v > 0)",
+            "added primary key": "pk_planted",
+            "added foreign constraint": "t_planted",
+        };
+        foreach hash<auto> i in (planted.pairIterator()) {
+            foreach *bool raw_sql in ((NOTHING, False, True)) {
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+                map p.loadModule($1), ("pgsql", "PgsqlSqlUtilBase");
+                p.parse(src, "pg-desc-copy");
+                string label = i.key + ": host";
+                Datasource ds(cs);
+                if (exists raw_sql) {
+                    SandboxManager sm();
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setRawDatasourcePolicy(True);
+                    sm.setFilesystemDefaultPolicy(True);
+                    sm.setNetworkDefaultPolicy(True);
+                    sm.setIsolationDomain(sprintf("sbpg-%d", ++seq));
+                    sm.setRawSqlAllowed(raw_sql);
+                    p.setSandboxManager(sm);
+                    SandboxManager::transferObjectToProgram(ds, p);
+                    label = sprintf("%s: tenant, SQL text %s", i.key, raw_sql ? "allowed" : "refused");
+                }
+                string sql = p.callFunction("run", ds, i.key, sprintf("_%d", ++seq));
+                assertRegex("^create table", sql, label);
+                if (raw_sql === False) {
+                    assertEq(-1, sql.find(i.value), label + ": " + sql);
+                } else {
+                    assertTrue(sql.find(i.value) >= 0, label + ": " + sql);
                 }
             }
         }

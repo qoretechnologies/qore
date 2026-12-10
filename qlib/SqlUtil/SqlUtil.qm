@@ -611,7 +611,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     subclass of @ref SqlUtil::AbstractTable "AbstractTable" or @ref SqlUtil::AbstractDatabase "AbstractDatabase" that
     code that a sandbox governs declares (\c DB-SANDBOX-ERROR): the methods of a table or database class write the SQL
     that the library runs as its own, and a subclass overrides them; it creates the objects of the drivers' classes
-    (qore#9135).  The library's classes that are created over a table or a database object that
+    (qore#9135).  The same holds for the description objects of tables and databases (columns, indexes, constraints,
+    triggers, functions, sequences, views, foreign constraint targets and their containers): such code creates no
+    object of a subclass of their classes that sandboxed code declares, it gets copies of the description objects of
+    a table (from @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" and the other methods that give
+    them), so that what it changes in them or adds to them is never part of the description that the library writes
+    the SQL of the table from, and it restores no table or database object from serialized data.  The library's classes that are created over a table or a database object that
     their caller gives (in @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil and
     @ref DbDataProvider) follow one rule:
     - the member that holds the table or the database object, and every member that holds a statement, an iterator or
@@ -834,11 +839,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "NativeTypeMultiWordTypes", @ref SqlUtil::NativeTypeQualifiers "NativeTypeQualifiers" and
       @ref SqlUtil::NativeDefaultFunctions "NativeDefaultFunctions" (see @ref sqlutil_sandbox_sql_fragments;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-    - code whose sandbox refuses SQL text creates no object of a table or database class that sandboxed code declares,
-      the methods and members whose SQL the library builds and runs are final or \c private:internal (such as
-      \c getSqlName() of the drivers' table classes), and the description objects of a table reach a subclass only as
-      @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" gives them (see
-      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - code whose sandbox refuses SQL text creates no object of a table, database or description class that sandboxed
+      code declares, gets copies of the description objects of a table, restores no table or database object from
+      serialized data, the methods and members whose SQL the library builds and runs are final or
+      \c private:internal (such as \c getSqlName() of the drivers' table classes), and the description objects of a
+      table reach a subclass only as @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" gives them
+      (see @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
       "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
@@ -10053,6 +10059,29 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
+    # the key of the thread data (of this module's Program) that marks the copies of description objects that the
+    # library makes for code that gets copies of them (qore#9135)
+    const SqlUtilDescriptionCopyKey = "SqlUtil::description_copy";
+
+    # if the library is making a copy of description objects for code that gets copies of them, which shares no
+    # description object with the original (qore#9135); other copies keep sharing them
+    bool sub sqlutil_description_copy() {
+        return exists get_thread_data(SqlUtilDescriptionCopyKey);
+    }
+
+    # refuses code whose sandbox refuses SQL text an object of a class that sandboxed code declares and that inherits a
+    # class of the library whose objects the library writes into its SQL (a column, an index, a constraint, a
+    # sequence, a view, a function, a trigger, or a container of them): the methods of such a subclass write the SQL
+    # that the library runs as its own (qore#9135)
+    nothing sub sqlutil_check_sql_object_class(object obj) {
+        if (SandboxManager::isFromSandboxedProgram(obj) && !SandboxManager::isCallerRawSqlAllowed()) {
+            throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot create an object of class %y, "
+                "which code that a sandbox governs declares: the library writes the SQL of its objects into the SQL "
+                "that it runs (SandboxManager::setRawSqlAllowed()); create an object of a class of the library",
+                obj.className());
+        }
+    }
+
     #! The kinds of the SQL fragments of a structured description that the library writes into the DDL as they are (for the library)
     /** The value of a kind is @ref True "True" if the kind has a structured form, which code whose sandbox refuses SQL
         text still gives (see sqlutil_sql_fragment_is_structured() and @ref sqlutil_sandbox_sql_fragments):
@@ -10982,17 +11011,29 @@ sqlutil_clear_table_cache(ds, "my_table");
 
         #! creates the object with the hash argument passed
         constructor(*hash nh) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             h = nh;
         }
 
         #! creates a copy of the object
         constructor(AbstractHashContainer old) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             h = old.h;
         }
 
         #! creates a "deep copy" of the object
+        /** In a copy that the library makes for code that gets copies of the description objects of a table (see
+            @ref sqlutil_sandbox_subclasses), an element that is not an object (such as the expression of an index
+            column) is a value of its own
+        */
         copy(AbstractHashContainer old) {
-            map h.$1 = old.h.$1.copy(), keys old.h;
+            if (sqlutil_description_copy()) {
+                map h.$1 = old.h.$1.typeCode() == NT_OBJECT ? old.h.$1.copy() : old.h.$1, keys old.h;
+            } else {
+                map h.$1 = old.h.$1.copy(), keys old.h;
+            }
         }
 
         #! returns the value of the given key in the contained hash if it exists, otherwise throws a \c KEY-ERROR exception
@@ -11302,6 +11343,8 @@ bool b = h.hasKeyValue(key);
 
         #! creates the object with the list<auto> argument passed
         constructor(softlist nl) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             l = nl;
         }
 
@@ -11992,10 +12035,14 @@ AbstractColumn c = cols.id;
 
         #! empty constructor for subclasses
         private constructor() {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
         }
 
         #! creates the object from the name
         constructor(string name) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             self.name = name;
             ddl_name = getDdlName(name);
         }
@@ -12456,9 +12503,33 @@ AbstractIndex ix = indexes.pk_jobs;
 
         #! creates the object from the name, a unique flag, and a hash of column information
         constructor(string n, bool u, hash c) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             name = n;
             unique = u;
             columns = new Columns(c);
+        }
+
+        #! copies the index
+        /** A copy that the library makes for code that gets copies of the description objects of a table (see
+            @ref sqlutil_sandbox_subclasses) shares no description object with the original index: its columns and
+            the constraints that it supports are copies; another copy shares them with the original index
+
+            @since SqlUtil 3.11.0
+        */
+        copy() {
+            # only a copy for code that gets copies of the description objects shares none (qore#9135); other
+            # copies keep sharing them, as before
+            if (!sqlutil_description_copy()) {
+                return;
+            }
+            columns = columns.copy();
+            if (constraint) {
+                constraint = constraint.copy();
+            }
+            if (foreign_constraint) {
+                foreign_constraint = foreign_constraint.copy();
+            }
         }
 
         #! returns the index name
@@ -12730,6 +12801,8 @@ AbstractConstraint ix = constraints.uk_jobs;
 
         #! creates the object and sets its name
         constructor(string n) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             name = n;
         }
 
@@ -12893,6 +12966,32 @@ AbstractConstraint ix = constraints.uk_jobs;
 
         #! creates the object from the name and a Columns object
         constructor(string name, Columns cols, *string index) : AbstractColumnConstraint(name, cols, index) {
+        }
+
+        #! copies the constraint
+        /** A copy that the library makes for code that gets copies of the description objects of a table (see
+            @ref sqlutil_sandbox_subclasses) shares no description object with the original constraint: the foreign
+            constraints that reference it are copies; another copy shares them with the original constraint
+
+            @since SqlUtil 3.11.0
+        */
+        copy() {
+            # only a copy for code that gets copies of the description objects shares none (qore#9135); other
+            # copies keep sharing them, as before
+            if (!sqlutil_description_copy()) {
+                return;
+            }
+            if (sourceConstraints) {
+                hash<string, hash<string, AbstractForeignConstraint>> sc();
+                foreach hash<auto> i in (sourceConstraints.pairIterator()) {
+                    hash<string, AbstractForeignConstraint> fks();
+                    foreach hash<auto> j in (i.value.pairIterator()) {
+                        fks{j.key} = j.value.copy();
+                    }
+                    sc{i.key} = fks;
+                }
+                sourceConstraints = sc;
+            }
         }
 
         #! returns an iterator through all known source foreign constraints on the current table
@@ -13159,8 +13258,26 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
 
         #! creates the object and sets the target table name and the target columns
         constructor(string t, Columns c) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             table = t;
             columns = c;
+        }
+
+        #! copies the target
+        /** A copy that the library makes for code that gets copies of the description objects of a table (see
+            @ref sqlutil_sandbox_subclasses) shares no description object with the original target: its columns are
+            copies; another copy shares them with the original target
+
+            @since SqlUtil 3.11.0
+        */
+        copy() {
+            # only a copy for code that gets copies of the description objects shares none (qore#9135); other
+            # copies keep sharing them, as before
+            if (!sqlutil_description_copy()) {
+                return;
+            }
+            columns = columns.copy();
         }
 
         #! returns @ref True "True" if the constraint references the named column
@@ -13266,6 +13383,22 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
             /** @since SqlUtil 3.11.0
             */
             *string on_update;
+        }
+
+        #! copies the foreign constraint
+        /** A copy that the library makes for code that gets copies of the description objects of a table (see
+            @ref sqlutil_sandbox_subclasses) shares no description object with the original constraint: its target
+            is a copy; another copy shares it with the original constraint
+
+            @since SqlUtil 3.11.0
+        */
+        copy() {
+            # only a copy for code that gets copies of the description objects shares none (qore#9135); other
+            # copies keep sharing them, as before
+            if (!sqlutil_description_copy()) {
+                return;
+            }
+            target = target.copy();
         }
 
         #! creates a foreign constraint
@@ -13436,6 +13569,8 @@ string sql = constraint.getDeferrabilitySql();
 
         #! creates the object from the arguments
         constructor(string n_name, number n_start = 1, number n_increment = 1, *softnumber n_max) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             name = n_name;
             start = n_start;
             increment = n_increment;
@@ -13537,6 +13672,8 @@ string sql = constraint.getDeferrabilitySql();
 
         #! creates the object from the arguments
         constructor(string n_name, string n_src) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             name = n_name;
             src = n_src;
         }
@@ -13577,6 +13714,8 @@ string sql = constraint.getDeferrabilitySql();
             @param n_src the source of the object
          */
         constructor(string n, string n_type, string n_src) {
+            # a subclass that sandboxed code declares writes SQL of its own (qore#9135)
+            sqlutil_check_sql_object_class(self);
             name = n;
             type = n_type;
             src = n_src;

@@ -59,6 +59,16 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
 
     # assigs the object's members after deserialization
     private:internal deserializeMembers(hash<auto> members) {
+        # the description of a table or a database in serialized data is the SQL that the library writes: code whose
+        # sandbox refuses SQL text restores none (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if (!caller.library || caller.restricted) {
+                throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot restore an object of "
+                    "class %y from serialized data: its description is SQL that the library writes as it is "
+                    "(SandboxManager::setRawSqlAllowed())", self.className());
+            }
+        }
         # create datasource
         hash<auto> dsh = remove members.ds;
         # must initialize transient members explicitly when "deserializeMembers()" is defined
