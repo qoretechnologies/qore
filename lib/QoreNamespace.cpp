@@ -5153,10 +5153,103 @@ int qore_ns_private::parseInitConstants() {
    if (constant.parseInit() && !err) {
        err = -1;
    }
+   // a redeclaration of a constant of another module must have its value, or the code of the parse would use another
+   // value than the one that it declares (qore#9159)
+   if (!pending_const_redecls.empty() && parseCheckConstantRedeclarations() && !err) {
+       err = -1;
+   }
    if (nsl.parseInitConstants() && !err) {
        err = -1;
    }
    return err;
+}
+
+//! Returns the value of a constant that a parse can compare with another one, or nothing if it has no such value
+/** @param ce the constant, initialized
+    @param val the value, which the caller must release with \a xsink
+    @param xsink for the release of the value; an exception that evaluating the constant raises is not left in it
+
+    @return true if \a val is the value of the constant
+*/
+static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& val, ExceptionSink* xsink) {
+    // a constant whose initializer runs when the parse is committed has no value yet
+    if (ce.delayed_eval) {
+        return false;
+    }
+    if (!ce.val.needsEval()) {
+        val = ce.val.refSelf();
+        return true;
+    }
+    // a constant of a committed Program refers to its value; reading it does not run any initializer of the parse
+    ExceptionSink eval_xsink;
+    ValueEvalOptimizedRefHolder v(ce.val, &eval_xsink);
+    if (eval_xsink) {
+        // the value cannot be read now (ex: an AOT constant whose initializer has not run)
+        eval_xsink.clear();
+        return false;
+    }
+    val = v.takeReferencedValue();
+    if (val.needsEval()) {
+        val.discard(xsink);
+        val.clear();
+        return false;
+    }
+    return true;
+}
+
+int qore_ns_private::parseCheckConstantRedeclarations() {
+    int err = 0;
+    for (ConstantEntry* redecl : pending_const_redecls) {
+        assert(redecl);
+        const char* cname = redecl->getName();
+        ConstantEntry* existing = constant.findEntry(cname);
+        // the constant is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(existing);
+        if (!existing) {
+            continue;
+        }
+        // the redeclaration is initialized in this namespace, as the namespace that the parse declared it in is
+        // deleted with the parse
+        if (redecl->parseInit(ClassNs(this))) {
+            // the error has been raised
+            err = -1;
+            continue;
+        }
+        ExceptionSink xsink;
+        QoreValue existing_val, redecl_val;
+        bool comparable = q_get_comparable_constant_value(*existing, existing_val, &xsink)
+            && q_get_comparable_constant_value(*redecl, redecl_val, &xsink);
+        bool equal = comparable && existing_val.isEqualHard(redecl_val);
+        existing_val.discard(&xsink);
+        redecl_val.discard(&xsink);
+        if (xsink) {
+            qore_program_private::addParseException(getProgram(), xsink);
+            err = -1;
+        }
+        if (equal) {
+            continue;
+        }
+        std::string nspath;
+        getPath(nspath, true);
+        const char* existing_module = existing->getModuleName();
+        // only the constant of a module is compared (q_inherited_api_redeclaration())
+        assert(existing_module);
+        const char* redecl_module = redecl->getModuleName();
+        std::string by(redecl_module ? std::string("module \"") + redecl_module + "\"" : "code outside a module");
+        parse_error(*redecl->loc, "constant \"%s\" has already been defined in namespace \"%s\" by module \"%s\"; %s "
+            "cannot declare it again with %s", cname, nspath.c_str(), existing_module, by.c_str(),
+            comparable ? "another value"
+                : "a value that cannot be compared with it when it is parsed (ex: one that is only known at run time)");
+        err = -1;
+    }
+    // the redeclarations are no longer needed
+    ExceptionSink xsink;
+    pending_const_redecls.clear(&xsink);
+    if (xsink) {
+        qore_program_private::addParseException(getProgram(), xsink);
+        err = -1;
+    }
+    return err;
 }
 
 int qore_ns_private::parseInitTypedefs() {
@@ -5252,6 +5345,9 @@ void qore_ns_private::parseCommit() {
     pending_const_exports.clear();
     pending_enum_exports.clear();
     pending_typedef_exports.clear();
+    // compared and released when the constants were initialized (qore#9159)
+    assert(pending_const_redecls.empty());
+    pending_const_redecls.clear(nullptr);
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5272,6 +5368,9 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
 
     // delete pending global variable declarations
     pend_gvblist.clear();
+
+    // the redeclarations of constants of other modules that were not compared with them (qore#9159)
+    pending_const_redecls.clear(xsink);
 
     if (atomic_rollback) {
         // Atomic rollback: only remove items tracked in pending_*_names (items committed in prior transactions are

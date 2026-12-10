@@ -1461,9 +1461,12 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     again a declaration that the parent @ref Qore::Program "Program's" own code made.  A public class, constant or
     enum of another module that a @ref Qore::Program "Program" has, because it requires that module, with or without
     \c reexport, or because it inherited it, is kept in the same way when a module's source or code outside a module
-    declares it again as public, also when the declaration differs; the module does not export it, as it is not its
-    own declaration.  A hashdecl, typedef or function of another module that is declared again is a duplicate, and
-    the parse fails.
+    declares it again as public; the module does not export it, as it is not its own declaration.  A constant declared
+    again in this way must have the value of the other module's constant, and an enum its base type and its members
+    with their values in the same order: they are compared once the values of the parse are initialized, and a
+    redeclaration with another value, or with a value that is only known at run time, is a parse error that names
+    both modules.  A class of another module declared again is kept without a comparison.  A hashdecl, typedef or
+    function of another module that is declared again is a duplicate, and the parse fails.
 
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's

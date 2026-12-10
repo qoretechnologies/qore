@@ -184,7 +184,7 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
             n.remove(i);
         } else if (QoreEnumDecl* existing = ns.enumList.find(i->first)) {
             qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
-            const qore_enum_decl_private* new_priv = qore_enum_decl_private::get(*i->second);
+            qore_enum_decl_private* new_priv = qore_enum_decl_private::get(*i->second);
             // A child Program can parse a user module that redeclares public API enums inherited from the parent
             // Program: the inherited enum is kept and the parsed declaration dropped, as given by
             // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136)
@@ -194,6 +194,21 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
             if (redecl == QoreInheritedRedeclaration::DUPLICATE) {
                 parse_error(*new_priv->getParseLocation(), "enum '%s' has already been defined in namespace '%s'",
                     i->first, ns.name.c_str());
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
+                // the enum of another module: the redeclaration must have its base type and its members with their
+                // values, in their order, or the code of the parse would use other values than the ones that it
+                // declares (qore#9159); parseEqual() evaluates the values of the redeclaration's members, as
+                // EnumList::parseInit() does, which needs no context
+                if (!new_priv->parseEqual(*existing_priv)) {
+                    const char* existing_module = existing_priv->getModuleName();
+                    // only the enum of a module is compared (q_inherited_api_redeclaration())
+                    assert(existing_module);
+                    const char* new_module = new_priv->getModuleName();
+                    std::string by(new_module ? std::string("module '") + new_module + "'" : "code outside a module");
+                    parse_error(*new_priv->getParseLocation(), "enum '%s' has already been defined in namespace "
+                        "'%s' by module '%s'; %s cannot declare it again with another base type or other members or "
+                        "values", i->first, ns.name.c_str(), existing_module, by.c_str());
+                }
             } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
                 // the Program declares the enum, so it exports the inherited one as its own from now on; the copy of
                 // the enum is the Program's own.  The record for the rollback is allocated before the setting is
