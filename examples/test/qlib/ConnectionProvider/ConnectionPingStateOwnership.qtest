@@ -7,10 +7,12 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires Logger
 %requires ConnectionProvider
 %requires ServerSentEventClient
 %requires WebSocketClient
+%requires ../../TestInterpreter.qm
 
 %exec-class ConnectionPingStateOwnershipTest
 
@@ -196,12 +198,14 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             \pingCallbackExploitBlockedTest());
         addTestCase("subclass pingIntern() override and host PollingConnectionMonitor paths still work",
             \subclassAndMonitorPathTest());
-        addTestCase("real ServerSentEventConnection and WebSocketConnection pingIntern() work for PO_NO_NETWORK borrower",
+        addTestCase("real ServerSentEventConnection and WebSocketConnection pingIntern() work for PO_NO_EXTERNAL_INFO borrower",
             \realSseAndWsPingInternTest());
         addTestCase("PO_NO_NETWORK PollingConnectionMonitor on lent connection does not mutate state or hang stop()",
             \poRestrictedPollingMonitorTest());
         addTestCase("deserialized connection is owned by the deserializing Program and ignores forged creator_program_id",
             \deserializedOwnershipTest());
+        addTestCase("library-mode ConnectionProvider enforces handlePingFailed/Success ownership for sandboxed and tenant borrowers",
+            \libraryModeOwnershipTest());
         set_return_value(main());
     }
 
@@ -636,24 +640,30 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             srv.listen();
             int port = srv.getSocketInfo().port;
             Counter done(1);
+            Queue srv_errs();
             background sub () {
                 on_exit done.dec();
+                on_exit srv.close();
                 try {
                     *Socket cli = srv.accept(5s);
                     if (cli) {
+                        on_exit cli.close();
                         cli.readHTTPHeader(5s);
                         cli.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
-                        cli.close();
                     }
-                } catch () {}
-                srv.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    srv_errs.push(ex);
+                }
             }();
             on_exit done.waitForZero();
             ServerSentEventClient::ServerSentEventConnection sse({
                 "name": "real-sse", "desc": "test", "url": sprintf("sse://127.0.0.1:%d/", port),
             }, {"monitor": False});
             hash<PingInfo> pr = ppo.callFunction("doPing", sse);
-            assertTrue(pr.ok, "PO_NO_NETWORK borrower ping() on real ServerSentEventConnection succeeds: "
+            done.waitForZero();
+            assertEq(0, srv_errs.size(), "SSE loopback server had no unexpected errors: "
+                + (srv_errs.size() ? get_exception_string(srv_errs.get()) : ""));
+            assertTrue(pr.ok, "PO_NO_EXTERNAL_INFO borrower ping() on real ServerSentEventConnection succeeds: "
                 + (pr.info ?? ""));
             assertTrue(sse.up, "real ServerSentEventConnection marked up");
             assertEq("OK", sse.status, "real ServerSentEventConnection status OK");
@@ -666,28 +676,41 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             srv.listen();
             int port = srv.getSocketInfo().port;
             Counter done(1);
+            Queue srv_errs();
             background sub () {
                 on_exit done.dec();
+                on_exit srv.close();
                 try {
                     *Socket cli = srv.accept(5s);
                     if (cli) {
+                        on_exit cli.close();
                         hash<auto> hdr = cli.readHTTPHeader(5s);
                         string key = hdr."sec-websocket-key" ?? "";
                         string accept = make_base64_string(SHA1_bin(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
                         cli.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                             "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept));
-                        try { cli.recv(1024, 1s); } catch () {}
-                        cli.close();
+                        try {
+                            cli.recv(1024, 1s);
+                        } catch (hash<ExceptionInfo> ex) {
+                            # Client closes immediately after 101 handshake; EOF/reset/timeout on drain is expected
+                            if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-TIMEOUT" && ex.err != "SOCKET-RECV-ERROR") {
+                                rethrow;
+                            }
+                        }
                     }
-                } catch () {}
-                srv.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    srv_errs.push(ex);
+                }
             }();
             on_exit done.waitForZero();
             WebSocketClient::WebSocketConnectionObject ws({
                 "name": "real-ws", "desc": "test", "url": sprintf("ws://127.0.0.1:%d/", port),
             }, {"monitor": False});
             hash<PingInfo> pr = ppo.callFunction("doPing", ws);
-            assertTrue(pr.ok, "PO_NO_NETWORK borrower ping() on real WebSocketConnection succeeds: "
+            done.waitForZero();
+            assertEq(0, srv_errs.size(), "WebSocket loopback server had no unexpected errors: "
+                + (srv_errs.size() ? get_exception_string(srv_errs.get()) : ""));
+            assertTrue(pr.ok, "PO_NO_EXTERNAL_INFO borrower ping() on real WebSocketConnection succeeds: "
                 + (pr.info ?? ""));
             assertTrue(ws.up, "real WebSocketConnection marked up");
             assertEq("OK", ws.status, "real WebSocketConnection status OK");
@@ -695,30 +718,37 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
     }
 
     poRestrictedPollingMonitorTest() {
-        # S1: A PO_NO_NETWORK program running PollingConnectionMonitor on a host-lent connection must NOT mutate
+        # R1: A PO_NO_NETWORK program running PollingConnectionMonitor on a host-lent connection must NOT mutate
         # the host connection's state, and must NOT skip releasePollOperation()/rescheduling or hang mon.stop().
+        # Asserts releasePollOperation() count and that cache{name}.spop is cleared after each refused update
+        # (kills mutant removing on_exit { releasePollOperation(name); cache{name}.start = now_us(); }).
         string mon_src = "
             class PoMonitor inherits PollingConnectionMonitor {
                 private {
                     Queue done();
+                    int release_count = 0;
                 }
                 constructor() : PollingConnectionMonitor() {
                     ping_timeout = 5s;
                     ping_repeat = 50ms;
                 }
-                string waitOne() {
+                hash<auto> waitOne() {
                     return done.get(5s);
+                }
+                private releasePollOperation(string name) {
+                    ++release_count;
+                    PollingConnectionMonitor::releasePollOperation(name);
                 }
                 private handlePingSuccess(string name, date delta, *bool oldok) {
                     PollingConnectionMonitor::handlePingSuccess(name, delta, oldok);
-                    done.push(\"OK\");
+                    done.push({\"result\": \"OK\", \"spop_cleared\": !exists cache{name}.spop, \"releases\": release_count});
                 }
                 private handlePingFailed(string name, date delta, hash<ExceptionInfo> ex) {
                     PollingConnectionMonitor::handlePingFailed(name, delta, ex);
-                    done.push(\"error\");
+                    done.push({\"result\": \"error\", \"spop_cleared\": !exists cache{name}.spop, \"releases\": release_count});
                 }
             }
-            list<string> sub runTwoPingsAndStop(AbstractConnection conn) {
+            list<hash<auto>> sub runTwoPingsAndStop(AbstractConnection conn) {
                 PoMonitor mon();
                 on_exit mon.stop();
                 mon.add(conn);
@@ -732,8 +762,13 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         MonitorTestConnection c1("mon-lent-ok", "test", "pingstatetest://host.invalid", {"monitor": True});
         c1.handlePingFailed(0s, "HOST-DOWN: keep");
         c1.fail_ping = False;
-        list<string> r1 = p.callFunction("runTwoPingsAndStop", c1);
-        assertEq(("OK", "OK"), r1, "PO_NO_NETWORK monitor completed and rescheduled without dropping connection");
+        list<hash<auto>> r1 = p.callFunction("runTwoPingsAndStop", c1);
+        assertEq(("OK", "OK"), (r1[0].result, r1[1].result),
+            "PO_NO_NETWORK monitor completed and rescheduled without dropping connection");
+        assertTrue(r1[0].spop_cleared && r1[1].spop_cleared,
+            "PO_NO_NETWORK monitor cleared cache{name}.spop after refused handlePingSuccess()");
+        assertEq((1, 2), (r1[0].releases, r1[1].releases),
+            "PO_NO_NETWORK monitor called releasePollOperation() on each refused handlePingSuccess()");
         assertFalse(c1.up, "PO_NO_NETWORK monitor did not flip host conn up");
         assertEq("HOST-DOWN: keep", c1.status, "PO_NO_NETWORK monitor did not overwrite host status");
 
@@ -741,8 +776,13 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         MonitorTestConnection c2("mon-lent-fail", "test", "pingstatetest://host.invalid", {"monitor": True});
         c2.handlePingSuccess(0s);
         c2.fail_ping = True;
-        list<string> r2 = p.callFunction("runTwoPingsAndStop", c2);
-        assertEq(("error", "error"), r2, "PO_NO_NETWORK monitor failure path completed and rescheduled");
+        list<hash<auto>> r2 = p.callFunction("runTwoPingsAndStop", c2);
+        assertEq(("error", "error"), (r2[0].result, r2[1].result),
+            "PO_NO_NETWORK monitor failure path completed and rescheduled");
+        assertTrue(r2[0].spop_cleared && r2[1].spop_cleared,
+            "PO_NO_NETWORK monitor cleared cache{name}.spop after refused handlePingFailed()");
+        assertEq((1, 2), (r2[0].releases, r2[1].releases),
+            "PO_NO_NETWORK monitor called releasePollOperation() on each refused handlePingFailed()");
         assertTrue(c2.up, "PO_NO_NETWORK monitor did not flip host conn down");
         assertEq("OK", c2.status, "PO_NO_NETWORK monitor did not overwrite host OK status");
     }
@@ -789,5 +829,75 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         assertTrue(dr.u1, "deserializing Program owns connection despite forged creator_program_id (success)");
         assertFalse(dr.u2, "deserializing Program owns connection despite forged creator_program_id (failed)");
         assertEq("DESER-OWN-DOWN", dr.s2, "deserializing Program can set status on deserialized connection");
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    libraryModeOwnershipTest() {
+        # F1/N1: Run a child qore process WITHOUT %prepend-module-path and WITH QORE_MODULE_DIR=<repo>/qlib so that
+        # ConnectionProvider is loaded as trusted library code (the installed placement). Moving
+        # SandboxManager::checkSecretAccess() behind a helper method in AbstractConnection would then see the
+        # library-module frame and fail open — this test catches that regression even in CI's default prepend setup.
+        FsUtil::TmpDir tmp("qore-9213-lib-");
+        string child_path = tmp.path + "/child.qr";
+        File f();
+        f.open2(child_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%no-child-restrictions\n"
+            "%requires ConnectionProvider\n"
+            "const BorrowerSrc = \"%modern\n"
+            "%requires ConnectionProvider\n"
+            "string sub tryFailStr(AbstractConnection c) {\n"
+            "    try { c.handlePingFailed(0s, \\\"FORGED\\\"); return \\\"ALLOWED\\\"; }\n"
+            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "}\n"
+            "string sub tryFailEx(AbstractConnection c) {\n"
+            "    try { c.handlePingFailed(0s, <ExceptionInfo>{\\\"err\\\": \\\"E\\\", \\\"desc\\\": \\\"D\\\"}); return \\\"ALLOWED\\\"; }\n"
+            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "}\n"
+            "string sub trySuccess(AbstractConnection c) {\n"
+            "    try { c.handlePingSuccess(0s); return \\\"ALLOWED\\\"; }\n"
+            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "}\n"
+            "\";\n"
+            "HttpConnection hc(\"lib-http\", \"test\", \"http://127.0.0.1:1\", {\"monitor\": False});\n"
+            "SandboxManager sm_sbx();\n"
+            "Program ps(PO_NEW_STYLE);\n"
+            "ps.setSandboxManager(sm_sbx);\n"
+            "ps.parse(BorrowerSrc, \"sbx-lib\");\n"
+            "SandboxManager sm_ten();\n"
+            "sm_ten.setIsolationDomain(\"tenant-lib\");\n"
+            "Program pt(PO_NEW_STYLE);\n"
+            "pt.setSandboxManager(sm_ten);\n"
+            "pt.parse(BorrowerSrc, \"ten-lib\");\n"
+            "foreach hash<auto> row in (({\"lbl\": \"sbx\", \"p\": ps}, {\"lbl\": \"ten\", \"p\": pt})) {\n"
+            "    hc.handlePingSuccess(0s);\n"
+            "    string e1 = row.p.callFunction(\"tryFailStr\", hc);\n"
+            "    string e2 = row.p.callFunction(\"tryFailEx\", hc);\n"
+            "    bool u_after_fail = hc.up;\n"
+            "    string s_after_fail = hc.status;\n"
+            "    hc.handlePingFailed(0s, \"HOST-DOWN\");\n"
+            "    string e3 = row.p.callFunction(\"trySuccess\", hc);\n"
+            "    bool u_after_ok = hc.up;\n"
+            "    string s_after_ok = hc.status;\n"
+            "    printf(\"%s:%s:%s:%y:%s:%s:%y:%s\\n\", row.lbl, e1, e2, u_after_fail, s_after_fail,\n"
+            "        e3, u_after_ok, s_after_ok);\n"
+            "}\n");
+        f.close();
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string mod_path = qlib + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        int rc;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s -b --enable-debug %s", shellQuote(libdir), shellQuote(libdir), shellQuote(libdir),
+            shellQuote(mod_path), shellQuote(qore_bin), shellQuote(child_path)), \rc);
+        assertEq(0, rc, "library-mode child exited cleanly: " + out);
+        string expected = "sbx:PERMISSION-DENIED:PERMISSION-DENIED:True:OK:PERMISSION-DENIED:False:HOST-DOWN\n"
+            "ten:PERMISSION-DENIED:PERMISSION-DENIED:True:OK:PERMISSION-DENIED:False:HOST-DOWN\n";
+        assertEq(expected, out, "library-mode ConnectionProvider refuses handlePingFailed/Success for sandboxed and tenant borrowers");
     }
 }

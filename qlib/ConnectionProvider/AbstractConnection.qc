@@ -924,8 +924,8 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @return a @ref PingInfo hash
 
-        A successful ping marks the connection up (@ref handlePingSuccess()), and a failed ping marks it down
-        (@ref handlePingFailed()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
+        A successful ping marks the connection up (@ref handlePingSuccessIntern()), and a failed ping marks it down
+        (@ref handlePingFailedIntern()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
 
         An automatic ping (@ref PF_AUTOMATIC_PING) of a connection whose automatic pings are disabled (the
         \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
