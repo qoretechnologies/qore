@@ -3687,7 +3687,7 @@ db.getAlignSql(schema, callback_opts);
     @endcode
 
     The flag changes the object without the database, so only code that may use the object's connection gives it (see
-    @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+    @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
 
     @subsection sqlarg_callback SQL Operation Callback Closure or Call Reference
 
