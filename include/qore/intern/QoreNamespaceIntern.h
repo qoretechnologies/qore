@@ -113,7 +113,8 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
     module does not export it, as it is not its own (qore#8948).  A constant or an enum declared again must have the
     value, or the members and values, of the other module's: the redeclaration is compared with it, and one that
     differs is an error, as the code of the parse would use another value than the one that it declares (qore#9159).
-    A class is kept without a comparison.
+    A class cannot be compared (its API can be the same with other code), so the redeclaration of another module's
+    class is an error, as in Qore 2.2.1 (qore#9159).
 
     @param existing_module the module of the declaration that the namespace has, if any
     @param new_module the module of the declaration that the parse makes, if any

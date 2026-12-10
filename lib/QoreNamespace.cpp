@@ -6652,7 +6652,9 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
             // EnumList::assimilate() keeps a public enum of an imported namespace in place of a public one that the
-            // parse declares again, whatever its module (q_inherited_api_redeclaration(), qore#8948, qore#9136)
+            // parse declares again, or refuses the redeclaration of another module's enum with other members or
+            // values (q_inherited_api_redeclaration(), qore#8948, qore#9136, qore#9159): either way the parsed enum's
+            // value namespace is dropped
             if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
@@ -6670,8 +6672,10 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
             TypedefEntry* existing = ti->second;
             // a child Program can parse a user module that redeclares a public typedef inherited from the parent
             // Program: the inherited typedef is kept and the parsed one dropped, as given by
-            // q_inherited_redeclaration() (qore#8975), as for classes, constants and enums (#5331, qore#8948); a
-            // typedef that the Program's own source declared is a duplicate
+            // q_inherited_redeclaration() (qore#8975), which only typedefs use: a typedef of another module, or of code
+            // outside a module redeclaring a module's typedef, is a duplicate (classes, constants and enums use
+            // q_inherited_api_redeclaration(), qore#9136, qore#9159); a typedef that the Program's own source declared
+            // is a duplicate
             QoreInheritedRedeclaration redecl = (imported && (existing->inherited || existing->mod_imported)
                     && existing->pub && i->second->pub)
                 ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())

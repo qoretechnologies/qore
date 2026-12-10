@@ -421,7 +421,8 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
             // A child Program can parse a user module that redeclares public API classes inherited from the parent
             // Program: the inherited class is kept and the parsed declaration dropped, as given by
             // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136); a class of another module
-            // (QoreInheritedRedeclaration::KEEP_IF_EQUAL) is kept without a comparison (qore#9159)
+            // (QoreInheritedRedeclaration::KEEP_IF_EQUAL) cannot be compared with the parsed one (an equal API can
+            // have other code), so its redeclaration is an error, as in Qore 2.2.1 (qore#9159)
             QoreInheritedRedeclaration redecl = (ns.imported && qore_class_private::isPublic(*existing)
                     && qore_class_private::isPublic(*i.second.cls))
                 ? q_inherited_api_redeclaration(existing->getModuleName(), i.second.cls->getModuleName())
@@ -436,6 +437,19 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
                 if (ns.classList.setExported(i.first, true) && pending_exports) {
                     pending_exports->push_back(std::move(export_name));
                 }
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL
+                && !qore_class_private::injected(*existing)) {
+                const char* existing_module = existing->getModuleName();
+                // only the class of a module is KEEP_IF_EQUAL (q_inherited_api_redeclaration())
+                assert(existing_module);
+                const char* new_module = i.second.cls->getModuleName();
+                std::string by(new_module ? std::string("module \"") + new_module + "\"" : "code outside a module");
+                std::string nspath;
+                ns.getPath(nspath, true);
+                parse_error(*qore_class_private::get(*i.second.cls)->loc, "class \"%s\" has already been defined in "
+                    "namespace \"%s\" by module \"%s\"; %s cannot declare it again (a class of another module is not "
+                    "compared; use the class of module \"%s\")", i.first, nspath.c_str(), existing_module, by.c_str(),
+                    existing_module);
             } else if (redecl == QoreInheritedRedeclaration::DUPLICATE && !qore_class_private::injected(*existing)) {
                 parse_error(*qore_class_private::get(*i.second.cls)->loc,
                     "class '%s' has already been defined in namespace '%s'", i.first, ns.name.c_str());
