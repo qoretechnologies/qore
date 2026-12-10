@@ -5488,9 +5488,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw RESTCLIENT-ERROR invalid or unsupported serialization option
         */
         setSerialization(string data = "auto") {
-            if (!RestClient::RestClient::DataSerializationOptions{data}) {
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(data)
+                    || !RestClient::RestClient::DataSerializationOptions{data}) {
+                # an option that is not valid in its encoding is described, not written (qore#9006)
                 throw "RESTCLIENT-ERROR",
-                    sprintf("data serialization option %y is unknown; valid options: %y", data,
+                    sprintf("data serialization option %s is unknown; valid options: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(data),
                         RestClient::RestClient::DataSerializationOptions.keys());
             }
             log(LoggerLevel::DEBUG, "setSerialization() %y", data);
@@ -5525,10 +5528,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (enc == "auto") {
                 seh = RestClient::RestClient::EncodingSupport.firstValue();
             } else {
-                if (!RestClient::RestClient::EncodingSupport{enc}) {
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(enc)
+                        || !RestClient::RestClient::EncodingSupport{enc}) {
                     throw "RESTCLIENT-ERROR",
-                        sprintf("send content encoding option %y is unknown; valid options: %y",
-                            enc, keys RestClient::RestClient::EncodingSupport);
+                        sprintf("send content encoding option %s is unknown; valid options: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(enc),
+                            keys RestClient::RestClient::EncodingSupport);
                 }
                 seh = RestClient::RestClient::EncodingSupport{enc};
             }
