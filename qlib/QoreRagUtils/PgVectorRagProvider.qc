@@ -423,7 +423,7 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
 
         @return the clause, or an empty string if the filter has no criteria
     */
-    private string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
+    private:internal string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
         list<string> where_clauses = ();
         if (filter.where_sql.typeCode() == NT_STRING && filter.where_sql.val()) {
             # Pass-through raw WHERE fragment for users who want full SQL
@@ -442,7 +442,7 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
     }
 
     #! Wraps an identifier in double quotes, escaping any embedded quotes
-    private string quoteIdent(string ident) {
+    private:internal string quoteIdent(string ident) {
         string esc = ident;
         esc =~ s/"/""/g;
         return "\"" + esc + "\"";

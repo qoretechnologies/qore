@@ -735,11 +735,13 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.1
         */
         bool temp_precreated = False;
-
-        hash m_customCopMap = {};
     }
 
     private:internal {
+        # the custom column operators, which only addCustomCopOperator() adds after its check of SQL text: a subclass
+        # does not write it (qore#9135)
+        hash m_customCopMap = {};
+
         # True if the object was created while code without access of its own to the application's data was served
         # (qore#8947): such code may not use it in a query of another table of its connection as a table that it was
         # given (see getSubtableFromObject()).  An object that the library creates for such code is owned by no
@@ -1978,9 +1980,10 @@ list<auto> changes = source_table.getAlignSql(target);
     }
 
     #! setupTable() for a description that the library wrote itself, whose SQL fragments are not the caller's (qore#9135)
-    /** The object must be one that the library created for the call and that no other code holds yet
+    /** The object must be one that the library created for the call and that no other code holds yet; private:internal,
+        so that a subclass cannot take its own description as the library's
     */
-    private setupLibraryTableIntern(hash<auto> desc, *hash<auto> opt) {
+    private:internal setupLibraryTableIntern(hash<auto> desc, *hash<auto> opt) {
         library_description = True;
         on_exit library_description = False;
         setupTableIntern(desc, opt);

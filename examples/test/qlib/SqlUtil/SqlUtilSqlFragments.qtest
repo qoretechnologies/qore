@@ -28,6 +28,7 @@
 %requires FsUtil
 %requires SqlUtil
 %requires DbDataProvider
+%requires dataframe
 %requires ./PgsqlTestIsolation.qm
 
 %exec-class SqlUtilSqlFragmentsTest
@@ -37,6 +38,7 @@ class SqlUtilSqlFragmentsTest inherits QUnit::Test {
         #! the code of every Program
         const Source = "%requires SqlUtil
 %requires DbDataProvider
+%requires dataframe
 
 # the result of a call: \"ok\" or the code of its error (DB-SANDBOX-ERROR also when it is wrapped), and the SQL that it
 # gave, if any
@@ -266,6 +268,11 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             # rows with a list of values, with the operator in every row
             return sprintf(\"%d\", t.bulkInsert({\"id\": iop_seq(value), \"v\": (1, 2)}));
         }
+        case \"bulkInsert iop_seq_currval\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            t.insert({\"id\": iop_seq(\"s_fr\")});
+            return sprintf(\"%d\", t.bulkInsert({\"id\": iop_seq_currval(value), \"v\": (1, 2)}));
+        }
         # the sequence names of insert operators in a record of a table data provider
         case \"DbTableDataProvider createRecord\":
             (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecord({\"id\": iop_seq(value), \"v\": 1});
@@ -279,6 +286,26 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         case \"DbTableDataProvider createRecordsBulk\":
             (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(({\"id\": iop_seq(value), \"v\": 1},
                 {\"id\": iop_seq(value), \"v\": 2}));
+            return;
+        case \"DbTableDataProvider createRecordsBulk hash\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk({\"id\": (iop_seq(value),
+                iop_seq(value)), \"v\": (1, 2)});
+            return;
+        case \"DbTableDataProvider createRecordsShape\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsShape(({\"id\": iop_seq(value),
+                \"v\": 1},), DataProviderShape::RowRecords);
+            return;
+        case \"DbTableDataProvider createRecordsBulk DataFrame\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(new DataFrame({
+                \"id\": (iop_seq(value),), \"v\": (1,)}));
+            return;
+        case \"DbTableDataProvider createRecordsBulk stream\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(new DefaultBulkRecordInterface(10,
+                new DefaultRecordIterator(new ListIterator(({\"id\": iop_seq(value), \"v\": 1},)))));
+            return;
+        case \"DbTableDataProvider createRecordsBulk iterator\":
+            (new DbDataProvider(ds)).getChildProvider(\"t_seq\").createRecordsBulk(new HashListIterator({
+                \"id\": (iop_seq(value),), \"v\": (1,)}));
             return;
         case \"DbTableDataProvider bulk inserter\": {
             AbstractDataProviderBulkOperation op = (new DbDataProvider(ds)).getChildProvider(\"t_seq\")
@@ -450,7 +477,7 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
 
         #! the entry points of the sequence names of insert operators
         const SequenceEntries = ("insert iop_seq", "insert iop_seq_currval", "getInsertArgs make_iop",
-            "insertWithInfo operator hash", "bulkInsert iop_seq");
+            "insertWithInfo operator hash", "bulkInsert iop_seq", "bulkInsert iop_seq_currval");
 
         #! index expressions
         const IndexExpressions = ("(id + 1)", "lower(id)", "id desc", "id); drop table t_data; --");
@@ -713,7 +740,10 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         list<string> invalid = ("\"s fr\"", "x'); drop table t_data; --", "a.b.s_fr", "s_fr; drop table t_data");
         list<hash<auto>> cases = ();
         foreach string entry in (("DbTableDataProvider createRecord", "DbTableDataProvider createRecord currval",
-                "DbTableDataProvider createRecordsBulk", "DbTableDataProvider bulk inserter")) {
+                "DbTableDataProvider createRecordsBulk", "DbTableDataProvider createRecordsBulk hash",
+                "DbTableDataProvider createRecordsShape", "DbTableDataProvider createRecordsBulk DataFrame",
+                "DbTableDataProvider createRecordsBulk stream",
+                "DbTableDataProvider createRecordsBulk iterator", "DbTableDataProvider bulk inserter")) {
             cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": name == "pgsql"), valid;
             # the host takes a quoted name of a sequence that it has
             # on SQLite the currval case inserts with iop_seq("s_fr") first, which fails there
@@ -995,7 +1025,8 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
     #! a Program of the host, which no sandbox governs
     private Program hostProgram(string name) {
         Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
-        map h.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+        map h.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "dataframe");
         h.parse(Source, "host");
         return h;
     }
@@ -1019,7 +1050,8 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
     #! a Program of a tenant that refuses SQL text or not; \a strict leaves out the uncontrolled APIs
     private Program tenant(string name, string domain, bool strict, bool raw_sql) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
-        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "dataframe");
         p.parse(Source, "code");
         SandboxManager sm();
         sm.setUncontrolledApiPolicy(!strict);

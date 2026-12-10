@@ -1682,7 +1682,7 @@ string sql = pk.getTableConstraintSql();
         }
 
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-        string getSqlName() {
+        final string getSqlName() {
             # issue #3544: the common table expression of a recursive query has no schema
             if (recursive_cte) {
                 return sqlite3_get_sql_identifier(name);

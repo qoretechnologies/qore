@@ -219,6 +219,10 @@ on_error table1.rollback();
 
 
     @section tablemapperv1_3_1 TableMapper v1.3.1
+    - the statement, arguments and connection of
+      @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" are \c private:internal and its
+      \c initOptions() is final, so that a subclass does not replace the statement that the constructor checked (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - restricted code and code of a tenant that was only lent a mapper gets no connection from it, nor a statement of
       the connection (@ref TableMapper::AbstractSqlStatementOutboundMapper::getStatement() "getStatement()",
       @ref TableMapper::AbstractSqlStatementOutboundMapper::getRowIterator() "getRowIterator()"), unless it owns the
@@ -2317,10 +2321,15 @@ InboundTableMapperIterator i(input, mapper);
 
     #! provides an outbound data mapper to a raw SQL statement
     public class RawSqlStatementOutboundMapper inherits AbstractSqlStatementOutboundMapper {
-        private {
+        private:internal {
+            # the connection, the SQL statement and its arguments, which the constructor checked: a subclass does
+            # not set them (qore#9135)
             AbstractDatasource m_ds;
             string m_sql;
             *list m_sqlargs;
+        }
+
+        private {
 
             #! option keys for this class
             const OptionKeys = AbstractSqlStatementOutboundMapper::OptionKeys
@@ -2423,7 +2432,9 @@ printf("%Y\n", m.getDataRows());
         }
 
         #! initializes options
-        private initOptions(reference<hash<auto>> opts) {
+        /** final: the SQL statement is the one that the constructor checked (qore#9135)
+        */
+        private final initOptions(reference<hash<auto>> opts) {
             m_ds = opts.datasource;
             m_sql = opts."select";
             m_sqlargs = opts.bind;

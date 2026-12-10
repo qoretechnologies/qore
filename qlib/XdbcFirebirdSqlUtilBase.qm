@@ -2770,7 +2770,7 @@ string sql = db.getSqlIdentifier("Order Date");
         #! returns the name of the table to be used in SQL, as getSqlIdentifier() returns it
         /** @since XdbcFirebirdSqlUtilBase 0.2 a name that is not an ordinary name is quoted in upper case and escaped
         */
-        string getSqlName() {
+        final string getSqlName() {
             return firebird_get_sql_identifier(name);
         }
 

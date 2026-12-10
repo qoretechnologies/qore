@@ -4479,7 +4479,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         @since OracleSqlUtilBase 1.7 a schema or table name that is not an ordinary name is quoted in upper case
     */
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return oracle_get_sql_identifier(name);

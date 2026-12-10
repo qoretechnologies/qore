@@ -196,7 +196,6 @@ SqlUtil::AbstractTable member foreignConstraints
 SqlUtil::AbstractTable member has_check_description
 SqlUtil::AbstractTable member inDb
 SqlUtil::AbstractTable member indexes
-SqlUtil::AbstractTable member m_customCopMap
 SqlUtil::AbstractTable member manual
 SqlUtil::AbstractTable member name
 SqlUtil::AbstractTable member native_case

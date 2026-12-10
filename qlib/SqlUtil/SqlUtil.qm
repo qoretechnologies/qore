@@ -627,6 +627,16 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::AbstractSqlUtilBase::usesDatasource() "AbstractSqlUtilBase::usesDatasource()", the methods of
       @ref SqlUtil::Tables "Tables" that take a datasource, and the methods that give an object the owner of another
       object of the same connection
+    - the methods and members whose SQL the library writes into the statements that it builds and runs as library
+      code are final or \c private:internal (qore#9135): \c getSqlName() of every driver table class, the custom
+      column operators of a table (which only
+      @ref SqlUtil::AbstractTable::addCustomCopOperator() "AbstractTable::addCustomCopOperator()" adds, after its
+      check of SQL text), the statement, arguments, connection and \c initOptions() of
+      @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper", and the WHERE and identifier
+      builders of the PostgreSQL vector store of the QoreRagUtils module; the public static helpers
+      \c PgsqlDatabase::tryExecArgs(), \c PgsqlDatabase::tryExecRaw(), \c MssqlDatabase::tryExecArgs() and
+      \c MssqlDatabase::tryExecRaw() refuse the SQL text of code whose sandbox refuses it (\c DB-SANDBOX-ERROR)
+      unless their immediate caller is library code
 
     The statement of a @ref TableMapper::SqlStatementMapperIterator "SqlStatementMapperIterator" is not the input
     iterator of its base class: the base class gets an iterator of the statement's rows.  The statement of a
@@ -654,7 +664,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @ref DbDataProvider::DbDataProvider "DbDataProvider" are final, \c alignTable() and \c execDdlSql() of
     @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" are \c private:internal, a subclass sets the
     database object of DbDataProviderBase once (with \c setDatabaseObject()), and DbTableDataProvider no longer sets
-    the member \c db of its base class.
+    the member \c db of its base class.  Before %SqlUtil 3.11.0 and %TableMapper 1.3.1 a subclass overrode
+    \c getSqlName() of a driver table class and \c initOptions() of
+    @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper", and wrote \c m_customCopMap of
+    @ref SqlUtil::AbstractTable "AbstractTable" and \c m_ds, \c m_sql and \c m_sqlargs of
+    @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" (qore#9135).
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 

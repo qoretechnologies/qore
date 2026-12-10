@@ -1,0 +1,477 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The library trusts its own code when it runs SQL text, so a subclass that a tenant declares must not put SQL into
+# the statements that the library builds, and the public static helpers that run their caller's SQL must check it
+# (qore#9135):
+# - getSqlName() is final in every driver table class; setupLibraryTableIntern() of AbstractTable, which takes a
+#   description as the library's, the custom column operators of a table (m_customCopMap), the
+#   statement of a RawSqlStatementOutboundMapper and the WHERE and identifier builders of PgVectorRagProvider are
+#   private:internal, and RawSqlStatementOutboundMapper::initOptions() is final
+# - PgsqlDatabase::tryExecArgs()/tryExecRaw() and MssqlDatabase::tryExecArgs()/tryExecRaw() refuse code whose sandbox
+#   refuses SQL text (DB-SANDBOX-ERROR), and run the SQL of code that it allows and of the host
+# - the overridable methods of the library's SQL classes whose names say that they build SQL are listed in
+#   SqlBuildingMethods.txt: a new one needs a decision (final or private:internal, or listed)
+# Run with QORE_SQL_BUILDING_METHODS_UPDATE=1 to rewrite the list from the classes.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires XdbcFirebirdSqlUtilBase
+%requires TableMapper
+%requires QoreRagUtils
+
+%exec-class SqlUtilSqlBuildingGuardsTest
+
+#! a datasource that records the SQL that it is given and runs nothing
+class RecordingDatasource inherits Qore::SQL::AbstractDatasource {
+    private {
+        list<string> sql_log = ();
+    }
+
+    auto exec(string sql, ...) { push sql_log, sql; return 1; }
+    auto execRaw(string sql) { push sql_log, sql; return 1; }
+    auto vexec(string sql, *softlist args) { push sql_log, sql; return 1; }
+    *hash<auto> select(string sql, ...) { push sql_log, sql; }
+    *hash<auto> vselect(string sql, *softlist args) { push sql_log, sql; }
+    *hash<auto> selectRow(string sql, ...) { push sql_log, sql; }
+    *hash<auto> vselectRow(string sql, *softlist args) { push sql_log, sql; }
+    list<auto> selectRows(string sql, ...) { push sql_log, sql; return (); }
+    list<auto> vselectRows(string sql, *softlist args) { push sql_log, sql; return (); }
+    auto selectTyped(string sql, ...) { push sql_log, sql; }
+    auto vselectTyped(string sql, *softlist<auto> arguments) { push sql_log, sql; }
+    auto selectRowsTyped(string sql, ...) { push sql_log, sql; return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> arguments) { push sql_log, sql; return (); }
+    nothing commit() {}
+    nothing rollback() {}
+    nothing beginTransaction() {}
+    nothing close() {}
+    auto getOption(string opt) {}
+    hash<auto> getOptionHash() { return {}; }
+    nothing setOption(string opt, auto value) {}
+    int getCapabilities() { return 0; }
+    string getOSCharset() { return "UTF-8"; }
+    string getDriverName() { return "pgsql"; }
+    string getDriverRealName() { return "pgsql"; }
+    *string getServerVersion() { return "16"; }
+    *string getClientVersion() { return "16"; }
+    bool currentThreadInTransaction() { return False; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 5432; }
+    *string getUserName() { return "test"; }
+    *string getPassword() { return; }
+    *string getDBName() { return "test"; }
+    bool inTransaction() { return False; }
+    string getConfigString() { return "pgsql:test/@test%localhost"; }
+    hash<auto> getConfigHash() { return {}; }
+    list<string> getSql() { return sql_log; }
+}
+
+#! a subclass that declares its own WHERE and identifier builders, which the provider does not call
+class OwnBuildersPgVectorRagProvider inherits QoreRagUtils::PgVectorRagProvider {
+    constructor(hash<QoreRagUtils::VectorStoreConfig> config) : PgVectorRagProvider(config) {
+    }
+
+    private string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
+        return " WHERE 1 = 1; drop table injected_where; --";
+    }
+
+    private string quoteIdent(string ident) {
+        return "injected_ident; drop table x; --";
+    }
+}
+
+public class SqlUtilSqlBuildingGuardsTest inherits QUnit::Test {
+    public {
+        #! the classes whose overridable SQL-building methods are listed
+        const Classes = (
+            "SqlUtil::AbstractTable",
+            "SqlUtil::AbstractDatabase",
+            "Sqlite3SqlUtil::Sqlite3Table",
+            "Sqlite3SqlUtil::Sqlite3Database",
+            "PgsqlSqlUtilBase::PgsqlTable",
+            "PgsqlSqlUtilBase::PgsqlDatabase",
+            "MysqlSqlUtil::MysqlTable",
+            "MysqlSqlUtil::MysqlDatabase",
+            "OracleSqlUtilBase::OracleTable",
+            "OracleSqlUtilBase::OracleDatabase",
+            "MssqlSqlUtilBase::MssqlTable",
+            "MssqlSqlUtilBase::MssqlDatabase",
+            "XdbcFirebirdSqlUtilBase::XdbcFirebirdTable",
+            "XdbcFirebirdSqlUtilBase::XdbcFirebirdDatabase",
+            "TableMapper::RawSqlStatementOutboundMapper",
+            "TableMapper::SqlStatementOutboundMapper",
+            "QoreRagUtils::PgVectorRagProvider",
+        );
+
+        #! the driver table classes, in which getSqlName() is final
+        const TableClasses = (
+            "Sqlite3SqlUtil::Sqlite3Table",
+            "PgsqlSqlUtilBase::PgsqlTable",
+            "MysqlSqlUtil::MysqlTable",
+            "OracleSqlUtilBase::OracleTable",
+            "MssqlSqlUtilBase::MssqlTable",
+            "XdbcFirebirdSqlUtilBase::XdbcFirebirdTable",
+        );
+
+        #! a method name that says that the method builds SQL
+        const SqlMethodRegex = "sql|Sql|SQL|Identifier|quote|Quote|[Ww]here";
+
+        #! the list
+        const ListFile = "SqlBuildingMethods.txt";
+
+        #! the header of the list
+        const ListHeader = "# The method variants of the library's SQL classes whose names say that they build SQL and that a subclass
+# can override (neither final nor private:internal), one per line; checked by SqlUtilSqlBuildingGuards.qtest
+# (qore#9135).  A subclass that a tenant declares can put SQL into the statements that the library builds and runs
+# as library code through such a method: a new one needs a decision, to declare it final or private:internal, or to
+# add it here.
+";
+
+        #! the static helpers that run their caller's SQL: class, method
+        const StaticHelpers = (
+            ("PgsqlSqlUtilBase::PgsqlDatabase", "tryExecRaw"),
+            ("PgsqlSqlUtilBase::PgsqlDatabase", "tryExecArgs"),
+            ("MssqlSqlUtilBase::MssqlDatabase", "tryExecRaw"),
+            ("MssqlSqlUtilBase::MssqlDatabase", "tryExecArgs"),
+        );
+
+        #! the code of the tenant that calls the static helpers
+        const HelperSource = "%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires MssqlSqlUtilBase
+# the result of a static helper: \"ok\" or the code of its error
+string sub helper(AbstractDatasource ds, string cls, string method) {
+    on_exit {
+        try {
+            ds.rollback();
+        } catch () {
+        }
+    }
+    try {
+        switch (cls + \"::\" + method) {
+            case \"PgsqlSqlUtilBase::PgsqlDatabase::tryExecRaw\": PgsqlDatabase::tryExecRaw(ds, \"select 1\"); break;
+            case \"PgsqlSqlUtilBase::PgsqlDatabase::tryExecArgs\": PgsqlDatabase::tryExecArgs(ds, \"select %v\", 1); break;
+            case \"MssqlSqlUtilBase::MssqlDatabase::tryExecRaw\": MssqlDatabase::tryExecRaw(ds, \"select 1\"); break;
+            case \"MssqlSqlUtilBase::MssqlDatabase::tryExecArgs\": MssqlDatabase::tryExecArgs(ds, \"select %v\", 1); break;
+            default: throw \"TEST-ERROR\", cls + \"::\" + method;
+        }
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! subclasses that a tenant declares: the code and the text that the parse error must have
+        const Subclasses = {
+            "getSqlName() override": (
+                "%requires Sqlite3SqlUtil
+class T inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {}
+    string getSqlName() { return \"t; drop table t_data; --\"; }
+}",
+                "cannot override parent class method final Sqlite3Table::getSqlName",
+            ),
+            "m_customCopMap write": (
+                "%requires Sqlite3SqlUtil
+class T inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {}
+    plant() { m_customCopMap.raw = {\"code\": string sub (*string cve, auto arg) { return arg; }}; }
+}",
+                "m_customCopMap",
+            ),
+            "setupLibraryTableIntern() call": (
+                "%requires Sqlite3SqlUtil
+class T inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {}
+    setup() { setupLibraryTableIntern({\"columns\": {\"c\": {\"native_type\": \"int; drop table t_data\"}}}); }
+}",
+                "setupLibraryTableIntern",
+            ),
+            "RawSqlStatementOutboundMapper initOptions() override": (
+                "%requires TableMapper
+class T inherits RawSqlStatementOutboundMapper {
+    constructor(AbstractDatasource ds, string sql, hash<auto> mapv) : RawSqlStatementOutboundMapper(ds, sql, NOTHING, mapv) {}
+    private initOptions(reference<hash<auto>> opts) { opts.select = \"delete from t_data\"; RawSqlStatementOutboundMapper::initOptions(\\opts); }
+}",
+                "cannot override parent class method final RawSqlStatementOutboundMapper::initOptions",
+            ),
+            "RawSqlStatementOutboundMapper m_sql write": (
+                "%requires TableMapper
+class T inherits RawSqlStatementOutboundMapper {
+    constructor(AbstractDatasource ds, string sql, hash<auto> mapv) : RawSqlStatementOutboundMapper(ds, sql, NOTHING, mapv) {
+        m_sql = \"delete from t_data\";
+    }
+}",
+                "m_sql",
+            ),
+            "RawSqlStatementOutboundMapper m_sqlargs write": (
+                "%requires TableMapper
+class T inherits RawSqlStatementOutboundMapper {
+    constructor(AbstractDatasource ds, string sql, hash<auto> mapv) : RawSqlStatementOutboundMapper(ds, sql, NOTHING, mapv) {
+        m_sqlargs = (1,);
+    }
+}",
+                "m_sqlargs",
+            ),
+            "RawSqlStatementOutboundMapper m_ds write": (
+                "%requires TableMapper
+class T inherits RawSqlStatementOutboundMapper {
+    constructor(AbstractDatasource ds, string sql, hash<auto> mapv) : RawSqlStatementOutboundMapper(ds, sql, NOTHING, mapv) {
+        m_ds = ds;
+    }
+}",
+                "m_ds",
+            ),
+        };
+    }
+
+    private {
+        string dir;
+        bool have_sqlite;
+        int seq;
+    }
+
+    constructor() : Test("the SQL-building methods of the library and its SQL helpers in a sandbox", "1.0") {
+        addTestCase("the overridable SQL-building methods are the listed ones", \listTest());
+        addTestCase("the guarded methods and members", \guardedTest());
+        addTestCase("a tenant subclass cannot override or write them", \subclassTest());
+        addTestCase("PgVectorRagProvider calls its own WHERE and identifier builders", \pgVectorTest());
+        addTestCase("the static helpers check the SQL text of their caller", \staticHelperTest());
+        addTestCase("PostgreSQL: the static helpers check the SQL text of their caller", \pgsqlStaticHelperTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        foreach string m in ("SqlUtil", "PgsqlSqlUtilBase", "MssqlSqlUtilBase", "TableMapper") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        have_sqlite = True;
+%endif
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! returns the overridable SQL-building method variants of the class, one line each
+    static list<string> getOverridable(string name) {
+        Class cls = Class::forName(name);
+        list<string> rv = ();
+        foreach AbstractMethod m in (cls.getMethods()) {
+            if (m.isStatic() || !regex(m.getName(), SqlMethodRegex)) {
+                continue;
+            }
+            foreach AbstractMethodVariant v in (m.getVariants()) {
+                if (v.isFinal() || v.getAccessModifierString() == "private:internal") {
+                    continue;
+                }
+                rv += sprintf("%s method %s(%s) %s", name, m.getName(), v.getParamString(),
+                    v.getAccessModifierString());
+            }
+        }
+        return sort(rv);
+    }
+
+    listTest() {
+        list<string> current = ();
+        foreach string name in (Classes) {
+            current += SqlUtilSqlBuildingGuardsTest::getOverridable(name);
+        }
+        string path = get_script_dir() + ListFile;
+        if (ENV.QORE_SQL_BUILDING_METHODS_UPDATE) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(ListHeader + (foldl $1 + $2, (map $1 + "\n", current)));
+            testSkip("the list was rewritten: " + path);
+        }
+        list<string> listed = select ReadOnlyFile::readTextFile(path).split("\n"), $1 && $1 !~ /^#/;
+        hash<string, bool> lh = map {$1: True}, listed;
+        hash<string, bool> ch = map {$1: True}, current;
+        assertEq((), (select current, !lh{$1}) ?? (), "SQL-building methods that a subclass can override were "
+            "added: declare each final or private:internal, or add it to " + ListFile);
+        assertEq((), (select listed, !ch{$1}) ?? (), "listed SQL-building methods are gone or guarded: remove them "
+            "from " + ListFile);
+        # the guarded methods are not listed
+        foreach string name in (TableClasses) {
+            assertFalse(lh{sprintf("%s method getSqlName() public", name)} ?? False, name);
+        }
+    }
+
+    #! the methods and members of qore#9135 are final or private:internal
+    guardedTest() {
+        foreach string name in (TableClasses) {
+            AbstractMethodVariant v = Class::forName(name).getMethod("getSqlName").getVariants()[0];
+            assertTrue(v.isFinal(), name + "::getSqlName()");
+        }
+        assertEq("private:internal", Class::forName("SqlUtil::AbstractTable").getMember("m_customCopMap")
+            .getAccessModifierString());
+        assertEq("private:internal", Class::forName("SqlUtil::AbstractTable").getMethod("setupLibraryTableIntern")
+            .getVariants()[0].getAccessModifierString());
+        Class raw = Class::forName("TableMapper::RawSqlStatementOutboundMapper");
+        assertTrue(raw.getMethod("initOptions").getVariants()[0].isFinal());
+        foreach string m in (("m_ds", "m_sql", "m_sqlargs")) {
+            assertEq("private:internal", raw.getMember(m).getAccessModifierString(), m);
+        }
+        Class pgv = Class::forName("QoreRagUtils::PgVectorRagProvider");
+        foreach string m in (("buildWhere", "quoteIdent")) {
+            assertEq("private:internal", pgv.getMethod(m).getVariants()[0].getAccessModifierString(), m);
+        }
+        # the static helpers keep their public API
+        foreach list<string> h in (StaticHelpers) {
+            AbstractMethod m = Class::forName(h[0]).getMethod(h[1]);
+            assertTrue(m.isStatic(), h.join("::"));
+            assertEq("public", m.getVariants()[0].getAccessModifierString(), h.join("::"));
+        }
+    }
+
+    #! a subclass of a tenant, whose sandbox allows SQL text or not, and of the host cannot override or write them
+    subclassTest() {
+        foreach hash<auto> i in (Subclasses.pairIterator()) {
+            foreach *bool raw_sql in ((NOTHING, False, True)) {
+                string label = sprintf("%s: %s", i.key, !exists raw_sql ? "host" : (raw_sql ? "tenant, SQL text "
+                    "allowed" : "tenant, SQL text refused"));
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+                if (exists raw_sql) {
+                    SandboxManager sm();
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setRawDatasourcePolicy(True);
+                    sm.setIsolationDomain(sprintf("sbg-%d", ++seq));
+                    sm.setRawSqlAllowed(raw_sql);
+                    p.setSandboxManager(sm);
+                }
+                *hash<ExceptionInfo> err;
+                try {
+                    p.parse(i.value[0], "subclass");
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+                assertEq("PARSE-EXCEPTION", err.err, label);
+                string all = err.desc;
+                for (*hash<auto> n = err.next; n; n = n.next) {
+                    all += "\n" + n.desc;
+                }
+                assertTrue(all.find(i.value[1]) >= 0, label + ": " + all);
+            }
+        }
+    }
+
+    #! the provider calls its own builders, not those that a subclass declares
+    pgVectorTest() {
+        RecordingDatasource ds();
+        OwnBuildersPgVectorRagProvider store(<QoreRagUtils::VectorStoreConfig>{
+            "backend": "pgvector",
+            "collection": "embeddings",
+            "options": {"datasource": ds, "dimension": 3},
+        });
+        store.search((0.1, 0.2, 0.3), 5, {"payload_eq": {"a": 1}});
+        store.deleteByIds(("a",));
+        list<string> sql = ds.getSql();
+        assertEq(2, sql.size());
+        foreach string s in (sql) {
+            assertEq(-1, s.find("injected"), s);
+            assertTrue(s =~ /"embeddings"/, s);
+        }
+        assertTrue(sql[0] =~ / WHERE payload @> /, sql[0]);
+    }
+
+    #! the static helpers of a tenant whose sandbox refuses SQL text are refused before the connection is used; those
+    #! of a tenant that allows it and of the host run the SQL (on SQLite, whose savepoints PostgreSQL's helpers use;
+    #! SQL Server's save its transaction, which SQLite does not have)
+    staticHelperTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + "helpers.db");
+        Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map h.loadModule($1), ("sqlite3", "PgsqlSqlUtilBase", "MssqlSqlUtilBase");
+        h.parse(HelperSource, "host");
+        foreach list<string> c in (StaticHelpers) {
+            string host = h.callFunction("helper", new Datasource(cs), c[0], c[1]);
+            assertNeq("DB-SANDBOX-ERROR", host, "host: " + c.join("::"));
+            if (c[0] =~ /Pgsql/) {
+                assertEq("ok", host, "host: " + c.join("::"));
+            }
+            foreach bool strict in ((False, True)) {
+                foreach bool raw_sql in ((False, True)) {
+                    Program p = tenant(sprintf("sbh-%d", ++seq), strict, raw_sql, "sqlite3");
+                    Datasource ds(cs);
+                    SandboxManager::transferObjectToProgram(ds, p);
+                    string label = sprintf("%s, SQL text %s: %s", strict ? "strict tenant" : "tenant",
+                        raw_sql ? "allowed" : "refused", c.join("::"));
+                    assertEq(raw_sql ? host : "DB-SANDBOX-ERROR", p.callFunction("helper", ds, c[0], c[1]), label);
+                }
+            }
+        }
+    }
+
+    #! PostgreSQL's static helpers on PostgreSQL
+    pgsqlStaticHelperTest() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        string cs = ENV.QORE_DB_CONNSTR_PGSQL;
+        foreach list<string> c in (StaticHelpers[0..1]) {
+            foreach bool raw_sql in ((False, True)) {
+                Program p = tenant(sprintf("sbhp-%d", ++seq), False, raw_sql, "pgsql");
+                Datasource ds(cs);
+                SandboxManager::transferObjectToProgram(ds, p);
+                assertEq(raw_sql ? "ok" : "DB-SANDBOX-ERROR", p.callFunction("helper", ds, c[0], c[1]),
+                    sprintf("SQL text %s: %s", raw_sql ? "allowed" : "refused", c.join("::")));
+            }
+        }
+    }
+
+    #! a Program of a tenant with the helpers' code
+    private Program tenant(string domain, bool strict, bool raw_sql, string driver) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (driver, "PgsqlSqlUtilBase", "MssqlSqlUtilBase");
+        p.parse(HelperSource, "tenant");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(!strict);
+        sm.setRawDatasourcePolicy(True);
+        if (driver == "sqlite3") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        sm.setIsolationDomain(domain);
+        sm.setRawSqlAllowed(raw_sql);
+        p.setSandboxManager(sm);
+        return p;
+    }
+}
