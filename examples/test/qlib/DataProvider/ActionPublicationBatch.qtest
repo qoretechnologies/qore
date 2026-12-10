@@ -1316,13 +1316,13 @@ string sub run_with_lock() {
         assertEq(3, first.runs + second.runs, "two walks and the commits of the group before the last");
     }
 
-    #! M1, m3: an action resolved while its callback ran commits nothing; a nested resolution has no batch
+    #! M1, m3: an action resolved while its callback ran commits nothing; a nested resolution has a batch of its own
     resolvedDuringCallbackTest() {
         string app = registerTempApp("PubBatchNested");
         DataProviderActionCatalog::registerAction(action(app, "a", {
             "get_output_type": AbstractDataProviderType sub () {
                 if (++Slot::calls.nested > 1) {
-                    # the call of the nested resolution: it has no batch of its own
+                    # the call of the nested resolution, which has a batch of its own
                     Slot::defer("nested_inner");
                     return new HashDataType("PubBatchNestedA2");
                 }
@@ -1346,9 +1346,10 @@ string sub run_with_lock() {
         assertTrue(SandboxManager::isSharedObject(amap.b.output_type));
         assertEq(0, Slot::commits.nested ?? 0, "the value of an action resolved during its callback is not committed");
         assertFalse(SandboxManager::isSharedObject(Slot::values.nested));
-        # the nested resolution refused the deferral: its caller publishes the value itself
-        assertFalse(Slot::deferred.nested_inner, "a resolution without a batch of its own refuses a deferral");
-        assertEq(0, Slot::commits.nested_inner ?? 0);
+        # the nested resolution of the one action took the deferral in a batch of its own, published and committed it
+        assertTrue(Slot::deferred.nested_inner, "a nested resolution of one action has a batch of its own");
+        assertEq(1, Slot::commits.nested_inner ?? 0, "the nested resolution committed its value once");
+        assertTrue(SandboxManager::isRegisteredObject(Slot::values.nested_inner), "the nested value was published");
     }
 
     #! m2: a batch publication that is stopped or finds a lock busy is raised, and the actions stay pending

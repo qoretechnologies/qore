@@ -1283,10 +1283,11 @@ class DataProviderBatchState {
     the same action can both call its callback; the first result is published, and both threads return it.
 
     @anchor dataprovider_deferred_output_type_publication
-    When a getter resolves the output types of more than one action at once, the output types of each application
-    are published together, in one publication walk, which a schema that the actions share is walked by once.  Each
-    callback has a publication batch of its own, to which a shared object that the callback builds a value for adds
-    the value and the commit that stores it (see DataProvider::DataProvider::deferPublishedObject()).  Only the
+    When a getter resolves output types, the output types of each application are published together, in one
+    publication walk, which a schema that the actions share is walked by once; this holds also for the one action
+    that getAppAction() or getAppActionEx() resolves.  Each callback has a publication batch of its own, to which a
+    shared object that the callback builds a value for adds the value and the commit that stores it (see
+    DataProvider::DataProvider::deferPublishedObject()).  Only the
     values of an action that was not resolved, removed or replaced while its callback ran are published, and the
     commits of only those run, after the publication succeeded and without the catalog lock held.  If the publication
     of the batch is refused, the output types are published one at a time, so that only the actions whose output
@@ -1303,7 +1304,8 @@ class DataProviderBatchState {
     the walk fail as busy.  The walks of an application run one owner lock at a time (no thread holds two type build
     locks for a publication), each taken without the catalog lock, which is taken after it; the output types of the
     application are stored only once all its walks have succeeded, by the last one, whose commits run with its lock
-    still held.  A resolution in a thread that holds an owner lock (one called in a type build) collects no batch.
+    still held.  A resolution in a thread that holds an owner lock (one called in a type build) and a sandboxed
+    resolution collect no batch.
     The batch of one callback holds the values of one owner at most: a value of a second owner is not deferred, and
     the object that built it publishes it itself, with its own owner's lock held, so that no walk reads the values of
     an owner whose lock it does not hold.
@@ -6857,14 +6859,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # Output-type callbacks can lazily load provider modules whose initializers register apps or actions.
             # Never hold the catalog mutex while invoking them.  Two threads asking for the same action both call
             # its callback; the first result is published and the second finds the action resolved.
-            # With more than one callback to call, each callback's values that a shared schema object defers with
-            # DataProvider::deferPublishedObject() are collected and published with the output types of their app.  A
-            # resolution without a batch of its own, also one nested in a callback of an outer resolution, collects
-            # nothing: a deferral in it is refused, and its caller publishes the value itself
-            # nor does one in a thread that holds the lock of a schema object (in a type build of a REST schema): the
-            # batch takes the locks of the objects that own its deferred values (see publishAppBatch())
-            bool use_pub_batch = pending.size() > 1 && !SandboxManager::isSandboxed()
-                && !DataProvider::holdsSchemaLock();
+            # Each callback's values that a shared schema object defers with DataProvider::deferPublishedObject() are
+            # collected and published with the output types of their app, also with one callback to call: the output
+            # type of a REST schema action reaches its schema, which the walk of the batch reads with the schema's
+            # lock held (see publishAppBatch()), and a walk without the lock would fail as busy beside a type build of
+            # the schema in another thread (qore#6947).  A sandboxed resolution collects nothing (a deferral in it is
+            # refused, and its caller publishes the value itself), nor does one in a thread that holds the lock of a
+            # schema object (in a type build of a REST schema): the batch takes the locks of the objects that own its
+            # deferred values
+            bool use_pub_batch = !SandboxManager::isSandboxed() && !DataProvider::holdsSchemaLock();
             *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
             on_exit _dp_pub_batch = prev_pub_batch;
             remove _dp_pub_batch;

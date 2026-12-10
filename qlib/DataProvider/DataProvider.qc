@@ -1265,7 +1265,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Adds a value and the commit that stores it to the publication batch of the output-type callback that runs
-    /** When the catalog resolves the deferred output types of more than one action at once (see
+    /** When the catalog resolves deferred output types (see
         @ref dataprovider_deferred_output_type_publication), host code calls each callback with a publication batch of
         its own: a shared object that the callback builds a value for (such as a \c RestSchemaActionOperation of the
         RestSchemaActions module that builds its response type) passes the value and the commit that stores it here

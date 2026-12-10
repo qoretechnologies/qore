@@ -233,6 +233,12 @@ class PublicationBuildLockTest inherits QUnit::Test {
         addTestCase("a resolution in a type build of another schema collects no batch", \nestedBuildTest());
         addTestCase("the callback of an operation that no registration reached defers nothing",
             \unregisteredOperationTest());
+        addTestCase("a type build holding the schema while a single-action read walks a committed response type",
+            \singleCommittedBusyTest());
+        addTestCase("a single-action read publishes a response type that it builds with the schema's lock",
+            \singlePendingOwnerTest());
+        addTestCase("first single-action reads beside direct reads of the response types and type builds",
+            \committedSingleStressTest());
         set_return_value(main());
     }
 
@@ -362,7 +368,83 @@ class PublicationBuildLockTest inherits QUnit::Test {
 %endif
     }
 
-    committedStressTest() {
+    #! The committed response type that a single-action read publishes is walked with the schema's lock held, as
+    #! in a read of the app's actions: a type build of another thread that holds the schema makes the read wait, not
+    #! fail as busy (qore#6947)
+    singleCommittedBusyTest() {
+%ifdef QoreDebug
+        Counter start(0);
+        Counter b_held(1);
+        Counter b_go(1);
+        on_exit PublicationBuildLockTest::release(b_go);
+        hash<auto> fixture = registerRestApp("PblSingleCommitted");
+        OpenApi3Schema schema = fixture.schema;
+        # the response type is committed before the catalog reads the action (a direct read of the operation)
+        AbstractDataProviderType committed = fixture.set.getOperationEx("get-node").getResponseType();
+        assertFalse(fixture.set.getOperationEx("get-node").isResponseTypePending(), "the premise: committed");
+        Queue events();
+        # the hook runs in the publishing thread before it takes the schema's lock (in the code before the fix, the
+        # single action's output type was walked with no lock)
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            events.push({"event": "lock", "owner": owner});
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        Queue b_done();
+        background PublicationBuildLockTest::holdSchema(schema, start, b_held, b_go, b_done);
+        # the type build of the other thread holds the schema before the read starts; the committed type's callback
+        # takes no lock
+        b_held.waitForZero(Deadline);
+        assertEq(0, b_held.getCount(), "the premise: the type build holds the schema");
+        background PublicationBuildLockTest::readAction(events, fixture.app, "get-node");
+        hash<auto> first = events.get(Deadline);
+        # the type build ends: the publication either took the lock after it, or failed before
+        b_go.dec();
+        hash<auto> result = (first.event == "lock") ? events.get(Deadline) : first;
+        assertEq("done", result.event);
+        assertEq("ok", result.value, "the single-action read does not fail as busy");
+        assertEq("built", b_done.get(Deadline), "the type build of the other thread ended");
+        assertEq("lock", first.event, "the publication waited for the type build");
+        assertTrue(first.owner == schema, "the owner of the walk is the schema");
+        assertTrue(DataProviderActionCatalog::getAppActionEx(fixture.app, "get-node").output_type === committed,
+            "the output type is the committed type");
+%else
+        testSkip("requires a debug build (dbg_object_with_write_lock())");
+%endif
+    }
+
+    #! A single-action read whose callback builds the response type publishes it in one walk with the schema's lock
+    #! held, and commits it after (qore#6947)
+    singlePendingOwnerTest() {
+%ifdef QoreDebug
+        hash<auto> fixture = registerRestApp("PblSinglePending");
+        OpenApi3Schema schema = fixture.schema;
+        assertTrue(fixture.set.getOperationEx("get-node").isResponseTypePending(), "the premise: not built yet");
+        list<hash<auto>> walks = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push walks, {"app": app, "owner": owner};
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        AbstractDataProviderType type = DataProviderActionCatalog::getAppActionEx(fixture.app, "get-node").output_type;
+        assertEq(1, walks.size(), "one walk with an owner's lock");
+        assertEq(fixture.app, walks[0].app);
+        assertTrue(walks[0].owner == schema, "the owner of the walk is the schema");
+        assertFalse(fixture.set.getOperationEx("get-node").isResponseTypePending(), "the response type was committed");
+        assertTrue(type === fixture.set.getOperationEx("get-node").getResponseType(),
+            "the output type is the committed type");
+        assertTrue(SandboxManager::isRegisteredObject(type), "the output type is published");
+        # the other action is still to be resolved
+        assertTrue(fixture.set.getOperationEx("list-nodes").isResponseTypePending(), "the other action is not built");
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
+%endif
+    }
+
+    #! As committedStressTest(), with the catalog read of one action at a time
+    committedSingleStressTest() {
+        committedStressTest(True);
+    }
+
+    committedStressTest(*bool single) {
         # each iteration: a new app on a new schema; one thread reads the app from the catalog for the first time,
         # one reads the response types of its operations directly, one runs type builds of the schema; they start
         # together
@@ -373,7 +455,7 @@ class PublicationBuildLockTest inherits QUnit::Test {
             OpenApi3Schema schema = fixture.schema;
             Counter start(1);
             Queue done();
-            background PublicationBuildLockTest::stressReadApp(start, done, fixture.app);
+            background PublicationBuildLockTest::stressReadApp(start, done, fixture.app, single);
             background PublicationBuildLockTest::stressReadTypes(start, done, fixture.set);
             background PublicationBuildLockTest::stressBuild(start, done, schema);
             start.dec();
@@ -394,11 +476,17 @@ class PublicationBuildLockTest inherits QUnit::Test {
         assertFalse(PublicationBuildLockTest::holdsSchemaLock(), "no lock record is left");
     }
 
-    #! Reads the actions of an app for the first time, when started
-    private static stressReadApp(Counter start, Queue done, string app) {
+    #! Reads the actions of an app for the first time, when started: all at once, or one at a time
+    private static stressReadApp(Counter start, Queue done, string app, *bool single) {
         try {
             start.waitForZero();
-            DataProviderActionCatalog::getActions(app, False);
+            if (single) {
+                foreach string op in (("get-node", "list-nodes")) {
+                    DataProviderActionCatalog::getAppActionEx(app, op);
+                }
+            } else {
+                DataProviderActionCatalog::getActions(app, False);
+            }
             done.push({"who": "catalog"});
         } catch (hash<ExceptionInfo> ex) {
             done.push({"who": "catalog", "err": ex.err + ": " + ex.desc});
@@ -1190,6 +1278,19 @@ class PublicationBuildLockTest inherits QUnit::Test {
                 return False;
             }
             rethrow;
+        }
+    }
+
+    #! Reads one action of an app in this thread: "ok" if it has an output type, or the error
+    private static readAction(Queue events, string app, string action) {
+        try {
+%ifdef QoreDebug
+            on_exit dbg_registration_check_hook();
+%endif
+            hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, action);
+            events.push({"event": "done", "value": exists info.output_type ? "ok" : "no output type"});
+        } catch (hash<ExceptionInfo> ex) {
+            events.push({"event": "done", "value": ex.err});
         }
     }
 
