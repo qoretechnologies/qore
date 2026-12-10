@@ -4912,9 +4912,12 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         /** @return the base path prefix for all requests in this schema
         */
         string getBasePath() {
-            *hash<auto> view = getView();
-            if (view && view.has_base_path) {
-                return view.base_path ?? "/";
+            # read without a call when the thread runs no view, as on the validation path
+            if (rest_schema_views) {
+                *hash<auto> view = getView();
+                if (view && view.has_base_path) {
+                    return view.base_path ?? "/";
+                }
             }
             return getBasePathImpl();
         }
@@ -5038,6 +5041,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @since RestSchemaValidator 2.5
         */
         private *string getEffectiveBasePath(*string own) {
+            # no further call when the thread runs no view, as on the validation path
+            if (!rest_schema_views) {
+                return own;
+            }
             *hash<auto> view = getView();
             return (view && view.has_base_path) ? view.base_path : own;
         }
