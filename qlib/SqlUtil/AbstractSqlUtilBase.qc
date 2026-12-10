@@ -87,8 +87,19 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         @param nopts a hash of options for the table creation string; see @ref SqlUtil::AbstractTable::TableOptions for common options; each driver can support additional driver-specific options
 
         @throw OPTION-ERROR invalid or unsupported option passed
+        @throw DB-SANDBOX-ERROR code whose sandbox refuses SQL text creates an object of a class that sandboxed code
+        declares (see @ref sqlutil_sandbox_subclasses)
         */
     private constructor(AbstractDatasource nds, *hash nopts) {
+        # the methods of a table or database class write the SQL that the library runs as its own: code whose sandbox
+        # refuses SQL text creates no object of a class that it declares itself (qore#9135); the classes of the
+        # drivers are library code
+        if (SandboxManager::isFromSandboxedProgram(self) && !SandboxManager::isCallerRawSqlAllowed()) {
+            throw "DB-SANDBOX-ERROR", sprintf("code whose sandbox refuses SQL text cannot create an object of class "
+                "%y, which code that a sandbox governs declares: the methods of a subclass of %y write the SQL that "
+                "the library runs (SandboxManager::setRawSqlAllowed()); create an object of a class of a driver",
+                self.className(), self instanceof AbstractTable ? "AbstractTable" : "AbstractDatabase");
+        }
         opts = nopts;
         ds = nds;
 

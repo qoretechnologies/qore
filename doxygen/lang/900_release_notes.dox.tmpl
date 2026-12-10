@@ -92,7 +92,8 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Subclasses Cannot Change the SQL That the Library Builds
     A subclass no longer overrides or writes the methods and members whose SQL the library's table and mapper classes
-    build and run, such as \c getSqlName() of a driver table class (see @ref sqlutil_sandbox_subclasses;
+    build and run, such as \c getSqlName() of a driver table class, and code whose sandbox refuses SQL text creates no
+    object of a table or database class that sandboxed code declares (see @ref sqlutil_sandbox_subclasses;
     <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8

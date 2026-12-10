@@ -11,6 +11,8 @@
 #   private:internal, and RawSqlStatementOutboundMapper::initOptions() is final
 # - PgsqlDatabase::tryExecArgs()/tryExecRaw() and MssqlDatabase::tryExecArgs()/tryExecRaw() refuse code whose sandbox
 #   refuses SQL text (DB-SANDBOX-ERROR), and run the SQL of code that it allows and of the host
+# - code whose sandbox refuses SQL text creates no object of a table or database class that sandboxed code declares
+#   (a subclass of AbstractTable itself, or of a driver's class, which overrides a method that writes SQL)
 # - the overridable methods of the library's SQL classes whose names say that they build SQL are listed in
 #   SqlBuildingMethods.txt: a new one needs a decision (final or private:internal, or listed)
 # Run with QORE_SQL_BUILDING_METHODS_UPDATE=1 to rewrite the list from the classes.
@@ -259,6 +261,8 @@ class T inherits RawSqlStatementOutboundMapper {
         addTestCase("the guarded methods and members", \guardedTest());
         addTestCase("a tenant subclass cannot override or write them", \subclassTest());
         addTestCase("PgVectorRagProvider calls its own WHERE and identifier builders", \pgVectorTest());
+        addTestCase("a tenant that refuses SQL text creates no table or database object of its own class",
+            \ownClassTest());
         addTestCase("the static helpers check the SQL text of their caller", \staticHelperTest());
         addTestCase("PostgreSQL: the static helpers check the SQL text of their caller", \pgsqlStaticHelperTest());
         set_return_value(main());
@@ -382,6 +386,109 @@ class T inherits RawSqlStatementOutboundMapper {
                     all += "\n" + n.desc;
                 }
                 assertTrue(all.find(i.value[1]) >= 0, label + ": " + all);
+            }
+        }
+    }
+
+    #! the code of a tenant with a table or database class of its own: \a kind is "direct" (a subclass of
+    #! AbstractTable that implements its abstract methods), "driver" (a subclass of a driver's table class that
+    #! overrides an SQL-building method that a subclass can override) or "database" (a subclass of a driver's
+    #! database class); run() deletes rows of t_data through the object, or creates a driver's object ("library")
+    static string ownClassSource() {
+        string stubs;
+        foreach AbstractMethod m in (Class::forName("SqlUtil::AbstractTable").getMethods()) {
+            foreach AbstractMethodVariant v in (m.getVariants()) {
+                if (!v.isAbstract()) {
+                    continue;
+                }
+                string rt = v.getReturnType().getName();
+                string body;
+                if (m.getName() == "describeImpl") {
+                    body = "return new Columns();";
+                } else if (rt == "bool") {
+                    body = "return False;";
+                } else if (rt != "nothing") {
+                    body = sprintf("throw \"STUB\", %y;", m.getName());
+                }
+                stubs += sprintf("    %s %s %s(%s) { %s }\n", v.getAccessModifierString(), rt == "nothing" ? "" : rt,
+                    m.getName(), v.getParamString(), body ?? "");
+            }
+        }
+        return "%requires SqlUtil
+%requires Sqlite3SqlUtil
+class DirectTable inherits AbstractTable {
+    constructor(AbstractDatasource ds, string n) : AbstractTable(ds, n) {}
+    string getSqlName() { return \"t_data where id = 2 --\"; }
+" + stubs + "}
+class DriverTable inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string n) : Sqlite3Table(ds, n) {}
+    string getColumnSqlName(string col) { return col == \"id\" ? \"id = id or 1 = 1 or id\" : col; }
+}
+class OwnDatabase inherits Sqlite3Database {
+    constructor(AbstractDatasource ds) : Sqlite3Database(ds) {}
+}
+# \"ok\" and the number of rows deleted, or the code of the error
+string sub run(AbstractDatasource ds, string kind) {
+    on_exit ds.commit();
+    try {
+        switch (kind) {
+            case \"direct\": return sprintf(\"ok %d\", (new DirectTable(ds, \"t_data\")).del());
+            case \"driver\": return sprintf(\"ok %d\", (new DriverTable(ds, \"t_data\")).del({\"id\": 5}));
+            case \"database\": new OwnDatabase(ds); return \"ok 0\";
+            case \"library\": return sprintf(\"ok %d\", (new Sqlite3Table(ds, \"t_data\")).del({\"id\": 5}));
+        }
+        throw \"TEST-ERROR\", kind;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    #! code whose sandbox refuses SQL text creates no object of a table or database class that it declares, whose
+    #! methods would write the SQL that the library runs as its own; code that a sandbox allows it, and the host, do
+    ownClassTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        string src = SqlUtilSqlBuildingGuardsTest::ownClassSource();
+        # deleted rows: the direct class deletes row 2 by its name, the driver's subclass every row by its column
+        hash<string, string> injected = {"direct": "ok 1", "driver": "ok 2", "database": "ok 0", "library": "ok 0"};
+        foreach string kind in (keys injected) {
+            foreach *list<bool> mode in ((NOTHING, (False, False), (True, False), (False, True), (True, True))) {
+                string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("own-%d.db", ++seq));
+                Datasource hds(cs);
+                hds.exec("create table t_data (id integer)");
+                hds.exec("insert into t_data values (1)");
+                hds.exec("insert into t_data values (2)");
+                hds.commit();
+                Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+                map p.loadModule($1), ("sqlite3", "Sqlite3SqlUtil");
+                p.parse(src, "own");
+                string label = kind + ": host";
+                bool refused;
+                if (mode) {
+                    SandboxManager sm();
+                    sm.setUncontrolledApiPolicy(!mode[0]);
+                    sm.setRawDatasourcePolicy(True);
+                    sm.setFilesystemSandboxRoot(dir);
+                    sm.setIsolationDomain(sprintf("sbo-%d", ++seq));
+                    sm.setRawSqlAllowed(mode[1]);
+                    p.setSandboxManager(sm);
+                    label = sprintf("%s: %s, SQL text %s", kind, mode[0] ? "strict tenant" : "tenant",
+                        mode[1] ? "allowed" : "refused");
+                    refused = !mode[1] && kind != "library";
+                }
+                Datasource ds(cs);
+                if (mode) {
+                    SandboxManager::transferObjectToProgram(ds, p);
+                }
+                assertEq(refused ? "DB-SANDBOX-ERROR" : injected{kind}, p.callFunction("run", ds, kind), label);
+                # a refused class deletes nothing
+                if (refused) {
+                    assertEq((1, 2), map $1.id.toInt(), hds.selectRows("select id from t_data order by id"), label);
+                }
+                hds.close();
             }
         }
     }

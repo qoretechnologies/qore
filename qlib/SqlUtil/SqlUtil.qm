@@ -606,7 +606,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 
     Restricted code and code of a tenant that was lent a table or a database object can create the classes of the
     library over it, and subclasses of them that it declares itself; such a class gets no more of the connection than
-    the lent object gives (qore#8977).  The library's classes that are created over a table or a database object that
+    the lent object gives (qore#8977).  Code whose sandbox refuses SQL text
+    (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") creates no object of a
+    subclass of @ref SqlUtil::AbstractTable "AbstractTable" or @ref SqlUtil::AbstractDatabase "AbstractDatabase" that
+    code that a sandbox governs declares (\c DB-SANDBOX-ERROR): the methods of a table or database class write the SQL
+    that the library runs as its own, and a subclass overrides them; it creates the objects of the drivers' classes
+    (qore#9135).  The library's classes that are created over a table or a database object that
     their caller gives (in @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil and
     @ref DbDataProvider) follow one rule:
     - the member that holds the table or the database object, and every member that holds a statement, an iterator or
@@ -827,6 +832,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "NativeTypeMultiWordTypes", @ref SqlUtil::NativeTypeQualifiers "NativeTypeQualifiers" and
       @ref SqlUtil::NativeDefaultFunctions "NativeDefaultFunctions" (see @ref sqlutil_sandbox_sql_fragments;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - code whose sandbox refuses SQL text creates no object of a table or database class that sandboxed code declares,
+      and the methods and members whose SQL the library builds and runs are final or \c private:internal (such as
+      \c getSqlName() of the drivers' table classes; see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
       "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)

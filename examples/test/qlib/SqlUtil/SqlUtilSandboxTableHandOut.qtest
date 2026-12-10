@@ -330,7 +330,7 @@ AbstractTable sub own_table(string connstr, string name) {
         #! the functions of code restricted from database access that puts a table object of its own class in the cache
         const PlantSource = "%requires Sqlite3SqlUtil
 
-# a table of a class of this code, which counts the calls of its code that names the table in SQL
+# a table of a class of this code, which counts the calls of its code that names a column of the table in SQL
 class PlantedTable inherits Sqlite3Table {
     public {
         static int calls = 0;
@@ -339,7 +339,8 @@ class PlantedTable inherits Sqlite3Table {
     constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
     }
 
-    string getSqlName() {
+    # getSqlName() is final (qore#9135): the name of a column, which a query with a where clause writes, is counted
+    string getColumnSqlName(string col) {
         ++calls;
         return \"planted_by_nodb\";
     }
@@ -358,7 +359,7 @@ hash<auto> sub plant(AbstractDatasource ds, string name) {
     }
 }
 
-# the number of calls of the code of the class of this code that names a table in SQL
+# the number of calls of the code of the class of this code that names a column in SQL
 int sub planted_calls() {
     return PlantedTable::calls;
 }
@@ -604,6 +605,8 @@ int sub planted_calls() {
         assertEq("Sqlite3Table", other.className());
         assertEq("other_t", other.getSqlName());
         assertEq((4,), map $1.id.toInt(), other.selectRows());
+        # a query that writes the name of a column, which the planted class would give
+        assertEq((4,), map $1.id.toInt(), other.selectRows({"where": {"id": 4}}));
         assertTrue(other == TableCache::get(key, "other_t"));
         assertEq(0, planter.callFunction("planted_calls"));
     }
