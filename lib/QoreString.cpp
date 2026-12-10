@@ -2199,8 +2199,9 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
 
     const bool keep_bom = (byte_offset > 0 || byte_num == 0) && startsWithGenericBom();
     // move down entries if necessary
-    if (byte_end != len)
+    if (byte_end != len) {
         memmove(ownedBuffer() + byte_offset, ownedBuffer() + byte_end, sizeof(char) * (len - byte_end));
+    }
 
     // calculate new length
     len -= byte_num;
@@ -4816,37 +4817,6 @@ void qore_string_private::abandon_view() {
     dec_view_parent();
 }
 
-int qore_string_private::compute_substr_range(qore_offset_t offset, size_t& byte_offset, size_t& byte_len,
-        ExceptionSink* xsink) const {
-    const char* b = effective_buf();
-    if (!getEncoding()->isMultiByte()) {
-        size_t n_offset = (offset < 0) ? ((size_t)std::max<qore_offset_t>((qore_offset_t)len + offset, 0))
-                                       : (size_t)offset;
-        if (n_offset >= len)
-            return -1;
-        byte_offset = n_offset;
-        byte_len = len - n_offset;
-        return 0;
-    }
-    // multibyte: resolve offset via character count
-    if (offset < 0) {
-        int clength = getLengthFrom(b, 0, xsink);
-        if (xsink && *xsink)
-            return -1;
-        offset = clength + offset;
-        if ((offset < 0) || (offset >= clength))
-            return -1;
-    }
-    size_t start = getByteLenFrom(b, 0, offset, xsink);
-    if (xsink && *xsink)
-        return -1;
-    if (start >= len)
-        return -1;
-    byte_offset = start;
-    byte_len = len - start;
-    return 0;
-}
-
 int qore_string_private::compute_substr_range(qore_offset_t offset, qore_offset_t length, size_t& byte_offset,
         size_t& byte_len, ExceptionSink* xsink) const {
     const char* b = effective_buf();
@@ -5080,8 +5050,21 @@ unsigned int QoreString::getUnicodePointFromBytePos(size_t offset, unsigned& len
 
 QoreString* QoreString::reverse() const {
     QoreString* str = new QoreString(priv->getEncoding());
-    priv->concat_reverse(*str->priv);
+    // the reversed text starts with the last character of the text (qore#8762)
+    str->priv->encoding = priv->concat_reverse_part(*str->priv);
     return str;
+}
+
+const QoreEncoding* qore_string_private::concat_reverse_generic_part(qore_string_private& targ) const {
+    const QoreEncoding* enc = getEncoding();
+    const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+    assert(ep->isGenericUnicode());
+    // a byte order mark is a character of the text, as for length(): it ends the reversed text (qore#9024)
+    concat_reverse(targ);
+    const char* buf = effective_buf();
+    // the reversed text starts with the last character of the text: it is a part of the text that does not start at
+    // its start, tagged by the rule of a part of a string (qore#8762, qore#9024)
+    return ep->getPartEncoding(enc, buf, len, targ.effective_buf(), targ.len, false);
 }
 
 int qore_string_private::concat_reverse_stateful(qore_string_private& targ) const {

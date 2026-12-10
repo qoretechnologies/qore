@@ -37,6 +37,7 @@ QoreStringNode* qore_regex_subject_result(QoreStringNode* utf8, const QoreEncodi
     if (encoding == QCS_UTF8) {
         return utf8;
     }
+    // the conversion tags the result by the rule of every part of a string (qore#9024, qore#8762)
     SimpleRefHolder<QoreStringNode> value(utf8);
     return value->convertEncoding(encoding, xsink);
 }

@@ -533,6 +533,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
         if (!l) {
             return nullptr;
         }
+        // the conversion tags each field by the rule of every part of a string (qore#9024, qore#8762)
         return convert_list_encoding(*l, enc, xsink);
     }
 
@@ -1461,6 +1462,9 @@ string substr = substr(str, -10);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, xsink);
@@ -1487,6 +1491,9 @@ string substr = substr(str, 10, -2);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start, softint len) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, len, xsink);
@@ -1809,6 +1816,9 @@ list<string> t = split("/", "a/b/", False, True); # returns ("a", "b", "")
     a generic \c "UTF-16" or \c "UTF-32" encoding and has a truncated code unit after a leading BOM
 
     @note equivalent to <string>::split(string, bool, bool)
+
+    @note the elements of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding are tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since %Qore 3.0 added the \c keep_trailing_empty parameter
  */

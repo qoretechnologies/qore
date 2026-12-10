@@ -3975,6 +3975,14 @@
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
 
+    - parts of generic \c "UTF-16" and \c "UTF-32" strings that \c reverse(), \c replace(), \c getLine(), \c remove and
+      other operations make could lose a leading U+FEFF or be read in the wrong byte order; they are tagged as every
+      part is (see @ref generic_unicode_string_parts) (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
+
+    - the @ref extract "extract" operator with only an offset gave the part of a string in an encoding whose
+      characters have NUL bytes (ex: \c "UTF-16LE") only up to its first NUL byte
+      (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
+
     - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
       @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
       other bytes (such as EBCDIC) was not parsed, and connection errors gave its password as the host name; it is now

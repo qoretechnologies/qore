@@ -7861,12 +7861,16 @@ static void do_list_value(QoreListNode& v, QoreListNode& l, int64 ind, const Qor
     }
 }
 
+// at_start is set if the first character taken is the first character of the string (qore#8762)
 static int do_string_value(QoreStringNode& v, QoreStringNode& str, int64 ind, ind_set_t& iset, size_t len,
-        bool negative_offsets, ExceptionSink* xsink) {
+        bool negative_offsets, bool& at_start, ExceptionSink* xsink) {
     if (negative_offsets && ind < 0) {
         ind += static_cast<int64>(len);
     }
     if (ind >= 0 && ind < (int64)len) {
+        if (!v.size() && !ind) {
+            at_start = true;
+        }
         iset.insert(ind);
         int cp = str.getUnicodePoint(ind, xsink);
         if (*xsink)
@@ -8037,15 +8041,20 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
                     return;
                 }
                 size_t len = static_cast<size_t>(clen);
-                v = new QoreStringNode(str->getEncoding());
+                // the removed characters are written in the byte order of the string (qore#8762)
+                v = new QoreStringNode(qore_string_private::get(*str)->getEffectiveEncoding());
                 // keep a set of offsets removed to remove them from the list in reverse order
                 ind_set_t iset;
+                // set if the first character taken is the first character of the string (qore#8762)
+                bool at_start = false;
                 ConstListIterator li(rl);
                 while (li.next()) {
                     if (do_string_value(**v, *str, li.getValue().getAsBigInt(), iset, len, negative_offsets,
-                            xsink))
+                            at_start, xsink))
                         break;
                 }
+                // the removed characters are a part of the string, tagged before the string changes (qore#8762)
+                qore_string_private::get(*str)->setTakenPartEncoding(*qore_string_private::get(*v), at_start);
 
                 // now collapse the string by rewriting it without the characters removed
                 // we need to ensure that any exception above does not affect this operation
@@ -8192,7 +8201,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
                 return;
             }
             QoreStringNode* str = lvh.getValue().get<QoreStringNode>();
-            SimpleRefHolder<QoreStringNode> v(new QoreStringNode(str->getEncoding()));
+            // the removed characters are written in the byte order of the string (qore#8762)
+            SimpleRefHolder<QoreStringNode> v(new QoreStringNode(qore_string_private::get(*str)
+                ->getEffectiveEncoding()));
             // a string that is not valid in its encoding has no character count to resolve the indexes against
             // (qore#6595)
             int64 clen = qore_string_private::getCheckedLength(*str, for_del ? "<delete operator>"
@@ -8205,6 +8216,8 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
 
             // keep a set of offsets removed to remove them from the list in reverse order
             ind_set_t iset;
+            // set if the first character taken is the first character of the string (qore#8762)
+            bool at_start = false;
             for (unsigned i = 0; i < sel.size(); ++i) {
                 const QoreValue* rh = &sel[i];
                 bool is_range = (vl[i].getType() == NT_OPERATOR
@@ -8214,16 +8227,18 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
                     ConstListIterator li(rh->get<const QoreListNode>());
                     while (li.next()) {
                         if (do_string_value(**v, *str, li.getValue().getAsBigInt(), iset, len, negative_offsets,
-                                xsink))
+                                at_start, xsink))
                             break;
                     }
                     if (*xsink)
                         break;
                 } else {
-                    if (do_string_value(**v, *str, rh->getAsBigInt(), iset, len, negative_offsets, xsink))
+                    if (do_string_value(**v, *str, rh->getAsBigInt(), iset, len, negative_offsets, at_start, xsink))
                         break;
                 }
             }
+            // the removed characters are a part of the string, tagged before the string changes (qore#8762)
+            qore_string_private::get(*str)->setTakenPartEncoding(*qore_string_private::get(*v), at_start);
 
             // now collapse the string by rewriting it without the characters removed
             // we need to ensure that any exception above does not affect this operation
