@@ -1958,27 +1958,35 @@ ArrayList l();
       of a @ref sandbox_filesystem "sandbox file-system policy" for the sources that these loads and \c %%include
       read; the \c desc of a child module in the \c "child-modules" of a module description is replaced by a note
       when the error was built for code without this option
-    - the process's current directory that a @ref Qore::Dir "Dir" object starts in (since %Qore 3.0): the paths that
-      derive from it (@ref Qore::Dir::path() "Dir::path()", the names of files opened with
-      @ref Qore::Dir::openFile() "Dir::openFile()", the errors of the object's operations and the denials of a
-      @ref sandbox_filesystem "sandbox file-system policy" for them) and the results of @ref Qore::realpath() "realpath()"
-      for relative paths, and for absolute paths whose canonical form shares more leading directories with it than
-      the path given does (ex: \c "/proc/self/cwd"), are given relative to it; see @ref sandbox_fs_dir_cwd
-    - the values of the process-information variables \c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV, which are
-      empty in the %Program and are read empty from other %Programs that are not restricted from external information
-      (see @ref sandbox_program_process_information)
-    - the connections of the host and their credentials (since %Qore 3.0): the
-      @ref connectionprovider_caller_scoped "ConnectionProvider functions" that look connections up by name or list
-      them give code with this option only the connections of modules that resolve names for the calling code
-    .
-    This option, or a sandbox, is the boundary for the host's secrets: code restricted only from other functional
-    domains (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") gets
-    the host's connections with their credentials.
-
-    @par Known Limitation:
-    The following still give paths of the host to code with this option:
-    - the text of an exception that module code raises itself (its \c desc and \c arg), which is that of the module's
-      choosing
+    - the directories of the host in the text of the exceptions that trusted code raises (since %Qore 3.0): when code
+      with this option receives an exception (in the @ref Qore::ExceptionInfo "ExceptionInfo" hash of a catch block or
+      of a callback such as a @ref Qore::Thread::ThreadPool::setTaskErrorCallback() "task error callback", also each
+      chained exception in \c next) that trusted code raised, that is the code of a library module (one in a module
+      directory of the process, also when only such code loads it), of the host and the modules that it loads, or of
+      another %Program without this option, a builtin function or method that such code calls, or a method of a lent
+      object of a class that such code declared, the absolute paths in its \c err, \c desc and \c arg (strings at any
+      depth of its lists and hashes, also their keys) are given by their file names: \c "cannot open '/srv/data/a.csv'"
+      is given as \c "cannot open 'a.csv'".  A path in the code's own files is kept: one equal to or below the sandbox
+      root or an allowed path of its @ref sandbox_filesystem "file-system policy" (and not below a denied path), or in
+      its temporary directory (@ref Qore::Program::setTempDir() "Program::setTempDir()"); the comparison is made with
+      the path as written, with \c "." and \c ".." folded, without accessing the file system.  A path is a word of the
+      text that starts with \c "/", \c "~/", a drive letter and \c ":\\" or \c ":/", or \c "\\\\", at the start of the
+      text or after any character but an ASCII letter or digit, \c "_", \c "." or \c "~" (every byte that is not ASCII
+      is one, ex: Unicode quotation marks, spaces and dashes), and that ends before a space or one of <tt>' " ) ] } > ,
+      ;</tt>, without a \c "." or \c ":" at its end; it goes on over a space to the next word if that word contains a
+      separator and does not start a path of its own (\c "/Library/Application Support/x"); the path of a \c file: URL
+      is one, while the paths of other URLs are kept.  The exceptions that the code raises itself, also in the builtins
+      that it calls (ex: the denial of its own access to a path that it gives), keep their text, as do the errors of a
+      module that the code loads from its own files, which is its code; trusted module code that runs for this code gets
+      every exception with its full text in its own catch blocks
+    - the errors that the builtin methods of a lent object raise, of a builtin class or inherited from one (ex: a @ref
+      Qore::Dir "Dir" object that the host created for a directory of its own), which are raised as the errors of the
+      builtins that the code calls itself; such an object gives its paths through its methods as well (ex: @ref
+      Qore::Dir::path() "Dir::path()")
+    - text that module code copies from an exception into a value of its own and returns (ex: the \c desc of an
+      exception that it catches, in a hash that it returns), which is not an exception that the code receives; nor a
+      relative path in the text of an exception, which names no directory of the host by itself; nor the members of an
+      object or the data of a binary value in \c arg, which are given as they are
     - get_script_path() and get_script_dir() of the Program itself, which return the path that the host set for it
       with @ref Qore::Program::setScriptPath() "Program::setScriptPath()" or by parsing it from a file, unchanged
     - an exception hash that other code made and passed on, which has the form that the code that caught it was given;

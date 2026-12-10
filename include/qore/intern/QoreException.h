@@ -143,6 +143,10 @@ struct QoreExceptionBase {
     //! true if code that is sandboxed or acts for sandboxed code raised the exception; copies (rethrows) keep it, and
     //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
     bool sandboxed = false;
+    //! true if trusted code raised the exception (see qore_running_code_is_trusted()): code restricted from
+    //! external information that receives it gets the paths of the host in its text by their file names only;
+    //! copies (rethrows) keep it (qore#9181)
+    bool host_origin = false;
     //! for OBJECT-ALREADY-DELETED raised by the runtime, the address of the deleted QoreObject (never dereferenced;
     //! compared only for identity while the caller holds a strong reference to the target object); preserved only on
     //! QoreException::rethrow() and cleared on other copies (such as stored static-init or chain copies) and on

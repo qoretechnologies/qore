@@ -28,6 +28,16 @@ public:
     //! Returns the members of a composition, or nullptr if the manager is not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
 
+    //! Returns true if the file-system policy of the manager declares the path as the governed code's own
+    /** The path is the code's own if it is equal to or below the sandbox root or one of the allowed paths (whole
+        components) and not equal to or below one of the denied paths; a composition declares it only if each of its
+        members does.  The decision is lexical: \a path must be absolute and folded (no \c "." or \c ".." components,
+        no repeated separators; see qore_fold_path_lexically()), and it is compared with the canonical paths of the
+        rules without any access to the file system, so that it does not depend on the state of the file system
+        (qore#9181).  A default policy that allows paths not listed declares none of them
+    */
+    DLLLOCAL static bool ownsPathLexically(const QoreSandboxManager& manager, const std::string& path);
+
     //! Gives a new manager the isolation domain of the sandbox that governs the code that creates it, if any
     //! (qore#6536)
     /** @return 0 for OK, -1 if the creating code's sandbox combines the sandboxes of different isolation domains

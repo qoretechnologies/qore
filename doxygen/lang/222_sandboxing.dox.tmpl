@@ -3164,6 +3164,14 @@ sm.setFilesystemSandboxRoot("/home/sandbox/userdata");
     - the errors of @ref include "%include"
     - the errors of AOT-compiled programs, scripts and modules that name their source or module file
     - the \c file and \c source of the locations of exceptions and call stacks that it gets
+    - the paths in the text (\c err, \c desc and the strings of \c arg) of the exceptions that trusted code raised and
+      that it receives, also in its callbacks (the code of a library module, also one that only the restricted code
+      loads, of the host and the modules that it loads, or of another %Program, the builtins that such code calls, and
+      the methods of lent objects of the classes that such code declared), except paths in its own sandbox root, allowed
+      paths or temporary directory (see @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" for which words are paths);
+      the exceptions that it raises itself, also in the builtins that it calls and in the builtin methods of lent
+      objects (of builtin classes or inherited from them), keep their text.  Text that module code copies from an
+      exception into a value of its own is not an exception and keeps its paths
 
     Every other message gives a path that the code passed itself as passed, with its directories
     (ex: a time zone path), and the paths of a @ref Qore::Dir "Dir" object relative to the current

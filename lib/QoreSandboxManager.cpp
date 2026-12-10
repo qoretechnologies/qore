@@ -378,6 +378,17 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
         return false;
     }
 
+    //! true if the path is equal to or below an allowed path, with any mode (qore#9181)
+    bool isListedAllowed(const std::string& canon_path) const {
+        readCheck();
+        for (const auto& rule : allowed_paths) {
+            if (pathStartsWith(canon_path, rule.path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Check sandbox root containment
     bool isInSandboxRoot(const std::string& canon_path) const {
         readCheck();
@@ -4389,6 +4400,25 @@ const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const Qo
 
 const std::vector<QoreSandboxManager*>* QoreSandboxComposition::members(const QoreSandboxManager& manager) {
     return manager.fs_mgr.priv->composition ? &manager.fs_mgr.priv->composition->managers : nullptr;
+}
+
+bool QoreSandboxComposition::ownsPathLexically(const QoreSandboxManager& manager, const std::string& path) {
+    // an intersection declares a path only if every member does (fails closed)
+    if (const std::vector<QoreSandboxManager*>* m = members(manager)) {
+        for (const QoreSandboxManager* member : *m) {
+            if (!ownsPathLexically(*member, path)) {
+                return false;
+            }
+        }
+        return !m->empty();
+    }
+    auto rules = manager.fs_mgr.priv->read();
+    if (rules->isDenied(path) || !rules->isInSandboxRoot(path)) {
+        return false;
+    }
+    // the root itself is allowed with QSEC_ALL (setSandboxRoot() adds the rule), so the allowed paths with any mode
+    // decide
+    return rules->isListedAllowed(path);
 }
 
 int QoreSandboxComposition::dbgHeldRuleRead(QoreSandboxManager& sm, const std::function<void()>& change,

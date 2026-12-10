@@ -1,0 +1,790 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - sandbox file-system policy denials and the canonical paths of its rules
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The exceptions that trusted code (a library module, the host, a method of a lent object) raises name paths of the
+# host only by their file names when code restricted from external information receives them: the description, the
+# argument (strings at any depth) and the error code, unless the path is the receiver's own (in its sandbox root, an
+# allowed path or its temporary directory); the receiver's own errors, and every exception that trusted code
+# receives, keep their text (qoretechnologies/qore#9181)
+
+%modern
+%no-child-restrictions
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/exception-host-path-scrub"
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires HostPathRaiser
+
+%exec-class ExceptionHostPathScrubTest
+
+#! a function of the host that the borrowers import: its errors are those of the host's code
+sub host_raise(string path) {
+    throw "HOST-FUNCTION-ERROR", "host cannot open " + path, path;
+}
+
+#! The host paths in the exceptions that restricted code receives from trusted code
+/** Each check runs in a Program restricted from external information in each execution mode; its policy confines it
+    to a sandbox root with a denied directory in it, and it has a temporary directory of its own outside of the root.
+    The host paths are under a directory whose name is unique, which no file name contains, so a scrubbed text does
+    not contain it
+*/
+class ExceptionHostPathScrubTest inherits QUnit::Test {
+    private {
+        #! the execution modes
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the code of the borrowers
+        const BorrowerSource = "%modern
+%requires HostPathRaiser
+
+#! an object of the borrower whose destructor raises an error naming a path
+class OwnThrower {
+    private {
+        string path;
+    }
+
+    constructor(string path) {
+        self.path = path;
+    }
+
+    destructor() {
+        throw \"OWN-DTOR-ERROR\", \"own: \" + path;
+    }
+}
+
+#! the exception of an error of the library with the description and argument
+hash<ExceptionInfo> sub catch_text(string desc, auto arg) {
+    try {
+        HostPathRaiser::raise_text(desc, arg);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of an error of the library with the code
+hash<ExceptionInfo> sub catch_err(string err) {
+    try {
+        HostPathRaiser::raise_err(err);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of the refusal of a builtin that the library's code calls for the borrower
+hash<ExceptionInfo> sub catch_check(string path) {
+    try {
+        HostPathRaiser::check_path(path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the description of an error that the library's code catches itself
+string sub library_catch(string path) {
+    return HostPathRaiser::catch_own(path);
+}
+
+#! the exception of a chain of two errors of the library
+hash<ExceptionInfo> sub catch_chain(string path1, string path2) {
+    try {
+        HostPathRaiser::raise_chain(path1, path2);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of a chain of an error of the library and one of the borrower's own code
+hash<ExceptionInfo> sub catch_mixed(string host_path, string own_path) {
+    try {
+        OwnThrower t(own_path);
+        HostPathRaiser::raise_text(\"host: \" + host_path, NOTHING);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of a method of an object that the host lends
+hash<ExceptionInfo> sub catch_holder(object h) {
+    try {
+        h.fail();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of the borrower's own code that a method of a lent object calls back
+hash<ExceptionInfo> sub catch_callback(object h, string path) {
+    try {
+        h.callBack(sub () { throw \"OWN-CALLBACK-ERROR\", \"own: \" + path, path; });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of the borrower's own access to a path
+hash<ExceptionInfo> sub catch_own_access(string path) {
+    try {
+        File f();
+        f.open2(path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of the borrower's own error naming a path
+hash<ExceptionInfo> sub catch_own_throw(string path) {
+    try {
+        throw \"OWN-ERROR\", \"own: \" + path, path;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of an error of the library rethrown by the borrower and caught again
+hash<ExceptionInfo> sub catch_rethrown(string path) {
+    try {
+        try {
+            HostPathRaiser::raise_text(\"cannot open \" + path, path);
+        } catch () {
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of a function of the host
+hash<ExceptionInfo> sub catch_host_function(string path) {
+    try {
+        host_raise(path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of an error of the library in a Program that the borrower creates with a policy of its own, whose
+#! root is in the borrower's root
+hash<ExceptionInfo> sub child_catch(string inner, string desc) {
+    SandboxManager sm();
+    sm.setFilesystemSandboxRoot(inner);
+    Program c(PO_NEW_STYLE);
+    c.setSandboxManager(sm);
+    c.parse(\"%requires HostPathRaiser
+hash<ExceptionInfo> sub f(string d) {
+    try {
+        HostPathRaiser::raise_text(d, NOTHING);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw 'NO-ERROR';
+}\", \"child\");
+    return c.callFunction(\"f\", desc);
+}
+
+#! the exception of a task of a thread pool that the borrower gets in its error callback
+hash<ExceptionInfo> sub pool_error(string desc) {
+    Queue q();
+    ThreadPool tp(1);
+    on_exit tp.stopWait();
+    tp.setTaskErrorCallback(bool sub (code task, auto cancel_data, hash<ExceptionInfo> ex) {
+        q.push(ex);
+        return True;
+    });
+    tp.submit(sub () { HostPathRaiser::raise_text(desc, desc); });
+    return q.get(60000);
+}
+
+#! the exception of a closure of the host that the borrower calls
+hash<ExceptionInfo> sub catch_closure(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of an error of the library that the borrower rethrows with a new code only
+hash<ExceptionInfo> sub catch_rethrow_err(string path) {
+    try {
+        try {
+            HostPathRaiser::raise_text(\"cannot open \" + path, path);
+        } catch () {
+            rethrow \"OWN-RETHROW-ERROR\";
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the exception of an error of the library that the borrower rethrows with values of its own
+hash<ExceptionInfo> sub catch_rethrow_all(string path) {
+    try {
+        try {
+            HostPathRaiser::raise_text(\"cannot open \" + path, path);
+        } catch () {
+            rethrow \"OWN-RETHROW-ERROR\", \"own: \" + path, path;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! an error of the library that the borrower does not catch: it reaches the host that called it
+sub escape(string path) {
+    HostPathRaiser::raise_text(\"cannot open \" + path, path);
+}
+";
+    }
+
+    public {
+        #! the directory of the test
+        TmpDir dir;
+        #! the sandbox root
+        string root;
+        #! the borrowers' temporary directory, outside of the root
+        string tmp;
+        #! the name of the directory of the host paths, which no file name contains
+        string host_name;
+        #! a directory of the host outside of the root
+        string host_dir;
+        #! a file of the host outside of the root
+        string host_file;
+    }
+
+    constructor() : QUnit::Test("ExceptionHostPathScrubTest", "1.0", \ARGV) {
+        dir = new TmpDir("exc-host-path-");
+        string base = realpath(dir.path);
+        root = base + DirSep + "root";
+        mkdir(root);
+        mkdir(root + DirSep + "denied");
+        tmp = base + DirSep + "tmp";
+        mkdir(tmp);
+        host_name = sprintf("host-9181-%d-%d", getpid(), now_us().getEpochSeconds());
+        host_dir = base + DirSep + host_name;
+        mkdir(host_dir);
+        host_file = host_dir + DirSep + "secret.dat";
+        {
+            File f();
+            f.open2(host_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("x");
+        }
+
+        addTestCase("descriptions", \descriptionTest());
+        addTestCase("arguments and codes", \argumentTest());
+        addTestCase("the receiver's own paths", \ownPathTest());
+        addTestCase("refusals of builtins called by library code", \builtinRefusalTest());
+        addTestCase("lent objects", \lentObjectTest());
+        addTestCase("chains", \chainTest());
+        addTestCase("modules that only restricted code loads", \lateModuleTest());
+        addTestCase("callbacks of thread pools", \poolCallbackTest());
+        addTestCase("closures of the host", \closureTest());
+        addTestCase("rethrown errors", \rethrowTest());
+        addTestCase("a sandbox root of /", \rootSlashTest());
+        addTestCase("modules that restricted code loads from its own files", \ownModuleTest());
+        addTestCase("functions of the host", \hostFunctionTest());
+        addTestCase("nested policies", \nestedPolicyTest());
+        addTestCase("encodings", \encodingTest());
+        addTestCase("the depth of arguments", \depthTest());
+        addTestCase("the receiver's own errors", \ownErrorTest());
+        addTestCase("trusted receivers", \trustedReceiverTest());
+        addTestCase("receivers not restricted from external information", \notRestrictedTest());
+        set_return_value(main());
+    }
+
+    #! paths in descriptions, with the forms of text around them
+    descriptionTest() {
+        string h = host_file;
+        string d = host_dir;
+        # the description given -> the description received
+        list<list<string>> cases = (
+            ("cannot open '" + h + "'", "cannot open 'secret.dat'"),
+            ("cannot open \"" + h + "\"", "cannot open \"secret.dat\""),
+            ("failed: " + h + ": no such file", "failed: secret.dat: no such file"),
+            ("cannot open " + h + ".", "cannot open secret.dat."),
+            ("path=" + h + ", mode=r", "path=secret.dat, mode=r"),
+            ("(" + h + ")", "(secret.dat)"),
+            ("[" + h + "]", "[secret.dat]"),
+            ("{" + h + "}", "{secret.dat}"),
+            ("<" + h + ">", "<secret.dat>"),
+            (h, "secret.dat"),
+            ("dir " + d + "/ is full", "dir " + host_name + " is full"),
+            ("copy " + h + " to " + d + "/other.dat;", "copy secret.dat to other.dat;"),
+            ("url file://" + h, "url file://secret.dat"),
+            ("C:\\data\\" + host_name + "\\f.txt is locked", "f.txt is locked"),
+            ("share \\\\server\\" + host_name + "\\g.txt", "share g.txt"),
+            ("home ~/" + host_name + "/y.txt", "home y.txt"),
+            # paths after punctuation of any kind
+            ("`" + h + "`", "`secret.dat`"),
+            ("a|" + h, "a|secret.dat"),
+            ("user@" + h, "user@secret.dat"),
+            ("ERR-" + h, "ERR-secret.dat"),
+            ("\u201c" + h + "\u201d", "\u201csecret.dat\u201d"),
+            ("\u00ab" + h + "\u00bb", "\u00absecret.dat\u00bb"),
+            # Unicode spaces, dashes and fullwidth punctuation
+            ("a\u00a0" + h, "a\u00a0secret.dat"),
+            ("a\u3000" + h, "a\u3000secret.dat"),
+            ("a\u2014" + h, "a\u2014secret.dat"),
+            ("a\uff1a" + h, "a\uff1asecret.dat"),
+            ("\uff08" + h + "\uff09", "\uff08secret.dat\uff09"),
+            # a path with spaces
+            ("cannot open " + d + "/Application Support/Corp/s.dat: denied", "cannot open s.dat: denied"),
+            # two paths separated by a space
+            ("copy " + h + " " + d + "/o.dat", "copy secret.dat o.dat"),
+        );
+        # text that has no host path is unchanged
+        list<string> unchanged = (
+            "url http://example.com/" + host_name + "/a",
+            "url https://user@example.com:8080/" + host_name + "/a?b=/c",
+            "read/write access to " + host_name + "/rel/x",
+            "1 / 2 and 3/4",
+            "the root is /",
+            "no path at all",
+            "",
+        );
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            foreach list<string> c in (cases) {
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", c[0]);
+                assertEq(c[1], ex.desc, sprintf("%s: %y", m.key, c[0]));
+                assertEq("HOST-TEXT-ERROR", ex.err);
+            }
+            foreach string desc in (unchanged) {
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", desc);
+                assertEq(desc, ex.desc, sprintf("%s: %y", m.key, desc));
+            }
+            # the exception's location names the library's file by its name alone, as before (qore#7507)
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", h);
+            assertEq("HostPathRaiser.qm", ex.file, m.key);
+        }
+    }
+
+    #! paths in arguments at any depth and in error codes
+    argumentTest() {
+        string h = host_file;
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", h);
+            assertEq("secret.dat", ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", (h, "rel/x", 1, ("cannot open " + h,)));
+            assertEq(("secret.dat", "rel/x", 1, ("cannot open secret.dat",)), ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", {"path": h, "n": 2, "nested": {"paths": (h, root)}});
+            assertEq({"path": "secret.dat", "n": 2, "nested": {"paths": ("secret.dat", root)}}, ex.arg, m.key);
+            # values other than strings are passed on
+            ex = p.callFunction("catch_text", "x", 42);
+            assertEq(42, ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", <0102>);
+            assertEq(<0102>, ex.arg, m.key);
+            ex = p.callFunction("catch_err", "ERR:" + h);
+            assertEq("ERR:secret.dat", ex.err, m.key);
+            checkNoHostName(ex, m.key + " err");
+        }
+    }
+
+    #! paths in the receiver's root (not in its denied directory) and in its temporary directory are kept
+    ownPathTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            # (desc given, desc received)
+            list<list<string>> cases = (
+                (root + "/sub/f.txt", root + "/sub/f.txt"),
+                (root, root),
+                (root + "/", root + "/"),
+                (tmp + "/t.txt", tmp + "/t.txt"),
+                (root + "/denied/x.txt", "x.txt"),
+                (root + "/denied", "denied"),
+                # lexically outside of the root
+                (root + "/../" + host_name + "/z.txt", "z.txt"),
+                (root + "/sub/../../" + host_name + "/z.txt", "z.txt"),
+                # inside of it after folding
+                (root + "/a/../b.txt", root + "/a/../b.txt"),
+                (root + "//sub/./c.txt", root + "//sub/./c.txt"),
+                # a sibling directory whose name begins with the root's
+                (root + "-other/w.txt", "w.txt"),
+            );
+            foreach list<string> c in (cases) {
+                hash<ExceptionInfo> ex = p.callFunction("catch_text", "cannot open " + c[0]);
+                assertEq("cannot open " + c[1], ex.desc, sprintf("%s: %y", m.key, c[0]));
+            }
+        }
+    }
+
+    #! the refusal of a builtin that library code calls for the borrower names the path by its file name (qore#9177)
+    builtinRefusalTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_check", host_file);
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, m.key);
+            assertEq(True, ex.desc.find("'secret.dat'") >= 0, m.key + ": " + ex.desc);
+            checkNoHostName(ex, m.key + " check");
+            # the library's own catch block gets the full text
+            assertEq("cannot open '" + host_file + "'", p.callFunction("library_catch", host_file), m.key);
+        }
+    }
+
+    #! a method of an object that the host lends raises errors whose paths the borrower gets by their file names
+    lentObjectTest() {
+        HostPathRaiser::Holder h(host_file);
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_holder", h);
+            assertEq("HOLDER-ERROR", ex.err, m.key);
+            assertEq("cannot read secret.dat: denied", ex.desc, m.key);
+            assertEq({"path": "secret.dat"}, ex.arg, m.key);
+        }
+        # the borrower's own code that the lent method calls back raises the borrower's own errors
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_callback", h, host_file);
+            assertEq("OWN-CALLBACK-ERROR", ex.err, m.key);
+            assertEq("own: " + host_file, ex.desc, m.key);
+            assertEq(host_file, ex.arg, m.key);
+        }
+        # the host's own call gets the full text
+        assertThrows("HOLDER-ERROR", "cannot read " + host_file + ": denied", \h.fail());
+    }
+
+    #! each error of a chain is decided by the code that raised it
+    chainTest() {
+        string own = "/" + host_name + "-own/o.txt";
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_chain", host_file, host_dir + "/second.dat");
+            assertEq("HOST-CHAIN-ERROR", ex.err, m.key);
+            assertEq("first: secret.dat", ex.desc, m.key);
+            assertEq("HOST-CHAIN-DTOR-ERROR", ex.next.err, m.key);
+            assertEq("second: second.dat", ex.next.desc, m.key);
+            # an error of the library followed by one of the borrower's own code
+            ex = p.callFunction("catch_mixed", host_file, own);
+            assertEq("host: secret.dat", ex.desc, m.key);
+            assertEq("OWN-DTOR-ERROR", ex.next.err, m.key);
+            assertEq("own: " + own, ex.next.desc, m.key);
+            # a rethrown error of the library is the library's
+            ex = p.callFunction("catch_rethrown", host_file);
+            assertEq("cannot open secret.dat", ex.desc, m.key);
+            assertEq("secret.dat", ex.arg, m.key);
+        }
+    }
+
+    #! a library module that only restricted code loads is library code, although its Program takes the restriction:
+    #! a child whose module directories (QORE_MODULE_DIR) have LateRaiser
+    lateModuleTest() {
+        string dir = get_script_dir() + "exception-host-path-scrub";
+        string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' '%s' '%s' '%s'", (dir, ENV.QORE_MODULE_DIR)
+            .join(PathSep), TestInterpreter::qore_interpreter(), dir + DirSep + "LateChild.q", root, host_file));
+        list<string> lines = (map $1, out.split("\n"), $1);
+        assertEq(Modes.size(), lines.size(), out);
+        foreach string line in (lines) {
+            list<string> f = line.split("\t");
+            assertEq("LATE-ERROR", f[1], line);
+            assertEq("cannot open secret.dat", f[2], line);
+            assertEq("cannot open secret.dat", f[3], line);
+            assertEq("FILESYSTEM-ACCESS-DENIED", f[4], line);
+            assertEq(False, f[5].find(host_name) >= 0, line);
+        }
+    }
+
+    #! the error callback of a thread pool of the borrower gets the error of a task as the borrower's catch blocks do
+    poolCallbackTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("pool_error", "cannot open " + host_file);
+            assertEq("HOST-TEXT-ERROR", ex.err, m.key);
+            assertEq("cannot open secret.dat", ex.desc, m.key);
+            assertEq("cannot open secret.dat", ex.arg, m.key);
+        }
+    }
+
+    #! a closure of the host that the borrower calls raises errors of the host's code
+    closureTest() {
+        code c = sub () { throw "HOST-CLOSURE-ERROR", "cannot open " + host_file, host_file; };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_closure", c);
+            assertEq("cannot open secret.dat", ex.desc, m.key);
+            assertEq("secret.dat", ex.arg, m.key);
+        }
+    }
+
+    #! a rethrow keeps the origin of the values that it does not replace
+    rethrowTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_rethrow_err", host_file);
+            assertEq("OWN-RETHROW-ERROR", ex.err, m.key);
+            assertEq("cannot open secret.dat", ex.desc, m.key);
+            # all values replaced: the borrower's own
+            ex = p.callFunction("catch_rethrow_all", host_file);
+            assertEq("own: " + host_file, ex.desc, m.key);
+            assertEq(host_file, ex.arg, m.key);
+        }
+    }
+
+    #! a module that the borrower loads from its own files is the borrower's code: it gets the host's paths by their
+    #! file names, and its own errors keep their text
+    ownModuleTest() {
+        string mod_dir = root + DirSep + "own-modules";
+        mkdir(mod_dir);
+        File f();
+        f.open2(mod_dir + DirSep + "OwnRaiser.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern
+module OwnRaiser {
+    version = \"1.0\";
+    desc = \"the borrower's own module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace OwnRaiser {
+public string sub launder(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.desc;
+    }
+    return \"none\";
+}
+public sub raise_own(string desc) {
+    throw \"OWN-MODULE-ERROR\", desc, desc;
+}
+}
+");
+        f.close();
+        # one sandbox for every mode: a module that sandboxed code loaded from outside the module path is its sandbox's
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(root);
+        string src = sprintf("%%modern
+%%requires %s
+string sub launder(string path) {
+    return OwnRaiser::launder(sub () { host_raise(path); });
+}
+hash<ExceptionInfo> sub own(string desc) {
+    try {
+        OwnRaiser::raise_own(desc);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+", mod_dir + DirSep + "OwnRaiser.qm");
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+            p.setSandboxManager(sm);
+            p.setExecMode(m.value);
+            p.importFunction("host_raise");
+            p.parse(src, "own-module-borrower");
+            # the host's error that the borrower's module catches
+            string desc = p.callFunction("launder", host_file);
+            assertEq(False, desc.find(host_name) >= 0, m.key + ": " + desc);
+            assertEq(True, desc.find("secret.dat") >= 0, m.key + ": " + desc);
+            # the error of the borrower's module, with text of its own
+            hash<ExceptionInfo> ex = p.callFunction("own", "own " + host_file);
+            assertEq("OWN-MODULE-ERROR", ex.err, m.key);
+            assertEq("own " + host_file, ex.desc, m.key);
+            assertEq("own " + host_file, ex.arg, m.key);
+        }
+    }
+
+    #! with a sandbox root of "/", every absolute path is the borrower's own
+    rootSlashTest() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot("/");
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        p.setSandboxManager(sm);
+        p.importFunction("host_raise");
+        p.parse(BorrowerSource, "borrower");
+        hash<ExceptionInfo> ex = p.callFunction("catch_text", "cannot open " + host_file + " and ~/x/y");
+        assertEq("cannot open " + host_file + " and y", ex.desc);
+    }
+
+    #! a function of the host that the borrower calls raises errors of the host's code
+    hostFunctionTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_host_function", host_file);
+            assertEq("host cannot open secret.dat", ex.desc, m.key);
+            assertEq("secret.dat", ex.arg, m.key);
+        }
+    }
+
+    #! a Program that the borrower creates with a policy of its own keeps only the paths of its own root
+    nestedPolicyTest() {
+        string inner = root + DirSep + "inner";
+        mkdir(inner);
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("child_catch", inner, "cannot open " + inner + "/y.txt");
+            assertEq("cannot open " + inner + "/y.txt", ex.desc, m.key);
+            # in the borrower's root, outside of the child's
+            ex = p.callFunction("child_catch", inner, "cannot open " + root + "/x.txt");
+            assertEq("cannot open x.txt", ex.desc, m.key);
+            ex = p.callFunction("child_catch", inner, "cannot open " + host_file);
+            assertEq("cannot open secret.dat", ex.desc, m.key);
+        }
+    }
+
+    #! text in an encoding that is not ASCII-compatible is scrubbed in UTF-8; other encodings are kept
+    encodingTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            string desc = convert_encoding("cannot open '" + host_file + "'", "UTF-16LE");
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", desc);
+            assertEq("UTF-8", ex.desc.encoding(), m.key);
+            assertEq("cannot open 'secret.dat'", ex.desc, m.key);
+            desc = convert_encoding("caf\u00e9 " + host_file, "ISO-8859-1");
+            ex = p.callFunction("catch_text", desc);
+            assertEq("ISO-8859-1", ex.desc.encoding(), m.key);
+            assertEq(convert_encoding("caf\u00e9 secret.dat", "ISO-8859-1"), ex.desc, m.key);
+            # a path after a byte that is not ASCII in an encoding that is ASCII-compatible
+            # (bytes that are not ASCII continue a path: the two paths are given as one, by the name at its end)
+            desc = convert_encoding("\u00ab" + host_file + "\u00bb and\u00a0" + host_file, "ISO-8859-1");
+            ex = p.callFunction("catch_text", desc);
+            assertEq(convert_encoding("\u00absecret.dat", "ISO-8859-1"), ex.desc, m.key);
+            # a path with characters that are not ASCII
+            ex = p.callFunction("catch_text", "cannot open " + host_dir + "/r\u00e9sum\u00e9.txt");
+            assertEq("cannot open r\u00e9sum\u00e9.txt", ex.desc, m.key);
+        }
+    }
+
+    #! the strings of the lists and hashes of an argument are scrubbed to a depth of 32; deeper ones are not given
+    depthTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", nest(host_file, 31));
+            assertEq(nest("secret.dat", 31), ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", nest(host_file, 40));
+            # the list at depth 32 is replaced with no value
+            auto v = ex.arg;
+            for (int i = 0; i < 32; ++i) {
+                assertEq(NT_LIST, v.typeCode(), sprintf("%s: depth %d", m.key, i));
+                v = v[0];
+            }
+            assertEq(NOTHING, v, m.key);
+        }
+    }
+
+    #! returns the value in \a depth nested lists
+    private static auto nest(auto v, int depth) {
+        for (int i = 0; i < depth; ++i) {
+            v = (v,);
+        }
+        return v;
+    }
+
+    #! the borrower's own errors keep their text: the paths that it gives
+    ownErrorTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            # its own access to a path of the host, which the policy refuses
+            hash<ExceptionInfo> ex = p.callFunction("catch_own_access", host_file);
+            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, m.key);
+            assertEq(True, ex.desc.find(host_file) >= 0, m.key + ": " + ex.desc);
+            ex = p.callFunction("catch_own_throw", host_file);
+            assertEq("own: " + host_file, ex.desc, m.key);
+            assertEq(host_file, ex.arg, m.key);
+        }
+    }
+
+    #! trusted code gets the full text: in its own call, and when the error escapes the borrower to it
+    trustedReceiverTest() {
+        try {
+            HostPathRaiser::raise_text("cannot open " + host_file, host_file);
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("cannot open " + host_file, ex.desc);
+            assertEq(host_file, ex.arg);
+        }
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            try {
+                p.callFunction("escape", host_file);
+                assertTrue(False, m.key + ": no error");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("cannot open " + host_file, ex.desc, m.key);
+                assertEq(host_file, ex.arg, m.key);
+            }
+        }
+    }
+
+    #! a sandboxed receiver that may read external information gets the full text
+    notRestrictedTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value, 0);
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", "cannot open " + host_file, host_file);
+            assertEq("cannot open " + host_file, ex.desc, m.key);
+            assertEq(host_file, ex.arg, m.key);
+        }
+    }
+
+    #! returns a borrower in the execution mode, sandboxed in the root with its denied directory
+    private Program borrower(ExecMode em, int po = PO_NO_EXTERNAL_INFO) {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(root);
+        sm.addFilesystemDeniedPath(root + DirSep + "denied");
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | po);
+        p.setSandboxManager(sm);
+        p.setTempDir(tmp);
+        p.setExecMode(em);
+        p.importFunction("host_raise");
+        p.parse(BorrowerSource, "borrower");
+        return p;
+    }
+
+    #! checks that no string of the exception (keys and values at any depth, but \a skip) names the host directory
+    private checkNoHostName(hash<ExceptionInfo> ex, string label, *list<string> skip) {
+        hash<auto> h = ex - skip;
+        list<string> found = ();
+        findStrings(h, label, \found);
+        assertEq((), found, label + ": the host directory is not named");
+    }
+
+    #! adds each string in the value that names the host directory to \a found
+    private findStrings(auto v, string label, reference<list<string>> found) {
+        switch (v.typeCode()) {
+            case NT_STRING: {
+                if (v.find(host_name) >= 0) {
+                    found += sprintf("%s: %y", label, v);
+                }
+                break;
+            }
+            case NT_HASH: {
+                foreach hash<auto> i in (v.pairIterator()) {
+                    findStrings(i.key, label + " key", \found);
+                    findStrings(i.value, label + "." + i.key, \found);
+                }
+                break;
+            }
+            case NT_LIST: {
+                int n = 0;
+                foreach auto e in (v) {
+                    findStrings(e, sprintf("%s[%d]", label, n++), \found);
+                }
+                break;
+            }
+        }
+    }
+}

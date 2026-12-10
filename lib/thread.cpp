@@ -18671,6 +18671,43 @@ QoreParseOptions runtime_get_parse_options() {
     return (thread_data.get())->runtime_po_state.po;
 }
 
+//! true if the code of \a pgm is trusted code (see qore_running_code_is_trusted())
+/** The code of a library module (found in a module directory of the process, which trusted code may load; also when
+    its Program took the restriction from the restricted Program that loaded it first) and of a Program that is not
+    restricted from external information by its own options (the host's code and the modules that it loaded itself);
+    not a module that restricted code loaded from its own files, whose Program has the restriction
+*/
+static bool qore_program_code_is_trusted(const QoreProgram* pgm) {
+    return !pgm || qore_program_is_library_module(pgm)
+        || !qore_program_private::getParseOptions(*pgm).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO));
+}
+
+bool qore_running_code_is_trusted() {
+    // no Program has had the restriction: no code can receive an exception as restricted code
+    if (!qore_no_external_info_used.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    // no thread data: library code outside of any Program (fails closed)
+    if (!td) {
+        return true;
+    }
+    // the Program of the running code decides: the method of a lent object of a class that trusted code declared runs
+    // in the Program of its code (where a capability frame is set for it), while code of the restricted Program that it
+    // calls back is restricted code; a builtin method of a lent object runs in the context of the calling Program and
+    // is the caller's (qore#9162)
+    const QoreProgram* pgm = td->current_pgm;
+    return qore_program_code_is_trusted(pgm);
+}
+
+bool qore_running_code_is_library() {
+    ThreadData* td = thread_data.get();
+    // the code of a module, not a thread or Program without one (ex: a worker that builds the information of an
+    // exception for a callback of restricted code)
+    return td && td->current_pgm && qore_program_is_module_inline(td->current_pgm)
+        && qore_program_code_is_trusted(td->current_pgm);
+}
+
 bool runtime_no_external_info() {
     // no Program has had the restriction: no code is restricted, and the thread's data is not looked up
     if (!qore_no_external_info_used.load(std::memory_order_relaxed)) {

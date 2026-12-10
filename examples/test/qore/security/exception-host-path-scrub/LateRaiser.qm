@@ -1,0 +1,28 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file LateRaiser.qm library module of the test of the host paths in the exceptions that restricted code receives
+#! (qore#9181), which only restricted code loads: its Program takes the restriction from the Program that loads it
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module LateRaiser {
+    version = "1.0";
+    desc = "library code that only restricted code loads, whose errors name paths of the host";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the code of the library
+public namespace LateRaiser {
+#! raises an error with the given description and argument
+public sub raise_text(string desc, auto arg) {
+    throw "LATE-ERROR", desc, arg;
+}
+
+#! checks a path with a builtin under the caller's file policy
+public sub check_path(string path) {
+    stat(path);
+}
+}

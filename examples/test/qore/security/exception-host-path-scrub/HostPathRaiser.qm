@@ -1,0 +1,86 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file HostPathRaiser.qm library module of the test of the host paths in the exceptions that restricted code
+#! receives (qore#9181)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module HostPathRaiser {
+    version = "1.0";
+    desc = "library code whose errors name paths of the host, as a client of a host resource does";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the code of the library that raises errors naming paths
+public namespace HostPathRaiser {
+#! raises an error with the given description and argument, as a library's code does
+public sub raise_text(string desc, auto arg) {
+    throw "HOST-TEXT-ERROR", desc, arg;
+}
+
+#! checks a path with a builtin under the caller's file policy, which refuses it naming the path, as
+#! FilesystemConnection::get() did (qore#9177)
+public sub check_path(string path) {
+    stat(path);
+}
+
+#! returns the description of an error naming the path that the library's own code catches
+public string sub catch_own(string path) {
+    try {
+        raise_text(sprintf("cannot open '%s'", path), path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.desc;
+    }
+    return "no error";
+}
+
+#! raises an error whose destructor of a local object raises another one: a chain of two errors of the library
+public sub raise_chain(string path1, string path2) {
+    ChainThrower t(path2);
+    throw "HOST-CHAIN-ERROR", sprintf("first: %s", path1);
+}
+
+#! raises an error with the given code, as a library that builds its error code from a path does
+public sub raise_err(string err) {
+    throw err, "error";
+}
+
+#! an object whose destructor raises an error naming a path
+public class ChainThrower {
+    private {
+        string path;
+    }
+
+    constructor(string path) {
+        self.path = path;
+    }
+
+    destructor() {
+        throw "HOST-CHAIN-DTOR-ERROR", sprintf("second: %s", path);
+    }
+}
+
+#! an object that the host creates and lends: its methods raise errors naming the host path that it holds
+public class Holder {
+    private {
+        string path;
+    }
+
+    constructor(string path) {
+        self.path = path;
+    }
+
+    #! calls the code that its caller gives
+    auto callBack(code c) {
+        return c();
+    }
+
+    #! raises an error naming the object's path
+    fail() {
+        throw "HOLDER-ERROR", sprintf("cannot read %s: denied", path), {"path": path};
+    }
+}
+}
