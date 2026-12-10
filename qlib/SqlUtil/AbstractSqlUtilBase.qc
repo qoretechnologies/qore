@@ -715,10 +715,16 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         @since %SqlUtil 3.11.0
     */
     final bool callerMayUseConnection() {
-        # the owner of this object or of its connection (qore#8977), or code with access of its own to the
-        # application's data: sqlutil_caller_lacks_host_data_access() is True for restricted code, code that may not
-        # access a database and the code of a tenant (code that mixes the code of several tenants included)
-        return sqlutil_caller_owns_object_connection(ds_owner, ds) || !sqlutil_caller_lacks_host_data_access();
+        # the owner of this object or of its connection (qore#8977)
+        return sqlutil_caller_owns_object_connection(ds_owner, ds) || callerMayUseConnectionNotOwner();
+    }
+
+    # returns True if code that does not own this object or its connection may use the connection: code with access of
+    # its own to the application's data; sqlutil_caller_lacks_host_data_access() is True for restricted code, code that
+    # may not access a database and the code of a tenant (code that mixes the code of several tenants included, see
+    # sqlutil_caller_is_tenant())
+    private:internal bool callerMayUseConnectionNotOwner() {
+        return !sqlutil_caller_lacks_host_data_access();
     }
 
     #! Returns @ref True if the code that the library acts for may give SQL text to run on this object's connection
@@ -730,7 +736,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @return @ref True if the calling code may give SQL text to run on this object's connection
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final bool callerMayGiveSql() {
         return sqlutil_caller_may_give_sql(ds_owner, ds);
@@ -745,10 +751,45 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final nothing checkCallerSql(string what) {
         sqlutil_check_caller_sql(ds_owner, ds, what);
+    }
+
+    #! Throws \c DB-SANDBOX-ERROR if the code that the library acts for may not give SQL text to run on this object's
+    #! connection, and returns whether it may use the connection itself (for the library)
+    /** Decides as checkCallerSql() and then callerMayUseConnection() do, with one test of the owner of the connection
+        for both, and none for code that no sandbox governs and that is not restricted from database access, which
+        may give SQL text and use the connection: the library calls it before it runs SQL text that its caller gives
+        on this object's connection (a request of
+        @ref DbDataProvider::DbExecSqlDataProvider "DbExecSqlDataProvider", for example).  It tells the caller nothing
+        but whether it may give SQL text and use the connection
+
+        @param what what the caller gives, for the error message
+
+        @return @ref True if the calling code may also use this object's connection itself (see
+        callerMayUseConnection())
+
+        @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
+
+        @since %SqlUtil 3.12.0
+    */
+    final bool checkCallerSqlMayUseConnection(string what) {
+        *bool owns;
+        if (!SandboxManager::isSandboxed()) {
+            # code that no sandbox governs (qore#9135): checkCallerSql() passes, and so does callerMayUseConnection()
+            # unless the code is restricted from database access
+            if (!SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                return True;
+            }
+        } else if (!sqlutil_caller_may_give_sql_intern(ds_owner, ds, \owns)) {
+            sqlutil_throw_caller_sql(what);
+        }
+        if (!exists owns) {
+            owns = sqlutil_caller_owns_object_connection(ds_owner, ds);
+        }
+        return owns || callerMayUseConnectionNotOwner();
     }
 
     #! Gives this object, which the calling code owns, another owner (for the library)

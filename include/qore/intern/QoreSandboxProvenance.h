@@ -125,10 +125,6 @@ private:
             int mode, ExceptionSink* xsink);
 };
 
-class QoreProgram;
-class QoreObject;
-class ExceptionSink;
-
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
 /** @param code_pgm the Program whose code an object created now runs (its class's), or nullptr for an object of a
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
