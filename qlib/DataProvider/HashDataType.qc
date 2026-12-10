@@ -378,8 +378,8 @@ auto v = t.getDefaultValue();
                     value += value_copy;
                 }
             } else if (fields) {
-                throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %y; known "
-                    "fields: %y", getName(), keys value_copy, keys fields);
+                throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %s; known "
+                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys fields);
             }
         }
         # Validate required field groups
