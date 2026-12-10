@@ -7947,7 +7947,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (async_response_out) {
                     async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
                 }
-                logErrorIntern("%s", str);
+                logHandlerException(listener, cx, ex, str);
                 return;
             }
             # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
@@ -7959,7 +7959,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
                 cx."response-sent" = True;
                 cx.close = True;
-                logErrorIntern("%s", str);
+                logHandlerException(listener, cx, ex, str);
                 return;
             }
             # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
@@ -8005,11 +8005,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else {
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
-            if (ex.err == "SSE-HANDLER-ERROR") {
-                logErrorToListener(listener, "cid %d: %s", cx.id, str);
-            } else {
-                logErrorIntern("%s", str);
-            }
+            logHandlerException(listener, cx, ex, str);
+        }
+    }
+
+    #! Logs a handler exception from handleRequest(), routing SSE-HANDLER-ERROR to the listener logger with the cid
+    private:internal logHandlerException(HttpListener listener, hash<auto> cx, hash<ExceptionInfo> ex, string str) {
+        if (ex.err == "SSE-HANDLER-ERROR") {
+            logErrorToListener(listener, "cid %d: %s", cx.id, str);
+        } else {
+            logErrorIntern("%s", str);
         }
     }
     #! @endcond
