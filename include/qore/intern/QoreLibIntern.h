@@ -2856,7 +2856,8 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 enum q_http_name_rule_e : unsigned char {
     //! no other check (the 2.x HTTP/1.1 send methods of Socket)
     QHNR_TEXT = 0,
-    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused (see q_check_http_field_name())
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that an HTTP/1.1 message cannot
+    //! have (the HTTP/1.1 writers of Socket, which write every field as given; see q_check_http_field_name())
     QHNR_TOKEN = 1,
     //! a name is an ASCII HTTP token, but for one that starts with \c ":", which is left to the writer (the HTTP/1.1
     //! writer does not send a pseudo-header field, and an HTTP/2 or HTTP/3 session checks it)

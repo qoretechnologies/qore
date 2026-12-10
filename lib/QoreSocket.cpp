@@ -4797,8 +4797,10 @@ static int qore_socket_exec_send_http_message(QoreSocket* s, QoreHashNode* info,
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -4842,8 +4844,10 @@ static int qore_socket_exec_send_http_response(QoreSocket* s, QoreHashNode* info
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -4879,8 +4883,10 @@ static int qore_socket_exec_send_http_chunked_headers(QoreSocket* s, QoreHashNod
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -7136,8 +7142,10 @@ void my_socket_priv::setSseGotCr(bool got_cr) const {
 int my_socket_priv::getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         const char* method, const char* path, const char* http_version, const QoreHashNode* headers,
         size_t size, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     socket->priv->getSendHttpMessageHeaders(hdr, info, method, path, http_version, headers, size, source);
@@ -7147,8 +7155,10 @@ int my_socket_priv::getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& 
 int my_socket_priv::getSendHttpMessageChunkedHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         const char* method, const char* path, const char* http_version, const QoreHashNode* headers,
         int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     hdr.sprintf("%s %s HTTP/%s", method, path && path[0] ? path : "/", http_version);
@@ -7173,8 +7183,10 @@ void my_socket_priv::getSendHttpResponseStatusLine(QoreString& hdr, QoreHashNode
 
 int my_socket_priv::getSendHttpResponseHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info, int code,
         const char* desc, const char* http_version, const QoreHashNode* headers, size_t size, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     getSendHttpResponseStatusLine(hdr, info, code, desc, http_version);
@@ -7184,8 +7196,10 @@ int my_socket_priv::getSendHttpResponseHeaders(ExceptionSink* xsink, QoreString&
 
 int my_socket_priv::getSendHttpResponseChunkedHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         int code, const char* desc, const char* http_version, const QoreHashNode* headers, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     getSendHttpResponseStatusLine(hdr, info, code, desc, http_version);

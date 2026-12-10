@@ -3109,6 +3109,14 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         // a name that is not a token is checked in the same pass, after its values, so that the error of a header is
         // that of its value as with the text rule; with QHNR_TOKEN_SKIP_PSEUDO, a pseudo-header field name is left
         // to the writer (the HTTP/1.1 writer does not send one, an HTTP/2 or HTTP/3 session checks it)
+        if (name_rule == QHNR_TOKEN && key[0] == ':') {
+            // QHNR_TOKEN is the rule of the HTTP/1.1 writers of Socket, which write every field as given: a
+            // pseudo-header field exists only in HTTP/2 and HTTP/3 (RFC 9113 section 8.3, RFC 9114 section 4.3); no
+            // character of the name is given
+            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) is a "
+                "pseudo-header field, which an HTTP/1.1 message cannot have", key_len));
+            return -1;
+        }
         if (name_rule != QHNR_TEXT && (name_rule == QHNR_TOKEN || key[0] != ':')
                 && q_check_http_field_name(key, key_len, false, err, xsink)) {
             return -1;
