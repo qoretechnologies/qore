@@ -274,6 +274,7 @@ struct ModuleLoadFailEntry {
     bool err_sandboxed = false;
     qore_program_id_t err_pgm_id = 0;
     bool was_not_found = false;
+    bool replayed = false;
 
     ModuleLoadFailEntry() = default;
     ModuleLoadFailEntry(const ModuleLoadFailEntry&) = delete;
@@ -281,7 +282,7 @@ struct ModuleLoadFailEntry {
 
     ModuleLoadFailEntry(ModuleLoadFailEntry&& o) noexcept
             : ex_chain(o.ex_chain), err_sandboxed(o.err_sandboxed), err_pgm_id(o.err_pgm_id),
-              was_not_found(o.was_not_found) {
+              was_not_found(o.was_not_found), replayed(o.replayed) {
         o.ex_chain = nullptr;
     }
 
@@ -292,6 +293,7 @@ struct ModuleLoadFailEntry {
             err_sandboxed = o.err_sandboxed;
             err_pgm_id = o.err_pgm_id;
             was_not_found = o.was_not_found;
+            replayed = o.replayed;
             o.ex_chain = nullptr;
         }
         return *this;
@@ -4333,10 +4335,28 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                     *not_found = it->second.was_not_found;
                 }
                 if (it->second.ex_chain) {
-                    QoreException* copy = new QoreException(*it->second.ex_chain);
-                    qore_es_private::get(xsink)->insert(copy);
-                    if (it->second.err_sandboxed) {
-                        qore_mark_last_exception_sandboxed(xsink, it->second.err_pgm_id);
+                    if (!it->second.replayed) {
+                        // First cache hit in this parse: replay the full original exception chain (preserving arg,
+                        // call stack, chained exceptions, and sandboxed-origin mark; qore#7004, qore#7232, qore#9179).
+                        QoreException* copy = new QoreException(*it->second.ex_chain);
+                        qore_es_private::get(xsink)->insert(copy);
+                        if (it->second.err_sandboxed) {
+                            qore_mark_last_exception_sandboxed(xsink, it->second.err_pgm_id);
+                        }
+                        it->second.replayed = true;
+                    } else {
+                        // Subsequent cache hits in this parse: emit a single short exception so reported exception
+                        // count stays bounded on dense diamond DAGs (qore#9179).
+                        QoreRestrictedMessageScopeHelper msg_scope(fail_key.msg_restricted);
+                        QoreStringValueHelper head_err(it->second.ex_chain->err);
+                        const char* err_code = (head_err && !head_err->empty())
+                            ? head_err->c_str() : "LOAD-MODULE-ERROR";
+                        std::string disp_name = strchrs(name, "/\\") ? qore_msg_path(name) : qore_msg_text(name);
+                        xsink.raiseException(err_code, "module '%s' failed earlier in this parse",
+                            disp_name.c_str());
+                        if (it->second.err_sandboxed) {
+                            qore_mark_last_exception_sandboxed(xsink, it->second.err_pgm_id);
+                        }
                     }
                 }
                 return nullptr;

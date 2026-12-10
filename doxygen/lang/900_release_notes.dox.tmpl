@@ -91,9 +91,10 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Module Load Failures Memoized Within a Parse
-    Deterministic module-load and parse failures are memoized for the duration of a single parse so diamond module
-    graphs fail fast; a module file created on disk after a failed @ref try-module "%try-module" in the same parse is
-    not seen until a subsequent parse or module-path change (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>).
+    Deterministic module-load and parse failures are memoized within a single parse so diamond graphs fail fast (hits
+    after the first replay emit a short summary error); a module file created or fixed on disk after a failed
+    @ref try-module "%try-module" in the same parse is not seen until a subsequent parse or module-path change
+    (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>, <a href="https://github.com/qoretechnologies/qore/issues/9179">issue 9179</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
