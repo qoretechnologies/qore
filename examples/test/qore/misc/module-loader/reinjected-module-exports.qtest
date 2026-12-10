@@ -184,8 +184,8 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         });
         addTestCase("another module that declares an inherited enum with another value is refused", sub () {
             otherModuleDiffers("EnumValue", "public enum Origin : string {\n    Value = \"%s\",\n}\n",
-                "enum 'Origin' has already been defined in namespace 'SharedDeclarationEnumValue' by module "
-                "'SharedOriginEnumValueA'; module 'SharedOriginEnumValueB' cannot declare it again");
+                "enum \"Origin\" has already been defined in namespace \"::SharedDeclarationEnumValue\" by module "
+                "\"SharedOriginEnumValueA\"; module \"SharedOriginEnumValueB\" cannot declare it again");
         });
         addTestCase("another module that declares an inherited typedef is refused", sub () {
             otherModuleDuplicate("Typedef", "# origin %s\npublic typedef Origin = list<string>;\n",

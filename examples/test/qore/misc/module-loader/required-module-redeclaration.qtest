@@ -37,8 +37,8 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
                 "expr": "X::V", "error": "class 'X' has already been defined"),
             "Enum": ("decl": "public enum X : int {\n        A = %d,\n    }", "expr": "X::A",
                 "error": "enum 'X' has already been defined",
-                "differs": "enum 'X' has already been defined in namespace '%s' by module '%s'; module '%s' cannot "
-                    "declare it again with another base type or other members or values"),
+                "differs": "enum \"X\" has already been defined in namespace \"::%s\" by module \"%s\"; module \"%s\" "
+                    "cannot declare it again with another base type or other members or values"),
         };
 
         #! the kinds of declarations that are duplicates: the declaration (a format string that takes the value),
@@ -187,8 +187,9 @@ class RequiredModuleRedeclarationTest inherits QUnit::Test {
         string other_path = writeModule(other, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(other)
             + decl + sprintf("public namespace %s {\n    public int sub value() {\n        int v = %s::X::B;\n"
                 "        return v;\n    }\n}\n", other, ns));
-        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum 'X' has already been defined in namespace '%s' by "
-            "module '%s'; module '%s' cannot declare it again", ns, base, other)), \load_module(), other_path);
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum \"X\" has already been defined in namespace "
+            "\"::%s\" by module \"%s\"; module \"%s\" cannot declare it again", ns, base, other)), \load_module(),
+            other_path);
         assertNothing(get_module_hash(){other});
     }
 

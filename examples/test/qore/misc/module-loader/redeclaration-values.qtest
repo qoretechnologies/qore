@@ -42,6 +42,9 @@ class RedeclarationValuesTest inherits QUnit::Test {
             "Expression": ("2", "1 + 1", "1 + 2"),
             # a value of another type is another value, also when it compares equal softly
             "IntFloat": ("1", "1", "1.0"),
+            # a value that is not a number is the same as another one (qore#9159)
+            "FloatNaN": ("@nan@", "@nan@", "1.0"),
+            "NumberNaN": ("@nan@n", "@nan@n", "1n"),
         };
 
         #! the enums: the declaration of the required module, of an equal redeclaration (or nothing if none is
@@ -50,8 +53,9 @@ class RedeclarationValuesTest inherits QUnit::Test {
             "Value": ("public enum X : int {\n        A = 1,\n        B = 2,\n    }",
                 "public enum X : int {\n        A = 1,\n        B = 2,\n    }",
                 "public enum X : int {\n        A = 1,\n        B = 3,\n    }"),
+            # another expression of the same value
             "Expression": ("public enum X : int {\n        A = -1,\n    }",
-                "public enum X : int {\n        A = -1,\n    }",
+                "public enum X : int {\n        A = 0 - 1,\n    }",
                 "public enum X : int {\n        A = 1,\n    }"),
             "String": ("public enum X : string {\n        A = \"a\",\n    }",
                 "public enum X : string {\n        A = \"a\",\n    }",
@@ -83,8 +87,18 @@ class RedeclarationValuesTest inherits QUnit::Test {
             addEnumCases(name);
         }
         addTestCase("a constant redeclared with a value known only at run time is refused", \runtimeValue());
+        addTestCase("a version constant built from constants with val() calls redeclared identically loads",
+            \versionExpressionEqual());
+        addTestCase("a version constant built from constants with val() calls redeclared with another value is "
+            "refused", \versionExpressionOther());
+        addTestCase("a version constant built from constants redeclared as the literal of its value loads",
+            \versionExpressionLiteral());
         addTestCase("code outside a module that declares a module's constant again is compared", \nonModuleCode());
         addTestCase("a refused redeclaration leaves the Program usable", \refusedThenUsable());
+        addTestCase("a redeclaration of a parse that fails before its values are initialized is released",
+            \failedParseReleased());
+        addTestCase("a refused redeclaration with a side-effecting initializer does not run it",
+            \sideEffectNotRun());
         addTestCase("a module reinjected with other values is not compared", \reinjectedNotCompared());
         set_return_value(main());
     }
@@ -129,8 +143,11 @@ class RedeclarationValuesTest inherits QUnit::Test {
             Program base_check(PO_NEW_STYLE | PO_NO_USER_API);
             base_check.loadModule(base_path);
             base_check.parse(sprintf("auto sub value() { return %s::X; }", ns), "probe");
-            # the module's code reads the required module's value
-            assertEq(base_check.callFunction("value"), call_function(mod + "::value"));
+            # the module's code reads the required module's value; compared as strings with their types, as @nan@ is
+            # not equal to itself
+            auto expected = base_check.callFunction("value");
+            auto actual = call_function(mod + "::value");
+            assertEq(sprintf("%s %y", expected.type(), expected), sprintf("%s %y", actual.type(), actual));
         } else {
             assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in "
                 "namespace \"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with another value",
@@ -156,9 +173,9 @@ class RedeclarationValuesTest inherits QUnit::Test {
             load_module(mod_path);
             assertTrue(exists call_function(mod + "::value"));
         } else {
-            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum 'X' has already been defined in namespace "
-                "'%s' by module '%sBase'; module '%s' cannot declare it again with another base type or other members "
-                "or values", ns, prefix, mod)), \load_module(), mod_path);
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum \"X\" has already been defined in namespace "
+                "\"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with another base type or other "
+                "members or values", ns, prefix, mod)), \load_module(), mod_path);
             assertNothing(get_module_hash(){mod});
         }
     }
@@ -176,8 +193,73 @@ class RedeclarationValuesTest inherits QUnit::Test {
                 "public namespace %s {\n    public const X = one();\n}\n", ns));
         assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in namespace "
             "\"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with a value that cannot be "
-            "compared with it when it is parsed", ns, prefix, mod)), \load_module(), mod_path);
+            "compared at parse time", ns, prefix, mod)), \load_module(), mod_path);
         assertNothing(get_module_hash(){mod});
+    }
+
+    #! The declarations of a version constant built from other constants, as an embedder declares it (qore#9159)
+    /** String concatenation, constant references, pseudo-method calls without side effects (\c val()) on constants
+        and the conditional operator: the value is known at parse time
+
+        @param ns the namespace
+        @param version the declaration of the version constant, if not the expression of the constants
+    */
+    private static string versionDecls(string ns, *string version) {
+        return sprintf("public namespace %s {\n"
+            "    public const version_major = \"6\";\n"
+            "    public const version_minor = \"1\";\n"
+            "    public const version_sub = \"\";\n"
+            "    public const version_patch = \"2\";\n"
+            "    public const version = %s;\n"
+            "}\n", ns, version ?? "version_major + \".\" + version_minor + (version_sub.val() ? (\".\" + version_sub) "
+                ": \"\") + (version_patch.val() ? (\".\" + version_patch) : \"\")");
+    }
+
+    #! Writes the module that declares the version constant and a module that reexports it and declares it again
+    /** @param prefix the prefix of the names of the modules and the namespace
+        @param redecl the declaration of the version constant in the reexporting module (see versionDecls())
+
+        @return the path of the reexporting module
+    */
+    private string writeVersionModules(string prefix, *string redecl) {
+        string ns = prefix + "Ns";
+        string base = prefix + "Base";
+        string base_path = writeModule(base, moduleHeader(base) + versionDecls(ns));
+        string mod = prefix + "Mod";
+        return writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + versionDecls(ns, redecl)
+            + sprintf("public namespace %s {\n    public string sub value() {\n        return %s::version;\n    }\n"
+                "}\n", mod, ns));
+    }
+
+    #! A generated reexporting module declares the version constant of the module that it reexports identically
+    private versionExpressionEqual() {
+        string prefix = "VersionExpressionEqual";
+        load_module(writeVersionModules(prefix));
+        assertEq("6.1.2", call_function(prefix + "Mod::value"));
+        # a Program that loads the reexporting module gets the version of the reexported module
+        Program check(PO_NEW_STYLE | PO_NO_USER_API);
+        check.loadModule(tmp.path + DirSep + prefix + "Mod.qm");
+        check.parse(sprintf("string sub value() { return %sNs::version; }", prefix), "probe");
+        assertEq("6.1.2", check.callFunction("value"));
+    }
+
+    #! The version constant declared again with an expression of another value
+    private versionExpressionOther() {
+        string prefix = "VersionExpressionOther";
+        string mod_path = writeVersionModules(prefix, "version_major + \".\" + version_minor + (version_sub.val() "
+            "? (\".\" + version_sub) : \"\") + \".9\"");
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"version\" has already been defined in "
+            "namespace \"::%sNs\" by module \"%sBase\"; module \"%sMod\" cannot declare it again with another value",
+            prefix, prefix, prefix)), \load_module(), mod_path);
+        assertNothing(get_module_hash(){prefix + "Mod"});
+    }
+
+    #! The version constant declared again as the literal of its value: the values are compared
+    private versionExpressionLiteral() {
+        string prefix = "VersionExpressionLiteral";
+        load_module(writeVersionModules(prefix, "\"6.1.2\""));
+        assertEq("6.1.2", call_function(prefix + "Mod::value"));
     }
 
     #! Code outside a module that requires a module and declares one of its constants again
@@ -205,8 +287,9 @@ class RedeclarationValuesTest inherits QUnit::Test {
         }
         {
             Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
-            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum 'E' has already been defined in namespace "
-                "'%s' by module '%sBase'; code outside a module cannot declare it again", ns, prefix)), \pgm.parse(),
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum \"E\" has already been defined in namespace "
+                "\"::%s\" by module \"%sBase\"; code outside a module cannot declare it again", ns, prefix)),
+                \pgm.parse(),
                 (sprintf("%%requires %s\npublic namespace %s {\n    public enum E : int {\n        A = 2,\n    }\n}\n",
                 base_path, ns), "other-enum"));
         }
@@ -231,6 +314,41 @@ class RedeclarationValuesTest inherits QUnit::Test {
         assertEq(1, pgm.callFunction("value"));
     }
 
+    #! A parse that holds a redeclaration with another value fails before its values are initialized
+    /** The redeclaration is released with the parse (qore_ns_private::parseRollback()): a later parse of the Program
+        that declares the constant with the same value is not refused for it
+    */
+    private failedParseReleased() {
+        string prefix = "FailedParseReleased";
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = 1;");
+        Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+        pgm.loadModule(base_path);
+        # a syntax error: the parse fails before its values are initialized
+        assertThrows("PARSE-EXCEPTION", \pgm.parsePending(), (sprintf("public namespace %s {\n"
+            "    public const X = 2;\n}\nsub f( {\n", ns), "syntax-error"));
+        pgm.parsePending(sprintf("public namespace %s {\n    public const X = 1;\n}\n"
+            "int sub value() { return %s::X; }\n", ns, ns), "same");
+        pgm.parseCommit();
+        assertEq(1, pgm.callFunction("value"));
+    }
+
+    #! A redeclaration whose initializer has side effects is refused, and the initializer does not run
+    /** Its value is only known when the initializer runs, at commit; the comparison does not run it
+    */
+    private sideEffectNotRun() {
+        string prefix = "SideEffectNotRun";
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = 1;");
+        string marker = tmp.path + DirSep + prefix + ".marker";
+        string mod = prefix + "Mod";
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("int sub mark() {\n    File f();\n    f.open2(%y, O_WRONLY | O_CREAT | O_TRUNC);\n"
+                "    return 1;\n}\npublic namespace %s {\n    public const X = mark();\n}\n", marker, ns));
+        assertThrows("PARSE-EXCEPTION", "cannot be compared at parse time", \load_module(), mod_path);
+        assertFalse(is_file(marker));
+    }
+
     #! A module reinjected into a Program that inherited its declarations declares them with other values
     /** A module's own declaration is kept and exported as before (qore#8948), without a comparison: a reinjected
         module can be loaded from another source
@@ -252,6 +370,11 @@ class RedeclarationValuesTest inherits QUnit::Test {
         Program pgm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
         pgm.loadApplyToUserModule(other_path, True);
         assertTrue(get_module_hash(){api}.reinjected);
+        # the inherited declarations are kept and exported by the reinjected module: their values are the first ones
+        Program check(PO_NEW_STYLE | PO_NO_USER_API);
+        check.loadModule(api);
+        check.parse(sprintf("int sub value() { int e = %s::E::A; return %s::X * 10 + e; }", api, api), "probe");
+        assertEq(11, check.callFunction("value"));
     }
 
     #! Writes the module that declares the declaration first and returns its path
