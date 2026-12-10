@@ -21,17 +21,6 @@ qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
 qlib/ServerSentEventClient/ServerSentEventConnection.qc:getDataProvider
 qlib/WebSocketClient.qm:getDataProvider
 
-# the RAG clients, whose configuration options are not given to their REST client
-qlib/ChromaRestClient.qm:ensureRestClient
-qlib/CohereRestClient.qm:ensureRestClient
-qlib/JinaRestClient.qm:ensureRestClient
-qlib/LlamaParseRestClient.qm:ensureRestClient
-qlib/MilvusRestClient.qm:ensureRestClient
-qlib/PineconeRestClient.qm:ensureControlClient
-qlib/PineconeRestClient.qm:ensureDataClient
-qlib/UnstructuredRestClient.qm:ensureRestClient
-qlib/WeaviateRestClient.qm:ensureRestClient
-
 # fail-closed: the client certificate of RestClient::ServiceTlsOptions, and the track API client of Customer.io
 qlib/QoreOcrUtils/OcrEngine.qc:ensureRestClient
 qlib/QoreRagUtils/HttpGatewayReranker.qc:ensureRestClient

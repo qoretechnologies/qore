@@ -1612,6 +1612,11 @@ public namespace QoreRagUtils {
     - \c options.unstructured_options (optional) — passthrough hash of
       Unstructured-specific fields (<tt>strategy</tt>, <tt>languages</tt>, <tt>coordinates</tt>,
       <tt>chunking_strategy</tt>, etc.) sent on every request
+    - \c options.restclient_options (optional) — options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
 
     @par Element-tree flattening
 
@@ -1743,6 +1748,9 @@ public class UnstructuredChunker inherits AbstractChunker {
             "url": config.options.url ?? DefaultUrl,
             "apikey": config.options.api_key,
         };
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         rest_client = new UnstructuredRestClient::UnstructuredRestClientIo(opts);
     }
 }

@@ -223,6 +223,11 @@ public namespace QoreRagUtils {
     - \c options.api_key (optional): Weaviate API key (Bearer)
     - \c options.tenant (optional): Weaviate tenant for multi-tenant classes
     - \c options.dimension (optional): vector dimension (no auto-probe)
+    - \c options.restclient_options (optional): options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
 */
 public class WeaviateVectorStore inherits AbstractVectorStore {
     public {
@@ -475,6 +480,9 @@ public class WeaviateVectorStore inherits AbstractVectorStore {
                 if (config.options.api_key.val()) {
                     opts.apikey = config.options.api_key;
                 }
+                # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+                # verified unless they opt out (qore#9124)
+                opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
                 rest_client = new WeaviateRestClient::WeaviateRestClientIo(opts);
             }
         }

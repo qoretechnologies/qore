@@ -1,0 +1,205 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the REST clients of the RAG vector stores, rerankers and chunkers
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The Chroma, Milvus, Pinecone and Weaviate vector stores, the Cohere and Jina rerankers and the LlamaParse and
+    Unstructured chunkers created their REST clients from a hash literal of their configuration (URL, API key)
+    without any TLS client option, so that a private CA, a trust store, a pinned certificate or a client
+    certificate could not be given (qore#9124).  They now take the TLS client options of options.restclient_options,
+    as the Qdrant and OpenSearch vector stores do; the Pinecone data-plane client, of another server, takes the pin
+    and the verification opt-outs only for the control plane's origin.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires QoreRagTypes
+%requires ChromaRestClient
+%requires MilvusRestClient
+%requires PineconeRestClient
+%requires WeaviateRestClient
+%requires CohereRestClient
+%requires JinaRestClient
+%requires LlamaParseRestClient
+%requires UnstructuredRestClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class RagRestClientTlsOptionsTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+# each class exposes the REST client that it creates from its configuration
+
+class TestChroma inherits ChromaVectorStore {
+    constructor(hash<VectorStoreConfig> config) : ChromaVectorStore(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestMilvus inherits MilvusVectorStore {
+    constructor(hash<VectorStoreConfig> config) : MilvusVectorStore(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestWeaviate inherits WeaviateVectorStore {
+    constructor(hash<VectorStoreConfig> config) : WeaviateVectorStore(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestPinecone inherits PineconeVectorStore {
+    constructor(hash<VectorStoreConfig> config) : PineconeVectorStore(config) {}
+    RestClientIo::RestClientIo client() { ensureControlClient(); return control_client; }
+    RestClientIo::RestClientIo dataClient() { ensureDataClient(); return data_client; }
+}
+
+class TestCohereReranker inherits CohereReranker {
+    constructor(hash<RerankerConfig> config) : CohereReranker(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class TestJinaReranker inherits JinaReranker {
+    constructor(hash<RerankerConfig> config) : JinaReranker(config) {}
+    RestClientIo::RestClientIo client() { ensureRestClient(); return rest_client; }
+}
+
+class RagRestClientTlsOptionsTest inherits QUnit::Test {
+    public {
+        #! the Pinecone data-plane host of the test, which is not contacted
+        const PineconeIndexHost = "idx-9124.svc.pinecone.io";
+    }
+
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("RAG REST client TLS options", "1.0") {
+        addTestCase("vector stores", \vectorStores());
+        addTestCase("rerankers", \rerankers());
+        addTestCase("chunkers", \chunkers());
+        addTestCase("pinecone data plane", \pineconeDataPlane());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! makes one request with a client created by a closure from (url, TLS options)
+    static request(code make, string url, hash<auto> opts) {
+        RestClientIo::RestClientIo client = make(url, opts);
+        hash<auto> body = client.restGet("/").body;
+        if (body.ok !== True) {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", body);
+        }
+    }
+
+    private matrix(string label, code make) {
+        code call = sub (string url, hash<auto> opts) {
+            RagRestClientTlsOptionsTest::request(make, url, opts);
+        };
+        TlsClientOptionsMatrix m(self, s, label, call);
+        m.run();
+    }
+
+    static hash<VectorStoreConfig> storeConfig(string url, hash<auto> opts) {
+        return <VectorStoreConfig>{
+            "collection": "c9124",
+            "url": url,
+            "options": {"api_key": "test-key", "restclient_options": opts},
+        };
+    }
+
+    vectorStores() {
+        checkPki();
+        matrix("ChromaVectorStore", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestChroma(RagRestClientTlsOptionsTest::storeConfig(url, opts)).client();
+        });
+        matrix("MilvusVectorStore", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestMilvus(RagRestClientTlsOptionsTest::storeConfig(url, opts)).client();
+        });
+        matrix("WeaviateVectorStore", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestWeaviate(RagRestClientTlsOptionsTest::storeConfig(url, opts)).client();
+        });
+        # the Pinecone control plane is given with options.url
+        matrix("PineconeVectorStore control plane", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            hash<VectorStoreConfig> config = RagRestClientTlsOptionsTest::storeConfig(url, opts);
+            config.options.url = url;
+            return new TestPinecone(config).client();
+        });
+    }
+
+    rerankers() {
+        checkPki();
+        matrix("CohereReranker", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestCohereReranker(<RerankerConfig>{"api_key": "test-key", "url": url,
+                "options": {"restclient_options": opts}}).client();
+        });
+        matrix("JinaReranker", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestJinaReranker(<RerankerConfig>{"api_key": "test-key", "url": url,
+                "options": {"restclient_options": opts}}).client();
+        });
+    }
+
+    chunkers() {
+        checkPki();
+        matrix("LlamaParseChunker", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new LlamaParseChunker(<ChunkerConfig>{"strategy": "llama-parse",
+                "options": {"api_key": "test-key", "url": url, "restclient_options": opts}}).getRestClient();
+        });
+        matrix("UnstructuredChunker", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new UnstructuredChunker(<ChunkerConfig>{"strategy": "unstructured",
+                "options": {"api_key": "test-key", "url": url, "restclient_options": opts}}).getRestClient();
+        });
+    }
+
+    #! the client of the data-plane host, another server, keeps the trust and the client certificate, not the pin
+    pineconeDataPlane() {
+        checkPki();
+        hash<auto> opts = {
+            "ssl_ca_file": s.pki.ca_file,
+            "ssl_pinned_cert": s.pki.localhost_cert,
+            "ssl_cert_path": s.client_cert_file,
+            "ssl_key_path": s.client_key_file,
+        };
+        hash<VectorStoreConfig> config = storeConfig(s.url, opts);
+        config.options.url = s.url;
+        config.options.index_host = PineconeIndexHost;
+        TestPinecone store(config);
+        hash<auto> data_opts = store.dataClient().getConstructorOptions();
+        assertEq(s.pki.ca_file, data_opts.ssl_ca_file, "the CA file");
+        assertEq(s.client_cert_file, data_opts.ssl_cert_path, "the client certificate");
+        assertEq(s.client_key_file, data_opts.ssl_key_path, "the client key");
+        assertFalse(exists data_opts.ssl_pinned_cert, "no pin for another server");
+        # with a pin, a client of another server always verifies its server
+        assertEq(True, data_opts.ssl_verify_cert, "verified");
+        # the control plane keeps the pin
+        assertTrue(exists store.client().getConstructorOptions().ssl_pinned_cert, "the control plane's pin");
+
+        # without a pin, an explicit opt-out is kept for the data plane
+        config.options.restclient_options = {"ssl_verify_cert": False};
+        assertEq(False, new TestPinecone(config).dataClient().getConstructorOptions().ssl_verify_cert,
+            "the opt-out without a pin");
+    }
+}
