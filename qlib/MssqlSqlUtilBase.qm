@@ -280,6 +280,11 @@ hash<auto> desc = {
       its schema and its own name
     - table comments are created, read and aligned on SQL Server, as the \c MS_Description extended property of the
       table; Sybase has none (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
+    - the index option errors
+      (@ref MssqlSqlUtilBase::MssqlTable::checkIndexOptions() "MssqlTable::checkIndexOptions()")
+      describe a value that is not valid in its encoding and raise \c INDEX-OPTION-ERROR for it, where they gave
+      its invalid bytes or raised \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection MssqlSqlUtilBasev10 MssqlSqlUtilBase v1.0
     - initial release
@@ -3840,7 +3845,9 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         value is not a number, a boolean, a keyword or a number of minutes
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING || !MssqlIndexMethods{opt.method.lwr()})) {
+        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
+                || !MssqlIndexMethods{opt.method.lwr()})) {
             throw "INDEX-OPTION-ERROR", sprintf("index %y: %s is not an index method; expecting one of: %y", iname,
                 DataProvider::AbstractDataProvider::getErrorValue(opt.method), keys MssqlIndexMethods);
         }
@@ -3856,7 +3863,9 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                     break;
                 case NT_STRING:
                     # ON, OFF, NONE, ROW, PAGE, ..., a number, or a number of minutes (COMPRESSION_DELAY)
-                    if (regex(i.value, "\\A(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?: (?i:minutes?))?)\\z")) {
+                    # a string that is not valid in its encoding is refused before the match, which would raise
+                    if (!DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                            && regex(i.value, "\\A(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?: (?i:minutes?))?)\\z")) {
                         break;
                     }
                 default:
