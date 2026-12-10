@@ -1,0 +1,286 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# required for Program::loadApplyToUserModule()
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class RedeclarationValuesTest
+
+#! A constant or an enum of another module declared again must be the same declaration (qore#9159)
+/** A module that requires another module gets its public constants and enums; when its source, or code outside a
+    module, declares one of them again, the other module's declaration is kept (qore#9136), and the redeclaration is
+    compared with it once the values of the parse are initialized: a constant must have the same value, of the same
+    type, and an enum the same base type and the same members with the same values in the same order, or the parse
+    fails with an error that names both modules, as the code of the parse would use another value than the one that
+    it declares.  A redeclaration of a module's own declaration in a Program that inherited it (reinjection) and of a
+    declaration of the parent Program's own code are not compared.
+
+    Every case uses modules of its own, and the cases do not depend on their order.
+*/
+class RedeclarationValuesTest inherits QUnit::Test {
+    public {
+        #! the constant values of each type: the value of the required module, an equal one written otherwise (or the
+        #! same), and another one
+        const ConstantValues = {
+            "Int": ("1", "1", "2"),
+            "Float": ("1.5", "1.5", "2.5"),
+            "Number": ("1.5n", "1.5n", "2.5n"),
+            "Bool": ("True", "True", "False"),
+            "String": ("\"a\"", "\"a\"", "\"b\""),
+            "Binary": ("<0a0b>", "<0a0b>", "<0a0c>"),
+            "Date": ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"),
+            "List": ("(1, \"a\")", "(1, \"a\")", "(1, \"b\")"),
+            "Hash": ("{\"a\": 1}", "{\"a\": 1}", "{\"a\": 2}"),
+            "Nothing": ("NOTHING", "NOTHING", "0"),
+            # an expression is compared by the value that it folds to
+            "Expression": ("2", "1 + 1", "1 + 2"),
+            # a value of another type is another value, also when it compares equal softly
+            "IntFloat": ("1", "1", "1.0"),
+        };
+
+        #! the enums: the declaration of the required module, of an equal redeclaration (or nothing if none is
+        #! tested), of a redeclaration that differs
+        const EnumDecls = {
+            "Value": ("public enum X : int {\n        A = 1,\n        B = 2,\n    }",
+                "public enum X : int {\n        A = 1,\n        B = 2,\n    }",
+                "public enum X : int {\n        A = 1,\n        B = 3,\n    }"),
+            "Expression": ("public enum X : int {\n        A = -1,\n    }",
+                "public enum X : int {\n        A = -1,\n    }",
+                "public enum X : int {\n        A = 1,\n    }"),
+            "String": ("public enum X : string {\n        A = \"a\",\n    }",
+                "public enum X : string {\n        A = \"a\",\n    }",
+                "public enum X : string {\n        A = \"b\",\n    }"),
+            "MemberName": ("public enum X : int {\n        A = 1,\n    }", NOTHING,
+                "public enum X : int {\n        C = 1,\n    }"),
+            "ExtraMember": ("public enum X : int {\n        A = 1,\n    }", NOTHING,
+                "public enum X : int {\n        A = 1,\n        B = 2,\n    }"),
+            "MissingMember": ("public enum X : int {\n        A = 1,\n        B = 2,\n    }", NOTHING,
+                "public enum X : int {\n        A = 1,\n    }"),
+            "Order": ("public enum X : int {\n        A = 1,\n        B = 2,\n    }", NOTHING,
+                "public enum X : int {\n        B = 2,\n        A = 1,\n    }"),
+            "BaseType": ("public enum X : int {\n        A = 1,\n    }", NOTHING,
+                "public enum X : string {\n        A = \"1\",\n    }"),
+        };
+    }
+
+    private {
+        TmpDir tmp("redeclaration-values-");
+    }
+
+    constructor() : QUnit::Test("RedeclarationValuesTest", "1.0") {
+        # the cases are added by methods that take their arguments, as a closure created in a loop would see the values
+        # of the loop variables at the time that it runs
+        foreach string type in (keys ConstantValues) {
+            addConstantCases(type);
+        }
+        foreach string name in (keys EnumDecls) {
+            addEnumCases(name);
+        }
+        addTestCase("a constant redeclared with a value known only at run time is refused", \runtimeValue());
+        addTestCase("code outside a module that declares a module's constant again is compared", \nonModuleCode());
+        addTestCase("a refused redeclaration leaves the Program usable", \refusedThenUsable());
+        addTestCase("a module reinjected with other values is not compared", \reinjectedNotCompared());
+        set_return_value(main());
+    }
+
+    #! Adds the cases of a constant of a type
+    private addConstantCases(string type) {
+        addTestCase(sprintf("an equal %s constant redeclared by another module loads", type), sub () {
+            constantCase(type, True);
+        });
+        addTestCase(sprintf("a different %s constant redeclared by another module is refused", type), sub () {
+            constantCase(type, False);
+        });
+    }
+
+    #! Adds the cases of an enum
+    private addEnumCases(string name) {
+        if (EnumDecls{name}[1]) {
+            addTestCase(sprintf("an equal enum (%s) redeclared by another module loads", name), sub () {
+                enumCase(name, True);
+            });
+        }
+        addTestCase(sprintf("an enum with another %s redeclared by another module is refused", name), sub () {
+            enumCase(name, False);
+        });
+    }
+
+    #! A module declares a constant of a module that it requires again
+    /** @param type the key of \c ConstantValues
+        @param equal true for the equal redeclaration, false for the one that differs
+    */
+    private constantCase(string type, bool equal) {
+        string prefix = sprintf("Constant%s%s", type, equal ? "Equal" : "Other");
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, sprintf("public const X = %s;", ConstantValues{type}[0]));
+        string mod = prefix + "Mod";
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("public namespace %s {\n    public const X = %s;\n}\n", ns, ConstantValues{type}[equal ? 1 : 2])
+            + sprintf("public namespace %s {\n    public auto sub value() {\n        return %s::X;\n    }\n}\n", mod,
+                ns));
+        if (equal) {
+            load_module(mod_path);
+            Program base_check(PO_NEW_STYLE | PO_NO_USER_API);
+            base_check.loadModule(base_path);
+            base_check.parse(sprintf("auto sub value() { return %s::X; }", ns), "probe");
+            # the module's code reads the required module's value
+            assertEq(base_check.callFunction("value"), call_function(mod + "::value"));
+        } else {
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in "
+                "namespace \"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with another value",
+                ns, prefix, mod)), \load_module(), mod_path);
+            assertNothing(get_module_hash(){mod});
+        }
+    }
+
+    #! A module declares an enum of a module that it requires again
+    /** @param name the key of \c EnumDecls
+        @param equal true for the equal redeclaration, false for the one that differs
+    */
+    private enumCase(string name, bool equal) {
+        string prefix = sprintf("Enum%s%s", name, equal ? "Equal" : "Other");
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, EnumDecls{name}[0]);
+        string mod = prefix + "Mod";
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("public namespace %s {\n    %s\n}\n", ns, EnumDecls{name}[equal ? 1 : 2])
+            + sprintf("public namespace %s {\n    public auto sub value() {\n        return %s::X::A;\n    }\n"
+                "}\n", mod, ns));
+        if (equal) {
+            load_module(mod_path);
+            assertTrue(exists call_function(mod + "::value"));
+        } else {
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum 'X' has already been defined in namespace "
+                "'%s' by module '%sBase'; module '%s' cannot declare it again with another base type or other members "
+                "or values", ns, prefix, mod)), \load_module(), mod_path);
+            assertNothing(get_module_hash(){mod});
+        }
+    }
+
+    #! A module declares a constant again with an initializer that runs only when the parse is committed
+    /** Its value cannot be compared when the module is parsed, so it is refused, also if it would be the same
+    */
+    private runtimeValue() {
+        string prefix = "RuntimeValue";
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = 1;");
+        string mod = prefix + "Mod";
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("int sub one() {\n    return 1;\n}\n"
+                "public namespace %s {\n    public const X = one();\n}\n", ns));
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in namespace "
+            "\"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with a value that cannot be "
+            "compared with it when it is parsed", ns, prefix, mod)), \load_module(), mod_path);
+        assertNothing(get_module_hash(){mod});
+    }
+
+    #! Code outside a module that requires a module and declares one of its constants again
+    private nonModuleCode() {
+        string prefix = "NonModuleCode";
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = 1;\n    public enum E : int {\n        A = 1,\n"
+            "    }");
+
+        # the same value: kept, and the code reads it
+        {
+            Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+            pgm.parse(sprintf("%%requires %s\npublic namespace %s {\n    public const X = 1;\n"
+                "    public enum E : int {\n        A = 1,\n    }\n}\nint sub value() { return %s::X; }\n", base_path,
+                ns, ns), "same");
+            assertEq(1, pgm.callFunction("value"));
+        }
+        # another value: refused, naming the code as outside a module
+        {
+            Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in "
+                "namespace \"::%s\" by module \"%sBase\"; code outside a module cannot declare it again with another "
+                "value", ns, prefix)), \pgm.parse(), (sprintf("%%requires %s\npublic namespace %s {\n"
+                "    public const X = 2;\n}\n", base_path, ns), "other"));
+        }
+        {
+            Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("enum 'E' has already been defined in namespace "
+                "'%s' by module '%sBase'; code outside a module cannot declare it again", ns, prefix)), \pgm.parse(),
+                (sprintf("%%requires %s\npublic namespace %s {\n    public enum E : int {\n        A = 2,\n    }\n}\n",
+                base_path, ns), "other-enum"));
+        }
+    }
+
+    #! A parse that is refused for a redeclaration is rolled back, and a later parse of the Program works
+    private refusedThenUsable() {
+        string prefix = "RefusedThenUsable";
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = 1;");
+        Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+        # the module's namespace is imported into the Program before the parses
+        pgm.loadModule(base_path);
+        # the values of a pending parse are initialized, and so compared, when it is committed
+        pgm.parsePending(sprintf("public namespace %s {\n    public const X = 2;\n}\n", ns), "other");
+        assertThrows("PARSE-EXCEPTION", "cannot declare it again with another value", \pgm.parseCommit());
+        # the constant of the module is still the one of the namespace, and an equal redeclaration is accepted by a
+        # later parse
+        pgm.parsePending(sprintf("public namespace %s {\n    public const X = 1;\n}\n"
+            "int sub value() { return %s::X; }\n", ns, ns), "same");
+        pgm.parseCommit();
+        assertEq(1, pgm.callFunction("value"));
+    }
+
+    #! A module reinjected into a Program that inherited its declarations declares them with other values
+    /** A module's own declaration is kept and exported as before (qore#8948), without a comparison: a reinjected
+        module can be loaded from another source
+    */
+    private reinjectedNotCompared() {
+        string api = "ReinjectedNotComparedApi";
+        string api_path = writeModule(api, moduleHeader(api) + sprintf("public namespace %s {\n"
+            "    public const X = 1;\n    public enum E : int {\n        A = 1,\n    }\n}\n", api));
+        load_module(api_path);
+        string other_dir = tmp.path + DirSep + "other";
+        mkdir(other_dir);
+        string other_path = other_dir + DirSep + api + ".qm";
+        {
+            File f();
+            f.open2(other_path, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(moduleHeader(api) + sprintf("public namespace %s {\n    public const X = 2;\n"
+                "    public enum E : int {\n        A = 2,\n    }\n}\n", api));
+        }
+        Program pgm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        pgm.loadApplyToUserModule(other_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+    }
+
+    #! Writes the module that declares the declaration first and returns its path
+    private string writeBase(string prefix, string ns, string decl) {
+        string base = prefix + "Base";
+        return writeModule(base, moduleHeader(base) + sprintf("public namespace %s {\n    %s\n}\n", ns, decl));
+    }
+
+    #! The header of a module
+    private static string moduleHeader(string name) {
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"redeclaration values test\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "\n", name);
+    }
+
+    #! Writes a module file in the temporary directory and returns its path
+    private string writeModule(string name, string source) {
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+        return path;
+    }
+}
