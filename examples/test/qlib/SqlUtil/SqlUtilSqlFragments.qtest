@@ -179,6 +179,8 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         case \"partition bound_to_sql\":
             return part(ds, NOTHING, {\"p1\": {\"bound_from_sql\": \"0\", \"bound_to_sql\": value}})
                 .getCreateSqlString();
+        case \"partition one sql bound\":
+            return part(ds, NOTHING, {\"p1\": value}).getCreateSqlString();
         case \"partition bound_sql\":
             return part(ds, NOTHING, {\"p1\": {\"bound_sql\": value}}).getCreateSqlString();
         case \"partition values\":
@@ -636,6 +638,9 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             {"entry": "partition bound_from_sql", "value": "0", "ok": False},
             {"entry": "partition bound_from_sql", "value": "0) to (10); drop table t_data; --", "ok": False},
             {"entry": "partition bound_to_sql", "value": "10", "ok": False},
+            # each SQL bound is refused on its own, before the bounds are checked as a pair
+            {"entry": "partition one sql bound", "value": {"bound_from_sql": "0"}, "ok": False},
+            {"entry": "partition one sql bound", "value": {"bound_to_sql": "10"}, "ok": False},
             {"entry": "partition bound_sql", "value": "for values from (0) to (10)", "ok": False},
             {"entry": "partition values_sql", "value": "1, 2", "ok": False},
             # the driver block of a partition is merged into it, and its keys are checked as the partition's
