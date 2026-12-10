@@ -997,7 +997,7 @@ bool QoreDbiOptNameList::skipped(size_t i, const QoreDbiOptNameSkip& skip) const
 
 bool QoreDbiOptNameList::hasWord(const char* word, size_t len, const QoreDbiOptNameSkip& skip) const {
     for (size_t i = 0; i < size; ++i) {
-        if (!skipped(i, skip) && strlen(entries[i]) == len && !strncasecmp(word, entries[i], len)) {
+        if (!skipped(i, skip) && strlen(entries[i]) == len && !qore_ascii_strncasecmp(word, entries[i], len)) {
             return true;
         }
     }
@@ -1078,7 +1078,7 @@ const char* q_dbi_optname_next_word(const char* p, size_t& len) {
 bool q_dbi_optname_word_has(const char* word, size_t len, const char* stem) {
     size_t slen = strlen(stem);
     for (size_t i = 0; i + slen <= len; ++i) {
-        if (!strncasecmp(word + i, stem, slen)) {
+        if (!qore_ascii_strncasecmp(word + i, stem, slen)) {
             return true;
         }
     }
@@ -1092,7 +1092,7 @@ bool q_dbi_option_name_rule(const char* key, const QoreDbiOptNameSkip& skip) {
         const QoreDbiOptNameList& l = lists[QDOL_ANYWHERE];
         for (const char* p = key; *p; ++p) {
             for (size_t i = 0; i < l.size; ++i) {
-                if (!l.skipped(i, skip) && !strncasecmp(p, l.entries[i], strlen(l.entries[i]))) {
+                if (!l.skipped(i, skip) && !qore_ascii_strncasecmp(p, l.entries[i], strlen(l.entries[i]))) {
                     return true;
                 }
             }

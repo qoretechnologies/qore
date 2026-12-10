@@ -390,7 +390,7 @@ private:
         // of a URL with several hosts separated by ',', as is a scheme without "//" ("http:host:80"); a UNIX domain
         // socket path is not a host; such a host in brackets must be an IPv6 address, which only a ':' can follow, as
         // the first host must (qore#8827)
-        if (!ip_literal && strncasecmp(sbuf.c_str(), "socket=", 7)) {
+        if (!ip_literal && qore_ascii_strncasecmp(sbuf.c_str(), "socket=", 7)) {
             size_t start = 0;
             while (true) {
                 // a host in brackets ends at its ']', as its zone, which is taken verbatim, can have a ','
@@ -516,7 +516,7 @@ private:
         // no protocol, username, or password -- just a relative path
         if (!host && !sbuf.empty()) {
             // see if the hostname is in the form "socket=xxxx" in which case we interpret as a UNIX domain socket
-            if (!strncasecmp(sbuf.c_str(), "socket=", 7)) {
+            if (!qore_ascii_strncasecmp(sbuf.c_str(), "socket=", 7)) {
                 host = new QoreStringNode;
                 host->concatDecodeUrl(sbuf.c_str() + 7);
             } else if (!has_port && !protocol && !username && !password && path) {
@@ -655,7 +655,7 @@ static bool q_url_legacy_userinfo(const std::string& url, size_t& at, size_t& pw
         base = protocol_separator + 3;
         std::string protocol = url.substr(0, protocol_separator);
         for (char& c : protocol) {
-            c = qore_tolower(c);
+            c = qore_ascii_tolower(c);
         }
         file_or_none = protocol == "file";
         // a Windows path in a file:// URL ("file:///c:/dir")
@@ -1624,7 +1624,7 @@ std::string QoreUriReference::getRequestTarget() const {
 }
 
 bool QoreUriReference::isScheme(const char* str) const {
-    return has_scheme && !strcasecmp(scheme.c_str(), str);
+    return has_scheme && !qore_ascii_strcasecmp(scheme.c_str(), str);
 }
 
 // checks a URI reference for the octets that cannot appear in one

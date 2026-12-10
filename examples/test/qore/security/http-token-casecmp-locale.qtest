@@ -1,0 +1,348 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# protocol tokens (HTTP header names, header values such as "close" and "chunked") are compared without regard to
+# ASCII case, whatever the LC_CTYPE locale of the process, which an embedding application or a native extension can
+# set: in tr_TR.ISO-8859-9, the C library's tolower() and strcasecmp() lower 'I' to 0xFD (a dotless i), so that a name
+# written in capitals with an 'I' did not match its lower-case spelling (qore#9175).  Each case sends or receives such
+# a name with HTTPClient in the locale and checks the bytes on the wire.
+#
+# The test sets the locale with dbg_set_ctype_locale(), so it needs a library with debugging, and a locale in which
+# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9.  When none is installed, the test makes one with localedef (from
+# glibc's locale sources, which the Ubuntu CI images have) in a temporary directory and points LOCPATH at it.  Without
+# either it is skipped (musl's tolower() does not depend on the locale, and macOS lowers 'I' to 'i' in its tr_TR
+# locales), unless QORE_TEST_REQUIRE_CTYPE_LOCALE is set, as the Ubuntu CI test jobs set it, which makes it fail.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestCertificates.qm
+
+%exec-class HttpTokenCasecmpLocaleTest
+
+#! a server that answers each request of a connection with a fixed response and records what it receives
+class RecordingServer {
+    public {
+        Socket listener();
+        int port;
+        Mutex m();
+        binary received = binary();
+        Counter running(1);
+        #! the number of connections accepted
+        Counter accepted();
+        string response;
+        #! True to upgrade each accepted connection to TLS after answering a CONNECT request (a proxy and its target)
+        bool tunnel;
+    }
+
+    constructor(string response, bool tunnel = False) {
+        self.response = response;
+        self.tunnel = tunnel;
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        port = listener.getPort();
+        background run();
+    }
+
+    stop() {
+        listener.shutdown();
+        listener.close();
+        running.waitForZero();
+    }
+
+    binary getReceived() {
+        m.lock();
+        on_exit m.unlock();
+        return received;
+    }
+
+    private add(binary b) {
+        m.lock();
+        on_exit m.unlock();
+        received += b;
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (True) {
+            Socket s;
+            try {
+                s = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            running.inc();
+            accepted.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit running.dec();
+        on_exit s.close();
+        try {
+            if (tunnel) {
+                hash<auto> h = s.readHTTPHeader(30s);
+                add(binary(h."request-uri" + "\n"));
+                s.send("HTTP/1.1 200 Connection established\r\n\r\n");
+                s.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                s.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                s.upgradeServerToSSL(30s);
+            }
+            binary buf = binary();
+            while (True) {
+                binary c = s.recvBinary(-1, 30s);
+                if (!c.size()) {
+                    return;
+                }
+                add(c);
+                buf += c;
+                # one response for each request header (the requests of these tests have no body, or a body that
+                # ends with the last chunk)
+                while (True) {
+                    int end = buf.find(<0d0a0d0a>);
+                    if (end < 0) {
+                        break;
+                    }
+                    string head = buf.substr(0, end).toString();
+                    buf = buf.substr(end + 4);
+                    if (head =~ /^0$/m && !(head =~ /^(GET|POST|PUT|HEAD) /)) {
+                        # the end of a chunked body
+                        continue;
+                    }
+                    if (head =~ /transfer-encoding: *chunked/i) {
+                        # wait for the end of the chunked body
+                        while (buf.find(<300d0a0d0a>) < 0) {
+                            binary more = s.recvBinary(-1, 30s);
+                            if (!more.size()) {
+                                return;
+                            }
+                            add(more);
+                            buf += more;
+                        }
+                        buf = buf.substr(buf.find(<300d0a0d0a>) + 5);
+                    }
+                    s.send(response);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
+    public {
+        #! locales in which tolower('I') can be another byte than 'i', by their glibc and BSD names
+        const Locales = ("tr_TR.ISO-8859-9", "tr_TR.iso88599", "tr_TR.ISO8859-9", "az_AZ.ISO-8859-9");
+
+        const Ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    }
+
+    private {
+        string locale;
+        *string skip_reason;
+        *string fail_reason;
+        #! the directory of a locale made with localedef, if any
+        *TmpDir locale_dir;
+    }
+
+    constructor() : Test("HttpTokenCasecmpLocaleTest", "1.0") {
+        addTestCase("Proxy-Authorization is not sent through a proxy tunnel", \tunnelTest());
+        addTestCase("a Connection: close request header is recognized", \connectionTest());
+        addTestCase("an Authorization request header replaces the URL's credentials", \authorizationTest());
+        addTestCase("a Transfer-Encoding request header is not given twice", \transferEncodingTest());
+        addTestCase("Transfer-Encoding and Connection response headers are recognized", \responseTest());
+        addTestCase("default headers are keyed without regard to ASCII case", \defaultHeadersTest());
+        addTestCase("charset names are found without regard to ASCII case", \charsetTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            skip_reason = "the library has no debug builtins (dbg_set_ctype_locale())";
+            return;
+        }
+        findLocale();
+        if (!locale) {
+            # glibc reads LOCPATH when a locale is set, so a locale made here can be used in this process
+            locale_dir = new TmpDir("qore-ctype-locale-");
+            # the path is given in single quotes, with any single quote in it escaped for the shell
+            string path = replace(locale_dir.path + "/tr_TR.ISO-8859-9", "'", "'\\''");
+            int status;
+            string out = backquote(sprintf("localedef -i tr_TR -f ISO-8859-9 '%s' 2>&1", path), \status);
+            # an exit code of 1 means warnings, with the locale written: whether it is usable is checked by setting it
+            setenv("LOCPATH", locale_dir.path);
+            findLocale();
+            if (!locale && m_options.verbose) {
+                printf("localedef: exit code %d: %s\n", status, trim(out));
+            }
+        }
+        if (!locale) {
+            string reason = "no locale in which the C library lowers 'I' to another byte than 'i' is installed or can "
+                "be made with localedef (ex: glibc's tr_TR.ISO-8859-9)";
+            if (ENV.QORE_TEST_REQUIRE_CTYPE_LOCALE) {
+                # the CI jobs require the locale, so that a pass means that the test ran
+                fail_reason = reason + ", and QORE_TEST_REQUIRE_CTYPE_LOCALE is set";
+            } else {
+                skip_reason = reason + " (QORE_TEST_REQUIRE_CTYPE_LOCALE=1 fails the test instead)";
+            }
+        }
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            call_function("dbg_set_ctype_locale", "C");
+        }
+    }
+
+    #! sets locale to the first of Locales in which tolower('I') is not 'i'
+    private findLocale() {
+        foreach string name in (Locales) {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            *hash<auto> h = call_function("dbg_set_ctype_locale", name);
+            if (h && h.tolower_I != ord("i")) {
+                locale = h.locale;
+                break;
+            }
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+    }
+
+    #! fails or skips the test case if the test cannot run
+    private checkRun() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+    }
+
+    #! runs the code in the locale
+    private auto inLocale(code c) {
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_ctype_locale", "C");
+        return c();
+    }
+
+    #! returns the number of lines of the data that start with the header name, without regard to case
+    private static int count(binary data, string name) {
+        return (map 1, data.toString().split("\r\n"), $1.lwr().find(name.lwr() + ":") == 0).size();
+    }
+
+    tunnelTest() {
+        checkRun();
+        RecordingServer proxy(Ok, True);
+        on_exit proxy.stop();
+        HTTPClient hc({
+            "url": "https://target.example:443",
+            "proxy": "http://127.0.0.1:" + proxy.port,
+            "ssl_verify_cert": False,
+            "timeout": 30s,
+        });
+        on_exit hc.disconnect();
+        # "PROXY-AUTHORIZATION" (I = 0x49) is for the proxy: it is not sent to the target in the tunnel
+        hash<auto> resp = inLocale(hash<auto> sub () {
+            return hc.send(NOTHING, "GET", "/t", {"PROXY-AUTHORIZATION": "Basic SECRET"});
+        });
+        assertEq("ok", resp.body);
+        binary got = proxy.getReceived();
+        assertNeq(-1, got.find(binary("GET /t HTTP/1.1")), "the request reached the target through the tunnel");
+        assertEq(-1, got.find(binary("SECRET")), "the proxy credentials are not sent to the target");
+    }
+
+    connectionTest() {
+        checkRun();
+        RecordingServer server(Ok);
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "timeout": 30s});
+        on_exit hc.disconnect();
+        # "CONNECTION" (I = 0x49): the client sends the caller's header and does not add its own
+        inLocale(sub () { hc.send(NOTHING, "GET", "/c", {"CONNECTION": "close"}); });
+        binary got = server.getReceived();
+        assertEq(1, count(got, "connection"), "one Connection header");
+        assertNeq(-1, got.find(binary("CONNECTION: close")), "the caller's header is sent");
+    }
+
+    authorizationTest() {
+        checkRun();
+        RecordingServer server(Ok);
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://user:pass@127.0.0.1:" + server.port, "timeout": 30s});
+        on_exit hc.disconnect();
+        # "AUTHORIZATION" (I = 0x49) replaces the credentials of the URL
+        inLocale(sub () { hc.send(NOTHING, "GET", "/a", {"AUTHORIZATION": "Bearer token"}); });
+        binary got = server.getReceived();
+        assertEq(1, count(got, "authorization"), "one Authorization header");
+        assertNeq(-1, got.find(binary("Bearer token")), "the caller's credentials are sent");
+    }
+
+    transferEncodingTest() {
+        checkRun();
+        RecordingServer server(Ok);
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "timeout": 30s});
+        on_exit hc.disconnect();
+        # "TRANSFER-ENCODING" (I = 0x49) given for a body sent with a callback is not added again by the client
+        bool sent;
+        inLocale(sub () {
+            hc.sendWithSendCallback(*data sub () {
+                if (sent) {
+                    return;
+                }
+                sent = True;
+                return "abc";
+            }, "POST", "/te", {"TRANSFER-ENCODING": "chunked"});
+        });
+        binary got = server.getReceived();
+        assertEq(1, count(got, "transfer-encoding"), "one Transfer-Encoding header");
+        assertEq(0, count(got, "content-length"), "no Content-Length header");
+    }
+
+    responseTest() {
+        checkRun();
+        # a chunked response, with header names in capitals (I = 0x49), which closes the connection
+        RecordingServer server("HTTP/1.1 200 OK\r\nTRANSFER-ENCODING: chunked\r\nCONNECTION: CLOSE\r\n\r\n"
+            "3\r\nabc\r\n0\r\n\r\n");
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port, "timeout": 30s});
+        on_exit hc.disconnect();
+        list<auto> bodies = inLocale(list<auto> sub () {
+            return (hc.send(NOTHING, "GET", "/r").body, hc.send(NOTHING, "GET", "/r").body);
+        });
+        assertEq(("abc", "abc"), bodies, "the chunked bodies are decoded");
+        # the connection is closed after each response, so the second request is sent on a new connection
+        assertEq(2, server.accepted.getCount(), "a new connection for the second request");
+    }
+
+    defaultHeadersTest() {
+        checkRun();
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
+        # the default headers are kept in a map whose keys are compared without regard to case: "IF-MATCH" (I = 0x49)
+        # and "if-match" are one header, and the later value replaces the earlier
+        inLocale(sub () {
+            hc.addDefaultHeaders({"IF-MATCH": "a"});
+            hc.addDefaultHeaders({"if-match": "b"});
+        });
+        hash<auto> dh = hc.getDefaultHeaders();
+        assertEq(1, (map 1, keys dh, $1.lwr() == "if-match").size(), "one If-Match default header");
+        assertEq("b", dh."if-match" ?? dh."IF-MATCH", "the later value");
+    }
+
+    charsetTest() {
+        checkRun();
+        # the character encodings are kept in a map whose keys are compared without regard to case; their names are
+        # registered in capitals, so "latin1" (i = 0x69) is found as ISO-8859-1 (as a charset label of a message is)
+        string s = inLocale(string sub () { return binary(<e9>).toString("latin1"); });
+        assertEq("ISO-8859-1", s.encoding(), "the encoding is found by its alias");
+        assertEq(<c3a9>, binary(convert_encoding(s, "UTF-8")), "the text is converted");
+    }
+}

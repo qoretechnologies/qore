@@ -2526,7 +2526,7 @@ static int64_t qore_socket_object_get_content_length(const QoreHashNode* headers
 
     ConstHashIterator hi(headers);
     while (hi.next()) {
-        if (!strcasecmp(hi.getKey(), "content-length")) {
+        if (!qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
             QoreValue v = hi.get();
             if (v.getType() == NT_STRING) {
                 QoreStringValueHelper str(v);

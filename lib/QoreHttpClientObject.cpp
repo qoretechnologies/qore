@@ -352,24 +352,24 @@ static qore_uncompress_to_string_max_t get_decoder_for_content_encoding(const ch
     token.concat(start, end - start);
     const char* tok = token.c_str();
 
-    if (!strcasecmp(tok, "identity")) {
+    if (!qore_ascii_strcasecmp(tok, "identity")) {
         ignore_encoding = true;
         return nullptr;
     }
 
-    if (!strcasecmp(tok, "deflate") || !strcasecmp(tok, "x-deflate")) {
+    if (!qore_ascii_strcasecmp(tok, "deflate") || !qore_ascii_strcasecmp(tok, "x-deflate")) {
         return qore_inflate_to_string;
     }
-    if (!strcasecmp(tok, "gzip") || !strcasecmp(tok, "x-gzip")) {
+    if (!qore_ascii_strcasecmp(tok, "gzip") || !qore_ascii_strcasecmp(tok, "x-gzip")) {
         return qore_gunzip_to_string;
     }
-    if (!strcasecmp(tok, "bzip2") || !strcasecmp(tok, "x-bzip2")) {
+    if (!qore_ascii_strcasecmp(tok, "bzip2") || !qore_ascii_strcasecmp(tok, "x-bzip2")) {
         return qore_bunzip2_to_string;
     }
-    if (!strcasecmp(tok, "br")) {
+    if (!qore_ascii_strcasecmp(tok, "br")) {
         return qore_unbrotli_to_string;
     }
-    if (!strcasecmp(tok, "zstd")) {
+    if (!qore_ascii_strcasecmp(tok, "zstd")) {
         return qore_unzstd_to_string;
     }
 
@@ -384,22 +384,22 @@ static qore_uncompress_to_string_max_t get_decoder_for_content_encoding(const ch
 */
 static qore_uncompress_to_binary_max_t get_binary_decoder_for_content_encoding(const char* content_encoding,
         ExceptionSink* xsink) {
-    if (!strcasecmp(content_encoding, "deflate") || !strcasecmp(content_encoding, "x-deflate")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "deflate") || !qore_ascii_strcasecmp(content_encoding, "x-deflate")) {
         return qore_inflate_to_binary;
     }
-    if (!strcasecmp(content_encoding, "gzip") || !strcasecmp(content_encoding, "x-gzip")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "gzip") || !qore_ascii_strcasecmp(content_encoding, "x-gzip")) {
         return qore_gunzip_to_binary;
     }
-    if (!strcasecmp(content_encoding, "bzip2") || !strcasecmp(content_encoding, "x-bzip2")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "bzip2") || !qore_ascii_strcasecmp(content_encoding, "x-bzip2")) {
         return qore_bunzip2_to_binary;
     }
-    if (!strcasecmp(content_encoding, "br")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "br")) {
         return qore_unbrotli_to_binary;
     }
-    if (!strcasecmp(content_encoding, "zstd")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "zstd")) {
         return qore_unzstd_to_binary;
     }
-    if (!strcasecmp(content_encoding, "identity")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "identity")) {
         return nullptr;
     }
     xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
@@ -697,7 +697,7 @@ static bool is_same_origin(const con_info& a, const con_info& b) {
         return false;
     }
     // a UNIX domain socket is identified by its filesystem path, which is case-sensitive
-    return a.is_unix ? a.host == b.host : !strcasecmp(a.host.c_str(), b.host.c_str());
+    return a.is_unix ? a.host == b.host : !qore_ascii_strcasecmp(a.host.c_str(), b.host.c_str());
 }
 
 // returns the origin of a connection as an absolute URL prefix with no user information and no path
@@ -893,7 +893,7 @@ QoreHashNode* qore_http_get_credential_headers() {
 // the request headers that describe request content; removed when a redirect turns the request into one without
 // a body (RFC 9110 section 15.4)
 static bool is_content_header(const char* name) {
-    return !strncasecmp(name, "content-", 8) || !strcasecmp(name, "transfer-encoding");
+    return !qore_ascii_strncasecmp(name, "content-", 8) || !qore_ascii_strcasecmp(name, "transfer-encoding");
 }
 
 // removes all headers matching the given predicate from a request header hash
@@ -928,7 +928,7 @@ static QoreValue get_response_headers_raw(const QoreHashNode* src) {
 static bool has_header(const QoreHashNode& h, const char* name) {
     ConstHashIterator hi(&h);
     while (hi.next()) {
-        if (!strcasecmp(hi.getKey(), name)) {
+        if (!qore_ascii_strcasecmp(hi.getKey(), name)) {
             return true;
         }
     }
@@ -1481,7 +1481,7 @@ struct qore_httpclient_priv {
         if (!owned_origin) {
             return 0;
         }
-        if (target.has_url() && scheme && !strcasecmp(scheme, target.ssl ? "https" : "http")) {
+        if (target.has_url() && scheme && !qore_ascii_strcasecmp(scheme, target.ssl ? "https" : "http")) {
             if (is_same_origin(*owned_origin, target)) {
                 return 0;
             }
@@ -3007,11 +3007,11 @@ struct qore_httpclient_priv {
         next.method = method;
         next.drop_body = !has_body;
         if (code == 303) {
-            if (strcasecmp(method, "HEAD")) {
+            if (qore_ascii_strcasecmp(method, "HEAD")) {
                 next.method = "GET";
             }
             next.drop_body = true;
-        } else if ((code == 301 || code == 302) && !strcasecmp(method, "POST")) {
+        } else if ((code == 301 || code == 302) && !qore_ascii_strcasecmp(method, "POST")) {
             next.method = "GET";
             next.drop_body = true;
         }
@@ -3110,8 +3110,8 @@ struct qore_httpclient_priv {
         // The original URL of connection-owned credentials is an HTTP(S) URL. Constructor protocol overrides
         // must not reinterpret its scheme or implicit port when establishing the binding.
         if (!owned_origin && (owned_cert || owned_key)) {
-            bool https = tmp && !strcasecmp(tmp->c_str(), "https");
-            if (!tmp || (!https && strcasecmp(tmp->c_str(), "http")) || https != next.ssl
+            bool https = tmp && !qore_ascii_strcasecmp(tmp->c_str(), "https");
+            if (!tmp || (!https && qore_ascii_strcasecmp(tmp->c_str(), "http")) || https != next.ssl
                     || (!next.is_unix && !url.getPort() && next.port != (https ? 443 : 80))) {
                 xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
                     "TLS client credentials require an unambiguous HTTP or HTTPS origin");
@@ -3143,7 +3143,7 @@ struct qore_httpclient_priv {
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
-            if (strcasecmp(tmp->c_str(), "http") && strcasecmp(tmp->c_str(), "https")) {
+            if (qore_ascii_strcasecmp(tmp->c_str(), "http") && qore_ascii_strcasecmp(tmp->c_str(), "https")) {
                 // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
                 // cannot hold the user information (qore#8912, qore#8959)
                 assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
@@ -3486,25 +3486,25 @@ struct qore_httpclient_priv {
                 // otherwise set the value in the hash
                 const QoreValue n = hi.get();
                 if (!n.isNothing()) {
-                    if (!strcasecmp(hi.getKey(), "transfer-encoding")) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), "transfer-encoding")) {
                         transfer_encoding = true;
-                    } else if (!strcasecmp(hi.getKey(), "host")) {
+                    } else if (!qore_ascii_strcasecmp(hi.getKey(), "host")) {
                         host_override = true;
                     }
 
                     addAppendHeader(hdrs, **nh, hi.getKey(), n, xsink);
 
-                    if (!strcasecmp(hi.getKey(), "connection")
-                        || (proxy_connection.has_url() && !strcasecmp(hi.getKey(), "proxy-connection"))) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), "connection")
+                        || (proxy_connection.has_url() && !qore_ascii_strcasecmp(hi.getKey(), "proxy-connection"))) {
                         const char* conn = get_string_header(xsink, **nh, hi.getKey(), true);
                         if (*xsink) {
                             disconnect_unlocked();
                             return 0;
                         }
-                        if (conn && !strcasecmp(conn, "close")) {
+                        if (conn && !qore_ascii_strcasecmp(conn, "close")) {
                             keep_alive = false;
                         }
-                    } else if (!strcasecmp(hi.getKey(), "content-type")) {
+                    } else if (!qore_ascii_strcasecmp(hi.getKey(), "content-type")) {
                         const char* ct_value = get_string_header(xsink, **nh, hi.getKey(), true);
                         if (*xsink) {
                             disconnect_unlocked();
@@ -3530,7 +3530,7 @@ struct qore_httpclient_priv {
                 bool skip = false;
                 ConstHashIterator hi(headers);
                 while (hi.next()) {
-                    if (!strcasecmp(hi.getKey(), hdri.first.c_str())) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), hdri.first.c_str())) {
                         skip = true;
                         break;
                     }
@@ -3583,7 +3583,7 @@ struct qore_httpclient_priv {
             if (headers) {
                 ConstHashIterator hi(headers);
                 while (hi.next()) {
-                    if (!strcasecmp(hi.getKey(), "Authorization")) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), "Authorization")) {
                         auth_found = true;
                         break;
                     }
@@ -3710,7 +3710,7 @@ struct qore_httpclient_priv {
             }
 
             // check for misuse of this header by including a character encoding value
-            if (!token.empty() && (!strncasecmp(token.c_str(), "iso", 3) || !strncasecmp(token.c_str(), "utf-", 4))) {
+            if (!token.empty() && (!qore_ascii_strncasecmp(token.c_str(), "iso", 3) || !qore_ascii_strncasecmp(token.c_str(), "utf-", 4))) {
                 // an untrusted name, as for the Content-Type charset above (qore#6460)
                 const QoreEncoding* enc = qore_find_untrusted_encoding(token.c_str(), token.size());
                 if (enc) {
@@ -3764,7 +3764,7 @@ struct qore_httpclient_priv {
             ++end;
         }
         std::string token(start, end - start);
-        if (token.empty() || (strncasecmp(token.c_str(), "iso", 3) && strncasecmp(token.c_str(), "utf-", 4))) {
+        if (token.empty() || (qore_ascii_strncasecmp(token.c_str(), "iso", 3) && qore_ascii_strncasecmp(token.c_str(), "utf-", 4))) {
             return rv;
         }
         qore_http_media_type_param charset;
@@ -3850,7 +3850,7 @@ struct qore_httpclient_priv {
         if (headers) {
             ConstHashIterator hi(headers);
             while (hi.next()) {
-                if (!strcasecmp(hi.getKey(), "Proxy-Authorization")) {
+                if (!qore_ascii_strcasecmp(hi.getKey(), "Proxy-Authorization")) {
                     pauth = hi.getReferenced();
                     h.setKeyValue("Proxy-Authorization", pauth, xsink);
                     assert(!*xsink);
@@ -3895,9 +3895,9 @@ struct qore_httpclient_priv {
 
         // Normalize scheme to title case
         if (!result.scheme.empty()) {
-            result.scheme[0] = qore_toupper(result.scheme[0]);
+            result.scheme[0] = qore_ascii_toupper(result.scheme[0]);
             for (size_t i = 1; i < result.scheme.size(); ++i) {
-                result.scheme[i] = qore_tolower(result.scheme[i]);
+                result.scheme[i] = qore_ascii_tolower(result.scheme[i]);
             }
         }
 
@@ -3925,7 +3925,7 @@ struct qore_httpclient_priv {
 
             // Lowercase the key
             for (auto& c : key) {
-                c = qore_tolower(c);
+                c = qore_ascii_tolower(c);
             }
 
             if (*p != '=') {
@@ -4012,7 +4012,7 @@ struct qore_httpclient_priv {
         bool use_sha256 = false;
         auto algo_it = ac.params.find("algorithm");
         if (algo_it != ac.params.end()) {
-            if (strcasecmp(algo_it->second.c_str(), "SHA-256") == 0) {
+            if (qore_ascii_strcasecmp(algo_it->second.c_str(), "SHA-256") == 0) {
                 use_sha256 = true;
             }
         }
@@ -4309,7 +4309,7 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
         QoreURL url(value.c_str());
         const QoreString* scheme = url.getProtocol();
         if (!url.isValid() || !url.getHost() || !scheme
-                || (strcasecmp(scheme->c_str(), "https") && strcasecmp(scheme->c_str(), "http"))) {
+                || (qore_ascii_strcasecmp(scheme->c_str(), "https") && qore_ascii_strcasecmp(scheme->c_str(), "http"))) {
             xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "expected an absolute HTTP(S) credential origin");
             return;
         }
@@ -4334,7 +4334,7 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
             xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host");
             return;
         }
-        origin.ssl = !strcasecmp(scheme->c_str(), "https");
+        origin.ssl = !qore_ascii_strcasecmp(scheme->c_str(), "https");
         if (!has_port && !origin.is_unix) {
             origin.port = origin.ssl ? 443 : 80;
         }
@@ -5084,7 +5084,7 @@ int QoreHttpClientObject::setHTTPVersion(const char* version, ExceptionSink* xsi
         http_priv->http11 = true;
         http_priv->http2_mode = HTTP2_MODE_DISABLED;
         http_priv->http3_mode = HTTP3_MODE_DISABLED;
-    } else if (!strcasecmp(version, "auto")) {
+    } else if (!qore_ascii_strcasecmp(version, "auto")) {
         http_priv->http11 = true;
         http_priv->http2_mode = HTTP2_MODE_AUTO;
         // ALPN protocols are set at connect time based on both object mode and global mode
@@ -6406,14 +6406,14 @@ void check_headers(const char* str, int len, bool &multipart, QoreHashNode& ans,
         ExceptionSink* xsink) {
     // see if the string starts with "multipart/"
     if (!multipart) {
-        if (len > 10 && !strncasecmp(str, "multipart/", 10)) {
+        if (len > 10 && !qore_ascii_strncasecmp(str, "multipart/", 10)) {
             ans.setKeyValue("_qore_multipart", new QoreStringNode(str + 10, len - 10, enc), xsink);
             multipart = true;
         }
     } else {
-        if (len > 9 && !strncasecmp(str, "boundary=", 9))
+        if (len > 9 && !qore_ascii_strncasecmp(str, "boundary=", 9))
             ans.setKeyValue("_qore_multipart_boundary", new QoreStringNode(str + 9, len - 9, enc), xsink);
-        else if (len > 6 && !strncasecmp(str, "start=", 6))
+        else if (len > 6 && !qore_ascii_strncasecmp(str, "start=", 6))
             ans.setKeyValue("_qore_multipart_start", new QoreStringNode(str + 6, len - 6, enc), xsink);
     }
 }
@@ -7516,7 +7516,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         }
                         std::optional<std::string> ce = get_string_header_value(xsink, **ans,
                             "content-encoding");
-                        if (ce && !ce->empty() && strcasecmp(ce->c_str(), "identity")) {
+                        if (ce && !ce->empty() && qore_ascii_strcasecmp(ce->c_str(), "identity")) {
                             resp_content_encoding = *ce;
                         }
                         if (*xsink) {
@@ -7549,7 +7549,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             if (*xsink) {
                                 xsink->clear();
                             }
-                            if (ct && strcasestr(ct->c_str(), "text/event-stream")) {
+                            if (ct && qore_ascii_strcasestr(ct->c_str(), "text/event-stream")) {
                                 is_event_stream = true;
                             }
                         }
@@ -8619,7 +8619,7 @@ static bool qore_http_header_has_token(const QoreValue& v, const char* token, bo
             --e;
         }
         size_t len = e - p;
-        if (len >= token_len && !strncasecmp(p, token, token_len)
+        if (len >= token_len && !qore_ascii_strncasecmp(p, token, token_len)
                 && (len == token_len || (protocol_version && p[token_len] == '/'))) {
             return true;
         }
@@ -8684,11 +8684,11 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
             ConstHashIterator hi(headers);
             while (hi.next()) {
                 const char* key = hi.getKey();
-                if (!strcasecmp(key, "Connection")) {
+                if (!qore_ascii_strcasecmp(key, "Connection")) {
                     if (qore_http_header_has_token(hi.get(), "upgrade", false)) {
                         has_conn_upgrade = true;
                     }
-                } else if (!strcasecmp(key, "Upgrade")) {
+                } else if (!qore_ascii_strcasecmp(key, "Upgrade")) {
                     if (qore_http_header_has_token(hi.get(), "websocket", true)) {
                         has_upgrade_ws = true;
                     }
@@ -9895,7 +9895,7 @@ public:
         std::string content_type = ct ? ct->c_str() : "";
         // a character encoding misused as a content encoding is the charset of the body
         bool charset_token = !token.empty()
-            && (!strncasecmp(token.c_str(), "iso", 3) || !strncasecmp(token.c_str(), "utf-", 4));
+            && (!qore_ascii_strncasecmp(token.c_str(), "iso", 3) || !qore_ascii_strncasecmp(token.c_str(), "utf-", 4));
         if (charset_token) {
             qore_http_media_type_param charset;
             if (content_type.empty() || !qore_find_http_media_type_param(content_type.c_str(), "charset", charset)) {

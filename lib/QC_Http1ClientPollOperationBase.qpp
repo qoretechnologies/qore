@@ -2108,9 +2108,9 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                     --token_end;
                 }
                 size_t length = token_end - start;
-                if (length == 5 && !strncasecmp(start, "close", 5)) {
+                if (length == 5 && !qore_ascii_strncasecmp(start, "close", 5)) {
                     connection_close = true;
-                } else if (length == 10 && !strncasecmp(start, "keep-alive", 10)) {
+                } else if (length == 10 && !qore_ascii_strncasecmp(start, "keep-alive", 10)) {
                     keep_alive = true;
                 }
                 start = comma ? comma + 1 : end;
@@ -3535,7 +3535,7 @@ QoreValue Http1ClientPollOperationPriv::convertBodyEncoding(ExceptionSink* xsink
     if (ce_val.getType() == NT_STRING) {
         QoreStringValueHelper ce_str(ce_val);
         const char* ce = ce_str->c_str();
-        if (ce && *ce && strcasecmp(ce, "identity")) {
+        if (ce && *ce && qore_ascii_strcasecmp(ce, "identity")) {
             return response_body->refSelf();
         }
     }
@@ -3886,7 +3886,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
                 action->deref(xsink);
                 return -1;
             }
-            if (strcasecmp(key, "host")) {
+            if (qore_ascii_strcasecmp(key, "host")) {
                 continue;
             }
             // the values that are written, and whether each is text
@@ -3973,7 +3973,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         if (user_headers) {
             ConstHashIterator hi(user_headers);
             while (hi.next()) {
-                if (!strcasecmp(hi.getKey(), "proxy-authorization")) {
+                if (!qore_ascii_strcasecmp(hi.getKey(), "proxy-authorization")) {
                     has_proxy_auth = true;
                     break;
                 }
@@ -3998,11 +3998,11 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             // below, skip any user-supplied TE header - otherwise the peer
             // sees it twice ("chunked, chunked"), which folds to a list and
             // causes the request body not to be read as chunked.
-            if (streaming_send_flag && !strcasecmp(key, "transfer-encoding")) {
+            if (streaming_send_flag && !qore_ascii_strcasecmp(key, "transfer-encoding")) {
                 continue;
             }
             // credentials for a proxy are never sent through a tunnel to the target server
-            if (proxy_tunnel && !strcasecmp(key, "proxy-authorization")) {
+            if (proxy_tunnel && !qore_ascii_strcasecmp(key, "proxy-authorization")) {
                 continue;
             }
             QoreValue v = hi.get();
@@ -4030,9 +4030,9 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
                 req->concat(sv->c_str());
                 req->concat("\r\n");
             }
-            if (!strcasecmp(key, "content-length")) {
+            if (!qore_ascii_strcasecmp(key, "content-length")) {
                 has_content_length = true;
-            } else if (!strcasecmp(key, "upgrade") && !v.isNullOrNothing()) {
+            } else if (!qore_ascii_strcasecmp(key, "upgrade") && !v.isNullOrNothing()) {
                 // the request asks for a protocol upgrade, which a 101 response accepts (RFC 9110 section 7.8)
                 upgrade_requested = true;
             }
@@ -4044,8 +4044,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         // Streaming send: use chunked TE - body will be pushed via pushSendData()
         req->concat("Transfer-Encoding: chunked\r\n");
     } else if (!has_content_length
-            && (body_len > 0 || (strcasecmp(method, "GET")
-                && strcasecmp(method, "HEAD") && strcasecmp(method, "TRACE")))) {
+            && (body_len > 0 || (qore_ascii_strcasecmp(method, "GET")
+                && qore_ascii_strcasecmp(method, "HEAD") && qore_ascii_strcasecmp(method, "TRACE")))) {
         req->sprintf("Content-Length: %lu\r\n", (unsigned long)body_len);
     }
     req->concat("\r\n");

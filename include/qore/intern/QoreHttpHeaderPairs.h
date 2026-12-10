@@ -131,7 +131,7 @@ public:
 
     //! Adds a header field; the name is compared case-insensitively
     DLLLOCAL void add(const char* name, size_t nlen, const char* value, size_t vlen) {
-        if (nlen != 14 || strncasecmp(name, "content-length", 14)) {
+        if (nlen != 14 || qore_ascii_strncasecmp(name, "content-length", 14)) {
             return;
         }
         ++count;
@@ -189,7 +189,7 @@ private:
 DLLLOCAL inline const std::string* qore_find_http_header(const qore_http_header_pairs_t& headers,
         const char* name) {
     for (const auto& h : headers) {
-        if (!strcasecmp(h.first.c_str(), name)) {
+        if (!qore_ascii_strcasecmp(h.first.c_str(), name)) {
             return &h.second;
         }
     }
@@ -241,7 +241,7 @@ DLLLOCAL inline std::string qore_http_media_type(const char* content_type) {
         rv.erase(0, 1);
     }
     for (char& c : rv) {
-        c = static_cast<char>(qore_tolower(c));
+        c = static_cast<char>(qore_ascii_tolower(c));
     }
     return rv;
 }

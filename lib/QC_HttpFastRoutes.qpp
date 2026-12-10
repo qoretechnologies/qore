@@ -151,7 +151,7 @@ std::shared_ptr<const HttpFastResponse> fast_route_build_response(const char* wh
     }
     if (!parts.content_type.empty()) {
         for (const auto& hdr : parts.headers) {
-            if (!strcasecmp(hdr.first.c_str(), "content-type")) {
+            if (!qore_ascii_strcasecmp(hdr.first.c_str(), "content-type")) {
                 fast_route_error(xsink, "%s: the content type is given twice (\"content_type\" and the header)", what);
                 return nullptr;
             }
@@ -166,7 +166,7 @@ std::shared_ptr<const HttpFastResponse> fast_route_build_response(const char* wh
         for (const auto& b : *base) {
             bool found = false;
             for (const auto& hdr : parts.headers) {
-                if (!strcasecmp(hdr.first.c_str(), b.first.c_str())) {
+                if (!qore_ascii_strcasecmp(hdr.first.c_str(), b.first.c_str())) {
                     found = true;
                     break;
                 }
