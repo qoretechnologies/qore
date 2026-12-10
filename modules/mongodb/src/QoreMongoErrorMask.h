@@ -92,8 +92,11 @@ public:
         driver's own reading, a text that the driver reads as a credential is never given, however it was written
         (escapes, percent-encoding, separators in values; text that the driver ignores is not given either, nor are
         readPreferenceTags, readConcernLevel and compressors, which it keeps outside its options).  Text that can
-        hold a secret that the user meant to give is replaced too: a host with an '@' or '\', a public property value
-        with a ':', ',', '&' or '\', and a user name with a ':' or '\'.
+        hold a secret that the user meant to give is replaced too: a public property value with a ':', ',', '&' or
+        '\', and a user name with a ':' or '\'.  The driver ends the user information at its first '@', so the rest
+        of a password with an '@' can be in any part after it: a URI whose text has more than one '@', or of which a
+        host, the database or a value that would be given has an '@' or a '\', is given as its scheme only (so is one
+        with a legitimate '@' in an option value, such as appName).
 
         @throw std::bad_alloc if memory cannot be allocated
     */

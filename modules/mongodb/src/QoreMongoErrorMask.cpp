@@ -451,14 +451,28 @@ std::string qore_mongo_uri_encode(const char* str) {
     return qore_mongo_uri_encode(str, strlen(str));
 }
 
+//! if a text that the driver parsed has an '@' or a '\': text after the end of a user information that the driver
+//! ended at its first '@', where the user meant a later one (the rest of a password with an '@' that is not
+//! percent-encoded, or after an escaped '@' that a 2.x driver does not read as one)
+bool qore_mongo_uri_suspect(const char* str, size_t len) {
+    return memchr(str, '@', len) || memchr(str, '\\', len);
+}
+
+bool qore_mongo_uri_suspect(const char* str) {
+    return qore_mongo_uri_suspect(str, strlen(str));
+}
+
 //! appends the value of a parsed option or credential that is not a credential itself: its text, encoded; a value
-//! of another type than a string, a number or a boolean is replaced
-void qore_mongo_uri_append_value(std::string& rv, const bson_iter_t& iter) {
+//! of another type than a string, a number or a boolean is replaced; a text with an '@' or a '\' sets suspect
+void qore_mongo_uri_append_value(std::string& rv, const bson_iter_t& iter, bool& suspect) {
     char buf[64];
     switch (bson_iter_type(&iter)) {
         case BSON_TYPE_UTF8: {
             uint32_t len = 0;
             const char* value = bson_iter_utf8(&iter, &len);
+            if (qore_mongo_uri_suspect(value, len)) {
+                suspect = true;
+            }
             rv += qore_mongo_uri_encode(value, len);
             break;
         }
@@ -480,8 +494,9 @@ void qore_mongo_uri_append_value(std::string& rv, const bson_iter_t& iter) {
 }
 
 //! appends the authMechanismProperties of a parsed URI: the value of a public property, the name of a property that
-//! the driver knows with its value replaced, and a property that it does not know replaced whole, name and value
-void qore_mongo_uri_append_properties(std::string& rv, const bson_t* props) {
+//! the driver knows with its value replaced, and a property that it does not know replaced whole, name and value; a
+//! public value with an '@' sets suspect
+void qore_mongo_uri_append_properties(std::string& rv, const bson_t* props, bool& suspect) {
     bson_iter_t iter;
     if (!bson_iter_init(&iter, props)) {
         rv += QORE_MONGO_MASK;
@@ -507,7 +522,7 @@ void qore_mongo_uri_append_properties(std::string& rv, const bson_t* props) {
         const char* value = BSON_ITER_HOLDS_UTF8(&iter) ? bson_iter_utf8(&iter, &len) : nullptr;
         if (isPublicMechanismProperty(name) && value && !memchr(value, ':', len) && !memchr(value, ',', len)
                 && !memchr(value, '&', len) && !memchr(value, '\\', len)) {
-            qore_mongo_uri_append_value(rv, iter);
+            qore_mongo_uri_append_value(rv, iter, suspect);
         } else {
             rv += QORE_MONGO_MASK;
         }
@@ -525,7 +540,26 @@ struct QoreMongoUriDeleter {
 std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
     std::string rv;
     const char* srv = mongoc_uri_get_srv_hostname(uri);
-    rv += srv ? "mongodb+srv://" : "mongodb://";
+    const char* scheme = srv ? "mongodb+srv://" : "mongodb://";
+    rv += scheme;
+
+    // every driver ends the user information at its first '@': when the user meant a later one, the rest of the user
+    // information (the end of the password) is read as hosts, the database or options, wherever its '/', '?', ',' or
+    // '&' put it; the URI is then given as its scheme only: when the text that the driver was given has more than one
+    // '@' (mongoc_uri_get_string() gives it as it was given, libmongoc 1.26.0 to 2.5.10), so that the user
+    // information may have one, whatever the driver made of the rest, and when a host, the database or a value that
+    // would be given has an '@' or a '\' (the driver's own reading of such a URI, as for an escaped '@' that a 2.x
+    // driver does not read as one)
+    const char* text = mongoc_uri_get_string(uri);
+    if (!text) {
+        return std::string(scheme) + QORE_MONGO_MASK;
+    }
+    if (const char* at = strchr(text, '@')) {
+        if (strchr(at + 1, '@')) {
+            return std::string(scheme) + QORE_MONGO_MASK;
+        }
+    }
+    bool suspect = false;
 
     // the user information: the user name, which is not a credential, and the password replaced
     const char* username = mongoc_uri_get_username(uri);
@@ -548,11 +582,11 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
     }
 
     // the hosts as the driver read them (an IPv6 address in brackets, with its port)
-    // a host with an '@' (or a '\') is the rest of a user information that the driver ended at its first '@' (a
-    // password with an '@' that is not percent-encoded, or an escaped '@' that a 2.x driver does not read as one):
-    // its text can be the end of the password that the user meant to give, so it is replaced
     if (srv) {
-        rv += strpbrk(srv, "@\\") ? QORE_MONGO_MASK : qore_mongo_uri_encode(srv);
+        if (qore_mongo_uri_suspect(srv)) {
+            suspect = true;
+        }
+        rv += qore_mongo_uri_encode(srv);
     } else {
         bool first = true;
         for (const mongoc_host_list_t* host = mongoc_uri_get_hosts(uri); host; host = host->next) {
@@ -560,15 +594,17 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
                 rv += ',';
             }
             first = false;
-            if (strpbrk(host->host_and_port, "@\\")) {
-                rv += QORE_MONGO_MASK;
-            } else {
-                rv += qore_mongo_uri_encode(host->host_and_port, strlen(host->host_and_port), "[]:");
+            if (qore_mongo_uri_suspect(host->host_and_port)) {
+                suspect = true;
             }
+            rv += qore_mongo_uri_encode(host->host_and_port, strlen(host->host_and_port), "[]:");
         }
     }
     rv += '/';
     if (const char* db = mongoc_uri_get_database(uri)) {
+        if (qore_mongo_uri_suspect(db)) {
+            suspect = true;
+        }
         rv += qore_mongo_uri_encode(db);
     }
 
@@ -592,12 +628,12 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
                 const uint8_t* data = nullptr;
                 bson_iter_document(&iter, &len, &data);
                 if (data && bson_init_static(&props, data, len)) {
-                    qore_mongo_uri_append_properties(opt, &props);
+                    qore_mongo_uri_append_properties(opt, &props, suspect);
                 } else {
                     opt += QORE_MONGO_MASK;
                 }
             } else if (key_lc == "authmechanism" || key_lc == "authsource") {
-                qore_mongo_uri_append_value(opt, iter);
+                qore_mongo_uri_append_value(opt, iter, suspect);
             } else {
                 opt += QORE_MONGO_MASK;
             }
@@ -617,10 +653,13 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
             if (isCredentialOption(key_lc)) {
                 opt += QORE_MONGO_MASK;
             } else {
-                qore_mongo_uri_append_value(opt, iter);
+                qore_mongo_uri_append_value(opt, iter, suspect);
             }
             options.push_back(opt);
         }
+    }
+    if (suspect) {
+        return std::string(scheme) + QORE_MONGO_MASK;
     }
     for (size_t i = 0; i < options.size(); ++i) {
         rv += i ? '&' : '?';

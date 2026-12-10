@@ -706,16 +706,17 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             # between the host list and any options"), 1.28.0 and later accept it (1.28.0 NEWS: "Remove required slash
             # to delimit options in MongoDB URI")
             sprintf("mongodb://u:%s?x@127.0.0.1?appName=a", pw): ("mongodb://u:***@127.0.0.1", "appname=a"),
-            sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): ("mongodb://u:***@127.0.0.1:27017/db%40x",),
+            # a URI with more than one '@': the user may have meant the last one to end the user information
+            sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): ("mongodb://***",),
             sprintf("mongodb://u:%s@[::1]:27017/", pw): ("mongodb://u:***@[::1]:27017/",),
             # the driver separates options with '&' only: a ';' is part of a value
             sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s;tail&appName=a", key):
                 ("tlscertificatekeyfilepassword=***", "appname=a"),
-            # an option value with '@' and no user information
+            # an option value with '@' and no user information: the driver may have ended a user information there, so
+            # the URI is given as its scheme only
             sprintf("mongodb://127.0.0.1/?appName=a@b&authMechanismProperties=AWS_SESSION_TOKEN:%s", token):
-                ("appname=a%40b", "AWS_SESSION_TOKEN:***"),
-            sprintf("mongodb://127.0.0.1/db?tlsCertificateKeyFilePassword=%s&appName=a@b", key):
-                ("tlscertificatekeyfilepassword=***", "appname=a%40b"),
+                ("mongodb://***",),
+            sprintf("mongodb://127.0.0.1/db?tlsCertificateKeyFilePassword=%s&appName=a@b", key): ("mongodb://***",),
             # a '\' escapes the '&' and the '@' after it for a 1.x driver, which reads what follows as a part of the
             # credential (a 2.x driver ends the value there: the text after it, not a credential, is not the sentinel;
             # the C++ test checks every part that the driver reads as a credential)
@@ -723,7 +724,7 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 ("mongodb://127.0.0.1:27017/",),
             sprintf("mongodb://127.0.0.1/?tlsCertificateKeyFilePassword=%s\\&appName=tail", key):
                 ("mongodb://127.0.0.1:27017/",),
-            sprintf("mongodb://u:%s\\@rest@127.0.0.1/", pw): ("mongodb://u:***@",),
+            sprintf("mongodb://u:%s\\@rest@127.0.0.1/", pw): ("mongodb://***",),
             # an encoded ',' in a public property's value starts another property, after the driver decodes them
             sprintf("mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:x%%2CAWS_SESSION_TOKEN:%s", token):
                 ("mongodb://127.0.0.1:27017/",),
@@ -761,10 +762,14 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 token):
                 ("authmechanism=MONGODB-AWS", "AWS_SESSION_TOKEN:***"),
             # every driver ends the user information at its first '@': the rest of a password with an '@' that is not
-            # percent-encoded is read as a part of a host, which is replaced, as is a host after an escaped '@' that a
-            # 2.x driver does not read as one
-            sprintf("mongodb://u:p@%s@127.0.0.1/", pw): ("mongodb://u:***@***",),
-            sprintf("mongodb://u:p\\@%s@127.0.0.1/", pw): ("mongodb://u:***@",),
+            # percent-encoded (or after an escaped '@' that a 2.x driver does not read as one) is read as hosts, the
+            # database or options, wherever its ',', '/' or '?' put it: a URI with more than one '@' is given as its
+            # scheme only
+            sprintf("mongodb://u:p@%s@127.0.0.1/", pw): ("mongodb://***",),
+            sprintf("mongodb://u:p\\@%s@127.0.0.1/", pw): ("mongodb://***",),
+            sprintf("mongodb://u:p@%s,h2@127.0.0.1/", pw): ("mongodb://***",),
+            sprintf("mongodb://u:p@h1/%s@127.0.0.1", pw): ("mongodb://***",),
+            sprintf("mongodb://u:p@127.0.0.1/?appName=%s@real/", pw): ("mongodb://***",),
             # a public property value with a ':' (as gssapiServiceName gives it too) can hold what a driver before 2.0.0
             # reads as a part of it: it is replaced
             sprintf("mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:a:b,AWS_SESSION_TOKEN:%s", token):
@@ -784,11 +789,13 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             try {
                 client = new MongoClient(i.key);
             } catch (hash<ExceptionInfo> ex) {
-                # only the URI without a '/' before its options, and only by a driver before 1.28.0, and a URI with a
+                # only the URI without a '/' before its options, and only by a driver before 1.28.0, a URI with a
                 # '&' or '\' in its mechanism properties or options, or with an '@' in an option value and no user
-                # information, by a driver from 2.0.0 on, may be refused, with no part of the credential
+                # information, by a driver from 2.0.0 on, and a URI with more than one '@', may be refused, with no
+                # part of the credential
                 assertTrue((i.key =~ /@127\.0\.0\.1\?appName=a$/ && !driverVersionAtLeast(1, 28, 0))
-                    || (i.key =~ /(%26|%5C|\\|appName=a@b)/ && driverVersionAtLeast(2, 0, 0)),
+                    || (i.key =~ /(%26|%5C|\\|appName=a@b)/ && driverVersionAtLeast(2, 0, 0))
+                    || i.key =~ /@.*@/,
                     "a URI is refused: " + label);
                 assertFalse(leaks(ex.desc), "the refusal gives a part of the sentinel: " + label);
                 continue;

@@ -185,10 +185,13 @@ MongoDatabase MongoClient::getDatabase(string name) {
     lower case, ex: \c appname), and \c gssapiServiceName as the \c SERVICE_NAME property that the driver makes of it;
     an option that the driver ignores is not given, nor are \c readPreferenceTags, \c readConcernLevel and
     \c compressors, which the driver keeps outside its options.  Text that can hold a secret that the user meant to
-    give is replaced too: a host with an <tt>@</tt> (the rest of a user information that the driver ended at its first
-    <tt>@</tt>), a value of a public property with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or <tt>\\</tt> (which a
-    driver before 2.0.0 reads as taking the properties after it), and a user name with a <tt>:</tt> or <tt>\\</tt>.
-    The credentials cannot be retrieved from the client.
+    give is replaced too: a value of a public property with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or <tt>\\</tt>
+    (which a driver before 2.0.0 reads as taking the properties after it), and a user name with a <tt>:</tt> or
+    <tt>\\</tt>.  As the driver ends the user information at its first <tt>@</tt>, the rest of a password with an
+    <tt>@</tt> can be read as any part after it: a URI with more than one <tt>@</tt>, or of which a host, the database
+    or a value that would be given has an <tt>@</tt> or a <tt>\\</tt>, is given as its scheme only
+    (<tt>mongodb://***</tt>); so is a URI with a legitimate <tt>@</tt> in an option value, such as \c appName.  The
+    credentials cannot be retrieved from the client.
 
     @par Example:
     @code{.py}
