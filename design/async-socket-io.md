@@ -867,10 +867,11 @@ Three properties are required and each has a reason:
   The callback therefore still re-checks its generation under the object's lock and returns if the
   timer has since been stopped or restarted, and users such as `Http2SseStream` / `Http3SseStream`
   keep their weak-reference and `OBJECT-ALREADY-DELETED` tolerance.
-- **owner tag + `flushCallbacksByOwner()`** on teardown: this drains a callback that has already been
-  claimed by a worker or is in progress, closing the window between `cancelTimer()` and the destructor
-  returning. It is safe from a destructor, including one running on a callback worker, where
-  `waitForOwnerIdle()` returns immediately.
+- **owner tag + `flushCallbacksByOwner()`** on teardown: this discards still-queued (unclaimed)
+  callbacks of the owner and drains any callback that has already been claimed by a worker or is in
+  progress, closing the window between `cancelTimer()` and the destructor returning. It is safe from
+  a destructor, including one running on a callback worker, where `waitForOwnerIdle()` returns
+  immediately.
 
 Teardown then also has to wait for a callback that is already *inside* the work (a `WaitGroup`
 incremented for the callback's whole duration is enough), so that the object is not destroyed under

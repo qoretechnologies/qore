@@ -11,8 +11,10 @@
 %prepend-module-path "${SCRIPT_DIR}/aio-cancel-modules"
 %requires QUnit
 %requires Logger
+%requires FsUtil
 %requires HttpServerAsyncIo
 %requires AioCancelBgLib
+%requires ../../../TestInterpreter.qm
 
 %exec-class AsyncIoDispatchedTimerCancelTest
 
@@ -70,6 +72,130 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
     private {
         CapturingErrorLogger logger();
         *LoggerInterfaceBase prev_logger;
+        *TmpDir child_tmp;
+        *string child_script;
+        *string qore_bin;
+        *string child_opts;
+
+        const ChildDrainScript = "%%modern
+%%prepend-module-path \"%s\"
+%%requires Logger
+
+class CapLog inherits LoggerInterfaceBase {
+    private {
+        Queue q;
+    }
+    constructor(Queue q) {
+        self.q = q;
+    }
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        q.push(format_args ? vsprintf(message, format_args) : message);
+    }
+    bool isEnabledFor(int level) {
+        return level >= LoggerLevel::WARN;
+    }
+}
+
+sub fail_starts(int count, bool enqueue_only = False, int after = 0) {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        call_function(\"dbg_async_io_fail_callback_worker_starts\", count, enqueue_only, after);
+    }
+}
+
+sub stop_ctrl() {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        call_function(\"dbg_async_io_stop\");
+    }
+}
+
+sub wait_queued(Queue log_q) {
+    while (True) {
+        string m = log_q.get(60s);
+        if (m.find(\"(type=callback \") >= 0) {
+            return;
+        }
+    }
+}
+
+sub check(bool cond, string msg) {
+    if (!cond) {
+        printf(\"RESULT: FAIL %%s\\n\", msg);
+        exit(1);
+    }
+    printf(\"ok: %%s\\n\", msg);
+}
+
+sub main() {
+    string mode = ARGV[0];
+    Queue log_q();
+    AsyncIoController::setLogger(new CapLog(log_q));
+    Queue q();
+    switch (mode) {
+        case \"stop\": {
+            # no callback worker can start: items stay queued until QoreCallDispatcher::stop() releases them
+            fail_starts(100000, False, 0);
+            int id1 = AsyncIoController::addTimerDelay(0s, sub () { q.push(1); }, \"qore-8925-stop\", NOTHING);
+            wait_queued(log_q);
+            int id2 = AsyncIoController::addTimerDelay(0s, sub () { q.push(2); }, \"qore-8925-stop\", NOTHING);
+            wait_queued(log_q);
+            check(AsyncIoController::cancelTimer(id1), \"premise: queued fired timer is cancellable\");
+            stop_ctrl();
+            fail_starts(0, False, 0);
+            check(q.size() == 0, \"premise: no callback ran\");
+            check(!AsyncIoController::cancelTimer(id2), \"stop() claimed queued timer: cancelTimer() is False\");
+            break;
+        }
+        case \"owner-drain\": {
+            # flushCallbacksByOwner() drains still-queued items via markOwnerShuttingDown() -> releaseWorkItem()
+            fail_starts(100000, False, 0);
+            int id1 = AsyncIoController::addTimerDelay(0s, sub () { q.push(1); }, \"qore-8925-own\", NOTHING);
+            wait_queued(log_q);
+            int id2 = AsyncIoController::addTimerDelay(0s, sub () { q.push(2); }, \"qore-8925-own\", NOTHING);
+            wait_queued(log_q);
+            check(AsyncIoController::cancelTimer(id1), \"premise: queued fired timer is cancellable\");
+            AsyncIoController::flushCallbacksByOwner(\"qore-8925-own\");
+            check(!AsyncIoController::cancelTimer(id2),
+                \"markOwnerShuttingDown() drain claimed timer: cancelTimer() is False\");
+            fail_starts(0, False, 0);
+            Queue done_q();
+            AsyncIoController::addTimerDelay(0s, sub () { done_q.push(1); });
+            check(done_q.get(60s) == 1, \"control timer ran once callback workers resumed\");
+            AsyncIoController::flushCallbacks();
+            check(q.size() == 0, \"drained callbacks did not run\");
+            break;
+        }
+        case \"pgm-drain\": {
+            # destroying the child Program drains still-queued items via markProgramShuttingDown() -> releaseWorkItem()
+            fail_starts(100000, False, 0);
+            Program p(PO_NEW_STYLE);
+            p.parse(\"int sub add(Queue q) { return AsyncIoController::addTimerDelay(0s, sub () { q.push(1); }); }\",
+                \"qore-8925-pgm\");
+            int id1 = p.callFunction(\"add\", q);
+            wait_queued(log_q);
+            int id2 = p.callFunction(\"add\", q);
+            wait_queued(log_q);
+            check(AsyncIoController::cancelTimer(id1), \"premise: queued fired timer is cancellable\");
+            delete p;
+            check(!AsyncIoController::cancelTimer(id2),
+                \"markProgramShuttingDown() drain claimed timer: cancelTimer() is False\");
+            fail_starts(0, False, 0);
+            Queue done_q();
+            AsyncIoController::addTimerDelay(0s, sub () { done_q.push(1); });
+            check(done_q.get(60s) == 1, \"control timer ran once callback workers resumed\");
+            AsyncIoController::flushCallbacks();
+            check(q.size() == 0, \"drained callbacks did not run\");
+            break;
+        }
+        default: {
+            printf(\"RESULT: FAIL unknown mode %%s\\n\", mode);
+            exit(1);
+        }
+    }
+    AsyncIoController::setLogger();
+    print(\"RESULT: PASS\\n\");
+}
+main();
+";
     }
 
     constructor() : Test("AsyncIoDispatchedTimerCancelTest", "1.0", \ARGV) {
@@ -83,10 +209,20 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
             \testSandboxIsolationOnDispatchedTimer());
         addTestCase("owner-shutdown discard at enqueue leaves no cancellable entry",
             \testOwnerShutdownDiscardAtEnqueueLeavesNoEntry());
+        addTestCase("off-I/O-thread enqueue discard on owner shutdown leaves no cancellable entry",
+            \testOffIoThreadEnqueueDiscardLeavesNoEntry());
+        addTestCase("dispatchAsync() exception catch claims timer and leaves no cancellable entry",
+            \testDispatchAsyncThrowClaimsTimer());
         addTestCase("non-code timer without timer callback leaves no cancellable entry",
             \testNoCallbackNonCodeTimerLeavesNoEntry());
         addTestCase("module for_app and work-generation checks enforced on dispatched timers",
             \testModuleForAppAndWorkGenOnDispatchedTimer());
+        addTestCase("QoreCallDispatcher::stop() claims queued timers",
+            \testStopClaimsQueuedTimer());
+        addTestCase("markOwnerShuttingDown() drain claims queued timers",
+            \testOwnerShutdownDrainClaimsQueuedTimer());
+        addTestCase("markProgramShuttingDown() drain claims queued timers",
+            \testProgramShutdownDrainClaimsQueuedTimer());
 %ifdef QoreDebug
         addTestCase("worker-popped timer cancelled before claim never runs",
             \testWorkerDispatchedTimerCancelledBeforeInvoke());
@@ -101,10 +237,19 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
     globalSetUp() {
         prev_logger = AsyncIoController::getLogger();
         AsyncIoController::setLogger(logger);
+        child_tmp = new TmpDir("asyncio-dispatched-timer-");
+        child_script = child_tmp.path + "/drain_child.q";
+        File f();
+        f.open2(child_script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ChildDrainScript, realpath(get_script_dir() + "/../../../../../qlib")));
+        f.close();
+        qore_bin = TestInterpreter::qore_interpreter();
+        child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
     }
 
     globalTearDown() {
         AsyncIoController::setLogger(prev_logger);
+        delete child_tmp;
     }
 
     setUp() {
@@ -370,6 +515,125 @@ class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
         assertFalse(AsyncIoController::cancelTimer(id),
             "no stale dispatched_timers entry left after enqueue() owner-shutdown discard");
         assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Owner already marked shutting down when I/O thread fires timer -> enqueue() off-I/O-thread discard claims timer
+    testOffIoThreadEnqueueDiscardLeavesNoEntry() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build owner shutdown mark hook");
+        }
+        Queue ran_q();
+        string owner = makeOwner("offio-discard");
+        bool owner_marked = False;
+        on_exit {
+            if (owner_marked) {
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+        }
+
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        owner_marked = True;
+        int id = AsyncIoController::addTimerDelay(0s, sub () { ran_q.push("off"); }, owner, NOTHING);
+        AsyncIoController::waitForProcessing(HangGuard);
+        int nthreads = AsyncIoController::getInfo().io_threads ?? 1;
+        Queue fq();
+        # Schedule nthreads consecutive monotonic 0s follow-up timers so one lands on id's exact I/O thread
+        for (int i = 0; i < nthreads; ++i) {
+            AsyncIoController::addTimerDelay(0s, sub () { fq.push(1); });
+        }
+        for (int i = 0; i < nthreads; ++i) {
+            assertEq(1, fq.get(HangGuard), sprintf("premise: follow-up timer %d/%d ran", i + 1, nthreads));
+        }
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        owner_marked = False;
+        AsyncIoController::flushCallbacks();
+        assertEq(0, ran_q.size(), "premise: off-I/O-thread discarded callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "enqueue() off-I/O-thread discard claimed the timer: cancelTimer() is False");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Exception thrown inside QoreCallDispatcher::dispatchAsync() claims dispatched_timers entry and rethrows cleanly
+    testDispatchAsyncThrowClaimsTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer dispatch fault-injection hook");
+        }
+        Queue ran_q();
+        string owner = makeOwner("dispatch-throw");
+        bool held = False;
+        bool released = False;
+        on_exit {
+            try {
+                call_function("dbg_async_io_fail_next_timer_dispatch", False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (held && !released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+        }
+
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        held = True;
+        int id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("inj"); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: timer fired and held before dispatch");
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        call_function("dbg_async_io_fail_next_timer_dispatch", True);
+        *string err;
+        try {
+            released = True;
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("MEMORY-ALLOCATION-ERROR", err, "premise: dispatchAsync() threw std::bad_alloc");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "premise: failed dispatch callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "dispatchAsync() catch claimed the timer: cancelTimer() is False");
+
+        # Positive control: one-shot fault self-cleared and subsequent timers dispatch normally
+        int ctrl_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("after-inj"); }, owner);
+        assertEq("after-inj", ran_q.get(HangGuard), "subsequent timer dispatched normally after one-shot fault");
+        assertFalse(AsyncIoController::cancelTimer(ctrl_id), "cancelTimer() is False after control timer ran");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    private runDrainChild(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build callback worker start failure hook");
+        }
+        string err_file = sprintf("%s/%s.err", child_tmp.path, mode);
+        int rc;
+        string cmd = sprintf("'%s' %s '%s' %s 2>'%s'",
+            replace(qore_bin, "'", "'\\''"),
+            child_opts,
+            replace(child_script, "'", "'\\''"),
+            mode,
+            replace(err_file, "'", "'\\''"));
+        string out = backquote(cmd, \rc);
+        string err = ReadOnlyFile::readTextFile(err_file);
+        # Strip valgrind tool lines when run under valgrind --trace-children
+        err = (foldl $1 + $2, (select err.split("\n", True), $1 !~ /^==[0-9]+==/)) ?? "";
+        assertEq(0, rc, sprintf("%s child exited cleanly (out=%y err=%y)", mode, out, err));
+        assertRegex("(^|\n)RESULT: PASS\n$", out, sprintf("%s child passed all checks (out=%y)", mode, out));
+        assertEq(-1, err.find("unhandled"), sprintf("%s child had no unhandled exception (err=%y)", mode, err));
+    }
+
+    #! QoreCallDispatcher::stop() claims still-queued fired timers
+    testStopClaimsQueuedTimer() {
+        runDrainChild("stop");
+    }
+
+    #! markOwnerShuttingDown() drain claims still-queued fired timers through releaseWorkItem()
+    testOwnerShutdownDrainClaimsQueuedTimer() {
+        runDrainChild("owner-drain");
+    }
+
+    #! markProgramShuttingDown() drain claims still-queued fired timers through releaseWorkItem()
+    testProgramShutdownDrainClaimsQueuedTimer() {
+        runDrainChild("pgm-drain");
     }
 
     #! Non-code timer fired when no global timer callback is registered must not leak a dispatched_timers entry

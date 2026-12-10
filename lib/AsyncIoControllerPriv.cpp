@@ -1331,6 +1331,9 @@ struct AsyncIoDebugHeldTimers {
         return *state;
     }
 };
+
+//! One-shot fault injection for QoreCallDispatcher::dispatchAsync() (see dbgFailNextTimerDispatch(), qore#8925)
+static std::atomic<bool> dbg_fail_next_timer_dispatch{false};
 }
 
 void AsyncIoControllerPriv::dbgHoldTimerCallbacks(bool hold) {
@@ -1343,6 +1346,10 @@ void AsyncIoControllerPriv::dbgFailNextTimerHold() {
     AsyncIoDebugHeldTimers& state = AsyncIoDebugHeldTimers::get();
     AutoLocker al(state.lock);
     state.fail_next = true;
+}
+
+void AsyncIoControllerPriv::dbgFailNextTimerDispatch(bool fail) {
+    dbg_fail_next_timer_dispatch.store(fail, std::memory_order_release);
 }
 
 bool AsyncIoControllerPriv::dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms) {
@@ -1369,10 +1376,41 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldTimerCallbacks(ExceptionSink* xsink)
         AutoLocker al(state.lock);
         held.swap(state.held);
     }
-    for (auto& h : held) {
-        h.ctrl->ensureCallDispatcher();
-        h.ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(h.code, nullptr, h.owner,
-            std::move(h.sandbox_ctx), std::move(h.runtime_po), h.cb_app_id, AsyncIoSandboxContext(), h.timer_id);
+    size_t dispatched = 0;
+    bool in_dispatch = false;
+    try {
+        for (; dispatched < held.size(); ++dispatched) {
+            auto& h = held[dispatched];
+            h.ctrl->ensureCallDispatcher();
+            in_dispatch = true;
+            h.ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchAsync(h.code, nullptr, h.owner,
+                std::move(h.sandbox_ctx), std::move(h.runtime_po), h.cb_app_id, AsyncIoSandboxContext(), h.timer_id);
+            in_dispatch = false;
+        }
+    } catch (...) {
+        // If dispatchAsync() threw (in_dispatch == true), entry `dispatched` threw before enqueue() took ownership
+        // of h.code and dispatchAsync()'s catch block is responsible for claiming entry `dispatched`'s timer_id;
+        // if ensureCallDispatcher() threw (in_dispatch == false), claim entry `dispatched`'s timer_id here too.
+        // Release h.code for `dispatched` and any un-dispatched entries, claim un-dispatched entries' timer_ids,
+        // and flush/deref every h.ctrl using a per-item local sink so caller `xsink` stays clean for rethrow.
+        for (size_t i = 0; i < held.size(); ++i) {
+            auto& h = held[i];
+            ExceptionSink cleanup_xsink;
+            if (i >= dispatched) {
+                if ((i > dispatched || !in_dispatch) && h.timer_id > 0) {
+                    h.ctrl->claimDispatchedTimer(h.timer_id);
+                }
+                if (h.code) {
+                    h.code->deref(&cleanup_xsink);
+                    cleanup_xsink.clear();
+                }
+            } else {
+                h.ctrl->flushCallbacks();
+            }
+            h.ctrl->deref(&cleanup_xsink);
+            cleanup_xsink.clear();
+        }
+        throw;
     }
     // the callbacks have run when this returns
     for (auto& h : held) {
@@ -2870,6 +2908,11 @@ void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, Qore
         item.sandbox_ctx = std::move(sandbox_ctx);
         item.runtime_po = std::move(runtime_po);
         item.release_ctx = std::move(release_ctx);
+#ifdef DEBUG
+        if (item.timer_id > 0 && dbg_fail_next_timer_dispatch.exchange(false, std::memory_order_acq_rel)) {
+            throw std::bad_alloc();
+        }
+#endif
         enqueue(std::move(item));
     } catch (...) {
         if (item.timer_id > 0 && ctrl) {

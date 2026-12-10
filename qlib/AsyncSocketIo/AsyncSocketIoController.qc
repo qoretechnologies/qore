@@ -592,10 +592,11 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 
     #! Adds an owner-tagged timer that fires at the given deadline
     /** Identical to @ref addTimer "addTimer(date, code)" but tags the timer's callback dispatch with \a owner so a
-        teardown path can deterministically drain a callback that has already been claimed by a worker or is in
-        progress via @ref flushCallbacksByOwner() (in addition to cancelling timers that have not yet started
-        executing with @ref cancelTimer()).  Use this for watchdog/heartbeat timers whose callback closes over an
-        object that may be destroyed while the timer is in flight.
+        teardown path can deterministically discard still-queued callbacks of the owner and drain any callback that
+        has already been claimed by a worker or is in progress via @ref flushCallbacksByOwner() (in addition to
+        cancelling timers that have not yet started executing with @ref cancelTimer()).  Use this for
+        watchdog/heartbeat timers whose callback closes over an object that may be destroyed while the timer is in
+        flight.
 
         @param deadline the absolute time when the timer should fire
         @param callback the closure to call when the timer fires
