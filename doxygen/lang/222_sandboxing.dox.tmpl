@@ -1337,12 +1337,14 @@ authenticate();
       runs it.  The initialization runs without the lock of the scheme registry, and the scheme stays pending while
       it runs: a lookup of the scheme by another thread waits for it to end, unless that thread is loading a module
       or the initialization waits for one that the waiting thread runs, and then does not resolve the scheme by it;
-      Qore's deadlock detection sees the wait, so an initialization that waits for a lock that the waiting thread
-      holds raises \c THREAD-DEADLOCK, as before the initialization ran without the lock of the registry, while a
-      wait that the detection does not see (a Counter or a Queue, for example) can block for good.  A change of the
-      scheme that the host makes on another thread while the initialization runs (a deregistration, a registration
-      or a new pending initialization) stands: what the initialization registers for the scheme afterwards is
-      ignored.  An initialization that fails, or returns without registering its scheme, for a sandboxed caller
+      Qore's deadlock detection sees the wait, so when the initialization waits for a lock that the waiting thread
+      holds, \c THREAD-DEADLOCK is raised in the thread whose lock call closes the cycle (the initialization's or
+      the waiting thread).  The detection sees only a cycle of two threads: a longer one, including one through the
+      lock of the registry, which a third thread can now take while the initialization runs, blocks for good, as
+      does a wait that the detection does not see (a Counter or a Queue, for example).  A change of the scheme that
+      the host makes on another thread while the initialization runs (a deregistration, a registration or a new
+      pending initialization) stands: what the initialization registers for the scheme afterwards is ignored, also
+      when the initialization changed the scheme itself before.  An initialization that fails, or returns without registering its scheme, for a sandboxed caller
       stays pending for the host and the other callers, unless the scheme was changed while it ran, and leaves the
       revision of the registry unchanged; so each lookup of the sandbox runs it again.  Code that is
       restricted only by its parse options, with no sandbox manager, is not a sandbox: the initializations that fail
