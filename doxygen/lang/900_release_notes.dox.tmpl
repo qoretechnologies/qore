@@ -4596,6 +4596,10 @@
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
       DataProvider 3.20, RestSchemaValidator 2.6, OpenApi3 1.2, Swagger 2.7, AsyncApi 1.1, RestClient 2.10, RestClientIo
       1.1, RestHandler 1.7, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a registration of REST schema actions publishes them with the schema's type build lock held, and the provider
+      modules with several API descriptions register one list per description, so that a first read no longer fails
+      as busy beside a type build (see @ref dataprovider_registration_owner;
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     - regular expression extraction returns empty captures, and global extraction continues after empty matches and
       matches with unset groups and no longer returns overlapping matches; every global match, count, split and

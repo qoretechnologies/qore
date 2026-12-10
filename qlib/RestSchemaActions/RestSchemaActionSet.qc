@@ -448,6 +448,13 @@ DataProviderActionCatalog::getActions("Stripe");
         @ref RestSchemaActions::RestSchemaActionSetOptionInfo::lazy_response_types "lazy_response_types", an
         action whose output type is built on first use has a \c get_output_type callback in place of an
         \c output_type
+
+        @note In a registration scope of the calling thread (a deferred action registration of the catalog, or
+        @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()"), the set's
+        schema is recorded as the owner of the definition's application and action, so that its registration
+        publishes it with the schema's type build lock held (see
+        @ref DataProvider::DataProvider::noteRegistrationOwner() "DataProvider::noteRegistrationOwner()"); register
+        the definitions of each schema's set in a list of their own
     */
     hash<DataProviderActionInfo> getActionInfo(string app, string action, *hash<auto> common) {
         RestSchemaActionOperation op = getOperationEx(action);
@@ -486,6 +493,12 @@ DataProviderActionCatalog::getActions("Stripe");
         if (common) {
             rv += common;
         }
+        # in a registration scope, the registration of the definition publishes it with the schema's type build lock
+        # held (see DataProvider::DataProvider::runRegistrationScope()); the definition reaches the schema through its
+        # output type or the operation that its callback holds (qore#6947)
+        if (rv.app.typeCode() == NT_STRING && rv.action.typeCode() == NT_STRING) {
+            DataProvider::noteRegistrationOwner(rv.app, rv.action, schema);
+        }
         return rv;
     }
 
@@ -522,13 +535,17 @@ DataProviderActionCatalog::getActions("Stripe");
     #! Registers every action in the set for the given application in one publication pass
     /** All actions in the set are published together as a single list through
         @ref DataProvider::DataProviderActionCatalog::registerActions() so the shared schema and type graph is walked
-        once per set rather than once per action.
+        once per set rather than once per action, with the schema's type build lock held, so that a type build of
+        the schema in another thread waits for the walk instead of making it fail as busy (see
+        @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()").
 
         @param app the application name
         @param common values merged into every generated action definition
     */
     registerActions(string app, *hash<auto> common) [dom=PROCESS_CONTROL] {
-        DataProviderActionCatalog::registerActions(getActionInfoList(app, common));
+        DataProvider::runRegistrationScope(sub () {
+            DataProviderActionCatalog::registerActions(getActionInfoList(app, common));
+        });
     }
 
     #! Verifies that every action in the set resolves to a data provider under the given root

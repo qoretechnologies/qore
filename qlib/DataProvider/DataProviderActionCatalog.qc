@@ -1310,6 +1310,24 @@ class DataProviderBatchState {
     the object that built it publishes it itself, with its own owner's lock held, so that no walk reads the values of
     an owner whose lock it does not hold.
 
+    @anchor dataprovider_registration_owner
+    A registration publishes its actions with the lock of their owner held, as the batch does, when the action
+    definitions were built in a registration scope of the registering thread (see
+    DataProvider::DataProvider::runRegistrationScope()): there, the code that builds a definition that reaches a
+    shared object (\c RestSchemaActionSet::getActionInfo() of the RestSchemaActions module, whose definitions reach
+    the set's schema through their output types or the operations that their callbacks hold) records that object as
+    the owner of the action with DataProvider::DataProvider::noteRegistrationOwner().  The catalog runs every
+    deferred initialization (registerLazyAppActions()) in such a scope.  registerActions() and registerAction() take
+    the record and clear it on every exit, and the record ends with its scope, so an owner recorded for a definition
+    that is never registered is applied to no later registration.  An action takes its owner from the record of the
+    same application and name only; a registration none of whose actions has one takes no owner's lock, as before.  A
+    list whose actions name two or more owners takes none either (the thread never holds two such locks, and one
+    lock would not exclude the writers of the other owner): register one list per owner, as the provider modules of
+    %Qore with several schemas do.  The owner's lock is taken before the catalog lock, with the pending applications
+    of the actions initialized first, and the changes of the registration are delivered after it is released; a
+    registration of a sandboxed caller, and one in a thread that holds the lock of a schema object, take no owner's
+    lock.
+
     @par Example
     @code{.py}
 # throws ACTION-OUTPUT-TYPE-ERROR if the output type of the action cannot be built
@@ -4392,14 +4410,40 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         initialization failure retained for it) are released after the action has been registered and the catalog
         lock released: an exception that a destructor of one of them raises is raised then, with the action
         registered.
+
+        The action is published with the lock of the owner that it names in the registration scope of the thread, if
+        it names one (see @ref dataprovider_registration_owner; since %DataProvider 3.20).
     */
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
+        # the record of the thread's registration scope is taken and cleared on every exit (see
+        # DataProvider::runRegistrationScope())
+        *hash<string, hash<string, PublishedSchemaObject>> owners = remove _dp_reg_owners;
+        on_exit remove _dp_reg_owners;
+        *PublishedSchemaObject owner = DataProviderActionCatalog::getRegistrationOwner((action,), owners);
+        if (!exists owner) {
+            DataProviderActionCatalog::registerActionIntern(action, True);
+            return;
+        }
+        DataProviderActionCatalog::runWithRegistrationOwner((action,), owner, sub () {
+            DataProviderActionCatalog::registerActionIntern(action, False);
+        });
+    }
+
+    #! Registers an action; see registerAction()
+    /** @param action the action definition
+        @param deliver if @ref True, the catalog section delivers its changes and releases its kept values when it
+        ends; @ref False when the caller holds the lock of the action's owner, and runOutsideOwnerLock() does it after
+        the owner's lock is released
+    */
+    private:internal static registerActionIntern(hash<DataProviderActionInfo> action, bool deliver) {
         # an action registered by restricted code would be decided by the declarations of an app it does not own
         DataProviderSandboxState::checkRegistrationAdmission("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
             action, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
-            DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerAction(action); });
+            DataProviderSandboxState::runRegistration(sub () {
+                DataProviderActionCatalog::registerActionIntern(action, deliver);
+            });
             return;
         }
         *string module_path = DataProviderActionCatalog::registrationModulePath();
@@ -4412,7 +4456,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # catalog, and can read other apps, whose deferred initializations are not run under the lock
         DataProviderActionCatalog::initPending(action.app, InitPendingApp);
 
-        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        DataProviderCatalogLock al = deliver
+            ? new DataProviderCatalogLock(lck, \DataProviderActionCatalog::deliverCatalogChanges())
+            : new DataProviderCatalogLock(lck);
         DataProviderActionCatalog::waitForPublication(action.app);
         *hash<DataProviderAppInfo> app = appcache{action.app};
         if (!app) {
@@ -4514,9 +4560,106 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk; nothing of the list
         is registered, and the call can be repeated
 
+        @note The list is published with the lock of the owner that its actions name in the registration scope of the
+        thread, if they name one (see @ref dataprovider_registration_owner)
+
         @since DataProvider 3.20
     */
     static registerActions(list<hash<DataProviderActionInfo>> actions) [dom=PROCESS_CONTROL] {
+        # the record of the thread's registration scope is taken and cleared on every exit (see
+        # DataProvider::runRegistrationScope())
+        *hash<string, hash<string, PublishedSchemaObject>> owners = remove _dp_reg_owners;
+        on_exit remove _dp_reg_owners;
+        if (!actions) {
+            return;
+        }
+        *PublishedSchemaObject owner = DataProviderActionCatalog::getRegistrationOwner(actions, owners);
+        if (!exists owner) {
+            DataProviderActionCatalog::registerActionsIntern(actions, True);
+            return;
+        }
+        DataProviderActionCatalog::runWithRegistrationOwner(actions, owner, sub () {
+            DataProviderActionCatalog::registerActionsIntern(actions, False);
+        });
+    }
+
+    #! Returns the owner whose lock a registration takes, or @ref nothing for a registration without one
+    /** The owner is the one that the registration scope's record names for the actions of the list (see
+        @ref dataprovider_registration_owner): an action is matched by its application and name only, and an action
+        without a matching record names no owner.  A list none of whose actions names an owner, and a list whose
+        actions name more than one, take no owner lock, as do a registration of a sandboxed caller and one in a
+        thread that holds the catalog lock or the lock of a schema object, which taking the owner's lock could
+        close a cycle with.
+
+        @param actions the action definitions of the registration
+        @param owners the record of the registration scope, taken from the thread
+
+        @return the owner, or @ref nothing
+    */
+    private:internal static *PublishedSchemaObject getRegistrationOwner(list<hash<DataProviderActionInfo>> actions,
+            *hash<string, hash<string, PublishedSchemaObject>> owners) {
+        if (!owners || lck.lockOwner() || DataProvider::holdsSchemaLock() || SandboxManager::isSandboxed()) {
+            return;
+        }
+        *PublishedSchemaObject rv;
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            if (!exists action.app || !exists action.action) {
+                continue;
+            }
+            # an owner is tested with exists and compared by identity, as the boolean value of an object is read
+            # with its member lock, which a writer of the owner can hold
+            *PublishedSchemaObject owner = owners{action.app}{action.action};
+            if (!exists owner) {
+                continue;
+            }
+            if (!exists rv) {
+                rv = owner;
+            } else if (rv != owner) {
+                # more than one owner: the list is published as without a record (one lock at a time)
+                return;
+            }
+        }
+        return rv;
+    }
+
+    #! Runs a registration with the lock of its owner held, then delivers its changes and releases its values
+    /** The pending applications of the actions are initialized first, once for each application, without the
+        owner's lock: an initializer can run any code, such as a type build of another schema, whose lock would then
+        be taken with the owner's held.
+        The registration takes the catalog lock after the owner's lock (see
+        @ref dataprovider_deferred_output_type_publication)
+    */
+    private:internal static runWithRegistrationOwner(list<hash<DataProviderActionInfo>> actions,
+            PublishedSchemaObject owner, code registration) {
+        # once for each application: a list has the actions of one application as a rule
+        hash<string, bool> apps = {};
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            if (action.app.typeCode() == NT_STRING && !apps{action.app}) {
+                apps{action.app} = True;
+                DataProviderActionCatalog::initPending(action.app, InitPendingApp);
+            }
+        }
+%ifdef QoreDebug
+        DataProviderActionCatalog::callOwnerHook(actions[0].app ?? "", owner);
+%endif
+        bool ran = False;
+        DataProviderActionCatalog::runOutsideOwnerLock(owner, sub () {
+            ran = True;
+            registration();
+        });
+        if (!ran) {
+            throw "DATA-PROVIDER-REGISTRATION-ERROR", sprintf("the owner of the registration (class %y) did not run "
+                "the registration in its publication", owner.className());
+        }
+    }
+
+    #! Registers a list of actions; see registerActions()
+    /** @param actions the action definitions
+        @param deliver if @ref True, the catalog section delivers its changes and releases its kept values when it
+        ends; @ref False when the caller holds the lock of the actions' owner, and runOutsideOwnerLock() does it after
+        the owner's lock is released
+    */
+    private:internal static registerActionsIntern(list<hash<DataProviderActionInfo>> actions, bool deliver) {
         if (!actions) {
             return;
         }
@@ -4524,7 +4667,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         string first_app = actions[0].app ?? "";
         DataProviderSandboxState::checkRegistrationAdmission("actions", first_app, actions, NOTHING, True);
         if (DataProviderSandboxState::detachRegistration()) {
-            DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerActions(actions); });
+            DataProviderSandboxState::runRegistration(sub () {
+                DataProviderActionCatalog::registerActionsIntern(actions, deliver);
+            });
             return;
         }
         # checkRegistrationAdmission() ran checkPublication(actions) unless in a deferred initialization that trusted
@@ -4568,7 +4713,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # of its apps (qore#6947): (1) the destination checks of every app under lck, which no writer of the apps can
         # change until (3), as the apps stay reserved; (2) one publication of everything that the list adds, with
         # lck released; (3) the stores, under lck, which run no code of a caller and cannot be interrupted
-        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        DataProviderCatalogLock al = deliver
+            ? new DataProviderCatalogLock(lck, \DataProviderActionCatalog::deliverCatalogChanges())
+            : new DataProviderCatalogLock(lck);
         DataProviderActionCatalog::waitForPublications(app_order);
 
         # (1) destination checks: nothing is changed before all of them have passed
@@ -6988,19 +7135,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             };
             if (exists groups[g].owner) {
 %ifdef QoreDebug
-                *code owner_hook;
-                {
-                    # read with lck held, as it is set
-                    DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-                    owner_hook = dbg_publication_owner_hook;
-                }
-                if (owner_hook) {
-                    # a test hook's exception cannot stop the publication
-                    try {
-                        call_function(owner_hook, app, groups[g].owner);
-                    } catch (hash<ExceptionInfo> ex) {
-                    }
-                }
+                DataProviderActionCatalog::callOwnerHook(app, groups[g].owner);
 %endif
                 DataProviderActionCatalog::runOutsideOwnerLock(groups[g].owner, walk);
             } else {
@@ -7049,6 +7184,25 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         return state.failures;
     }
+
+%ifdef QoreDebug
+    #! Calls the owner hook of the publication, if any, before a walk with an owner's lock; a debug build only
+    private:internal static callOwnerHook(string app, PublishedSchemaObject owner) {
+        *code owner_hook;
+        {
+            # read with lck held, as it is set
+            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+            owner_hook = dbg_publication_owner_hook;
+        }
+        if (owner_hook) {
+            # a test hook's exception cannot stop the publication
+            try {
+                call_function(owner_hook, app, owner);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+%endif
 
     #! Runs a group of an app batch with its owner's lock, then delivers its changes and releases its kept values
     /** The group's section (see publishBatchGroup()) leaves them to this function, which runs them after
@@ -8639,7 +8793,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # capture the module load context in effect here, so that a module loaded by the
         # closure below can be told apart from this one and own what it registers itself
         _mod_init_load_ctx = get_module_context_path();
-        h.init();
+        # the action definitions that the initializer builds can name their owner for its registrations (see
+        # DataProvider::runRegistrationScope()); the record ends with the initializer
+        DataProvider::runRegistrationScope(h.init);
         if (h.kind == "app") {
             DataProviderActionCatalog::checkAppInitialized(h.app);
         }

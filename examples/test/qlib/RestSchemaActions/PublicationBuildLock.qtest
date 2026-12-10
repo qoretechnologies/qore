@@ -185,6 +185,17 @@ class PublicationBuildLockTest inherits QUnit::Test {
         );
     }
 
+    public {
+        #! the actions of a second set over the same paths, with other names
+        const Manifest2 = (
+            <RestSchemaActionInfo>{"action": "get-node-2", "method": "GET", "path": "/nodes/{id}",
+                "display_name": "Get Node 2", "short_desc": "Get a node", "desc": "Gets a node."},
+            <RestSchemaActionInfo>{"action": "list-nodes-2", "method": "GET", "path": "/nodes",
+                "display_name": "List Nodes 2", "short_desc": "List nodes", "desc": "Lists nodes.",
+                "response_unwrap": "data"},
+        );
+    }
+
     private {
         #! the apps registered by the test
         list<string> apps = ();
@@ -239,6 +250,22 @@ class PublicationBuildLockTest inherits QUnit::Test {
             \singlePendingOwnerTest());
         addTestCase("first single-action reads beside direct reads of the response types and type builds",
             \committedSingleStressTest());
+        addTestCase("a type build holding the schema while a set registers actions with built output types",
+            \registerBuiltBusyTest());
+        addTestCase("a type build holding the schema while a set registers actions with deferred output types",
+            \registerLazyBusyTest());
+        addTestCase("no owner of a definition built and not registered is applied to a later registration",
+            \staleRecordTest());
+        addTestCase("a registration whose actions have no matching record takes no owner's lock",
+            \unmatchedRecordTest());
+        addTestCase("a list whose actions name several owners is registered without an owner's lock",
+            \severalOwnersTest());
+        addTestCase("a deferred registration of one list per set that stops is run again completely",
+            \lazyRerunTest());
+        addTestCase("the pending app of a registration is initialized once, before the owner's lock is taken",
+            \pendingAppTest());
+        addTestCase("the listeners of a registration run after the owner's lock is released",
+            \registerListenerTest());
         set_return_value(main());
     }
 
@@ -437,6 +464,361 @@ class PublicationBuildLockTest inherits QUnit::Test {
 %else
         testSkip("requires a debug build (the catalog's owner hook)");
 %endif
+    }
+
+    #! The registration of a set's actions whose output types are built publishes them with the schema's lock
+    #! held: a type build of another thread that holds the schema makes the registration wait, not fail as busy
+    #! (qore#6947)
+    registerBuiltBusyTest() {
+        registerBusyTest(False);
+    }
+
+    #! As registerBuiltBusyTest(), for a set whose output types are deferred: the callbacks that the registration
+    #! publishes reach the schema through the operations that they hold
+    registerLazyBusyTest() {
+        registerBusyTest(True);
+    }
+
+    private registerBusyTest(bool lazy) {
+%ifdef QoreDebug
+        Counter start(0);
+        Counter b_held(1);
+        Counter b_go(1);
+        on_exit PublicationBuildLockTest::release(b_go);
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest, NOTHING, NOTHING, NOTHING,
+            <RestSchemaActionSetOptionInfo>{"lazy_response_types": lazy});
+        if (!lazy) {
+            assertFalse(set.getOperationEx("get-node").isResponseTypePending(), "the premise: the type is built");
+        }
+        string app = registerApp(lazy ? "PblRegLazy" : "PblRegBuilt");
+        Queue events();
+        # the hook runs in the registering thread before it takes the schema's lock (in the code before the fix, the
+        # registration walked the actions with no lock)
+        PublicationBuildLockTest::setOwnerHook(sub (string a, object owner) {
+            events.push({"event": "lock", "app": a, "owner": owner});
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        # the end hook runs in the registering thread when the walk has ended: it records whether the thread held
+        # a schema's lock for the walk
+        Queue walk_locks();
+        DataProviderActionCatalog::dbgSetPublicationHooks(NOTHING, sub (list<string> walk_apps, list<string> reserved) {
+            if (inlist(app, walk_apps)) {
+                walk_locks.push(PublicationBuildLockTest::holdsSchemaLock());
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetPublicationHooks();
+        Queue b_done();
+        background PublicationBuildLockTest::holdSchema(schema, start, b_held, b_go, b_done);
+        b_held.waitForZero(Deadline);
+        assertEq(0, b_held.getCount(), "the premise: the type build holds the schema");
+        background PublicationBuildLockTest::registerSet(events, set, app);
+        hash<auto> first = events.get(Deadline);
+        # the type build ends: the registration either took the lock after it, or failed before
+        b_go.dec();
+        hash<auto> result = (first.event == "lock") ? events.get(Deadline) : first;
+        assertEq("done", result.event);
+        assertEq("ok", result.value, "the registration does not fail as busy");
+        assertEq("built", b_done.get(Deadline), "the type build of the other thread ended");
+        assertEq("lock", first.event, "the registration waited for the type build");
+        assertEq(app, first.app);
+        assertTrue(first.owner == schema, "the owner of the walk is the schema");
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app)));
+        assertEq(1, walk_locks.size(), "one walk of the registration");
+        assertTrue(walk_locks.get(), "the walk ran with the schema's lock held");
+%else
+        testSkip("requires a debug build (dbg_object_with_write_lock())");
+%endif
+    }
+
+    #! An owner recorded for a definition that is never registered is not applied to a later registration of the
+    #! thread: the record ends with its scope, also by an exception, and every registration takes and clears it,
+    #! also one that fails; outside a scope nothing is recorded (qore#6947)
+    staleRecordTest() {
+%ifdef QoreDebug
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest, NOTHING, NOTHING, NOTHING,
+            <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});
+        list<hash<auto>> walks = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push walks, {"app": app, "owner": owner};
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+
+        # the definitions are built in a scope that ends with an exception
+        string app = registerApp("PblStale");
+        assertThrows("PBL-TEST-ERROR", \DataProvider::runRegistrationScope(), (sub () {
+            set.getActionInfoList(app);
+            throw "PBL-TEST-ERROR";
+        },));
+        # an unrelated registration of the same names on the same thread, in no scope and in a new one
+        DataProviderActionCatalog::registerAction(PublicationBuildLockTest::plainAction(app, "list-nodes"));
+        DataProvider::runRegistrationScope(sub () {
+            DataProviderActionCatalog::registerAction(PublicationBuildLockTest::plainAction(app, "get-node"));
+        });
+        assertEq((), walks, "no owner of the abandoned definitions is applied");
+
+        # a registration that fails takes and clears the record too
+        string app2 = registerApp("PblStaleFail");
+        DataProvider::runRegistrationScope(sub () {
+            list<hash<DataProviderActionInfo>> defs = set.getActionInfoList(app2);
+            # a duplicate in the list refuses it; the list itself has the owner
+            assertThrows("ACTION-ERROR", \DataProviderActionCatalog::registerActions(), ((defs[0], defs[0]),));
+            assertEq(1, walks.size(), "the refused list took its owner's lock");
+            DataProviderActionCatalog::registerAction(PublicationBuildLockTest::plainAction(app2, "get-node"));
+        });
+        assertEq(1, walks.size(), "no owner is applied after a registration that failed");
+        walks = ();
+
+        # outside a scope, a definition records no owner
+        string app3 = registerApp("PblNoScope");
+        DataProviderActionCatalog::registerActions(set.getActionInfoList(app3));
+        assertEq((), walks, "no owner is recorded outside a scope");
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app3)));
+
+        # the same definitions in a scope name the owner
+        string app4 = registerApp("PblScope");
+        DataProvider::runRegistrationScope(sub () {
+            DataProviderActionCatalog::registerActions(set.getActionInfoList(app4));
+        });
+        assertEq(1, walks.size(), "a registration in a scope takes the owner's lock");
+        assertEq(app4, walks[0].app);
+        assertTrue(walks[0].owner == schema, "the owner is the schema");
+
+        # a single action in a scope names the owner too
+        string app5 = registerApp("PblScopeOne");
+        DataProvider::runRegistrationScope(sub () {
+            DataProviderActionCatalog::registerAction(set.getActionInfo(app5, "get-node"));
+        });
+        assertEq(2, walks.size(), "a registration of one action in a scope takes the owner's lock");
+        assertEq(app5, walks[1].app);
+        assertTrue(walks[1].owner == schema, "the owner is the schema");
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
+%endif
+    }
+
+    #! A registration whose actions match no record by application and name takes no owner's lock: it is not given
+    #! an owner that a record of other actions names (qore#6947)
+    unmatchedRecordTest() {
+%ifdef QoreDebug
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest, NOTHING, NOTHING, NOTHING,
+            <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});
+        list<object> owners = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push owners, owner;
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        string built_for = registerApp("PblUnmatchedA");
+        string registered_as = registerApp("PblUnmatchedB");
+        DataProvider::runRegistrationScope(sub () {
+            # the definitions are built for one app and registered for another: the record names the first
+            list<hash<DataProviderActionInfo>> defs = ();
+            foreach hash<DataProviderActionInfo> def in (set.getActionInfoList(built_for)) {
+                def.app = registered_as;
+                push defs, def;
+            }
+            DataProviderActionCatalog::registerActions(defs);
+        });
+        assertEq((), owners, "no owner's lock is taken");
+        assertEq(("get-node", "list-nodes"),
+            sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(registered_as)));
+        # and an action renamed after it was built
+        string renamed = registerApp("PblUnmatchedC");
+        DataProvider::runRegistrationScope(sub () {
+            hash<DataProviderActionInfo> def = set.getActionInfo(renamed, "get-node");
+            def.action = "other-node";
+            def.path = "/other-node";
+            DataProviderActionCatalog::registerAction(def);
+        });
+        assertEq((), owners, "no owner's lock is taken for a renamed action");
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
+%endif
+    }
+
+    #! A list whose actions name two owners is registered as without a record, with no owner's lock: holding one
+    #! owner's lock while the walk reads the other's values would not exclude that owner's writers, and holding
+    #! both could close a cycle; the list is registered all or nothing (qore#6947)
+    severalOwnersTest() {
+%ifdef QoreDebug
+        RestSchemaActionSet set1(PublicationBuildLockTest::schema(), Manifest, NOTHING, NOTHING, NOTHING,
+            <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});
+        RestSchemaActionSet set2(PublicationBuildLockTest::schema(), Manifest, NOTHING, NOTHING, NOTHING,
+            <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});
+        list<object> owners = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push owners, owner;
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        string app1 = registerApp("PblOwners1");
+        string app2 = registerApp("PblOwners2");
+        DataProvider::runRegistrationScope(sub () {
+            DataProviderActionCatalog::registerActions(set1.getActionInfoList(app1) + set2.getActionInfoList(app2));
+        });
+        assertEq((), owners, "no owner's lock is taken");
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app1)));
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app2)));
+
+        # all or nothing: a list with two owners that is refused registers nothing of it
+        string app3 = registerApp("PblOwners3");
+        string app4 = registerApp("PblOwners4");
+        DataProvider::runRegistrationScope(sub () {
+            list<hash<DataProviderActionInfo>> defs = set1.getActionInfoList(app3) + set2.getActionInfoList(app4);
+            assertThrows("ACTION-ERROR", \DataProviderActionCatalog::registerActions(), (defs + defs[0],));
+        });
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app3), "nothing of the refused list is registered");
+        assertEq((), DataProviderActionCatalog::getActionsNoInit(app4), "nothing of the refused list is registered");
+        assertEq((), owners, "no owner's lock is taken");
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
+%endif
+    }
+
+    #! A deferred registration that registers one list per set, as the provider modules with several schemas do,
+    #! and is stopped after the first list by a transient failure (a busy refusal), is run again by the next read,
+    #! which replaces the actions of its stopped run and registers the rest, each list with its own schema's lock;
+    #! any other failure is retained, with the lists before it registered (qore#6947)
+    lazyRerunTest() {
+%ifdef QoreDebug
+        OpenApi3Schema schema1 = PublicationBuildLockTest::schema();
+        OpenApi3Schema schema2 = PublicationBuildLockTest::schema();
+        # built output types: no read resolves a deferred type, so every owner walk is a registration's
+        RestSchemaActionSet set1(schema1, Manifest);
+        RestSchemaActionSet set2(schema2, Manifest2);
+        list<object> owners = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push owners, owner;
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        string app = registerApp("PblLazyRerun");
+        Counter runs();
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            runs.inc();
+            DataProviderActionCatalog::registerActions(set1.getActionInfoList(app));
+            if (runs.getCount() == 1) {
+                throw "SANDBOX-REGISTRATION-BUSY", "the first run stops after its first list";
+            }
+            DataProviderActionCatalog::registerActions(set2.getActionInfoList(app));
+        });
+        # the first read runs the registration, which stops
+        *string err;
+        try {
+            DataProviderActionCatalog::getActions(app, False);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq(1, runs.getCount(), "the registration ran once");
+        assertEq(1, owners.size(), "the first list was published with its schema's lock");
+        assertTrue(owners[0] == schema1);
+        # the next read runs it again: the actions of the stopped run are replaced, the rest registered
+        list<string> actions = sort(map $1.action, DataProviderActionCatalog::getActions(app, False));
+        assertEq(2, runs.getCount(), "the registration ran again");
+        assertEq(("get-node", "get-node-2", "list-nodes", "list-nodes-2"), actions);
+        assertEq(3, owners.size(), "each list of the second run was published with its own schema's lock");
+        assertTrue(owners[1] == schema1);
+        assertTrue(owners[2] == schema2);
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), "no failure is retained");
+
+        # a failure that is not transient is retained: the registration is not run again, and the lists before it
+        # stay registered
+        string app2 = registerApp("PblLazyRetained");
+        Counter runs2();
+        DataProviderActionCatalog::registerLazyAppActions(app2, sub () {
+            runs2.inc();
+            DataProviderActionCatalog::registerActions(set1.getActionInfoList(app2));
+            throw "PBL-LAZY-ERROR", "the registration fails after its first list";
+        });
+        DataProviderActionCatalog::getActions(app2, False);
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActions(app2, False)));
+        assertEq(1, runs2.getCount(), "the registration is not run again");
+        assertEq("PBL-LAZY-ERROR", DataProviderActionCatalog::getInitializationFailures((app2,))[0].error,
+            "the failure is retained");
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
+%endif
+    }
+
+    #! The pending application of a registration with an owner is initialized before the owner's lock is taken, and
+    #! once for all the actions of the list: its initialization can run any code, such as a type build of another
+    #! schema, whose lock would then be taken with the owner's held (qore#6947)
+    pendingAppTest() {
+%ifdef QoreDebug
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest);
+        list<object> owners = ();
+        PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push owners, owner;
+        });
+        on_exit PublicationBuildLockTest::setOwnerHook();
+        string app = "PblPendingApp_" + get_random_string(8);
+        list<bool> held = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            push held, DataProvider::holdsSchemaLock();
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app,
+                "display_name": app,
+                "short_desc": "publication build lock test",
+                "desc": "publication build lock test",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "data",
+                "logo_mime_type": MimeTypeSvg,
+                "logo_file_name": "test.svg",
+                "dynamic": True,
+            });
+        });
+        push apps, app;
+        set.registerActions(app);
+        assertEq((False,), held, "the pending app was initialized once, without the schema's lock");
+        assertEq(1, owners.size(), "the actions were published with the schema's lock");
+        assertTrue(owners[0] == schema);
+        assertEq(("get-node", "list-nodes"), sort(map $1.action, DataProviderActionCatalog::getActionsNoInit(app)));
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
+%endif
+    }
+
+    #! The changes of a registration with an owner's lock are delivered after the lock is released: a listener that
+    #! waits for a type build of the schema in another thread does not wait for this thread (qore#6947)
+    registerListenerTest() {
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest);
+        string app = registerApp("PblRegListener");
+        BuildWaitListener listener(schema);
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        set.registerActions(app);
+        assertFalse(schema.isTypeBuildActive(), "the registration released the schema's lock");
+        list<hash<auto>> calls = listener.getCalls();
+        assertTrue(calls.size() > 0, "the listener was told of the change");
+        foreach hash<auto> call in (calls) {
+            assertFalse(call.held, "the listener runs without the schema's type build lock");
+            assertEq("built", call.other, "a type build of the schema in another thread ran while the listener waited");
+        }
+    }
+
+    #! Returns a definition of an action with no output type and nothing that reaches a schema
+    private static hash<DataProviderActionInfo> plainAction(string app, string action) {
+        return <DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": action,
+            "desc": action,
+            "action_code": DPAT_API,
+        };
+    }
+
+    #! Registers the actions of a set in this thread: "ok", or the error
+    private static registerSet(Queue events, RestSchemaActionSet set, string app) {
+        try {
+            set.registerActions(app);
+            events.push({"event": "done", "value": "ok"});
+        } catch (hash<ExceptionInfo> ex) {
+            events.push({"event": "done", "value": ex.err, "desc": ex.desc});
+        }
     }
 
     #! As committedStressTest(), with the catalog read of one action at a time

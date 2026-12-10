@@ -445,6 +445,10 @@ module RestSchemaActions {
       lock of the schema held (see
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the action definitions of a set name its schema as their owner in a registration scope, and
+      @ref RestSchemaActions::RestSchemaActionSet::registerActions() "RestSchemaActionSet::registerActions()" runs in
+      one, so that their registration is published with the schema's type build lock held (see
+      @ref dataprovider_registration_owner; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section restschemaactionsv1_0 RestSchemaActions v1.0
     - initial release

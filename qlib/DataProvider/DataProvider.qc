@@ -28,6 +28,10 @@ public namespace DataProvider {
 thread_local *list<hash<auto>> _dp_pub_batch;
 #! Thread-local count of the schema locks that the thread holds; see PublishedSchemaObject::runWithSchemaLock()
 thread_local *int _dp_schema_locks;
+#! Thread-local registration scope; see DataProvider::runRegistrationScope()
+thread_local *bool _dp_reg_scope;
+#! Thread-local owners of the action definitions built in the registration scope: app -> action -> owner
+thread_local *hash<string, hash<string, PublishedSchemaObject>> _dp_reg_owners;
 /** @defgroup DataProviderGlobalOptions Data Provider Global Options
     These are constants for global data provider behavior
 
@@ -1334,6 +1338,56 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     */
     static bool holdsSchemaLock() {
         return _dp_schema_locks > 0;
+    }
+
+    #! Runs code in a registration scope of the calling thread, in which action definitions can name their owner
+    /** In the scope, @ref noteRegistrationOwner() records the shared object that the action definitions built for
+        an application and action reach (the schema of a \c RestSchemaActionSet of the RestSchemaActions module), and
+        the next @ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()" or
+        @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" call of the thread publishes
+        the actions with that owner's lock held (see @ref dataprovider_registration_owner).  The record is the
+        scope's own: it starts empty, a registration takes and clears it on every exit, and it is discarded when the
+        scope ends, also by an exception, so that a definition built and never registered leaves nothing that a
+        later registration could apply.  A scope run in a scope has a record of its own; the outer record is
+        restored when it ends.
+
+        The catalog runs every deferred initialization (see
+        @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()") in a
+        scope.
+
+        @param code the code to run; called with no arguments
+
+        @return the value that \a code returns
+
+        @since DataProvider 3.20
+    */
+    static auto runRegistrationScope(code code) {
+        *bool prev_scope = _dp_reg_scope;
+        *hash<string, hash<string, PublishedSchemaObject>> prev_owners = remove _dp_reg_owners;
+        on_exit {
+            _dp_reg_scope = prev_scope;
+            _dp_reg_owners = prev_owners;
+        }
+        _dp_reg_scope = True;
+        return code();
+    }
+
+    #! Records the owner of an action definition built in the registration scope of the calling thread
+    /** Records nothing outside a scope (see @ref runRegistrationScope()) or when the caller is sandboxed.  The
+        catalog uses the owner only for the action of the same application and name, and only when every action of
+        a list that has an owner names the same one; see @ref dataprovider_registration_owner.
+
+        @param app the application of the action definition
+        @param action the name of the action
+        @param owner the shared object that the definition reaches and whose writers its publication is to exclude
+
+        @since DataProvider 3.20
+    */
+    static noteRegistrationOwner(string app, string action, PublishedSchemaObject owner) {
+        if (!_dp_reg_scope || SandboxManager::isSandboxed()) {
+            return;
+        }
+        _dp_reg_owners{app}{action} = owner;
     }
 
     private:internal static publishObjects(auto value, bool check_only) {

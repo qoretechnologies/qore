@@ -289,6 +289,7 @@ entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::loadType
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-types
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
+gate - qlib/DataProvider/DataProvider.qc DataProvider::noteRegistrationOwner
 helper - qlib/DataProvider/DataProvider.qc DataProvider::publishObjects
 entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
 entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories data-provider-factories
@@ -352,6 +353,7 @@ reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getPresentationContributionsForModule
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getRegistrationOwner
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initPending
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isGoverned
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
@@ -367,7 +369,9 @@ helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishOutputType
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionIntern
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActions
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerActionsIntern
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerDiscoveryInventoryProvider discovery-inventory-providers
