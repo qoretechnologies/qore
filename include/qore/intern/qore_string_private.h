@@ -569,8 +569,43 @@ public:
     // Returns 0 on success, -1 if offset is out of range (and no substring
     // should be produced). For multi-byte encodings, xsink may be set on an
     // invalid encoding error; the caller must check.
-    DLLLOCAL int compute_substr_range(qore_offset_t offset, size_t& byte_offset, size_t& byte_len,
-            ExceptionSink* xsink) const;
+    // The 1-argument form is always inlined: its only caller, QoreStringNode::substr(qore_offset_t), is a hot path,
+    // and the compiler's own inlining decision for it depends on the size of the caller (qore#8762).
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE int compute_substr_range(qore_offset_t offset, size_t& byte_offset,
+            size_t& byte_len, ExceptionSink* xsink) const {
+        const char* b = effective_buf();
+        if (!getEncoding()->isMultiByte()) {
+            size_t n_offset = (offset < 0) ? ((size_t)std::max<qore_offset_t>((qore_offset_t)len + offset, 0))
+                                           : (size_t)offset;
+            if (n_offset >= len) {
+                return -1;
+            }
+            byte_offset = n_offset;
+            byte_len = len - n_offset;
+            return 0;
+        }
+        // multibyte: resolve offset via character count
+        if (offset < 0) {
+            int clength = getLengthFrom(b, 0, xsink);
+            if (xsink && *xsink) {
+                return -1;
+            }
+            offset = clength + offset;
+            if ((offset < 0) || (offset >= clength)) {
+                return -1;
+            }
+        }
+        size_t start = getByteLenFrom(b, 0, offset, xsink);
+        if (xsink && *xsink) {
+            return -1;
+        }
+        if (start >= len) {
+            return -1;
+        }
+        byte_offset = start;
+        byte_len = len - start;
+        return 0;
+    }
     DLLLOCAL int compute_substr_range(qore_offset_t offset, qore_offset_t length, size_t& byte_offset,
             size_t& byte_len, ExceptionSink* xsink) const;
 
@@ -1017,12 +1052,8 @@ public:
     }
 
     //! returns the encoding for a slice [byte_offset, byte_offset + byte_len) of this string
-    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
-        - if the string starts with a swapped (little-endian) BOM and the non-empty slice does not preserve it at byte
-          0, returns \c swapped_enc so little-endian bytes are never left BOM-less under a generic encoding;
-        - otherwise, if the non-empty slice starts after byte 0 (\a byte_offset > 0) and its leading bytes match a BOM
-          (\c U+FEFF or \c U+FFFE), returns \c getFragmentEncoding() so that character is not mistaken for a BOM;
-          ordinary slices keep the generic encoding tag.
+    /** The rule of every part of a string, qore_encoding_private::getPartEncoding() (qore#9024, qore#8762); a string
+        in UTF-8 returns at once, as this is on the path of every substr() and split() of a string
     */
     DLLLOCAL const QoreEncoding* getSliceEncoding(size_t byte_offset, size_t byte_len) const {
         const QoreEncoding* enc = getEncoding();
@@ -1030,8 +1061,23 @@ public:
             return enc;
         }
         const char* buf = effective_buf();
-        return qore_encoding_private::get(*enc)->getPartEncoding(enc, buf, len,
-            buf + byte_offset, byte_len, byte_offset == 0);
+        return qore_encoding_private::get(*enc)->getPartEncoding(enc, buf, len, buf + byte_offset, byte_len,
+            !byte_offset);
+    }
+
+    //! sets the encoding of \a part, characters taken out of this string (by the remove and delete operators), by the
+    //! rule of every part of a string (qore#8762, qore#9024)
+    /** The characters must be written in getEffectiveEncoding() (the byte order of the string), and this string must
+        not have changed since they were taken out of it
+
+        @param part the characters taken
+        @param at_start true if the first character taken is the first character of this string (with its byte order
+        mark, if any)
+    */
+    DLLLOCAL void setTakenPartEncoding(qore_string_private& part, bool at_start) const {
+        const QoreEncoding* enc = getEncoding();
+        part.encoding = qore_encoding_private::get(*enc)->getPartEncoding(enc, effective_buf(), len,
+            part.effective_buf(), part.len, at_start);
     }
 
     //! slow path for resolveGenericAfterMutation() on non-UTF-8 strings
@@ -1972,6 +2018,28 @@ public:
         targ.len = len;
         targ.resolveGenericAfterMutation(eff_enc, false);
     }
+
+    //! writes the characters of the text reversed to \a targ and returns the encoding of the result (qore#8762)
+    /** The reversed text starts with the last character of the text, so it is a part of the text that does not
+        start at its start, in the encoding that qore_encoding_private::getPartEncoding() gives it (for text in a
+        generic Unicode encoding such as \c "UTF-16": \c "UTF-16LE" after a little-endian byte order mark,
+        \c "UTF-16BE" if it starts with U+FEFF or U+FFFE, the generic encoding otherwise).  A byte order mark at the
+        start of such text is a character of the text, as for length(), so it ends the result (qore#9024).
+
+        @param targ an empty string in the encoding of this string; the caller sets its encoding to the encoding
+        returned
+    */
+    DLLLOCAL const QoreEncoding* concat_reverse_part(qore_string_private& targ) const {
+        const QoreEncoding* enc = getEncoding();
+        if (!qore_encoding_private::get(*enc)->isGenericUnicode()) [[likely]] {
+            concat_reverse(targ);
+            return enc;
+        }
+        return concat_reverse_generic_part(targ);
+    }
+
+    //! concat_reverse_part() for text in a generic Unicode encoding (qore#8762)
+    DLLLOCAL const QoreEncoding* concat_reverse_generic_part(qore_string_private& targ) const;
 
     DLLLOCAL int concatUnicode(unsigned code, ExceptionSink *xsink) {
         assert(xsink);

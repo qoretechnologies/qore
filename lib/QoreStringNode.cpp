@@ -446,7 +446,8 @@ QoreStringNode* QoreStringNode::substr(qore_offset_t offset, qore_offset_t lengt
 
 QoreStringNode* QoreStringNode::reverse() const {
     QoreStringNode* str = new QoreStringNode(priv->encoding);
-    priv->concat_reverse(*str->priv);
+    // the reversed text starts with the last character of the text (qore#8762)
+    str->priv->encoding = priv->concat_reverse_part(*str->priv);
     return str;
 }
 
