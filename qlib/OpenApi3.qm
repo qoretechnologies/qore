@@ -390,7 +390,7 @@ or a date, and a \c date-time string property of an object alternative a date
     - the discriminator mappings of a schema are resolved when its document is built; a schema object of a
       deserialized document uses the resolved mappings that the data carries only if the data is trusted, as are the
       external references of the document, and one without its document uses those of its own data, which read no
-      file, unless they lead back to it (see
+      file; in both cases, unless they lead back to it (see
       @ref OpenApi3::OpenApi3Schema::externalReferencesTrusted() "OpenApi3Schema::externalReferencesTrusted()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
@@ -2529,7 +2529,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences"); the discriminator
         mappings that the serialized data of its schema objects carries are used by the schema objects of the
         document only then (qore#9182); a schema object deserialized without its document uses those that its data
-        carries, which are objects of that data and read no file, unless they lead back to it (qore#6947)
+        carries, which are objects of that data and read no file; a carried mapping that leads back to the schema
+        object is refused in both cases, as the seal of the data does not cover the content of its schema objects
+        (qore#6947)
 
         @since OpenApi3 1.2
     */
@@ -6324,8 +6326,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         hash<string, SchemaObject> mappedSchemas = {};
 
         #! @ref True if the branches in mappedSchemas were restored from serialized data: with its document, they are
-        #! used only if the data of the document is trusted; without it, they are used unless they lead back to this
-        #! object (see getDiscriminatorSchema(); qore#9182, qore#6947)
+        #! used only if the data of the document is trusted; in both cases, they are used unless they lead back to
+        #! this object (see getDiscriminatorSchema(); qore#9182, qore#6947)
         transient bool mappings_restored = False;
 
         #! The data type of the schema as a union alternative, if it differs from its data type
@@ -7329,17 +7331,19 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     private SchemaObject getDiscriminatorSchema(string key) {
         if (*SchemaObject carried = mappedSchemas{key}) {
-            # a branch that this object resolved itself, or one that trusted data of its document carries, as the
-            # external references of the document are trusted (qore#9182)
-            if (!mappings_restored || (exists openapi3 && openapi3.externalReferencesTrusted())) {
+            # a branch that this object resolved itself from its document, which refused a cycle then
+            # (resolveDiscriminatorSchema())
+            if (!mappings_restored) {
                 return carried;
             }
-            # without its document (data of the object alone, data that names no document, or a document destroyed
-            # since), the branches that its data carries are all that it has: objects of that data, which read no
-            # file; a branch whose carried mappings lead back to this object is refused, as one resolved from its
-            # document is (resolveDiscriminatorSchema()), since validation follows mapping edges with the same value
-            # (qore#6947)
-            if (!exists openapi3) {
+            # a restored branch is used if trusted data of its document carries it, as the external references of
+            # the document are trusted (qore#9182), or without its document (data of the object alone, data that
+            # names no document, or a document destroyed since), when the branches that its data carries are all
+            # that it has: objects of that data, which read no file.  A restored branch whose carried mappings lead
+            # back to this object is refused in both cases, as one resolved from its document is, since validation
+            # follows mapping edges with the same value: the seal of trusted data covers its document's references,
+            # not the content of its schema objects (qore#6947)
+            if (!exists openapi3 || openapi3.externalReferencesTrusted()) {
                 hash<string, bool> seen = {};
                 if (carried === self || carried.carriesMappingTo(self, \seen)) {
                     throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to %y, whose own discriminator "

@@ -94,6 +94,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             "which read no file", \documentlessTest());
         addTestCase("OpenAPI 3: a schema object of untrusted document data that names no document uses the mappings of "
             "its own data, which read no file", \noDocumentReferenceTest());
+        addTestCase("OpenAPI 3: a carried mapping of trusted document data that leads back to its schema object is "
+            "refused", \trustedCycleTest());
         addTestCase("OpenAPI 3: a carried mapping that leads back to its schema object is refused",
             \carriedCycleTest());
         addTestCase("restricted code: its deserialization reads no files; its references are never sealed",
@@ -614,6 +616,31 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         OpenApi3Schema cycle = restore(SerializedReferenceTrustTest::carryCycle(data, "two"));
         assertThrows("INVALID-REFERENCE", "lead back",
             \cycle.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
+    }
+
+    #! Sealed data of a document whose carried mappings were changed into a cycle is trusted, as its seal covers the
+    #! references of the document and not the content of its schema objects: the carried branch that leads back to
+    #! the schema object is refused, as without the document (qore#6947)
+    trustedCycleTest() {
+        hash<auto> data = Serializable::serializeToData(OpenApi3Loader::fromString(
+            SerializedReferenceTrustTest::mappedSource(), True, {"def_path": dir}));
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        # the sealed data as it is validates the value with the carried Cat
+        OpenApi3Schema plain = restore(data);
+        assertTrue(plain.externalReferencesTrusted(), "the premise: the sealed data is trusted");
+        plain.getSchemaObjectAt("#/components/schemas/Pet").check(False, True, "/p", "POST", "body", \v);
+        foreach string kind in ("self", "two", "three") {
+            OpenApi3Schema doc = restore(SerializedReferenceTrustTest::carryCycle(data, kind));
+            assertTrue(doc.externalReferencesTrusted(), "the premise: the changed data keeps its seal: " + kind);
+            assertThrows("INVALID-REFERENCE", "schema \"Pet\" maps .* lead back to \"Pet\"",
+                \doc.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v),
+                kind);
+        }
+        OpenApi3Schema second = restore(SerializedReferenceTrustTest::carryTwoKeyCycle(data));
+        assertTrue(second.externalReferencesTrusted(), "the premise: the changed data keeps its seal: second key");
+        assertThrows("INVALID-REFERENCE", "schema \"Pet\" maps .* lead back to \"Pet\"",
+            \second.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v),
+            "second key");
     }
 
     #! A carried branch whose carried mappings lead back to the schema object is refused, as one resolved from the

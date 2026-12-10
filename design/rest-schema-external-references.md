@@ -73,8 +73,11 @@ serializes the mapped schema objects with its own data (qore#6947). Those carrie
   names no document for it (also data of a document whose schema object had its document reference removed, which
   untrusted data can do), or an object whose document was destroyed since. Those branches are objects of the same
   data, which its source could equally have put in the place of the branch that the document names, and they read no
-  file; a carried branch whose own carried mappings lead back to the object is refused with `INVALID-REFERENCE`, as
-  one resolved from a document is, since validation follows mapping edges with the same value.
+  file.
+- In both cases, a carried branch whose own carried mappings lead back to the object is refused with
+  `INVALID-REFERENCE`, as one resolved from a document is, since validation follows mapping edges with the same
+  value. The seal of trusted data covers the format, the document hash, the references and the directory, not the
+  content of the schema objects, so trusted data is checked as well.
 - A schema object cannot tell whether the data that it was deserialized from held its document, so the data of a
   document whose schema objects name no document is not refused: refusing it would take a walk of every schema
   object of the document at each deserialization, and it would refuse nothing that such data cannot do otherwise.
