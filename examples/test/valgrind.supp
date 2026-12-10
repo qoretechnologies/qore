@@ -104,9 +104,10 @@
 # qore_object_private::customDeref() via AsyncIoControllerPriv::submit() and in TryStatement::execImpl() of a
 # ThreadPool worker)
 #
-# Signature: the report is "Invalid read of size 8" or "Invalid write of size 8" (often 20 to 270 contexts, all in one
-# thread of one run), "Address 0x... is on thread N's stack, in frame #0, created by
-# AsyncIoControllerPriv::processCommands()" (or another function whose prologue crosses a page boundary).  All reported
+# Signature: the report is "Invalid read of size N" or "Invalid write of size N" (commonly size 4 or 8; often 20 to
+# 270 contexts, all in one thread of one run), "Address 0x... is on thread N's stack, in frame #0, created by
+# AsyncIoControllerPriv::processCommands()" (usually frame #0 of a function whose prologue crosses a page boundary, or
+# a callee frame such as frame #2 when reached through a caller like customDeref() via submit()).  All reported
 # addresses lie within one frame straddling a page boundary (for processCommands(), a ~1.2 KB window: its 0x548-byte
 # debug frame), and no frame outside that window is reported.  It is seen intermittently under valgrind 3.26.0 on
 # Linux >= 6.13 with glibc >= 2.42 (x86_64) in examples/test/qore/classes/AsyncIoController/asyncio_unit_tests.qtest
@@ -118,11 +119,12 @@
 # madvise(MADV_GUARD_INSTALL) instead of mprotect(PROT_NONE).  Valgrind (up to at least 3.26.0) does not track
 # MADV_GUARD_INSTALL, so adjacent thread stacks appear as one contiguous rw- mapping and valgrind's stack registry
 # merges them into overlapping ranges (the "stacks" lines of valgrind -d -d show live stacks sharing the same base
-# address, growing up to hundreds of MB).  When a thread below a live thread exits and is evicted from glibc's 40 MB
-# thread stack cache (munmap), the live thread keeps its stale registered stack start B0.  When a later thread's stack
-# overlaps B0 and its prologue moves %rsp across B0, valgrind misclassifies the SP move as a stack switch and does not
-# mark the new frame addressable.  The standalone C program has no sleeps, but depends on valgrind's thread scheduling
-# and mmap placement, so it reproduces intermittently (most runs when idle, roughly 1 in 4 under parallel load).
+# address, growing up to hundreds of MB).  When a lower thread exits and is evicted from glibc's 40 MB thread stack
+# cache (munmap), the live thread above it keeps its stale registered stack start B0 (the lower thread's bottom page).
+# When a later thread's stack overlaps B0 and its prologue moves %rsp across B0, valgrind misclassifies the SP move
+# as a stack switch and does not mark the new frame addressable.  The standalone C program has no sleeps, but depends
+# on valgrind's thread scheduling and mmap placement, so it reproduces intermittently (most runs on a lightly loaded
+# host and far less often under heavy load, roughly 1 in 4 to 1 in 17 observed).
 #
 # What does not help: --max-stackframe (30 runs with 8192: reproduced in run 14; the registry decides a stack switch
 # before any frame-size threshold), and --sim-hints=no-nptl-pthread-stackcache (avoids cached-stack reuse, but does not

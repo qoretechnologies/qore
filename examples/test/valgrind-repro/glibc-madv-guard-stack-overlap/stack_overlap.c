@@ -5,7 +5,8 @@
    (https://bugs.kde.org/show_bug.cgi?id=514297).
 
    The outcome depends on valgrind's thread scheduling and mmap placement, so this program reproduces
-   intermittently (most runs when idle, roughly 1 in 4 under parallel load; run.sh retries up to 5 times).
+   intermittently (most runs on a lightly loaded host and far less often under heavy load, roughly 1 in 4
+   to 1 in 17 observed; run.sh retries up to ATTEMPTS=5 times by default).
 
    Mechanism:
    1. On Linux >= 6.13, glibc >= 2.42 installs pthread stack guard pages with madvise(MADV_GUARD_INSTALL)
@@ -32,7 +33,6 @@
 */
 
 #define _GNU_SOURCE
-#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -41,20 +41,19 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-static void checked_create(pthread_t* t, void* (*fn)(void*), void* arg) {
-    int rc = pthread_create(t, NULL, fn, arg);
+static void checked_rc(int rc, const char* what) {
     if (rc != 0) {
-        fprintf(stderr, "pthread_create failed: %s\n", strerror(rc));
+        fprintf(stderr, "%s failed: %s\n", what, strerror(rc));
         exit(2);
     }
 }
 
+static void checked_create(pthread_t* t, void* (*fn)(void*), void* arg) {
+    checked_rc(pthread_create(t, NULL, fn, arg), "pthread_create");
+}
+
 static void checked_join(pthread_t t) {
-    int rc = pthread_join(t, NULL);
-    if (rc != 0) {
-        fprintf(stderr, "pthread_join failed: %s\n", strerror(rc));
-        exit(2);
-    }
+    checked_rc(pthread_join(t, NULL), "pthread_join");
 }
 
 typedef struct {
@@ -67,8 +66,8 @@ typedef struct {
 } gate_t;
 
 static void gate_init(gate_t* g) {
-    pthread_mutex_init(&g->mtx, NULL);
-    pthread_cond_init(&g->cv, NULL);
+    checked_rc(pthread_mutex_init(&g->mtx, NULL), "pthread_mutex_init");
+    checked_rc(pthread_cond_init(&g->cv, NULL), "pthread_cond_init");
     g->ready = 0;
     g->ping = 0;
     g->pong = 0;
@@ -76,8 +75,8 @@ static void gate_init(gate_t* g) {
 }
 
 static void gate_destroy(gate_t* g) {
-    pthread_cond_destroy(&g->cv);
-    pthread_mutex_destroy(&g->mtx);
+    checked_rc(pthread_cond_destroy(&g->cv), "pthread_cond_destroy");
+    checked_rc(pthread_mutex_destroy(&g->mtx), "pthread_mutex_destroy");
 }
 
 __attribute__((noinline))
@@ -86,6 +85,7 @@ static void big_frame(int n) {
     for (int i = 0; i < 512; ++i) {
         buf[i] = (uint64_t)(n + i);
     }
+    (void)buf[0];
 }
 
 static void* gated_thread(void* arg) {
@@ -147,7 +147,12 @@ int main(void) {
     checked_join(warm);
 
     /* Reserve a PROT_NONE placeholder directly below where tb and tc will be mapped */
-    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    long page_sz = sysconf(_SC_PAGESIZE);
+    if (page_sz <= 0) {
+        perror("sysconf(_SC_PAGESIZE)");
+        return 1;
+    }
+    const size_t page = (size_t)page_sz;
     const size_t stack_alloc = 8 * 1024 * 1024 + page;
     char* hole = mmap(NULL, stack_alloc, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (hole == MAP_FAILED) {
@@ -186,7 +191,10 @@ int main(void) {
 
     /* Unmap the placeholder starting at +2 pages so the next stack maps with its top page on B0
        (tc's stale registered stack start). */
-    munmap(hole + 2 * page, stack_alloc - 2 * page);
+    if (munmap(hole + 2 * page, stack_alloc - 2 * page) != 0) {
+        perror("munmap");
+        return 1;
+    }
 
     /* Allocate, cache, and reuse the stack whose top page overlaps tc's stale start B0;
        ping tc before spawning each worker so valgrind's cached current_stack is tc. */
@@ -209,7 +217,10 @@ int main(void) {
 
     gate_release(&g_c);
     checked_join(tc);
-    munmap(hole, 2 * page);
+    if (munmap(hole, 2 * page) != 0) {
+        perror("munmap");
+        return 1;
+    }
 
     gate_destroy(&g_b0);
     gate_destroy(&g_b);
