@@ -1,0 +1,368 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DuplicateBaseConstructorArgsTest
+
+class Log {
+    public {
+        static list<string> log = ();
+        static list<string> eval_log = ();
+    }
+}
+
+int sub rec(string tag, int val) {
+    Log::eval_log += tag;
+    return val;
+}
+
+int sub boom(string err) {
+    Log::eval_log += "boom:" + err;
+    throw err, "arg eval error";
+}
+
+# --- 1. Issue #9076 repro hierarchy ---
+class Q {
+    public {
+        int val;
+    }
+    constructor(int x = 0) {
+        val = x;
+        Log::log += sprintf("Q(%d)", x);
+    }
+}
+
+class P inherits Q {
+    constructor() : Q(2) {
+        Log::log += "P()";
+    }
+}
+
+class X inherits P, Q {
+    constructor() : P(), Q(1) {
+        Log::log += "X()";
+    }
+}
+
+# --- 2. Diamond hierarchies ---
+class DA {
+    public {
+        int val;
+    }
+    constructor(int x = 0) {
+        val = x;
+        Log::log += sprintf("DA(%d)", x);
+    }
+}
+
+class DB inherits DA {
+    constructor() : DA(10) {
+        Log::log += "DB()";
+    }
+}
+
+class DBNoArgs inherits DA {
+    constructor() {
+        Log::log += "DBNoArgs()";
+    }
+}
+
+class DC inherits DA {
+    constructor() : DA(20) {
+        Log::log += "DC()";
+    }
+}
+
+class DDerivedWins inherits DB, DC, DA {
+    constructor() : DB(), DC(), DA(100) {
+        Log::log += "DDerivedWins()";
+    }
+}
+
+class DLeftBranchWins inherits DB, DC {
+    constructor() : DB(), DC() {
+        Log::log += "DLeftBranchWins()";
+    }
+}
+
+class DLeftNoArgs inherits DBNoArgs, DC {
+    constructor() : DBNoArgs(), DC() {
+        Log::log += "DLeftNoArgs()";
+    }
+}
+
+# --- 3. 3-level hierarchy ---
+class L0 {
+    public {
+        int val;
+    }
+    constructor(int x = 0) {
+        val = x;
+        Log::log += sprintf("L0(%d)", x);
+    }
+}
+
+class L1 inherits L0 {
+    constructor() : L0(100) {
+        Log::log += "L1()";
+    }
+}
+
+class L2 inherits L1, L0 {
+    constructor() : L0(200) {
+        Log::log += "L2()";
+    }
+}
+
+class L3AllExplicit inherits L2, L0 {
+    constructor() : L0(300) {
+        Log::log += "L3AllExplicit()";
+    }
+}
+
+class L3MiddleWins inherits L2 {
+    constructor() {
+        Log::log += "L3MiddleWins()";
+    }
+}
+
+# --- 4. Explicit empty argument list overriding non-empty base argument list ---
+class XEmptyOverridesP inherits P, Q {
+    constructor() : P(), Q() {
+        Log::log += "XEmptyOverridesP()";
+    }
+}
+
+class QOverloaded {
+    public {
+        string which;
+    }
+    constructor() {
+        which = "zero-arg";
+    }
+    constructor(int x) {
+        which = sprintf("int(%d)", x);
+    }
+}
+
+class POverloaded inherits QOverloaded {
+    constructor() : QOverloaded(42) {
+    }
+}
+
+class XOverloadedEmpty inherits POverloaded, QOverloaded {
+    constructor() : POverloaded(), QOverloaded() {
+    }
+}
+
+# --- 5. Intermediate class without constructor ---
+class MidNoCtor inherits Q {
+}
+
+class XMidFirst inherits MidNoCtor, P, Q {
+    constructor() : Q(99) {
+        Log::log += "XMidFirst()";
+    }
+}
+
+class XPFirst inherits P, MidNoCtor, Q {
+    constructor() : Q(99) {
+        Log::log += "XPFirst()";
+    }
+}
+
+class WalkBranch1 inherits MidNoCtor {
+    constructor() {
+        Log::log += "WalkBranch1()";
+    }
+}
+
+class WalkBranch2 inherits MidNoCtor {
+    constructor() : MidNoCtor() {
+        Log::log += "WalkBranch2()";
+    }
+}
+
+class XWalkThenInit inherits WalkBranch1, WalkBranch2, Q {
+    constructor() : Q(77) {
+        Log::log += "XWalkThenInit()";
+    }
+}
+
+# --- 6. Side effects & parameter expressions ---
+class PEffect inherits Q {
+    constructor() : Q(rec("P", 2)) {
+        Log::log += "PEffect()";
+    }
+}
+
+class XEffect inherits PEffect, Q {
+    constructor() : PEffect(), Q(rec("X", 1)) {
+        Log::log += "XEffect()";
+    }
+}
+
+class XParamEffect inherits PEffect, Q {
+    constructor(int v) : PEffect(), Q(rec("XParam", v + 10)) {
+        Log::log += "XParamEffect()";
+    }
+}
+
+class DBEffect inherits DA {
+    constructor() : DA(rec("DB", 20)) {
+    }
+}
+
+class DCEffect inherits DA {
+    constructor() : DA(rec("DC", 30)) {
+    }
+}
+
+class DDiamondEffect inherits DBEffect, DCEffect, DA {
+    constructor() : DBEffect(), DCEffect(), DA(rec("DD", 10)) {
+    }
+}
+
+# --- 7. Exceptions in argument evaluation ---
+class XWinThrows inherits PEffect, Q {
+    constructor() : PEffect(), Q(boom("WIN-ERR")) {
+    }
+}
+
+class PThrows inherits Q {
+    constructor() : Q(boom("IGNORED-ERR")) {
+    }
+}
+
+class XIgnoredThrows inherits PThrows, Q {
+    constructor() : PThrows(), Q(7) {
+    }
+}
+
+# --- 8. Duplicate base in the same constructor's argument list ---
+class XSameCtorDup inherits Q {
+    constructor() : Q(rec("first", 11)), Q(rec("second", 22)) {
+    }
+}
+
+class DuplicateBaseConstructorArgsTest inherits QUnit::Test {
+    constructor() : Test("DuplicateBaseConstructorArgsTest", "1.0") {
+        addTestCase("issue #9076 repro: most-derived X overrides P for Q", \reproTest());
+        addTestCase("diamond hierarchy: derived wins, leftmost wins, no-args branch", \diamondTest());
+        addTestCase("3-level hierarchy: most-derived wins over intermediate levels", \threeLevelTest());
+        addTestCase("explicit empty Q() overrides P's Q(2)", \emptyOverridesNonEmptyTest());
+        addTestCase("intermediate class without constructor", \noCtorIntermediateTest());
+        addTestCase("ignored argument expressions are not evaluated (side effects)", \sideEffectsTest());
+        addTestCase("exceptions in winning vs ignored argument expressions", \exceptionsTest());
+        addTestCase("duplicate base class in same constructor argument list", \sameCtorDuplicateTest());
+        set_return_value(main());
+    }
+
+    private resetLogs() {
+        Log::log = ();
+        Log::eval_log = ();
+    }
+
+    reproTest() {
+        resetLogs();
+        X x();
+        assertEq(1, x.val);
+        assertEq(("Q(1)", "P()", "X()"), Log::log);
+    }
+
+    diamondTest() {
+        resetLogs();
+        DDerivedWins d1();
+        assertEq(100, d1.val);
+        assertEq(("DA(100)", "DB()", "DC()", "DDerivedWins()"), Log::log);
+
+        resetLogs();
+        DLeftBranchWins d2();
+        assertEq(10, d2.val);
+        assertEq(("DA(10)", "DB()", "DC()", "DLeftBranchWins()"), Log::log);
+
+        resetLogs();
+        DLeftNoArgs d3();
+        assertEq(0, d3.val);
+        assertEq(("DA(0)", "DBNoArgs()", "DC()", "DLeftNoArgs()"), Log::log);
+    }
+
+    threeLevelTest() {
+        resetLogs();
+        L3AllExplicit a();
+        assertEq(300, a.val);
+        assertEq(("L0(300)", "L1()", "L2()", "L3AllExplicit()"), Log::log);
+
+        resetLogs();
+        L3MiddleWins b();
+        assertEq(200, b.val);
+        assertEq(("L0(200)", "L1()", "L2()", "L3MiddleWins()"), Log::log);
+    }
+
+    emptyOverridesNonEmptyTest() {
+        resetLogs();
+        XEmptyOverridesP x();
+        assertEq(0, x.val);
+        assertEq(("Q(0)", "P()", "XEmptyOverridesP()"), Log::log);
+
+        XOverloadedEmpty xo();
+        assertEq("zero-arg", xo.which);
+    }
+
+    noCtorIntermediateTest() {
+        resetLogs();
+        XMidFirst a();
+        assertEq(99, a.val);
+        assertEq(("Q(99)", "P()", "XMidFirst()"), Log::log);
+
+        resetLogs();
+        XPFirst b();
+        assertEq(99, b.val);
+        assertEq(("Q(99)", "P()", "XPFirst()"), Log::log);
+
+        resetLogs();
+        XWalkThenInit c();
+        assertEq(77, c.val);
+        assertEq(("Q(77)", "WalkBranch1()", "WalkBranch2()", "XWalkThenInit()"), Log::log);
+    }
+
+    sideEffectsTest() {
+        resetLogs();
+        XEffect x();
+        assertEq(1, x.val);
+        assertEq(("X",), Log::eval_log);
+
+        resetLogs();
+        XParamEffect xp(5);
+        assertEq(15, xp.val);
+        assertEq(("XParam",), Log::eval_log);
+
+        resetLogs();
+        DDiamondEffect dd();
+        assertEq(10, dd.val);
+        assertEq(("DD",), Log::eval_log);
+    }
+
+    exceptionsTest() {
+        resetLogs();
+        assertThrows("WIN-ERR", "arg eval error", sub () { new XWinThrows(); });
+        assertEq(("boom:WIN-ERR",), Log::eval_log);
+
+        resetLogs();
+        XIgnoredThrows ok();
+        assertEq(7, ok.val);
+        assertEq((), Log::eval_log);
+    }
+
+    sameCtorDuplicateTest() {
+        resetLogs();
+        XSameCtorDup dup();
+        assertEq(11, dup.val);
+        assertEq(("first",), Log::eval_log);
+    }
+}

@@ -4010,11 +4010,13 @@ public:
    QoreListNode* args = nullptr;
    const AbstractQoreFunctionVariant* variant = nullptr;
    bool execed = false;
+   //! explicit base class constructor arguments (including an empty list) have already been recorded (qore#9076)
+   bool args_set = false;
    //! for a class without a constructor: its base class constructors have been walked for the object (qore#6513)
    bool walked = false;
    LexicalSemanticPolicy semantic_policy;
 
-   DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)) {
+   DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)), args_set(true) {
    }
 
    DLLLOCAL BCEANode(bool n_execed = true) : execed(n_execed) {

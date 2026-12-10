@@ -5280,22 +5280,29 @@ QORE_INTERN_ALWAYS_INLINE int BCEAList::addImpl(LexicalSemanticPolicy policy, qo
     // see if class already exists in the list
     bceamap_t::iterator i = lower_bound(classid);
     bool n = ((i == end() || i->first != classid));
-    if (!n && i->second->execed)
+    if (!n && (i->second->execed || i->second->args_set)) {
         return 0;
+    }
 
     // save arguments for evaluation in the constructor
     if (n) {
         BCEANode* node = new BCEANode(loc, arg ? arg->listRefSelf() : nullptr, variant);
-        if constexpr (Lexical) node->semantic_policy = policy;
+        if constexpr (Lexical) {
+            node->semantic_policy = policy;
+        }
         insert(i, bceamap_t::value_type(classid, node));
-    }
-    else {
+    } else {
         assert(!i->second->args);
         assert(!i->second->variant);
         assert(!i->second->execed);
-        i->second->args = arg ? arg->listRefSelf() : 0;
+        assert(!i->second->args_set);
+        i->second->loc = loc;
+        i->second->args = arg ? arg->listRefSelf() : nullptr;
         i->second->variant = reinterpret_cast<const MethodVariant*>(variant);
-        if constexpr (Lexical) i->second->semantic_policy = policy;
+        i->second->args_set = true;
+        if constexpr (Lexical) {
+            i->second->semantic_policy = policy;
+        }
     }
     return 0;
 }
