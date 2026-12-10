@@ -6820,7 +6820,8 @@ ws.setEventQueue();
     #! Makes the next connection of the client use the TLS options as changed by a subclass
     /** A subclass that changes the TLS options of the client (\c http_opts) for its next connection, such as for a URL
         of another origin, calls it, so that a connection manager that was created with the options before is not used
-        for the next connection (qore#9124)
+        for the next connection (qore#9124); the end of a connection, also of one that failed, discards its manager
+        already, so this is defence in depth for a manager that a connection would otherwise keep
 
         @since WebSocketClient 2.5
     */
@@ -6940,8 +6941,7 @@ ws.setEventQueue();
         # a manager created with TLS options that changed since is not used for a new connection (qore#9124)
         if (hcio_mgr_stale) {
             hcio_mgr_stale = False;
-            if (hcio_mgr && !hcio_stream) {
-                HttpClientIo::HttpClientConnectionManager old = remove hcio_mgr;
+            if (*HttpClientIo::HttpClientConnectionManager old = remove hcio_mgr) {
                 old.closeAll();
             }
         }

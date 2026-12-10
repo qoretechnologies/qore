@@ -246,11 +246,11 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         foreach hash<auto> o in ((opts, opts + {"accept_all_certs": True}, opts + {"ssl_verify_mode": SSL_VERIFY_NONE},
                 {"ssl_pinned_cert": pki.other_cert})) {
             *string err = errorOf(sub () { tokenClient(url("trusted") + "/token", o); });
-            assertRegex("verif", err ?? "", sprintf("another origin, options %y", keys o));
+            assertRegex("certificate verify failed", err ?? "", sprintf("another origin, options %y", keys o));
             assertFalse((err ?? "") =~ /pinned certificate/, sprintf("another origin, options %y: no pin", keys o));
         }
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
-        assertRegex("verif", errorOf(sub () {
+        assertRegex("certificate verify failed", errorOf(sub () {
             tokenClient(url("trusted") + "/token", {"ssl_pinned_cert": pki.other_cert});
         }) ?? "", "another origin, Tolerant");
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
@@ -262,7 +262,7 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         # another origin of the pinned server (another host name) does not get the pin either: its certificate is not
         # valid for its CA nor for the host name
         int before = tokenRequests("other");
-        assertRegex("verif", errorOf(sub () { tokenClient(url("other", "127.0.0.1") + "/token", opts); }) ?? "",
+        assertRegex("certificate verify failed", errorOf(sub () { tokenClient(url("other", "127.0.0.1") + "/token", opts); }) ?? "",
             "another origin of the pinned server");
         assertEq(before, tokenRequests("other"), "another origin of the pinned server: not reached");
     }
@@ -319,7 +319,7 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         # (here: refused, as its CA is not trusted by the system), and it is accepted with the client's trust options
         foreach hash<auto> o in ({"ssl_verify_cert": False}, {"accept_all_certs": True}) {
             *string err = asyncToken(mgr, url("other") + "/api", url("trusted") + "/token", o);
-            assertRegex("verif", err ?? "", sprintf("another origin, options %y: verified", o));
+            assertRegex("certificate verify failed", err ?? "", sprintf("another origin, options %y: verified", o));
             assertFalse((err ?? "") =~ /pinned certificate/, sprintf("another origin, options %y: no pin", o));
         }
         assertNothing(asyncToken(mgr, url("other") + "/api", url("trusted") + "/token", {"ssl_ca_file": pki.ca_file}),
@@ -361,9 +361,9 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         {
             RestClientIo rest(base + {"ssl_pinned_cert": other, "accept_all_certs": True, "http_version": "1.1"});
             *string err = errorOf(sub () { rest.restDoRequest("GET", to_trusted); });
-            assertRegex("verif", err ?? "", "RestClientIo without trust: a redirect to another server");
+            assertRegex("certificate verify failed", err ?? "", "RestClientIo without trust: a redirect to another server");
             assertFalse((err ?? "") =~ /pinned certificate/, "RestClientIo without trust: no pin");
-            assertRegex("verif", errorOf(sub () { rest.restDoRequest("GET", to_other_ip); }) ?? "",
+            assertRegex("certificate verify failed", errorOf(sub () { rest.restDoRequest("GET", to_other_ip); }) ?? "",
                 "RestClientIo without trust: a redirect to another origin of the pinned server");
             assertEq(0, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo without trust: no "
                 "redirected request reaches the server that is not verified");

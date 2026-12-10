@@ -67,6 +67,8 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
         addTestCase("RestClientIo: a shared manager bound to TLS credentials", \restClientIoBound());
         addTestCase("a token endpoint on the origin of the client keeps the opt-out", \sameOrigin());
         addTestCase("the client certificate is not presented to a token endpoint of another origin", \clientCert());
+        addTestCase("a bound manager under the Tolerant process-wide mode", \restClientIoBoundTolerant());
+        addTestCase("the credentials of a REST connection bound to the token endpoint", \connectionCredentials());
         set_return_value(main());
     }
 
@@ -267,6 +269,55 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
         }
     }
 
+    #! the copy of a bound manager verifies the token endpoint also under the Tolerant process-wide mode, where a
+    #! client without a verification setting accepts any server (qore#9124)
+    restClientIoBoundTolerant() {
+        checkPki();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        HttpClientConnectionManager bound(cast<hash<HttpClientConnectionManagerOptions>>({
+            "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                "url": api.url,
+                "additional_origins": (tok.mtls_url,),
+                "cert": new SSLCertificate(tok.client_cert),
+                "key": new SSLPrivateKey(tok.client_key),
+            },
+            "accept_all_certs": True,
+        }));
+        on_exit bound.closeAll();
+        RestClientIo rcio(oauth2Options(tok.mtls_url + "/token") + {"skip_login": True}, bound);
+        on_exit rcio.close();
+        refused(sub () { rcio.restGet("/api"); }, "Tolerant: blocking");
+    }
+
+    #! a REST connection whose client certificate is bound to the origin of its token endpoint (an absolute
+    #! oauth2_token_url), with a pin or an opt-out of its own origin: the token client presents the certificate to the
+    #! token endpoint, which requires it, and verifies it without the pin or the opt-out (qore#9124)
+    connectionCredentials() {
+        checkPki();
+        string token_url = tok.mtls_url + "/token";
+        foreach hash<auto> optout in (({"ssl_pinned_cert": api.pki.localhost_cert}, {"ssl_verify_cert": False})) {
+            hash<auto> opts = optout + {
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "client",
+                "oauth2_client_secret": "client-secret",
+                "oauth2_token_url": token_url,
+                "ssl_cert_path": tok.client_cert_file,
+                "ssl_key_path": tok.client_key_file,
+            };
+            string what = sprintf("%y", optout.firstKey());
+            {
+                RestConnection conn("token-creds", "", api.url, {}, opts + {"ssl_ca_file": tok.pki.ca_file});
+                RestClient rc = conn.get(False);
+                accepted(\rc.getNewToken(), what + ": with the trust of the token endpoint's CA");
+            }
+            RestConnection conn("token-creds", "", api.url, {}, opts);
+            RestClient rc = conn.get(False);
+            refused(\rc.getNewToken(), what + ": without the trust of the token endpoint's CA");
+        }
+    }
+
     sameOrigin() {
         checkPki();
         # the token endpoint on the origin of the client: the opt-out applies to it
@@ -324,7 +375,9 @@ class OtherOriginTokenOptOutTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             # the token endpoint refuses the TLS handshake without a client certificate
             string msg = sprintf("%s: %s: %s", what, ex.err, ex.desc);
-            assertRegex("SSL|TLS|certificate|alert|handshake", ex.desc + " " + (ex.arg.desc ?? ""), msg);
+            string text = ex.desc + " " + (ex.arg.desc ?? "");
+            assertRegex("alert|certificate required|handshake failure", text, msg);
+            assertFalse(text =~ /verify failed|CREDENTIAL-ORIGIN/, msg);
         }
         assertFalse(reached, what + ": the token request was made with the client certificate");
         assertEq(hits, token_handler.hits.getCount(), what + ": the token endpoint was not reached");

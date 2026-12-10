@@ -177,7 +177,8 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             string err = errorText(connectError(c, what));
             assertFalse(err =~ /404/, what + ": the client certificate was presented to another origin: " + err);
             # the resume server refuses the TLS handshake without a client certificate
-            assertRegex("SSL|TLS|certificate|alert|handshake", err, what + ": the TLS handshake is refused");
+            assertRegex("alert|certificate required|handshake failure", err, what + ": the TLS handshake is refused");
+            assertFalse(err =~ /verify failed|CREDENTIAL-ORIGIN/, what + ": refused by the server");
         }
     }
 
