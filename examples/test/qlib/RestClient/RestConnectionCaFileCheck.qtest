@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of REST and service connections with a CA file and a CA directory and without the SSL_CERT_* environment
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The REST connections, and so the cloud and AI service connections, take the trust options ssl_ca_file,
+    ssl_ca_path and ssl_trust_store; a file of the ssl_ca_file option that holds a private key, no PEM certificate (a
+    certificate in DER format, which the TLS handshake does not load, too) or a malformed one, or that is larger than
+    8 MiB (also a procfs file, whose size is 0), is refused when the connection is created, with
+    CONNECTION-OPTION-ERROR naming the option but neither the path nor the content; a file that cannot be read, also
+    one that a file-system policy denies, is left to the handshake (qore#9124).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires VertexAiRestClient
+%requires ../../TlsClientOptionsFixture.qm
+%requires ../../LiveProviderTest.qm
+%exec-class RestConnectionCaFileCheckTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class RestConnectionCaFileCheckTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+        #! the connections: label -> closure (url, options) returning a new connection
+        hash<string, code> conns;
+    }
+
+    constructor() : QUnit::Test("REST connection CA file check", "1.0") {
+        addTestCase("a key file is refused", \keyFile());
+        addTestCase("a file without a certificate is refused", \notCertificate());
+        addTestCase("a valid CA is accepted under strict verification", \validCa());
+        addTestCase("a missing file fails at the handshake", \missingFile());
+        addTestCase("a file that is not a regular file is not read", \notRegularFile());
+        addTestCase("a certificate in DER format is refused", \derFile());
+        addTestCase("the PEM labels that OpenSSL loads are accepted", \pemLabels());
+        addTestCase("a file larger than 8 MiB is refused", \largeFile());
+        addTestCase("a file that a file-system policy denies is not read", \deniedFile());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the connection's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+        conns = {
+            "rest": AbstractConnection sub (string url, hash<auto> opts) {
+                return new RestConnection("rest-ca", "", url, {}, opts);
+            },
+            "rest from config": AbstractConnection sub (string url, hash<auto> opts) {
+                return new RestConnection({"name": "rest-ca", "url": url, "opts": opts});
+            },
+            "vertex-ai": AbstractConnection sub (string url, hash<auto> opts) {
+                return new VertexAiRestConnection("vertex-ca", "", url, {}, {"gcp_project_id": "p"} + opts);
+            },
+        };
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! checks that creating each connection with the CA file raises CONNECTION-OPTION-ERROR naming the option
+    private refused(string file, string pattern, *list<string> secrets) {
+        foreach hash<auto> i in (conns.pairIterator()) {
+            try {
+                i.value(s.url, {"ssl_ca_file": file});
+                fail(i.key + ": accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = ex.err + ": " + ex.desc;
+                assertEq("CONNECTION-OPTION-ERROR", ex.err, i.key);
+                assertRegex("ssl_ca_file", msg, i.key + ": the option is named");
+                assertRegex(pattern, msg, i.key);
+                assertFalse(msg.find(file) >= 0, i.key + ": the path is not shown");
+                foreach string secret in (secrets) {
+                    assertFalse(msg.find(secret) >= 0, i.key + ": the content is not shown");
+                }
+            }
+        }
+    }
+
+    keyFile() {
+        checkPki();
+        refused(s.client_key_file, "private key", (s.client_key.substr(40, 32),));
+        # also with certificates in the file
+        string both = tmp_location() + DirSep + sprintf("ca-and-key-%d.pem", getpid());
+        on_exit unlink(both);
+        File f();
+        f.open2(both, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(s.pki.ca_pem + "\n" + s.client_key);
+        f.close();
+        refused(both, "private key");
+        # an encrypted key too
+        refused(s.client_enc_key_file, "private key");
+    }
+
+    notCertificate() {
+        checkPki();
+        string file = tmp_location() + DirSep + sprintf("not-a-ca-%d.pem", getpid());
+        on_exit unlink(file);
+        foreach data content in ("this is not a certificate secret-9124\n",
+                "-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n",
+                binary("\x30\x03\x02\x01\x01"), "",
+                # a valid certificate followed by a malformed one, and by one without its end line
+                ReadOnlyFile::readTextFile(s.pki.ca_file)
+                    + "-----BEGIN CERTIFICATE-----\nab-cd\n-----END CERTIFICATE-----\n",
+                ReadOnlyFile::readTextFile(s.pki.ca_file) + "-----BEGIN CERTIFICATE-----\nbm90\n") {
+            File f();
+            f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(content);
+            f.close();
+            refused(file, "does not hold certificates", ("secret-9124",));
+        }
+    }
+
+    validCa() {
+        checkPki();
+        foreach hash<auto> i in (conns.pairIterator()) {
+            # strict verification without trust refuses the server
+            bool reached = False;
+            try {
+                i.value(s.url, {}).get(False).restGet("/");
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("(?i)certificate|verif", ex.desc, i.key + ": refused without trust");
+            }
+            assertFalse(reached, i.key + ": accepted without trust");
+            foreach hash<auto> trust in ({"ssl_ca_file": s.pki.ca_file}, {"ssl_ca_path": s.pki.ca_path}) {
+                assertEq(True, i.value(s.url, trust).get(False).restGet("/").body.ok,
+                    sprintf("%s: %y", i.key, trust));
+            }
+        }
+    }
+
+    missingFile() {
+        checkPki();
+        string file = tmp_location() + DirSep + sprintf("missing-ca-%d.pem", getpid());
+        foreach hash<auto> i in (conns.pairIterator()) {
+            AbstractConnection c = i.value(s.url, {"ssl_ca_file": file});
+            try {
+                c.get(False).restGet("/");
+                fail(i.key + ": accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("SOCKET-SSL-ERROR|HTTPCLIENT", ex.err, i.key);
+            }
+        }
+    }
+
+    notRegularFile() {
+        checkPki();
+        # a FIFO, whose read would block until a writer opened it, is not read when the connection is created
+        string fifo = tmp_location() + DirSep + sprintf("ca-fifo-%d.pem", getpid());
+        if (mkfifo(fifo)) {
+            testSkip("cannot create a FIFO");
+        }
+        on_exit unlink(fifo);
+        foreach hash<auto> i in (conns.pairIterator()) {
+            assertTrue(i.value(s.url, {"ssl_ca_file": fifo}) instanceof AbstractConnection, i.key);
+        }
+    }
+
+    #! writes a file in the test's directory and returns its path
+    private string writeFile(string name, data content) {
+        string file = tmp_location() + DirSep + sprintf("%s-%d", name, getpid());
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(content);
+        f.close();
+        return file;
+    }
+
+    derFile() {
+        checkPki();
+        # the TLS handshake loads only PEM certificates from the CA file: a valid certificate in DER format would
+        # pass a check that took it, and fail at the handshake
+        binary der = new SSLCertificate(ReadOnlyFile::readTextFile(s.pki.ca_file)).getDER();
+        foreach hash<auto> i in ({"name": "ca.der", "content": der},
+                {"name": "ca-junk.der", "content": der + binary("trailing bytes secret-9124")}) {
+            string file = writeFile(i.name, i.content);
+            on_exit unlink(file);
+            refused(file, "PEM format", ("secret-9124",));
+        }
+    }
+
+    pemLabels() {
+        checkPki();
+        string pem = ReadOnlyFile::readTextFile(s.pki.ca_file);
+        # the legacy label that OpenSSL reads, with which the handshake verifies the server
+        string legacy = writeFile("ca-legacy.pem", replace(replace(pem, "BEGIN CERTIFICATE", "BEGIN X509 CERTIFICATE"),
+            "END CERTIFICATE", "END X509 CERTIFICATE"));
+        on_exit unlink(legacy);
+        foreach hash<auto> i in (conns.pairIterator()) {
+            assertEq(True, i.value(s.url, {"ssl_ca_file": legacy}).get(False).restGet("/").body.ok, i.key);
+        }
+        # a TRUSTED CERTIFICATE block is parsed too, and refused when it holds no certificate
+        string trusted = writeFile("ca-trusted.pem", "-----BEGIN TRUSTED CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n"
+            "-----END TRUSTED CERTIFICATE-----\n");
+        on_exit unlink(trusted);
+        refused(trusted, "does not hold certificates");
+        # as is a block whose end label is not its begin label
+        string mixed = writeFile("ca-mixed.pem", replace(pem, "END CERTIFICATE", "END X509 CERTIFICATE"));
+        on_exit unlink(mixed);
+        refused(mixed, "does not hold certificates");
+    }
+
+    largeFile() {
+        checkPki();
+        # a regular file one byte larger than the limit
+        string file = writeFile("ca-large.pem", strmul("#", 8 * 1024 * 1024 + 1));
+        on_exit unlink(file);
+        refused(file, "larger than 8 MiB");
+        # a file of procfs has the size 0, and its size is not trusted: it is read only until more than the limit is
+        # read
+        if (PlatformOS == "Linux") {
+            *hash<StatInfo> st = hstat("/proc/self/pagemap");
+            if (st.type == "REGULAR" && is_readable("/proc/self/pagemap")) {
+                refused("/proc/self/pagemap", "larger than 8 MiB");
+            }
+        }
+    }
+
+    deniedFile() {
+        checkPki();
+        # code that a sandbox governs with a file-system policy, without being restricted: a CA file that the policy
+        # denies is not read when the connection is created, and fails at the handshake, as before
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.addFilesystemAllowedPath(path: "/nonexistent-qore-9124", access_modes: QSEC_READ);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.parse("auto sub make(string url, string file) { return new RestConnection(\"ca\", \"\", url, {}, "
+            "{\"ssl_ca_file\": file}); }", "tenant");
+        string key = s.client_key_file;
+        object c = p.callFunction("make", s.url, key);
+        assertTrue(c instanceof AbstractConnection);
+    }
+}

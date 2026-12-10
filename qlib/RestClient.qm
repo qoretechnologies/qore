@@ -176,9 +176,11 @@ printf("%Y\n", ans.body);
     - the connection schemes of these modules have the \c ssl_verify_cert option without a default value
       (@ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"): a connection that does not set
       it follows the process-wide mode, and a connection that sets it to @ref False "False" opts out
-    - the connection schemes have no trust options: a connection verifies its server with the system's default CA
-      certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables; a server with a
-      certificate of a private CA is reached with a client created with the trust options
+    - the connection schemes have the trust options (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store, from
+      the options of @ref RestClient::RestConnection "RestConnection"); without them, a connection verifies its
+      server with the system's default CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+      environment variables; a CA file that holds a private key or no PEM certificate is refused when the connection is
+      created (see @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions")
     - token exchanges (GCP service-account and user credentials, Microsoft Entra client credentials, AWS STS
       \c AssumeRole) carry credentials and have no opt-out: they take the options of
       @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", the trust options of the client
@@ -1099,6 +1101,16 @@ public const ServiceTlsOptions = ServiceTlsTrustOptions + ServiceTlsVerifyOption
     follows the process-wide TLS verification mode (see set_global_tls_verify_mode()), which verifies the server's
     certificate and host name by default, while an explicit <tt>ssl_verify_cert=false</tt> in the connection's URL or
     options remains the documented opt-out
+
+    The schemes also have the trust options of @ref RestClient::RestConnection "RestConnection" (\c ssl_ca_file,
+    \c ssl_ca_path and \c ssl_trust_store).  When a connection is created, the file of its \c ssl_ca_file option is
+    checked (qore#9124): a file that holds a private key, that does not hold certificates in PEM format (the only
+    format that the TLS handshake loads from it: a certificate in DER format is refused too), that holds a malformed
+    certificate or that is larger than 8 MiB raises \c CONNECTION-OPTION-ERROR naming the option, but neither the
+    path nor the content.  The file is read only for a plain local path and code that is not restricted, as the
+    connection's client certificate files are; a file that cannot be opened or read (also one that a file-system
+    policy of a sandbox denies) or that is not a regular file is not checked, and fails at the first TLS handshake,
+    as before.
 
     @par Example:
     @code{.py}
@@ -7178,6 +7190,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : HttpBasedConnection(name, description, url, attributes, AbstractRestConnection::processOptions(name, options)) {
+        AbstractRestConnection::checkCaFile(opts.ssl_ca_file);
         bindConfiguredTlsFiles(options);
         setupRest();
         captureTlsEndpointOrigins();
@@ -7202,6 +7215,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : HttpBasedConnection(config, attr) {
+        AbstractRestConnection::checkCaFile(opts.ssl_ca_file);
         bindConfiguredTlsFiles(config.opts);
         setupRest();
         captureTlsEndpointOrigins();
@@ -7844,6 +7858,118 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                 return der ? ReadOnlyFile::readBinaryFile(path) : ReadOnlyFile::readTextFile(path);
             }
         };
+    }
+
+    #! Checks the CA file of a connection when it is created (qore#9124)
+    /** The file of the \c ssl_ca_file option must hold certificates in PEM format, as the TLS handshake loads only
+        those (\c CERTIFICATE blocks, also with the labels \c X509 \c CERTIFICATE and \c TRUSTED \c CERTIFICATE that
+        OpenSSL reads), and no private key: a file that holds a private key (ex: the client key given as the CA file by
+        mistake), no certificate, a malformed certificate or a certificate in DER format, which the handshake would
+        not load, is refused when the connection is created, rather than at its first TLS handshake, which would also
+        read a private key as trust.
+
+        The file is read only when the option is set, and only as the TLS client files of the connection are (see
+        bindTlsFile()): for a plain local path, and not for code that is restricted or that the connection is lent
+        to, whose reads are left to the TLS handshake; the path is the one that the handshake reads, after the
+        substitution of environment variables of the option.  The file is opened once without waiting for a writer,
+        its type is checked on the opened file, and it is read only until more than 8 MiB of it are read (in blocks of
+        64 KiB), also when its size is not known (ex: a file of procfs, whose size is 0); a file of /proc or /sys is
+        not refused by its path, but by its content or its size, as any other file.  A file that cannot be opened or
+        read (ex: a missing file, or one that a file-system policy of a sandbox denies) or that is not a regular file
+        (ex: a FIFO or a device) is not checked, and fails at the handshake, as before; a file larger than 8 MiB is
+        refused.
+
+        @param location the value of the \c ssl_ca_file option
+
+        @throw CONNECTION-OPTION-ERROR the file holds a private key, no certificate, a malformed certificate or a
+        certificate in DER format, or is larger than 8 MiB; the exception names the option, but neither the path nor
+        the content of the file
+    */
+    private:internal static checkCaFile(*string location) {
+        if (!location.val() || SandboxManager::isLentToRestricted(DOM_FILESYSTEM) || SandboxManager::isRestricted()) {
+            return;
+        }
+        string path = location;
+        if (path.startsWith("file://")) {
+            splice path, 0, 7;
+        } else if (path =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) {
+            return;
+        }
+        if (!path.val() || path =~ /[${}]/) {
+            return;
+        }
+        int max = 8 * 1024 * 1024;
+        *binary content;
+        try {
+            # a FIFO or a device is not opened: its open can block or have an effect
+            *hash<StatInfo> st = hstat(path);
+            if (!st || st.type != "REGULAR") {
+                return;
+            }
+            # the file is opened without waiting for a writer, and its type is checked on the opened file, so that a
+            # file that is replaced after the check above is not read; its size is not trusted (a file of procfs has
+            # the size 0), so it is read in blocks until its end or until more than the limit is read (a block of
+            # 64 KiB, a multiple of the record size of procfs files such as /proc/self/pagemap, which refuse a read
+            # of another size)
+            File f();
+            f.open2(path, O_RDONLY | O_NONBLOCK);
+            if (f.hstat().type != "REGULAR") {
+                return;
+            }
+            content = binary();
+            while (content.size() <= max) {
+                *binary block = f.readBinary(64 * 1024);
+                if (!block) {
+                    break;
+                }
+                content += block;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a file that cannot be opened or read (also one that a file-system policy denies) fails at the TLS
+            # handshake, as before
+            return;
+        }
+        if (content.size() > max) {
+            throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that is larger than 8 MiB; it must "
+                "hold only the CA certificates that the server is verified against";
+        }
+        # the content is never shown: a file given by mistake can hold a secret
+        string pem = content ? content.toString("ISO-8859-1") : "";
+        if (pem =~ /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/) {
+            throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that holds a private key; it must "
+                "hold only the CA certificates that the server is verified against";
+        }
+        # the PEM certificate blocks that OpenSSL loads as trust: every one must be complete and hold a valid
+        # certificate (for a TRUSTED CERTIFICATE, the certificate at the start of its content, which its trust
+        # settings follow)
+        int begins = elements (pem =~ x/(-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----)/g);
+        *list<string> blocks = (pem =~ x/-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([^-]*)-----END \1-----/gs);
+        bool cert = begins && elements blocks == 2 * begins;
+        for (int i = 1; cert && i < elements blocks; i += 2) {
+            try {
+                new SSLCertificate(parse_base64_string(blocks[i]));
+            } catch () {
+                cert = False;
+            }
+        }
+        if (cert) {
+            return;
+        }
+        if (!begins && content) {
+            # a certificate in DER format, which the TLS handshake does not load
+            bool der;
+            try {
+                new SSLCertificate(content);
+                der = True;
+            } catch () {
+            }
+            if (der) {
+                throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that holds a certificate in DER "
+                    "format; it must hold the CA certificates in PEM format";
+            }
+        }
+        throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that does not hold certificates in PEM "
+            "format";
     }
 
     private:internal bindConfiguredTlsFiles(*hash<auto> configured) {
