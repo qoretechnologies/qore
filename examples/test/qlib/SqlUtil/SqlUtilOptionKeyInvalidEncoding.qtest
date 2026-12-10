@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SqlUtilOptionKeyInvalidEncodingTest
+
+#! The option errors of the select and the create options of a table for a name that is not valid in its encoding
+#! (qore#9006)
+/** The name was written with "%y", which put the invalid bytes of a UTF-8 name in the message and, for an omission
+    option, raised ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+    }
+
+    private {
+        *Datasource ds;
+        *SqlUtil::Table table;
+    }
+
+    constructor() : QUnit::Test("SqlUtilOptionKeyInvalidEncoding", "1.0") {
+        addTestCase("select, recursive and omission options", \options());
+        addTestCase("option names and values of the options hashes", \optionHashes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        ds = new Datasource("sqlite3:x@:memory:");
+        ds.exec("create table oki_t (id integer not null primary key, name varchar(20))");
+        table = new SqlUtil::Table(ds, "oki_t");
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    options() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("SELECT-ERROR", "set operand keys", getError(sub () {
+            t.getSelectSql({"union": {"table": t, key: 1}});
+        }), "the \"union\" select option has a hash with unknown keys \\[" + Name + "\\]; expecting ");
+        checkException("SELECT-ERROR", "set operand keys valid", getError(sub () {
+            t.getSelectSql({"union": {"table": t, "zz": 1}});
+        }), "the \"union\" select option has a hash with unknown keys \\[\"zz\"\\]; expecting ");
+        checkException("RECURSIVE-QUERY-ERROR", "recursive keys", getError(sub () {
+            t.getSelectSql({"recursive": {key: 1}});
+        }), "the \"recursive\" select option has unknown key\\(s\\) \\[" + Name + "\\]; known keys: ");
+        checkException("RECURSIVE-QUERY-ERROR", "recursive keys valid", getError(sub () {
+            t.getSelectSql({"recursive": {"zz": 1}});
+        }), "the \"recursive\" select option has unknown key\\(s\\) \\[\"zz\"\\]; known keys: ");
+        foreach string str in (invalidStrings()) {
+            checkException("CREATE-TABLE-ERROR", "omission " + str.encoding(), getError(sub () {
+                t.getCreateSql({"omit": (str,)});
+            }), "omission option " + Name + " is unknown; known omission options: ");
+        }
+        checkException("CREATE-TABLE-ERROR", "omission valid", getError(sub () {
+            t.getCreateSql({"omit": ("zz",)});
+        }), "omission option \"zz\" is unknown; known omission options: ");
+    }
+
+    optionHashes() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("OPTION-ERROR", "unknown key", getError(sub () {
+            t.getDropSql({key: 1});
+        }), "unknown key " + Name + "; valid keys for ");
+        checkException("OPTION-ERROR", "unknown key valid", getError(sub () {
+            t.getDropSql({"zz": 1});
+        }), "unknown key \"zz\"; valid keys for ");
+        foreach string str in (invalidStrings()) {
+            checkException("OPTION-ERROR", "value " + str.encoding(), getError(sub () {
+                t.getDropSql({"cascade": str});
+            }), "key \"cascade\" has type \"string\", expecting \"boolean\" \\(value: a string that is not valid in "
+                "its encoding\\)");
+            checkException("COLUMN-ERROR", "column option hash " + str.encoding(), getError(sub () {
+                t.getAddColumnSql("zz", {"x": str});
+            }), "no native_type or qore_type keys in column option hash: a hash that holds a string that is not valid in "
+                "its encoding");
+        }
+        checkException("OPTION-ERROR", "value valid", getError(sub () {
+            t.getDropSql({"cascade": "zz"});
+        }), "key \"cascade\" has type \"string\", expecting \"boolean\" \\(value: \"zz\"\\)");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

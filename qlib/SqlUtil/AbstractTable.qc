@@ -2241,8 +2241,8 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
             throw "COLUMN-ERROR", sprintf("%s column %y: this column already exists", getDesc(), cname);
 
         if (!opt.native_type && !opt.qore_type)
-            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %y",
-                getDesc(), cname, opt);
+            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %s",
+                getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt));
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
 
@@ -2303,7 +2303,8 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), cname);
 
         if (!opt.native_type && !opt.qore_type)
-            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %y", getDesc(), cname, opt);
+            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %s", getDesc(), cname,
+                DataProvider::AbstractDataProvider::getErrorValue(opt));
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
 
@@ -2356,7 +2357,8 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), cname);
 
         if (!copt.native_type && !copt.qore_type)
-            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %y", getDesc(), cname, copt);
+            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %s", getDesc(), cname,
+                DataProvider::AbstractDataProvider::getErrorValue(copt));
 
         AbstractColumn c = makeColumn(cname, copt, nullable);
         # replaces the column in the internal column representation with the new definition
@@ -4010,16 +4012,18 @@ string sql = table.getDropTriggerSql("trig_mytable");
                 hash<auto> qtm = getQoreTypeMapImpl();
                 opt.native_type = qtm{opt.qore_type};
                 if (!opt.native_type)
-                    throw "COLUMN-ERROR", sprintf("%s column %y: qore type %y cannot be mapped to a column type "
-                        "(valid values: %y)", getDesc(), cname, opt.qore_type, qtm.keys());
+                    throw "COLUMN-ERROR", sprintf("%s column %y: qore type %s cannot be mapped to a column type "
+                        "(valid values: %y)", getDesc(), cname,
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.qore_type), qtm.keys());
             }
 
             # get native type description
             th = otm{opt.native_type};
             if (!th) {
-                throw "COLUMN-ERROR", sprintf("%s column %y: native type %y mapped from qore type %y is not "
-                    "registered in the native type map (valid values: %y)", getDesc(), cname, opt.native_type,
-                    opt.qore_type, otm.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %y: native type %s mapped from qore type %s is not "
+                    "registered in the native type map (valid values: %y)", getDesc(), cname,
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.native_type),
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.qore_type), otm.keys());
             }
 
             # reset qore type from native type
@@ -4029,19 +4033,23 @@ string sql = table.getDropTriggerSql("trig_mytable");
 
         if (exists opt.size) {
             if (!th.size)
-                throw "COLUMN-ERROR", sprintf("%s column %y: size %y given but type %y does not take a size "
-                    "attribute", getDesc(), cname, opt.size, opt.native_type);
+                throw "COLUMN-ERROR", sprintf("%s column %y: size %s given but type %s does not take a size "
+                    "attribute", getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.native_type));
             if (th.size_range && (opt.size < th.size_range[0] || opt.size > th.size_range[1]))
-                throw "COLUMN-ERROR", sprintf("%s column %y: size %y is not valid for type %y; must be between %d "
-                    "and %d inclusive", getDesc(), cname, opt.size, opt.native_type, th.size_range[0],
+                throw "COLUMN-ERROR", sprintf("%s column %y: size %s is not valid for type %s; must be between %d "
+                    "and %d inclusive", getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), th.size_range[0],
                     th.size_range[1]);
         } else {
             if (th.default_size) {
                 opt.size = th.default_size;
             } else {
                 if (th.size == SZ_MAND) {
-                    throw "COLUMN-ERROR", sprintf("%s column %y: type %y requires a size argument but none was supplied "
-                        "(options: %y)", getDesc(), cname, opt.native_type, opt);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: type %s requires a size argument but none was supplied "
+                        "(options: %s)", getDesc(), cname,
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.native_type),
+                        DataProvider::AbstractDataProvider::getErrorValue(opt));
                 }
                 opt.size = 0;
             }
@@ -4052,15 +4060,18 @@ string sql = table.getDropTriggerSql("trig_mytable");
             opt.size = 0;
             if (exists opt.scale) {
                 if (th.scale_range && (opt.scale < th.scale_range[0] || opt.scale > th.scale_range[1]))
-                    throw "COLUMN-ERROR", sprintf("%s column %y: scale %y is not valid for type %y; must be between "
-                        "%d and %d inclusive", getDesc(), cname, opt.scale, opt.native_type, th.scale_range[0],
+                    throw "COLUMN-ERROR", sprintf("%s column %y: scale %s is not valid for type %s; must be between "
+                        "%d and %d inclusive", getDesc(), cname,
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), th.scale_range[0],
                         th.scale_range[1]);
             } else {
                 opt.scale = th.default_scale ?? 0;
             }
         } else if (opt.scale) {
-            throw "COLUMN-ERROR", sprintf("%s column %y: scale %y is not valid for type %y; it is not a numeric type",
-                getDesc(), cname, opt.scale, opt.native_type);
+            throw "COLUMN-ERROR", sprintf("%s column %y: scale %s is not valid for type %s; it is not a numeric type",
+                getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
+                DataProvider::AbstractDataProvider::getErrorValue(opt.native_type));
         } else {
             opt.precision = opt.scale = 0;
         }
@@ -7313,8 +7324,9 @@ string sql = table.getSelectSql(sh, \args);
                 *hash<auto> sh;
                 if (operand.hasKey("table") || operand.hasKey("select")) {
                     if (*hash<auto> other = operand - ("table", "select")) {
-                        throw "SELECT-ERROR", sprintf("%s: the %y select option has a hash with unknown keys %y; "
-                            "expecting \"table\" and \"select\"", getDesc(), key, keys other);
+                        throw "SELECT-ERROR", sprintf("%s: the %y select option has a hash with unknown keys %s; "
+                            "expecting \"table\" and \"select\"", getDesc(), key,
+                            DataProvider::AbstractDataProvider::getErrorNames(keys other));
                     }
                     if (exists operand.table) {
                         t = getSetOperandTableIntern(key, operand.table, opt);
@@ -7588,8 +7600,9 @@ string sql = table.getSelectSql(sh, \args);
     */
     private hash<auto> prepareRecursiveQueryIntern(hash<auto> recursive, *hash<auto> opt) {
         if (*hash<auto> unknown = recursive - keys RecursiveQueryKeys) {
-            throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"recursive\" select option has unknown key(s) %y; "
-                "known keys: %y", getDesc(), keys unknown, keys RecursiveQueryKeys);
+            throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"recursive\" select option has unknown key(s) %s; "
+                "known keys: %y", getDesc(), DataProvider::AbstractDataProvider::getErrorNames(keys unknown),
+                keys RecursiveQueryKeys);
         }
         if (*string why = getRecursiveQueryUnsupportedReasonImpl()) {
             throw "RECURSIVE-QUERY-ERROR", sprintf("%s: %s", getDesc(), why);
@@ -12408,8 +12421,9 @@ string sql = table.getCreateTableSql();
 
         hash<string, bool> oh;
         foreach string ostr in (ol) {
-            if (!TableOmissionOptions{ostr})
-                throw err, sprintf("omission option %y is unknown; known omission options: %y", ostr, TableOmissionOptions.keys());
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(ostr) || !TableOmissionOptions{ostr})
+                throw err, sprintf("omission option %s is unknown; known omission options: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(ostr), TableOmissionOptions.keys());
             oh{ostr} = True;
         }
         return oh;
