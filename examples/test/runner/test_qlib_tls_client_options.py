@@ -21,12 +21,18 @@ target with no options of a caller declares, on a line of its own just above the
     # tls-options: none - <why>
 
 The sites that are still to be converted are listed in ``qlib-tls-client-options-known.txt`` by file and function;
-one line per site, so a function with two sites has two lines.  The list may only shrink: an entry that no longer
-fails is an error, so that it is removed when its site is fixed, a new site of a listed function fails, and the number
-of entries is pinned (``KNOWN_SIZE``).
+one line per site, so a function with two sites has two lines.  The list shrinks: an entry that no longer fails is an
+error, so that it is removed when its site is fixed, a new site of a listed function fails, and the number of entries
+is pinned (``KNOWN_SIZE``).  An entry is added only for a site of existing code that an improvement of the check
+newly detects and that is deliberate or still to convert, with a comment above it that gives the reason, and
+``KNOWN_SIZE`` is raised with it; a new site is fixed instead.
 
-The check reads the source text: options passed through a helper of another function, or built in a way that it does
-not recognize, are not seen, so a module author keeps to the rule in those as well.  Known limits: a selection to
+The check reads the source text and follows the helpers that build the options (at most ``HELPER_DEPTH`` deep): a
+function or method called by its name (also ``self.name()``), looked up in the class of the site and then in the file,
+and a static method called by its class (``Class::name()``, also with a namespace) when the file defines the class.  A
+helper of another file (ex: an inherited method or a function of another module) is not followed, nor are options
+built in a way that the check does not recognize, so a module author keeps to the rule in those as well.  Known
+limits: a selection to
 which any hash other than a literal or a slice is added (a local variable, the result of a call) counts as passing
 the caller's options through; a selection is followed back one assignment only (``a = {...}; b = a;`` passes), and
 only the first assignment of a variable decides; a list of keys in a variable (``opts{keys}``, ``opts.(keys)``) is
@@ -47,7 +53,7 @@ ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 KNOWN = Path(__file__).resolve().parent / "qlib-tls-client-options-known.txt"
 #: the number of entries of the known list, which only shrinks: when a site is fixed, remove its entry and lower it
-KNOWN_SIZE = 29
+KNOWN_SIZE = 31
 
 #: the classes whose construction from a selection of options drops the TLS options; their subclasses in the scanned
 #: sources are added
@@ -202,16 +208,39 @@ def site_regex(classes):
         r"|(?<![\w:.])(?:\w+::)*(?:" + names + r")\s+[a-z_]\w*\s*\(")
 
 
-def enclosing_function(lines, index):
-    """Returns the index of the header line of the function around the line at index, and its name"""
-    for i in range(index, -1, -1):
-        line = lines[i]
-        if CONTROL.match(line):
+#: how many lines a function header can take (ex: a signature wrapped after a parameter)
+HEADER_LINES = 4
+
+
+def header_at(lines, i):
+    """Returns the index of the first line and the match of the function header that ends with the line at i, or None;
+    a header can be wrapped over HEADER_LINES lines, which hold no statement"""
+    if not lines[i].rstrip().endswith("{"):
+        return None
+    for k in range(0, min(HEADER_LINES, i + 1)):
+        first = lines[i - k]
+        if k and (first.rstrip().endswith((";", "{", "}")) or not first.strip()):
+            return None
+        if CONTROL.match(first):
+            return None
+        # the base class initialization of a constructor continues its header
+        if first.lstrip().startswith(":"):
             continue
-        m = FUNC_HEADER.match(line)
+        joined = first.rstrip() + "".join(" " + line.strip() for line in lines[i - k + 1:i + 1])
+        m = FUNC_HEADER.match(joined)
         if m:
-            return i, m.group("name")
-    return 0, "<top>"
+            return i - k, m
+    return None
+
+
+def enclosing_function(lines, index):
+    """Returns the index of the first header line of the function around the line at index, the function's name and
+    the index of the header line that opens its body"""
+    for i in range(index, -1, -1):
+        h = header_at(lines, i)
+        if h:
+            return h[0], h[1].group("name"), i
+    return 0, "<top>", 0
 
 
 #: a hash literal or a hashdecl literal
@@ -259,56 +288,146 @@ def split_terms(expr):
     return rv
 
 
-def is_selection(expr):
+#: a call of a function or method of the source by its unqualified name, or of a static method by its class
+#: (``Class::helper()``, also with a namespace), which can build the options
+CALL = re.compile(r"^(?:self\s*\.\s*|(?:\w+\s*::\s*)*(?P<cls>[a-zA-Z_]\w*)\s*::\s*)?(?P<name>[a-zA-Z_]\w*)\s*\(")
+#: how many helpers deep a call is followed
+HELPER_DEPTH = 3
+
+
+def function_bodies(text, name):
+    """Returns the bodies of the functions and methods of the name in the source text"""
+    rv = []
+    offset = 0
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        h = header_at(lines, i)
+        if h and h[1].group("name") == name:
+            # a function that returns a hashdecl that is not of options (ex: of credentials) gives no options
+            t = re.search(r"\bhash<(?:\w+::)*(\w+)>\s*" + name + r"\s*\(", h[1].group(0))
+            if not t or t.group(1) == "auto" or t.group(1).endswith("Options"):
+                rv.append(balanced(text, offset + line.rstrip().rfind("{")))
+        offset += len(line) + 1
+    return rv
+
+
+#: a class header
+CLASS_HEADER = re.compile(r"^[ \t]*(?:(?:public|private|final|abstract)\s+)*class\s+\w+[^;{\n]*\{[ \t]*$", re.M)
+
+
+class Source:
+    """The source of a site: the body of its class (or the file, outside of a class), where its helpers are looked
+    up first, and the file"""
+
+    def __init__(self, file, scope=None):
+        self.file = file
+        self.scope = scope if scope is not None else file
+
+    def bodies(self, name, cls=None):
+        """Returns the bodies of the helpers of the name: those of the class, else those of the file; with a class
+        name, those of the class of the name in the file, if it has one"""
+        if cls is not None:
+            m = re.search(r"^[ \t]*(?:(?:public|private|final|abstract)\s+)*class\s+" + re.escape(cls)
+                + r"\b[^;{\n]*\{[ \t]*$", self.file, re.M)
+            if not m:
+                return []
+            start = m.end() - 1
+            while self.file[start] != "{":
+                start -= 1
+            return function_bodies(balanced(self.file, start) or "", name)
+        return function_bodies(self.scope, name) or function_bodies(self.file, name)
+
+
+def class_body(text, pos):
+    """Returns the body of the innermost class of the text around the position, or None"""
+    rv = None
+    for m in CLASS_HEADER.finditer(text):
+        start = m.end() - 1
+        while text[start] != "{":
+            start -= 1
+        if start > pos:
+            break
+        body = balanced(text, start)
+        if pos <= start + len(body) + 1:
+            rv = body
+    return rv
+
+
+def helper_selection(expr, src, depth=0):
+    """Returns True if the expression is a call of a helper of the source (ex: buildRestOptions()) that returns a
+    selection of options on any of its paths; a call that the source does not define (ex: of another module) is not
+    followed"""
+    m = CALL.match(expr)
+    if not m or src is None or depth >= HELPER_DEPTH or balanced(expr, m.end() - 1) is None:
+        return False
+    # the call must be the whole expression
+    if len(m.group(0)) + len(balanced(expr, m.end() - 1)) + 1 != len(expr):
+        return False
+    # a path of a helper (of the class of the site, else of the file, or of the class that a static call names, if
+    # the file defines it) that returns a selection drops the options
+    for body in src.bodies(m.group("name"), m.group("cls")):
+        for r in re.finditer(r"\breturn\s+([^;]+);", body):
+            ret = r.group(1).strip()
+            if is_selection(ret, src, depth + 1) or (re.match(r"^[a-z_]\w*$", ret)
+                    and declared_selection(body[:r.start()], ret, src, depth + 1)):
+                return True
+    return False
+
+
+def is_selection(expr, text=None, depth=0):
     """Returns True if the expression is a selection of options: literals and slices only, which a hash of the
-    caller added to it (a + b) is not"""
+    caller added to it (a + b) is not; with the source text, the call of a helper of the source that returns a
+    selection is one too"""
     expr = expr.strip()
     if not expr:
         return False
     m = WRAPPERS.match(expr)
     if m and expr.endswith(")"):
-        return is_selection(balanced(expr, m.end() - 1))
+        return is_selection(balanced(expr, m.end() - 1), text, depth)
     terms = split_terms(expr)
-    return all(SLICE.match(t) or LITERAL.match(t) for t in terms)
+    return all(SLICE.match(t) or LITERAL.match(t) or helper_selection(t, text, depth) for t in terms)
 
 
-def declared_selection(func_text, var):
+def declared_selection(func_text, var, text=None, depth=0):
     """Returns True if the variable is a selection in the function text: declared or assigned as one, or declared
     empty and filled in key by key"""
     v = re.escape(var)
     # options of the caller added to it pass them through: var += expr;
     for m in re.finditer(r"(?:^|[\s;(])" + v + r"\s*\+=\s*", func_text):
         end = func_text.find(";", m.end())
-        if not is_selection(func_text[m.end():end if end >= 0 else None]):
+        if not is_selection(func_text[m.end():end if end >= 0 else None], text, depth):
             return False
-    # T var = expr; var = expr;
+    # T var = expr; var = expr; (a later assignment can add the caller's options: rest_service_tls_options(var + tls))
+    assigned = False
     for m in re.finditer(r"(?:^|[\s;(])" + v + r"\s*=\s*(?!=)", func_text):
         end = func_text.find(";", m.end())
         expr = func_text[m.end():end if end >= 0 else None]
-        if is_selection(expr):
-            return True
-        return False
+        if not is_selection(expr, text, depth):
+            return False
+        assigned = True
+    if assigned:
+        return True
     # T var(expr); T var();
     m = re.search(r"\bhash<[\w:]+>\s+" + v + r"\s*\(", func_text)
     if m:
         args = balanced(func_text, m.end() - 1).strip()
-        return not args or is_selection(args)
+        return not args or is_selection(args, text, depth)
     # T var; (filled in key by key)
     if re.search(r"(?:\*?\bhash(?:<[\w:]+>)?|\bauto)\s+" + v + r"\s*;", func_text):
         return True
     return False
 
 
-def selection_args(call_args, func_text):
+def selection_args(call_args, func_text, text=None):
     """Returns True if an argument of the call is a selection of options, or if the only argument is a key of the
     caller's options (a client created with no options)"""
     args = split_args(call_args)
     if len(args) == 1 and ONE_KEY.match(args[0]):
         return True
     for arg in args:
-        if is_selection(arg):
+        if is_selection(arg, text):
             return True
-        if re.match(r"^[a-z_]\w*$", arg) and declared_selection(func_text, arg):
+        if re.match(r"^[a-z_]\w*$", arg) and declared_selection(func_text, arg, text):
             return True
     return False
 
@@ -334,12 +453,14 @@ def check_sources(sources, raw_sources):
             if not args.strip():
                 continue
             index = text.count("\n", 0, m.start())
-            start, name = enclosing_function(lines, index)
-            func_text = "\n".join(lines[start:])
-            body_start = text.find("{", sum(len(x) + 1 for x in lines[:start]))
-            if body_start >= 0:
-                func_text = balanced(text, body_start)
-            if not selection_args(args, func_text):
+            start, name, brace = enclosing_function(lines, index)
+            # what the function does before the site: a later assignment does not give the site any option
+            before = text[sum(len(x) + 1 for x in lines[:start]):m.start()]
+            if start or brace:
+                # the brace that ends the header opens the body
+                body_start = sum(len(x) + 1 for x in lines[:brace]) + lines[brace].rstrip().rfind("{") + 1
+                before = text[body_start:m.start()]
+            if not selection_args(args, before, Source(text, class_body(text, m.start()))):
                 continue
             if any(MARKER.match(raw_lines[i]) for i in range(max(0, index - MARKER_RANGE), index + 1)):
                 continue
@@ -457,6 +578,246 @@ class C {
                 "HTTPClient hc(getConnectionOptions());", "RestClient rc(opts + {\"url\": url});"):
             code = "class C {\n    constructor(string url, *hash<auto> opts) {\n        %s\n    }\n}\n" % site
             self.assertEqual([], self.run_check(code), site)
+
+    def test_options_helper_followed(self):
+        # options built by a helper of the source are followed (qore#9124: the embedders' buildRestOptions())
+        helper = '''
+class C {
+    private hash<auto> buildRestOptions(*timeout t) {
+        hash<auto!> opts = {
+            "apikey": config.api_key,
+        };
+        if (t) {
+            opts.timeout = t;
+        }
+        %s
+        return opts;
+    }
+
+    private ensureRestClient() {
+        rest_client = new RestClientIo(buildRestOptions());
+    }
+
+    private pickRestClient(*timeout t) {
+        hash<auto> opts = buildRestOptions(t);
+        return new RestClientIo(opts);
+    }
+
+    private other() {
+        RestClient rc(self.buildRestOptions());
+    }
+}
+'''
+        errors = self.run_check(helper % "")
+        self.assertEqual(3, len(errors), errors)
+        self.assertEqual(3, sum("qlib/T.qm:" in e and "TLS client options" in e for e in errors), errors)
+        # the helper that adds the TLS client options passes
+        self.assertEqual([], self.run_check(helper % "opts += HttpClientIo::http_client_tls_client_options("
+            "config.options.restclient_options);"))
+        # a helper that returns the caller's options passes
+        code = '''
+class C {
+    private hash<auto> getOpts() {
+        return opts + {"url": url};
+    }
+    m() {
+        RestClient rc(getOpts());
+    }
+}
+'''
+        self.assertEqual([], self.run_check(code))
+        # a helper with a selection in one of its returns drops the options on that path; a function that the
+        # source does not define, or one that returns a hashdecl that is not of options, is not followed
+        code = '''
+class C {
+    private hash<auto> getOpts(bool b) {
+        if (b) {
+            return {"url": url};
+        }
+        return opts;
+    }
+    private hash<Credentials> getCreds() {
+        return {"cert": cert};
+    }
+    m() {
+        RestClient rc(getOpts(True));
+        RestClient rc2(getModuleOptions());
+        RestClient rc3({"url": url} + opts, getCreds());
+    }
+}
+'''
+        self.assertEqual(1, len(self.run_check(code)))
+        self.assertEqual([], self.run_check(code.replace("RestClient rc(getOpts(True));", "")))
+        # a helper of another class of the same name does not hide the class's own: only the helper of the site's
+        # class counts
+        code = '''
+class A {
+    private hash<auto> buildRestOptions() {
+        return {"url": url} + http_client_tls_client_options(opts);
+    }
+    m() {
+        RestClient rc(buildRestOptions());
+    }
+}
+
+class B {
+    private hash<auto> buildRestOptions() {
+        return {"url": url};
+    }
+    m() {
+        RestClient rc(buildRestOptions());
+    }
+}
+'''
+        self.assertEqual(1, len(self.run_check(code)))
+        # nor does a function of the name that returns a hashdecl that is not of options
+        code = '''
+class C {
+    private hash<Credentials> getOpts(bool b) {
+        return {"cert": cert};
+    }
+    private hash<auto> getOpts() {
+        return {"url": url};
+    }
+    m() {
+        RestClient rc(getOpts());
+    }
+}
+'''
+        self.assertEqual(1, len(self.run_check(code)))
+        # a helper of a helper is followed
+        code = '''
+class C {
+    private hash<auto> inner() {
+        return {"url": url};
+    }
+    private hash<auto> outer() {
+        return inner();
+    }
+    m() {
+        RestClient rc(outer());
+    }
+}
+'''
+        self.assertEqual(1, len(self.run_check(code)))
+        # a static helper called by its class (also with a namespace) is followed when the file defines the class
+        code = '''
+class Opts {
+    static hash<auto> get(string url) {
+        return {"url": url};
+    }
+}
+
+class C {
+    m() {
+        RestClient rc(Opts::get(url));
+        RestClient rc2(Ns::Opts::get(url));
+        RestClient rc3(Other::get(url));
+    }
+}
+'''
+        self.assertEqual(2, len(self.run_check(code)))
+        self.assertEqual([], self.run_check(code.replace('return {"url": url};',
+            'return {"url": url} + http_client_tls_client_options(opts);')))
+        # the forms of AgUiConnection::makeManagerOptions() and HttpConnection::getAsyncConnectionManager(): a typed
+        # hash built in a static helper, and a typed literal in the site's function, with the TLS options added
+        # (qore#9124 review: without the addition, each drops them)
+        code = '''
+class AgUiConnection {
+    constructor(*hash<auto> opts) {
+        mgr = new HttpClientIo::HttpClientConnectionManager(makeManagerOptions(opts));
+    }
+    private static hash<HttpClientIo::HttpClientConnectionManagerOptions> makeManagerOptions(
+            *hash<auto> opts) {
+        hash<HttpClientIo::HttpClientConnectionManagerOptions> rv();
+        foreach hash<auto> i in ((opts ?? {}).pairIterator()) {
+            if (rv.hasKey(i.key)) {
+                rv{i.key} = i.value;
+            }
+        }
+        rv += ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);
+        return rv;
+    }
+}
+
+class HttpConnection {
+    static HttpClientIo::HttpClientConnectionManager getAsyncConnectionManager(*hash<auto> opts) {
+        hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
+            <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": opts.protocol,
+            };
+        async_opts += HttpConnection::getAsyncTlsManagerOptions(opts);
+        HttpClientIo::HttpClientConnectionManager rv(async_opts);
+        return rv;
+    }
+}
+'''
+        self.assertEqual([], self.run_check(code))
+        self.assertEqual(1, len(self.run_check(code.replace(
+            "        rv += ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);\n", ""))))
+        self.assertEqual(1, len(self.run_check(code.replace(
+            "        async_opts += HttpConnection::getAsyncTlsManagerOptions(opts);\n", ""))))
+
+    def test_wrapped_function_header(self):
+        # a site in a function whose header is wrapped is checked against that function (qore#9124:
+        # Voyage's getSharedClient() was taken for the function before it)
+        code = '''
+class C {
+    static hash<auto> before(string a) {
+        return {"a": a};
+    }
+
+    static RestClientIo getShared(*string url, string api_key, *timeout req_timeout,
+            *timeout connect_timeout) {
+        hash<auto!> opts = {"apikey": api_key};
+        if (url) {
+            opts.url = url;
+        }
+        RestClientIo client(opts);
+        return client;
+    }
+}
+'''
+        errors = self.run_check(code)
+        self.assertEqual(1, len(errors), errors)
+        # the site is the function's: the known list names it
+        self.assertEqual([], self.run_check(code, ["qlib/T.qm:getShared"]))
+        # also for a constructor whose base class initialization is on a line of its own (qore#9124 review:
+        # DebugMcpRemoteSession's constructor was taken for its base class)
+        code = '''
+class C inherits B {
+    constructor(string url, *string token)
+            : B(token) {
+        WebSocketClient wsc(\\wscEvent(), {"url": url});
+    }
+}
+'''
+        self.assertEqual([], self.run_check(code, ["qlib/T.qm:constructor"]))
+
+    def test_later_assignment_adds_options(self):
+        # options declared as a selection and then assigned with the caller's TLS options pass
+        code = '''
+sub f(string endpoint, *hash<auto> tls) {
+    hash<auto!> rest_opts = {"url": endpoint, "max_redirects": 0};
+    if (tls) {
+        rest_opts = RestClient::rest_service_tls_options(rest_opts + tls);
+    }
+    RestClientIo rest(rest_opts);
+}
+'''
+        self.assertEqual([], self.run_check(code))
+        # a later assignment of another selection does not
+        self.assertEqual(1, len(self.run_check(code.replace("rest_service_tls_options(rest_opts + tls)",
+            "rest_service_tls_options({\"url\": endpoint})"))))
+        # nor does an assignment after the site
+        code = '''
+sub f(string endpoint, *hash<auto> tls) {
+    hash<auto> o = {"url": endpoint};
+    RestClientIo rest(o);
+    o = tls;
+}
+'''
+        self.assertEqual(1, len(self.run_check(code)))
 
     def test_helper_call_passes(self):
         code = '''

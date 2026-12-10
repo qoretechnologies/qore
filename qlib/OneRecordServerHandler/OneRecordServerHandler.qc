@@ -1417,6 +1417,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     private HttpClientIo::HttpClientConnectionManager getNotificationConnectionManager() {
         AutoLock al(notification_mgr_lock);
         if (!notification_mgr) {
+            # tls-options: none - notifications go to subscriber callback URLs; the handler has no TLS options
             notification_mgr = new HttpClientIo::HttpClientConnectionManager(getNotificationConnectionManagerOptions());
         }
         return notification_mgr;

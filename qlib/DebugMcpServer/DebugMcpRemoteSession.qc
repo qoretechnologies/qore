@@ -82,7 +82,7 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         if (token.val()) {
             headers.Authorization = "Bearer " + token;
         }
-        # tls-options: none - the Qore debug server; the session has no TLS options
+        # the URL of the debug server is the caller's, and the session takes no TLS options yet (qore#9130)
         wsc = new WebSocketClient(\wscEvent(), {"url": url});
     }
 
