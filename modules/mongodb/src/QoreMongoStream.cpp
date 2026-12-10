@@ -147,6 +147,17 @@ FILE* qore_mongo_structured_log_stream() {
     return stream;
 }
 
+//! begins an array element whose elements are appended with their own keys ("0", "1", ...), as they are copied from
+//! another array (an array builder would give the keys itself); libbson 2.3.0 renamed bson_append_array_begin() to
+//! bson_append_array_unsafe_begin() and deprecated the old name
+bool qore_mongo_append_array_begin(bson_t* dst, const char* key, int key_len, bson_t* sub) {
+#if BSON_CHECK_VERSION(2, 3, 0)
+    return bson_append_array_unsafe_begin(dst, key, key_len, sub);
+#else
+    return bson_append_array_begin(dst, key, key_len, sub);
+#endif
+}
+
 //! appends the elements of a document to another, with each text masked with the credentials of every client
 void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst) {
     while (bson_iter_next(iter)) {
@@ -164,7 +175,7 @@ void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst) {
             if (!bson_iter_recurse(iter, &child)) {
                 continue;
             }
-            if (!(array ? bson_append_array_begin(dst, key, key_len, &sub)
+            if (!(array ? qore_mongo_append_array_begin(dst, key, key_len, &sub)
                     : bson_append_document_begin(dst, key, key_len, &sub))) {
                 // not appended (the document would be too large): the element is left out
                 continue;
