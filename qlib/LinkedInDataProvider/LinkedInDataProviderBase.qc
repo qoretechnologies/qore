@@ -250,8 +250,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Returns a client bound to the given origin for uploading media bytes
     /** The connection manager is shared with this provider's own client, so the upload host's
-        connections are pooled alongside the API host's rather than opened and discarded.  The client takes the
-        TLS options of this provider's client for the origin (see RestClientIo::getTlsOptionsForUrl()).
+        connections are pooled alongside the API host's rather than opened and discarded, unless the manager's TLS
+        settings apply only to the API's origin (see @ref getUploadManager()).  The client takes the TLS options of
+        this provider's client for the origin (see RestClientIo::getTlsOptionsForUrl()).
 
         @param origin the \c "scheme://host[:port]" to bind the client to
 
@@ -265,9 +266,34 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             "allow_any_response": True,
             # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
             "url_path_mask_source": rest,
-        # the TLS options of this provider's client for the upload origin: its trust, and the pin only for its own
-        # origin (qore#9124)
-        } + rest.getTlsOptionsForUrl(origin), rest.getConnectionManager());
+        # the TLS options of this provider's client for the upload origin: its trust, and the pin and a verification
+        # opt-out only for its own origin (qore#9124)
+        } + rest.getTlsOptionsForUrl(origin), getUploadManager(origin));
+    }
+
+    #! Returns the connection manager of a client of an upload origin
+    /** The manager of this provider's client, which checks every server that it connects to with its own TLS
+        settings, when they are also those of the upload origin; a manager that pins the certificate of the API
+        server or that does not verify its server (\c accept_all_certs, or a \c ssl_verify_mode without
+        \c SSL_VERIFY_PEER) has settings for the API's origin only, and the client of another origin gets a copy of
+        it (see @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"), with
+        its proxy, timeouts and other settings and the TLS settings for another origin (see
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"): the upload server is verified with
+        the manager's trust options (qore#9124).
+
+        @param origin the \c "scheme://host[:port]" of the upload client
+
+        @return the connection manager of the upload client
+
+        @throw PERMISSION-DENIED the manager needs a copy for the origin, and the calling code may not copy it (see
+        @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"); the upload is
+        not made with the manager's settings for the API's origin
+    */
+    private HttpClientIo::HttpClientConnectionManager getUploadManager(string origin) {
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        hash<auto> mgr_tls = mgr.getTlsOptions();
+        hash<auto> origin_tls = RestClient::rest_tls_options_for_url(mgr_tls, rest.getUrl(), origin);
+        return origin_tls == mgr_tls ? mgr : mgr.copyWithTlsOptions(origin_tls);
     }
 
     #! Uploads bytes to a LinkedIn media upload URL and returns the response

@@ -123,7 +123,9 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     certificate or holds a private key is refused when the connection is created, see
     @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
     server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
-    variables.
+    variables.  The WebSocket of a streaming service of another origin than the client's takes the client's trust
+    options, without its pinned certificate and without a verification opt-out, which apply only to the client's own
+    origin (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()").
 
     @section AssemblyAiRestClientRelnotes Release Notes
 
@@ -351,9 +353,9 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
     #! Returns the options of the WebSocket of a service, without its URL
     /** The TLS options are those of this client for the server of the service (see
         @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "RestClientIo::getTlsOptionsForUrl()"): a certificate
-        that this client or its connection manager pins, and the opt-outs of such a pinned client, which rely on the
-        pin, are not given for another server, while its trust options (\c ssl_ca_file, \c ssl_ca_path and
-        \c ssl_trust_store) are (qore#8723)
+        that this client or its connection manager pins, and a verification opt-out of this client, are not given for
+        another server, while its trust options (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) are
+        (qore#8723, qore#9124)
 
         @param target the client of the service
     */

@@ -11,7 +11,8 @@
 # the pin, which relies on it, is not applied either; the control plane's own connection manager keeps the other
 # settings of the runtime's, is always verified, is created once with the routing client, whose close() closes its
 # idle connections without shutting it down, and logs to the logger of the routing client with its URL path mask
-# (qoretechnologies/qore#8723)
+# (qoretechnologies/qore#8723).  A verification opt-out of an unpinned runtime client or of its connection manager
+# applies only to the runtime's origin too: the control plane, another origin, is verified (qore#9124).
 
 %modern
 %no-child-restrictions
@@ -321,15 +322,56 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         if (!pki) {
             testSkip("no PKI");
         }
-        # without a pin, the control plane gets the runtime client's TLS options, also an opt-out
-        {
+        # without a pin, a verification opt-out applies to the runtime's origin only: the control plane, another
+        # origin, is verified with the runtime client's trust options (qore#9124)
+        foreach hash<auto> i in ({"ssl_verify_cert": False}, {"ssl_verify_cert": "no"}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string label = sprintf("unpinned with %y", i);
+            {
+                BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
+                    "url": ep.unknown.url,
+                    "bedrock_control_url": ep.sts_unknown.url,
+                } + i);
+                on_exit rc.close();
+                int before = ep.sts_unknown.getHits();
+                *hash<ExceptionInfo> err = request(rc, ControlPath);
+                assertEq(18, err ? tls_verify_error(err) : NOTHING, label + ": " + (err ? tls_error_text(err) : ""));
+                assertEq(before, ep.sts_unknown.getHits(), label + ": no request is answered");
+                # the runtime, the origin of the opt-out, is reached
+                before = ep.unknown.getHits();
+                assertEq(NOTHING, request(rc, RuntimePath), label + ": the runtime is reached");
+                assertEq(before + 1, ep.unknown.getHits(), label + ": the runtime server answered");
+            }
+            # with the trust options, the control plane is verified with them
             BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
-                "url": ep.trusted.url,
-                "bedrock_control_url": ep.unknown.url,
-                "ssl_verify_cert": False,
-            });
+                "url": ep.unknown.url,
+                "bedrock_control_url": ep.trusted.url,
+                "ssl_ca_file": pki.ca_file,
+            } + i);
             on_exit rc.close();
-            checkRequests(rc, "unknown", "unpinned with an opt-out", "trusted");
+            checkRequests(rc, "trusted", label + " and a CA file", "unknown");
+        }
+        # and an opt-out of an unpinned shared manager: the control plane gets a copy of the manager without it
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "accept_all_certs": True,
+                "ssl_trust_store": pki.trustStore(),
+            });
+            on_exit mgr.closeAll();
+            foreach string control in ("trusted", "sts_unknown") {
+                BedrockRouterProbe rc(AwsOpts + {
+                    "url": ep.unknown.url,
+                    "bedrock_control_url": ep{control}.url,
+                }, mgr);
+                on_exit rc.close();
+                assertTrue(rc.controlClient().getConnectionManager() != mgr, "a copy of the manager with an opt-out");
+                if (control == "trusted") {
+                    checkRequests(rc, "trusted", "unpinned shared manager with an opt-out", "unknown");
+                } else {
+                    *hash<ExceptionInfo> err = request(rc, ControlPath);
+                    assertEq(18, err ? tls_verify_error(err) : NOTHING, err ? tls_error_text(err) : "");
+                }
+            }
         }
         {
             BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + {
@@ -725,11 +767,20 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         # a setting that turns verification on is kept
         assertTrue(BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts
             + {"ssl_pinned_cert": TestCertificates::CertPem, "ssl_verify_cert": True}, runtime_url).ssl_verify_cert);
-        # without a pin, the TLS options of the connection are kept, also an opt-out
-        hash<auto> c = BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts
-            + {"ssl_verify_cert": False}, runtime_url);
-        assertFalse(c.ssl_verify_cert, "unpinned connection: the opt-out");
-        assertEq("/test/ca.pem", c.ssl_ca_file, "unpinned connection: the trust options");
+        # without a pin, the trust options of the connection are kept, but not an opt-out, which applies only to the
+        # runtime's origin (qore#9124)
+        foreach hash<auto> i in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string label = sprintf("unpinned connection with %y", i);
+            hash<auto> c = BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts + i, runtime_url);
+            assertEq(True, c.ssl_verify_cert, label + ": no opt-out; verified");
+            assertEq(NOTHING, c.accept_all_certs, label + ": no opt-out");
+            assertEq(NOTHING, c.ssl_verify_mode, label + ": no opt-out");
+            assertEq("/test/ca.pem", c.ssl_ca_file, label + ": the trust options");
+        }
+        # a connection without a verification setting gives none: the control plane follows the process-wide mode
+        assertEq(NOTHING, BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts, runtime_url)
+            .ssl_verify_cert, "unpinned connection without a setting");
     }
 
     #! Makes a control-plane and a runtime request with the client and checks that each reached its server

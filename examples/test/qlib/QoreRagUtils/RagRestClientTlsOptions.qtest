@@ -197,9 +197,17 @@ class RagRestClientTlsOptionsTest inherits QUnit::Test {
         # the control plane keeps the pin
         assertTrue(exists store.client().getConstructorOptions().ssl_pinned_cert, "the control plane's pin");
 
-        # without a pin, an explicit opt-out is kept for the data plane
-        config.options.restclient_options = {"ssl_verify_cert": False};
-        assertEq(False, new TestPinecone(config).dataClient().getConstructorOptions().ssl_verify_cert,
-            "the opt-out without a pin");
+        # without a pin, an explicit opt-out applies to the control plane's origin only: the data plane is verified
+        # (qore#9124)
+        foreach hash<auto> optout in ({"ssl_verify_cert": False}, {"accept_all_certs": True}) {
+            config.options.restclient_options = optout + {"ssl_ca_file": s.pki.ca_file};
+            TestPinecone p(config);
+            hash<auto> o = p.dataClient().getConstructorOptions();
+            assertEq(True, o.ssl_verify_cert, sprintf("%y: the data plane is verified", optout));
+            assertFalse(exists o.accept_all_certs, sprintf("%y: no opt-out for the data plane", optout));
+            assertEq(s.pki.ca_file, o.ssl_ca_file, sprintf("%y: the trust of the data plane", optout));
+            hash<auto> c = p.client().getConstructorOptions();
+            assertEq(optout.firstValue(), c{optout.firstKey()}, sprintf("%y: the control plane's opt-out", optout));
+        }
     }
 }

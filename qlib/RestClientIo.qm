@@ -1917,8 +1917,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             client, with the certificate that its requests are checked with: its own \c ssl_pinned_cert or, with a
             shared connection manager, the certificate that the manager pins (see
             @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
-            "HttpClientConnectionManager::getSslPinnedCertificate()").  A URL of this client's origin gets the pin,
-            and a URL of another origin gets neither the pin nor the verification opt-outs, which rely on it.
+            "HttpClientConnectionManager::getSslPinnedCertificate()").  A URL of this client's origin gets the pin
+            and the verification options, and a URL of another origin gets the trust options, and neither the pin nor
+            a verification opt-out, which apply only to this client's origin (qore#9124).
 
             @param url the URL of the new client
 
@@ -4282,9 +4283,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (!token_mgr) {
                 # the pinned certificate is that of the client's server, the client's own or that of a shared
                 # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
-                # path or by an absolute URL, and not to one on another origin, which gets neither the pin nor the
-                # client's verification opt-outs, which rely on it, only the settings that turn verification on and
-                # the trust options (qore#8723)
+                # path or by an absolute URL, and not to one on another origin, which gets neither the pin nor a
+                # verification opt-out of the client, which apply only to its origin, but the trust options; it is
+                # verified, also whatever the process-wide mode when the client has a pin or a verification setting
+                # (qore#8723, qore#9124)
                 token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
                 # defence in depth: the client's own manager does not follow redirects either, as it is public
                 # (getConnectionManager()) and its own requests (request(), requestAsync(), poll operations) do not

@@ -198,7 +198,9 @@ printf("%Y\n", ans.body);
       process-wide mode (see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()"); a client
       that a service client creates for another server, such as a token endpoint or another service of the provider,
       takes its TLS options with @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", without
-      the pin and the opt-outs that rely on it, and always verifies its server, whatever the process-wide mode;
+      the pin and without a verification opt-out, which apply only to the origin that they are given for, and
+      verifies its server with the trust options, whatever the process-wide mode when the client has a pin or a
+      verification setting;
       TLS options that are given for more than one server (ex: those of the deliveries to webhook servers) are
       taken in the same way with
       @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"
@@ -1278,23 +1280,28 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
 #! Returns the TLS options that a client gives to a client that it creates for another URL
 /** A client that creates another client for a URL (ex: a token endpoint, or the endpoint of another service of the
     same provider) gives it its TLS options (@ref RestClient::ServiceTlsOptions "ServiceTlsOptions") with this
-    function, as the certificate pinned with \c ssl_pinned_cert is that of the client's own server:
+    function, as the certificate pinned with \c ssl_pinned_cert, and a verification opt-out, are given for the
+    client's own server:
     - for a URL of the client's origin (scheme, host and port), the client's TLS options are returned
-    - for a URL of another origin, which is another server, the options of
-      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()" are returned: the
-      client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") and:
-      - for a client without \c ssl_pinned_cert, its verification options too (\c ssl_verify_cert,
-        \c ssl_verify_mode and \c accept_all_certs), also an opt-out
-      - for a client with \c ssl_pinned_cert, neither the pin nor the verification opt-outs (\c ssl_verify_cert
-        @ref False "False", \c ssl_verify_mode \c SSL_VERIFY_NONE, \c accept_all_certs @ref True "True"), which rely on
-        the pin; the new client always verifies its server: a \c ssl_verify_mode other than \c SSL_VERIFY_NONE is
-        returned, or else \c ssl_verify_cert @ref True "True", also without a verification setting in the options,
-        whatever the process-wide TLS verification mode (see set_global_tls_verify_mode())
+    - for a URL of another origin, which is another server, the client's trust options
+      (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") are returned, without the pin and without a
+      verification opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True", or a
+      \c ssl_verify_mode without \c SSL_VERIFY_PEER), which apply only to the origin that they are given for
+      (qore#9124): the new client verifies its server with the trust options (or the system's CA certificates without
+      them); a \c ssl_verify_mode with \c SSL_VERIFY_PEER is returned, or else \c ssl_verify_cert @ref True "True" for
+      a client with a pin, an opt-out or a \c ssl_verify_cert that is true, which the new client then verifies
+      whatever the process-wide TLS verification mode (see set_global_tls_verify_mode()); a client without a
+      verification setting gives none, and the new client follows the process-wide mode, as the client does
+
+    A client of the caller's own origin, or one for which the caller gives TLS options of its own, is not affected;
+    TLS options that are given for more than one server (ex: those of the deliveries to webhook servers) are taken
+    with @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()" instead, which
+    keeps the opt-out of options without a pin.
 
     @par Example:
     @code{.py}
-hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
-    "ssl_ca_file": "/etc/pki/ca.pem"}, "https://api.example.com", "https://auth.example.com/token");
+hash<auto> opts = rest_tls_options_for_url({"ssl_verify_cert": False, "ssl_ca_file": "/etc/pki/ca.pem"},
+    "https://api.example.com", "https://upload.example.com/media");
 # opts == {"ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
     @endcode
 
@@ -1304,14 +1311,14 @@ hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_
 
     @return the TLS options for the new client; other options are not returned
 
-    @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert or
-    \c accept_all_certs is not a boolean value (a \c bool, an \c int or a string that
-    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts)
+    @throw RESTCLIENT-ERROR for a URL of another origin: \c ssl_verify_cert or \c accept_all_certs is not a boolean
+    value (a \c bool, an \c int or a string that @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts)
 
-    @since RestClient 2.7 (qore#8723)
+    @since RestClient 2.7 (qore#8723); a verification opt-out is not given to another origin since RestClient 2.7
+    (qore#9124)
 */
 public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_url, string url) {
-    if (exists opts.ssl_pinned_cert && HttpRedirectFollower::isSameOrigin(client_url, url)) {
+    if (HttpRedirectFollower::isSameOrigin(client_url, url)) {
         hash<auto> rv = {};
         foreach string opt in (ServiceTlsOptions) {
             if (exists opts{opt}) {
@@ -1320,21 +1327,49 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
         }
         return rv;
     }
-    return rest_tls_options_for_other_server(opts);
+    # another origin: the trust options only; the pin and a verification opt-out are those of the client's own origin
+    # (qore#8723, qore#9124)
+    hash<auto> rv = {};
+    foreach string opt in (ServiceTlsTrustOptions) {
+        if (exists opts{opt}) {
+            rv{opt} = opts{opt};
+        }
+    }
+    # the opt-outs and the settings that turn verification on, with their values checked as boolean values (qore#8875)
+    bool verify = exists opts.ssl_pinned_cert;
+    if (exists opts.ssl_verify_cert) {
+        # an opt-out or a setting that turns verification on: either way, another origin is verified
+        rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+        verify = True;
+    }
+    if (exists opts.accept_all_certs && rest_tls_bool_option("accept_all_certs", opts.accept_all_certs)) {
+        verify = True;
+    }
+    if (exists opts.ssl_verify_mode) {
+        if (opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER) {
+            rv.ssl_verify_mode = opts.ssl_verify_mode;
+            return rv;
+        }
+        verify = True;
+    }
+    if (verify) {
+        rv.ssl_verify_cert = True;
+    }
+    return rv;
 }
 
 #! Returns the TLS options that apply to a server other than the one whose certificate the options pin
 /** For TLS options that are given for clients of more than one server, such as those of the deliveries to webhook
-    servers, or that a client gives to a client of another origin (see
-    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"): the certificate pinned with
-    \c ssl_pinned_cert is that of one server, so the trust options
-    (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") are returned and:
+    servers (a client gives its TLS options to a client of another origin with
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" instead, which never gives a
+    verification opt-out to another origin): the certificate pinned with \c ssl_pinned_cert is that of one server,
+    so the trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") are returned and:
     - for options without \c ssl_pinned_cert, the verification options too (\c ssl_verify_cert, \c ssl_verify_mode
-      and \c accept_all_certs), also an opt-out
+      and \c accept_all_certs), also an opt-out, which is given for these servers
     - for options with \c ssl_pinned_cert, neither the pin nor the verification opt-outs (\c ssl_verify_cert
-      @ref False "False", \c ssl_verify_mode \c SSL_VERIFY_NONE, \c accept_all_certs @ref True "True"), which rely
-      on the pin; the client of another server always verifies it, as the servers of the pinned client were never
-      accepted without a check: a \c ssl_verify_mode other than \c SSL_VERIFY_NONE is returned, or else
+      @ref False "False", a \c ssl_verify_mode without \c SSL_VERIFY_PEER, \c accept_all_certs @ref True "True"),
+      which rely on the pin; the client of another server always verifies it, as the servers of the pinned client
+      were never accepted without a check: a \c ssl_verify_mode with \c SSL_VERIFY_PEER is returned, or else
       \c ssl_verify_cert @ref True "True", also without a verification setting in the options, whatever the
       process-wide TLS verification mode (see set_global_tls_verify_mode())
 
@@ -1378,8 +1413,9 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
         }
     }
     # the servers of a pinned client are never accepted without a check, so another server is always verified, also
-    # when the process-wide TLS verification mode would not verify it
-    if (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE) {
+    # when the process-wide TLS verification mode would not verify it; a mode without SSL_VERIFY_PEER (ex:
+    # SSL_VERIFY_FAIL_IF_NO_PEER_CERT alone) does not verify a server either (qore#9124)
+    if (exists opts.ssl_verify_mode && (opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER)) {
         rv.ssl_verify_mode = opts.ssl_verify_mode;
     } else {
         rv.ssl_verify_cert = True;

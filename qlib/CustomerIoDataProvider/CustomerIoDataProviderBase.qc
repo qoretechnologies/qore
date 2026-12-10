@@ -281,8 +281,9 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Returns the Track API REST client, creating it lazily if needed
     /** The client takes the TLS options of the App API client for the Track API URL (see
-        RestClientIo::getTlsOptionsForUrl()): its trust options, and its verification options without a pin, or
-        verification with one
+        RestClientIo::getTlsOptionsForUrl()): the Track API is another server, which gets the trust options of the
+        App API client and is verified with them; a pin or a verification opt-out of the App API client applies
+        only to the App API's origin (qore#9124)
 
         @return the Track API REST client
 
@@ -295,8 +296,9 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                     "for Track API operations";
             }
             string base_url = TrackApiUrls{region} ?? TrackApiUrls."us";
-            # the TLS options of the App API client for the Track API, another server: its trust options, and its
-            # verification options without a pin, or verification with one (rest_tls_options_for_url(); qore#9124)
+            # the TLS options of the App API client for the Track API, another server: its trust options, with which
+            # the server is verified; a pin or a verification opt-out applies only to the App API's origin
+            # (rest_tls_options_for_url(); qore#9124)
             track_rest = new RestClientIo::RestClientIo({
                 "url": base_url,
                 "username": site_id,
@@ -369,8 +371,9 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     */
     private RestClientIo::RestClientIo getTrackV2RestClient() {
         string base_url = TrackApiV2Urls{region} ?? TrackApiV2Urls."us";
-        # the TLS options of the App API client for the Track API, another server: its trust options, and its
-        # verification options without a pin, or verification with one (rest_tls_options_for_url(); qore#9124)
+        # the TLS options of the App API client for the Track API, another server: its trust options, with which the
+        # server is verified; a pin or a verification opt-out applies only to the App API's origin
+        # (rest_tls_options_for_url(); qore#9124)
         RestClientIo::RestClientIo v2 = new RestClientIo::RestClientIo({
             "url": base_url,
             "username": site_id,

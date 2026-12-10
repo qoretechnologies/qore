@@ -7,7 +7,8 @@
     they were created without any TLS option of the App API client, so that a private CA or trust store was not
     used, and a pinned App API client's Track API client followed the process-wide verification mode (qore#9124).
     They now take the TLS options of the App API client for the Track API URL (RestClientIo::getTlsOptionsForUrl()):
-    its trust options, and its verification options without a pin, or verification with one.
+    its trust options, with which the Track API is verified; a pin or a verification opt-out of the App API client
+    applies only to the App API's origin, and the Track API is then verified whatever the process-wide mode.
 
     The Track API URLs are fixed, so the test checks the options of the clients; no request is made.
 */
@@ -89,11 +90,16 @@ class CustomerIoTrackTlsOptionsTest inherits QUnit::Test {
         }
     }
 
-    #! without a pin, the verification options of the App API client are kept, also an explicit opt-out
+    #! without a pin, an opt-out of the App API client applies to its own origin only: the Track API is verified
     noPin() {
-        foreach hash<auto> opts in (trackOptions(provider({"ssl_verify_cert": False}))) {
-            string what = $# ? "Track API v2" : "Track API";
-            assertEq(False, opts.ssl_verify_cert, what + ": the opt-out");
+        foreach hash<auto> optout in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            foreach hash<auto> opts in (trackOptions(provider(optout))) {
+                string what = sprintf("%s: %y", $# ? "Track API v2" : "Track API", optout);
+                assertEq(True, opts.ssl_verify_cert, what + ": verified");
+                assertFalse(exists opts.accept_all_certs, what + ": no opt-out");
+                assertFalse(exists opts.ssl_verify_mode, what + ": no opt-out");
+            }
         }
         foreach hash<auto> opts in (trackOptions(provider({}))) {
             string what = $# ? "Track API v2" : "Track API";

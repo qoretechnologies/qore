@@ -175,13 +175,13 @@ hash<ChatResponse> r = p.chat((
     (\c bedrock-runtime.\{region\}), which is then accepted if and only if its certificate is the pinned one (see
     @ref restclient_service_tls).  The control-plane endpoint (\c bedrock.\{region\}), which the connection ping and
     the control-plane actions of the %BedrockDataProvider module use, is another server: the pin is not applied to it,
-    nor is an opt-out given with the pin, which relies on it (see
+    nor is a verification opt-out, which applies only to the runtime's origin (see
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is always verified, with the trust
     options of the client, whatever the process-wide TLS verification mode (see
     @ref BedrockRestClient::BedrockRestConnection::getControlPlaneOptions() "getControlPlaneOptions()").  The same
-    holds for a runtime client whose shared connection manager pins the certificate: in the %BedrockDataProvider
-    module, its control-plane requests use a copy of that manager without the pin, which keeps its other settings and
-    its trust options (or else takes those of the client).
+    holds for a runtime client whose shared connection manager pins the certificate or does not verify its server: in
+    the %BedrockDataProvider module, its control-plane requests use a copy of that manager without the pin and
+    without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
 
@@ -689,10 +689,11 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
     #! Returns the options of a client of the control-plane endpoint from the options of a runtime client
     /** The control-plane endpoint is another server than the runtime endpoint: the certificate pinned with
-        \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor are the opt-outs given with
-        the pin, which rely on it; its TLS options are those of
+        \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor is a verification opt-out,
+        which applies only to the runtime's origin (qore#9124); its TLS options are those of
         @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", with which the control-plane server
-        of a pinned runtime client is always verified, and its other options are those of the runtime client
+        of a runtime client with a pin or an opt-out is always verified, and its other options are those of the
+        runtime client
 
         @param opts the options of the runtime client (ex: the options of a connection)
         @param runtime_url the URL of the runtime endpoint
