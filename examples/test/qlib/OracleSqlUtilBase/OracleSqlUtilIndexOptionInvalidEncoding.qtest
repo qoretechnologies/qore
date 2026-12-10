@@ -15,7 +15,9 @@
 #! The index option errors of OracleTable for a value that is not valid in its encoding (qore#9006)
 /** A value that is a list holding a string that is not valid in its encoding was written with "%y", which put the
     invalid bytes of a UTF-8 string in the message and raised ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone
-    surrogate (a string name or value is refused by a regular expression match first)
+    surrogate; a bare string that is not valid in its encoding raised INVALID-ENCODING (invalid UTF-8) or
+    ENCODING-CONVERSION-ERROR (UTF-16) in the check before the message, which raised neither the intended error nor a
+    message that is valid text
 */
 class OracleSqlUtilIndexOptionInvalidEncodingTest inherits QUnit::Test {
     public {
@@ -35,7 +37,17 @@ class OracleSqlUtilIndexOptionInvalidEncodingTest inherits QUnit::Test {
             checkException("INDEX-OPTION-ERROR", "with value " + str.encoding(), getError(sub () {
                 OracleTable::checkIndexOptions("i", {"with": {"x": (str,)}});
             }), "^index \"i\": the value a list that holds a string that is not valid in its encoding of the domain index parameter \"x\" is not one word");
+            # a bare string that is not valid in its encoding
+            checkException("INDEX-OPTION-ERROR", "bare method " + str.encoding(), getError(sub () {
+                OracleTable::checkIndexOptions("i", {"method": str});
+            }), "^index \"i\": the index method a string that is not valid in its encoding is not bitmap, btree, normal, reverse ");
+            checkException("INDEX-OPTION-ERROR", "bare with value " + str.encoding(), getError(sub () {
+                OracleTable::checkIndexOptions("i", {"with": {"x": str}});
+            }), "^index \"i\": the value a string that is not valid in its encoding of the domain index parameter \"x\" is not one word");
         }
+        # valid values are accepted as before
+        OracleTable::checkIndexOptions("i", {"method": "ctxsys.context", "with": {"x": "abc"}});
+        assertTrue(True, "valid options");
         checkException("INDEX-OPTION-ERROR", "method valid", getError(sub () {
             OracleTable::checkIndexOptions("i", {"method": "a b"});
         }), "^index \"i\": the index method \"a b\" is not bitmap, btree");
