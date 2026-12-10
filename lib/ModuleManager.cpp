@@ -46,6 +46,7 @@
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreException.h"
+#include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -222,63 +223,192 @@ static thread_local int module_load_depth = 0;
 
 // thread-local memoization of failed module loads during an active parse or module-load tree (qore#8988)
 // Prevents O(b^d) exponential re-parsing when a missing binary module or broken leaf is required through
-// many paths in a deep module DAG.  Cleared when the outermost parse/load scope ends, whenever module
-// search paths change, or when a new module is registered.
+// many paths in a deep module DAG.  Cleared when the outermost parse/load scope ends, whenever global module
+// search paths change, or when a new module is registered on ANY thread (via a global atomic generation).
 namespace {
 struct ModuleLoadFailKey {
     std::string spec;
     std::string script_dir;
-    mod_op_e op;
+    mod_op_e op = MOD_OP_NONE;
     std::vector<int> version;
     QoreParseOptions po_restrictions;
     QoreParseOptions dep_restrictions;
-    int64 aot_relief_dom;
-    unsigned load_opt;
-    int warning_mask;
-    bool has_target_pgm;
-    bool msg_restricted;
-    const void* own_sm;
-    const void* creator_sm;
+    int64 aot_relief_dom = 0;
+    unsigned load_opt = 0;
+    int warning_mask = 0;
+    bool has_target_pgm = false;
+    bool msg_restricted = false;
+    bool target_sandboxed = false;
+    uint64_t own_sm_id = 0;
+    uint64_t creator_sm_id = 0;
+    bool caller_sandboxed = false;
+    qore_program_id_t caller_sb_pgm_id = 0;
+    uint64_t caller_sm_id = 0;
+    uint64_t caller_policy_sm_id = 0;
+    uint64_t lift_sm_id = 0;
+    bool caller_po_unresolved = false;
+    QoreParseOptions caller_po_restrictions;
+    QoreParseOptions caller_po_positive;
+    bool caller_untrusted = false;
+    bool caller_may_load_native = true;
     std::vector<std::string> prepended_paths;
     std::vector<std::string> appended_paths;
 
     bool operator<(const ModuleLoadFailKey& o) const {
         return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, aot_relief_dom,
-            load_opt, warning_mask, has_target_pgm, msg_restricted, own_sm, creator_sm,
-            prepended_paths, appended_paths)
+            load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
+            caller_sandboxed, caller_sb_pgm_id, caller_sm_id, caller_policy_sm_id, lift_sm_id,
+            caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted,
+            caller_may_load_native, prepended_paths, appended_paths)
             < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
                 o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
-                o.own_sm, o.creator_sm, o.prepended_paths, o.appended_paths);
+                o.target_sandboxed, o.own_sm_id, o.creator_sm_id, o.caller_sandboxed, o.caller_sb_pgm_id,
+                o.caller_sm_id, o.caller_policy_sm_id, o.lift_sm_id, o.caller_po_unresolved,
+                o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.caller_may_load_native,
+                o.prepended_paths, o.appended_paths);
     }
 };
 
 struct ModuleLoadFailEntry {
-    std::string err;
-    std::string desc;
-    std::string arg_str;
-    bool has_arg_str = false;
+    QoreException* ex_chain = nullptr;
+    bool err_sandboxed = false;
+    qore_program_id_t err_pgm_id = 0;
     bool was_not_found = false;
+
+    ModuleLoadFailEntry() = default;
+    ModuleLoadFailEntry(const ModuleLoadFailEntry&) = delete;
+    ModuleLoadFailEntry& operator=(const ModuleLoadFailEntry&) = delete;
+
+    ModuleLoadFailEntry(ModuleLoadFailEntry&& o) noexcept
+            : ex_chain(o.ex_chain), err_sandboxed(o.err_sandboxed), err_pgm_id(o.err_pgm_id),
+              was_not_found(o.was_not_found) {
+        o.ex_chain = nullptr;
+    }
+
+    ModuleLoadFailEntry& operator=(ModuleLoadFailEntry&& o) noexcept {
+        if (this != &o) {
+            clear();
+            ex_chain = o.ex_chain;
+            err_sandboxed = o.err_sandboxed;
+            err_pgm_id = o.err_pgm_id;
+            was_not_found = o.was_not_found;
+            o.ex_chain = nullptr;
+        }
+        return *this;
+    }
+
+    ~ModuleLoadFailEntry() {
+        clear();
+    }
+
+    void clear() {
+        if (ex_chain) {
+            ExceptionSink dummy;
+            ex_chain->del(&dummy);
+            ex_chain = nullptr;
+        }
+    }
 };
 
-static thread_local int module_load_fail_cache_depth = 0;
-static thread_local std::map<ModuleLoadFailKey, ModuleLoadFailEntry> module_load_fail_cache;
+// Global generation counter bumped on module registration and global module-dir changes so all threads'
+// active caches invalidate immediately (qore#8988 fu1 S2) without touching destroyed TLS at process exit (S6).
+static std::atomic<uint64_t> module_load_fail_cache_gen{0};
 
-static bool is_transient_module_load_error(const ExceptionSink& xsink, const char* err) {
+struct ModuleLoadFailCacheHolder;
+static constinit thread_local ModuleLoadFailCacheHolder* module_load_fail_cache_ptr = nullptr;
+static constinit thread_local int module_load_fail_cache_depth = 0;
+static constinit thread_local bool module_load_last_init_failed = false;
+
+struct ModuleLoadFailCacheHolder {
+    uint64_t seen_gen = 0;
+    std::map<ModuleLoadFailKey, ModuleLoadFailEntry> entries;
+
+    ModuleLoadFailCacheHolder() {
+        module_load_fail_cache_ptr = this;
+    }
+
+    ~ModuleLoadFailCacheHolder() {
+        entries.clear();
+        module_load_fail_cache_ptr = nullptr;
+    }
+
+    void syncGen() {
+        uint64_t cur = module_load_fail_cache_gen.load(std::memory_order_acquire);
+        if (seen_gen != cur) {
+            entries.clear();
+            seen_gen = cur;
+        }
+    }
+};
+
+static ModuleLoadFailCacheHolder* get_module_load_fail_cache() {
+    static thread_local ModuleLoadFailCacheHolder holder;
+    return module_load_fail_cache_ptr;
+}
+
+static bool is_uncacheable_error_code(const char* err) {
     if (!err || !*err) {
         return true;
     }
-    if (qore_has_thread_stack_error(xsink)) {
-        return true;
-    }
+    // Transient / resource / stack errors and caller-policy denials must never be cached (qore#8988 fu1 B1)
     return !strcmp(err, "STACK-LIMIT-EXCEEDED")
         || !strcmp(err, "PARSE-STACK-LIMIT-EXCEEDED")
         || !strcmp(err, "THREAD-CANCELLED")
         || !strcmp(err, "PROGRAM-INTERRUPTED")
         || !strcmp(err, "MEMORY-ALLOCATION-ERROR")
         || !strcmp(err, "PARSE-LOCK-DEADLOCK")
-        || !strcmp(err, "AOT-MODULE-STALE");
+        || !strcmp(err, "AOT-MODULE-STALE")
+        || !strcmp(err, "FILESYSTEM-ACCESS-DENIED")
+        || !strcmp(err, "NETWORK-ACCESS-DENIED")
+        || !strcmp(err, "PROCESS-ACCESS-DENIED")
+        || !strcmp(err, "SANDBOX-ACCESS-DENIED")
+        || !strcmp(err, "SANDBOX-ERROR")
+        || !strcmp(err, "MODULE-POLICY-ERROR")
+        || !strcmp(err, "SECURITY-ERROR")
+        || !strcmp(err, "PARSE-OPTION-ERROR")
+        || !strcmp(err, "INVALID-FUNCTION-ACCESS")
+        || !strcmp(err, "SANDBOX-REGISTRATION-ERROR");
 }
+
+static bool is_uncacheable_module_load_error(const ExceptionSink& xsink) {
+    if (qore_has_thread_stack_error(xsink)) {
+        return true;
+    }
+    const QoreException* head = qore_es_private::get(xsink)->head;
+    if (!head) {
+        return true;
+    }
+    // Walk the entire exception chain so an uncacheable error later in the chain is never cached
+    for (const QoreException* e = head; e; e = e->next) {
+        QoreStringValueHelper err_str(e->err);
+        if (is_uncacheable_error_code(err_str->c_str())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#ifdef DEBUG
+static QoreNeverDestroyed<std::mutex> dbg_mod_attempts_mtx_storage;
+static QoreNeverDestroyed<std::unordered_map<std::string, int64>> dbg_mod_attempts_storage;
+#endif
 } // anonymous namespace
+
+#ifdef DEBUG
+void qore_dbg_reset_module_load_attempts() {
+    std::lock_guard<std::mutex> lock(dbg_mod_attempts_mtx_storage.value);
+    dbg_mod_attempts_storage.value.clear();
+}
+
+int64 qore_dbg_get_module_load_attempts(const char* name) {
+    if (!name) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(dbg_mod_attempts_mtx_storage.value);
+    auto it = dbg_mod_attempts_storage.value.find(name);
+    return it == dbg_mod_attempts_storage.value.end() ? 0 : it->second;
+}
+#endif
 
 QoreModuleLoadFailCacheScope::QoreModuleLoadFailCacheScope() {
     ++module_load_fail_cache_depth;
@@ -287,12 +417,14 @@ QoreModuleLoadFailCacheScope::QoreModuleLoadFailCacheScope() {
 QoreModuleLoadFailCacheScope::~QoreModuleLoadFailCacheScope() {
     assert(module_load_fail_cache_depth > 0);
     if (--module_load_fail_cache_depth == 0) {
-        module_load_fail_cache.clear();
+        if (module_load_fail_cache_ptr) {
+            module_load_fail_cache_ptr->entries.clear();
+        }
     }
 }
 
 void qore_clear_module_load_fail_cache() {
-    module_load_fail_cache.clear();
+    module_load_fail_cache_gen.fetch_add(1, std::memory_order_release);
 }
 
 static QoreParseOptions get_inherited_module_parse_options(const QoreParseOptions& parent_po,
@@ -4121,8 +4253,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         && !(load_opt & (QMLO_INJECT | QMLO_REINJECT))
         && (strchrs(name, "./\\") || strcmp(name, "qore") != 0);
 
-    ModuleLoadFailKey fail_key;
-    if (cacheable) {
+    auto build_fail_key = [&]() -> ModuleLoadFailKey {
+        ModuleLoadFailKey fail_key;
         fail_key.spec = name;
         if (strchrs(name, "./\\") && !q_absolute_path(name)) {
             QoreProgram* dir_pgm = ctx_pgm ? ctx_pgm : getProgram();
@@ -4145,11 +4277,12 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             fail_key.po_restrictions = (get_inherited_module_parse_options(cpo,
                 PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS | PO_ENABLE_DEBUG) & ~QoreParseOptions::POSITIVE_OPTIONS)
                 | (cpo & (PO_NO_MODULES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO));
+            fail_key.target_sandboxed = qore_program_private::isSandboxed(ctx_pgm);
             QoreSandboxManager* own_sm = nullptr;
             QoreSandboxManager* creator_sm = nullptr;
             qore_program_private::get(*ctx_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
-            fail_key.own_sm = own_sm;
-            fail_key.creator_sm = creator_sm;
+            fail_key.own_sm_id = qore_sandbox_manager_ops::getIdImpl(own_sm);
+            fail_key.creator_sm_id = qore_sandbox_manager_ops::getIdImpl(creator_sm);
             if (own_sm) {
                 own_sm->deref();
             }
@@ -4158,48 +4291,95 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             }
             qore_program_private::getEffectiveModulePathLists(ctx_pgm, fail_key.prepended_paths,
                 fail_key.appended_paths);
-        } else {
-            fail_key.own_sm = nullptr;
-            fail_key.creator_sm = nullptr;
         }
+        // Key by the calling code's sandbox identity as well as the target Program's (qore#8988 fu1 B1)
+        qore_program_id_t caller_sb_pgm_id = 0;
+        fail_key.caller_sandboxed = qore_caller_is_sandboxed(&caller_sb_pgm_id);
+        fail_key.caller_sb_pgm_id = fail_key.caller_sandboxed ? caller_sb_pgm_id : 0;
+        QoreSandboxManager* caller_sm = nullptr;
+        QoreSandboxManager* caller_policy_sm = nullptr;
+        qore_caller_sandbox_refs(caller_sm, caller_policy_sm);
+        fail_key.caller_sm_id = qore_sandbox_manager_ops::getIdImpl(caller_sm);
+        fail_key.caller_policy_sm_id = qore_sandbox_manager_ops::getIdImpl(caller_policy_sm);
+        if (caller_sm) {
+            caller_sm->deref();
+        }
+        if (caller_policy_sm) {
+            caller_policy_sm->deref();
+        }
+        QoreSandboxManager* lift_sm = qore_module_init_lift_manager_ref();
+        fail_key.lift_sm_id = qore_sandbox_manager_ops::getIdImpl(lift_sm);
+        if (lift_sm) {
+            lift_sm->deref();
+        }
+        // Key by the calling code's non-sandboxed parse-option / trust / native-load restrictions too (qore#8988 fu1 B1)
+        bool caller_po_lock = false;
+        fail_key.caller_po_unresolved = qore_caller_program_creation_restrictions(fail_key.caller_po_restrictions,
+            caller_po_lock, fail_key.caller_po_positive);
+        fail_key.caller_untrusted = qore_caller_or_switch_target_is_untrusted_module_loader();
+        fail_key.caller_may_load_native = qore_caller_may_load_native_code();
         fail_key.load_opt = load_opt;
         fail_key.warning_mask = warning_mask;
         fail_key.msg_restricted = qore_caller_no_external_info(ctx_pgm);
+        return fail_key;
+    };
 
-        auto it = module_load_fail_cache.find(fail_key);
-        if (it != module_load_fail_cache.end()) {
-            if (not_found) {
-                *not_found = it->second.was_not_found;
+    ModuleLoadFailCacheHolder* cache = cacheable ? get_module_load_fail_cache() : nullptr;
+    ModuleLoadFailKey fail_key;
+    bool key_built = false;
+    uint64_t start_gen = 0;
+    if (cache) {
+        cache->syncGen();
+        start_gen = cache->seen_gen;
+        // Skip building the key on normal loads when the cache has no entries (qore#8988 fu1 S4)
+        if (!cache->entries.empty()) {
+            fail_key = build_fail_key();
+            key_built = true;
+            auto it = cache->entries.find(fail_key);
+            if (it != cache->entries.end()) {
+                if (not_found) {
+                    *not_found = it->second.was_not_found;
+                }
+                if (it->second.ex_chain) {
+                    QoreException* copy = new QoreException(*it->second.ex_chain);
+                    qore_es_private::get(xsink)->insert(copy);
+                    if (it->second.err_sandboxed) {
+                        qore_mark_last_exception_sandboxed(xsink, it->second.err_pgm_id);
+                    }
+                }
+                return nullptr;
             }
-            if (it->second.has_arg_str) {
-                xsink.raiseExceptionArg(it->second.err.c_str(), new QoreStringNode(it->second.arg_str), "%s",
-                    it->second.desc.c_str());
-            } else {
-                xsink.raiseException(it->second.err.c_str(), "%s", it->second.desc.c_str());
-            }
-            return nullptr;
         }
     }
+
+    bool prev_init_failed = module_load_last_init_failed;
+    module_load_last_init_failed = false;
 
     bool local_not_found = false;
     bool* nf_ptr = not_found ? not_found : &local_not_found;
     QoreAbstractModule* rv = loadModuleInternBody(xsink, wsink, name, pgm, reexport, op, version, src, mpgm,
         load_opt, warning_mask, mod_desc_func, path_pgm, nf_ptr);
 
-    if (cacheable && !rv && xsink) {
-        QoreStringValueHelper err_str(xsink.getExceptionErr());
-        if (!is_transient_module_load_error(xsink, err_str->c_str())) {
-            QoreStringValueHelper desc_str(xsink.getExceptionDesc());
-            ModuleLoadFailEntry entry;
-            entry.err = err_str->c_str();
-            entry.desc = desc_str->c_str();
-            QoreValue arg = xsink.getExceptionArg();
-            if (arg.getType() == NT_STRING) {
-                entry.arg_str = arg.get<const QoreStringNode>()->c_str();
-                entry.has_arg_str = true;
+    bool this_init_failed = module_load_last_init_failed;
+    module_load_last_init_failed = prev_init_failed;
+
+    if (cache && !rv && xsink && !this_init_failed) {
+        // Only cache if no global invalidation occurred during loadModuleInternBody()
+        cache->syncGen();
+        if (cache->seen_gen == start_gen) {
+            if (!is_uncacheable_module_load_error(xsink)) {
+                const QoreException* head = qore_es_private::get(xsink)->head;
+                if (head) {
+                    ModuleLoadFailEntry entry;
+                    entry.ex_chain = new QoreException(*head);
+                    entry.err_sandboxed = qore_exception_sandboxed_origin(xsink, entry.err_pgm_id);
+                    entry.was_not_found = *nf_ptr;
+                    if (!key_built) {
+                        fail_key = build_fail_key();
+                    }
+                    cache->entries[std::move(fail_key)] = std::move(entry);
+                }
             }
-            entry.was_not_found = *nf_ptr;
-            module_load_fail_cache[std::move(fail_key)] = std::move(entry);
         }
     }
     return rv;
@@ -4210,6 +4390,12 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
         unsigned load_opt, int warning_mask, qore_binary_module_desc_t mod_desc_func, QoreProgram* path_pgm,
         bool* not_found) {
     assert(!version || (version && op != MOD_OP_NONE));
+#ifdef DEBUG
+    if (name) {
+        std::lock_guard<std::mutex> lock(dbg_mod_attempts_mtx_storage.value);
+        ++dbg_mod_attempts_storage.value[name];
+    }
+#endif
 
     ReferenceHolder<QoreProgram> pholder(mpgm, &xsink);
     // a module Program that is not handed on is destroyed without the module manager mutex
@@ -4472,6 +4658,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     if (mi && !(load_opt & QMLO_REINJECT)) {
         // module init failed on a prior load — don't try to add it to programs
         if (mi->isInitFailed()) {
+            module_load_last_init_failed = true;
             xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name),
                 "module '%s' cannot be loaded because its initialization failed on a prior attempt", name);
             return nullptr;
@@ -7299,6 +7486,7 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
             // foreign registrations; the module's memory stays valid until process exit.
             mi->set(desc, version, author, url, license_str, qmd.takeDel());
             mi->setInitFailed();
+            module_load_last_init_failed = true;
             qore_program_private::get(*mi->getProgram())->addUserFeature(mi->getName());
             omi = mi.release();
             addModule(omi);

@@ -506,7 +506,11 @@ struct DLLLOCAL QoreCanonFailure {
     bool descriptor = false;
 };
 
+static std::atomic<uint64_t> next_sandbox_manager_id{1};
+
 struct DLLLOCAL qore_fs_security_private {
+    //! Unique monotonic ID for the owning QoreSandboxManager (never reused; qore#8988)
+    const uint64_t sandbox_id = next_sandbox_manager_id.fetch_add(1, std::memory_order_relaxed);
     //! the members of a composition, or none: set only before the manager is shared (QoreSandboxComposition::combine(),
     //! QoreSandboxManager::copy()), and never changed afterwards
     std::shared_ptr<const QoreSandboxMembers> composition;
@@ -2940,6 +2944,14 @@ bool QoreSandboxManager::limitsRestrict() const {
 
 bool QoreSandboxManager::restricts() const {
     return networkRestricts() || filesystemRestricts() || limitsRestrict();
+}
+
+uint64_t QoreSandboxComposition::getManagerId(const QoreSandboxManager* b) {
+    return (b && b->fs_mgr.priv) ? b->fs_mgr.priv->sandbox_id : 0;
+}
+
+uint64_t qore_sandbox_manager_ops::getIdImpl(const QoreSandboxManager* b) {
+    return QoreSandboxComposition::getManagerId(b);
 }
 
 int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, ExceptionSink* xsink) {

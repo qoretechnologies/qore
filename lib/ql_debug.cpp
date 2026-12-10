@@ -55116,6 +55116,18 @@ static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, Ru
     size_t pos = q_find_last_path_sep_windows(**path);
     return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
 }
+
+//! Debug-only: resets per-module load attempt counters (qore#8988)
+static QoreValue f_dbg_reset_module_load_attempts(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    qore_dbg_reset_module_load_attempts();
+    return QoreValue();
+}
+
+//! Debug-only: returns the number of loadModuleInternBody() attempts for \a name since the last reset (qore#8988)
+static QoreValue f_dbg_get_module_load_attempts(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    QoreStringValueHelper name(get_param_value(params, 0));
+    return QoreValue(qore_dbg_get_module_load_attempts(name->c_str()));
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -57056,6 +57068,10 @@ void init_debug_functions(QoreNamespace& qns) {
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_reset_module_load_attempts", f_dbg_reset_module_load_attempts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_get_module_load_attempts", f_dbg_get_module_load_attempts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
 #endif
 }
 
