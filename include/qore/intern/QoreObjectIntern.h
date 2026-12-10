@@ -45,6 +45,7 @@
 // Qore DCG / cycle check defines are in QoreLibIntern.h
 
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreException.h"
 #include "qore/intern/RSection.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
