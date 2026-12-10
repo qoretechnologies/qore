@@ -59,6 +59,9 @@ auto sub call(string what, string scheme) {
     }
     throw \"TEST-ERROR\", what;
 }
+auto sub call_loader(string scheme, code loader) {
+    return ConnectionSchemeCache::getSchemeImpl(scheme, False, loader);
+}
 code sub make_cb(string what, string scheme) {
     return auto sub () { return call(what, scheme); };
 }
@@ -162,6 +165,8 @@ auto sub run_bg(string what, string scheme) {
                     + what + "()", bindCase(\unregisteredInitTest(), who, what));
             }
         }
+        addTestCase("the lookup of a sandbox whose scheme loader is cancelled takes the lock of the registry again",
+            \cancelledLoaderTest());
         set_return_value(main());
     }
 
@@ -795,6 +800,50 @@ auto sub run_bg(string what, string scheme) {
             assertTrue(new_init_ran, label + ": the initialization that replaced it ran");
             checkRegistered(label, scheme);
         }
+    }
+
+    #! the thread of a sandbox's lookup is cancelled while the scheme loader, which runs without the lock of the
+    #! registry for a caller that cannot register schemes, runs: the lock is taken again for the lookup, which releases
+    #! it, and the registry stays usable (qore#9062)
+    cancelledLoaderTest() {
+        string scheme = prefix + (++seq) + "-cancelled-loader";
+        Program sp = makeProgram("default");
+        Counter started(1);
+        Counter gate(1);
+        on_exit gate.dec();
+        Queue q();
+        int tid = background sub () {
+            list<string> errs = ();
+            *bool loader_ran;
+            try {
+                sp.callFunction("call_loader", scheme, *hash<ConnectionSchemeInfo> sub (string s) {
+                    loader_ran = True;
+                    started.dec();
+                    # the cancellation request ends the wait
+                    gate.waitForZero();
+                    return NOTHING;
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the loop below is a cancellation point
+                clear_thread_cancel();
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    errs += e.err + ": " + e.desc;
+                    e = e.next;
+                }
+            }
+            clear_thread_cancel();
+            q.push({"errs": errs, "loader_ran": loader_ran});
+        }();
+        started.waitForZero();
+        cancel_thread(tid, "test");
+        hash<auto> h = q.get();
+        assertTrue(h.loader_ran, "the scheme loader ran");
+        assertTrue(h.errs[0] =~ /^THREAD-CANCELLED/, "the cancellation is raised: " + h.errs.join("; "));
+        assertEq((), (select h.errs, $1 !~ /^THREAD-CANCELLED/), "no other error is raised: " + h.errs.join("; "));
+        # the registry is usable
+        string other = registerPending("after-cancelled-loader");
+        checkRegistered("after cancelled loader", other);
     }
 
     #! returns a test case that calls the given method with the given arguments; the arguments of a closure created in

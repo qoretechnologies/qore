@@ -1163,24 +1163,28 @@ public class ConnectionSchemeCache {
         bool sandboxed = SandboxManager::isSandboxed();
         bool loaded;
         if (!sandboxed) {
-            if (needs_lock) {
-                lck.unlock();
-            }
-            loaded = ProviderIndexUtil::checkSchemeModule(scheme);
-            if (needs_lock) {
-                lck.lock();
+            # the lock is taken again on every path, also when the call raises an exception or the thread is cancelled
+            # or its program interrupted while it runs: the caller releases it
+            {
+                if (needs_lock) {
+                    lck.unlock();
+                }
+                on_exit if (needs_lock) {
+                    defer_thread_cancel(sub () { lck.lock(); });
+                }
+                loaded = ProviderIndexUtil::checkSchemeModule(scheme);
             }
             if ((rv = cache{scheme})) {
                 return rv;
             }
-            if (needs_lock) {
-                lck.unlock();
-            }
             if (mod) {
+                if (needs_lock) {
+                    lck.unlock();
+                }
+                on_exit if (needs_lock) {
+                    defer_thread_cancel(sub () { lck.lock(); });
+                }
                 loaded = ConnectionSchemeCache::tryLoadModule(mod, throw_exception) || loaded;
-            }
-            if (needs_lock) {
-                lck.lock();
             }
         }
         if (loaded) {
@@ -1215,15 +1219,15 @@ public class ConnectionSchemeCache {
                 # the loader of a caller that cannot register schemes runs without the lock, so that it cannot block
                 # the other callers of the registry (issue #7679); the registry is checked again afterwards, as it
                 # can have changed while the loader ran
-                lck.unlock();
-                on_exit lck.lock();
-                rv = scheme_loader(scheme);
                 {
-                    lck.lock();
-                    on_exit lck.unlock();
-                    if (*hash<ConnectionSchemeInfo> registered = cache{scheme}) {
-                        return registered;
-                    }
+                    lck.unlock();
+                    # the lock is taken again on every path, also when the loader raises an exception or the thread
+                    # is cancelled or its program interrupted while it runs: the caller releases it
+                    on_exit defer_thread_cancel(sub () { lck.lock(); });
+                    rv = scheme_loader(scheme);
+                }
+                if (*hash<ConnectionSchemeInfo> registered = cache{scheme}) {
+                    return registered;
                 }
                 if (rv) {
                     return rv;
@@ -1494,8 +1498,14 @@ public class ConnectionSchemeCache {
     /** @param scheme the scheme for the connection provider
     */
     private:internal static deregisterSchemeIntern(string scheme) {
-        lck.lock();
-        on_exit lck.unlock();
+        # the rollback can run on a thread that holds the lock
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
 
         if (exists cache{scheme}) {
             remove cache{scheme};
