@@ -453,6 +453,16 @@ public class ConnectionSchemeCache {
         #! Monotonically increasing revision of pending and registered scheme state
         static int registry_revision = 0;
 
+        #! The serial of each scheme's registration by registerScheme(), which its rollback removes
+        /** A rollback (see deregisterSchemeIntern()) removes the scheme only while the registration that created it is
+            the scheme's registration: a deregistration or another registration of the scheme, by any thread and at
+            any time before the rollback runs, stands (qore#9062)
+        */
+        static hash<string, int> reg_serial = {};
+
+        #! The last serial given to a registration (see @ref reg_serial)
+        static int reg_seq = 0;
+
         #! Load all flag
         static bool load_all;
 
@@ -463,10 +473,11 @@ public class ConnectionSchemeCache {
             initialization's own thread registers, remove its entry (registerScheme(), registerPendingScheme(),
             deregisterScheme() and the other registrations), so that the end of the initialization changes nothing
             for a scheme that was changed while it ran, and the registrations and deregistrations of the scheme that
-            the initialization makes after the change, and the rollback of a registration that a module made in the
-            run, are ignored (see endedRun(); qore#9062).  A registration or deregistration of the scheme that the
-            initialization makes itself does not end the run: it gives the run a new token (see changeEndsRun()),
-            so that a change that another thread makes later still ends it.
+            the initialization makes after another thread's change are ignored (see endedRun(); qore#9062); the
+            rollback of a registration that a module made in the run removes nothing once the scheme was changed
+            after that registration, also when it runs after the run has ended (see @ref reg_serial).  A registration
+            or deregistration of the scheme that the initialization makes itself does not end the run: it gives the
+            run a new token (see changeEndsRun()), so that a change that another thread makes later still ends it.
 
             The lock of the run is a Mutex that the running thread holds until the run has ended, also after a change
             of the scheme removed the entry: a lookup that waits for the run locks it, so that Qore's deadlock
@@ -591,8 +602,11 @@ public class ConnectionSchemeCache {
         }
         ++registry_revision;
 
-        # deregister the scheme automatically if module initialization fails
-        ImplicitModuleTransaction::add(sub () { ConnectionSchemeCache::deregisterSchemeIntern(scheme); });
+        # deregister the scheme automatically if module initialization fails; the rollback removes this registration
+        # only, not one that replaced it meanwhile (qore#9062)
+        int serial = ++reg_seq;
+        reg_serial{scheme} = serial;
+        ImplicitModuleTransaction::add(sub () { ConnectionSchemeCache::deregisterSchemeIntern(scheme, serial); });
 
         return True;
     }
@@ -848,10 +862,10 @@ public class ConnectionSchemeCache {
 
     #! Returns @ref True if the current thread runs the initialization of the scheme and a change of the scheme ended
     #! the run (qore#9062)
-    /** A registration or deregistration of the scheme that the initialization makes after that, and the rollback of a
-        registration that a module made in the run, are ignored: a host that deregistered the scheme, registered it
-        or registered a new pending initialization for it while the initialization ran keeps its change, in every
-        order of the threads
+    /** A registration or deregistration of the scheme that the initialization makes after that is ignored, and the
+        rollback of a registration that a module made in the run removes nothing after a change of the scheme (see
+        @ref reg_serial): a host that deregistered the scheme, registered it or registered a new pending initialization
+        for it while the initialization ran keeps its change, in every order of the threads
 
         @note the lock of the registry must be held by the current thread
     */
@@ -874,9 +888,11 @@ public class ConnectionSchemeCache {
         does not end the run: it gives the run a new token, so that the initialization's later registrations of the
         scheme are made as any thread's (an initialization that registers, deregisters and registers its scheme again
         leaves it registered), while a change that another thread makes later still ends the run (qore#9062).  A
-        change that another thread makes, and a new pending initialization that the thread of the run registers
-        (\a ends_own), end the run: the initialization's later registrations of the scheme are ignored (see
-        endedRun()), and the new pending initialization is run by the next lookup
+        change that another thread makes ends the run: the initialization's later registrations of the scheme are
+        ignored (see endedRun()).  A new pending initialization that the thread of the run registers (\a ends_own)
+        ends the run too, so that its end changes nothing and the new initialization is run by the next lookup; the
+        thread holds no token of the run after that, so the initialization's later registrations of the scheme are
+        made as any thread's
 
         @param scheme the scheme
         @param ends_own @ref True if a change that the thread of the run makes ends the run too
@@ -989,6 +1005,7 @@ public class ConnectionSchemeCache {
         # an initialization of the scheme that runs now changes nothing when it ends: the scheme is removed
         ConnectionSchemeCache::changeEndsRun(scheme);
         *hash<ConnectionSchemeInfo> removed = remove cache{scheme};
+        remove reg_serial{scheme};
         if (had_pending || removed) {
             ++registry_revision;
         }
@@ -1339,6 +1356,7 @@ public class ConnectionSchemeCache {
                         return rv;
                     }
                     cache{scheme} = rv;
+                    remove reg_serial{scheme};
                     remove initmap{scheme};
                     ConnectionSchemeCache::changeEndsRun(scheme);
                     ++registry_revision;
@@ -1635,13 +1653,15 @@ public class ConnectionSchemeCache {
     }
 
     #! Deregisters a scheme in case module initialization fails for the module that registered it
-    /** In the initialization of a pending scheme whose run a change of the scheme by another thread ended, it removes
-        nothing: the registration that the module made was already replaced or removed by that change, which stands
-        (see endedRun(); qore#9062)
+    /** It removes the registration that the rollback was created for only: when the scheme was deregistered or
+        registered again after that registration, by any thread and also after the initialization of a pending scheme
+        whose run made the registration has ended, it removes nothing, and the later change stands (see
+        @ref reg_serial; qore#9062)
 
         @param scheme the scheme for the connection provider
+        @param serial the serial of the registration that the rollback removes
     */
-    private:internal static deregisterSchemeIntern(string scheme) {
+    private:internal static deregisterSchemeIntern(string scheme, int serial) {
         # the rollback can run on a thread that holds the lock
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
@@ -1651,8 +1671,9 @@ public class ConnectionSchemeCache {
             lck.unlock();
         }
 
-        if (exists cache{scheme} && !ConnectionSchemeCache::endedRun(scheme)) {
+        if (reg_serial{scheme} === serial) {
             remove cache{scheme};
+            remove reg_serial{scheme};
             ConnectionSchemeCache::changeEndsRun(scheme);
             ++registry_revision;
         }

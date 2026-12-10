@@ -1343,9 +1343,10 @@ authenticate();
       lock of the registry, which a third thread can take while the initialization runs, blocks for good, as does a
       wait that the detection does not see (a Counter or a Queue, for example).  A change of the scheme that
       the host makes on another thread while the initialization runs (a deregistration, a registration or a new
-      pending initialization) stands: what the initialization registers or deregisters for the scheme afterwards,
-      and the rollback of a registration that a module made while it ran, is ignored, also when the initialization
-      changed the scheme itself before.  An initialization that fails, or returns without registering its scheme,
+      pending initialization) stands: what the initialization registers or deregisters for the scheme afterwards is
+      ignored, also when the initialization changed the scheme itself before, and the rollback of a registration
+      that a module made while it ran removes nothing, also when the rollback runs after the initialization has
+      returned.  An initialization that fails, or returns without registering its scheme,
       for a sandboxed caller stays pending for the host and the other callers, unless the scheme was changed while
       it ran, and leaves the revision of the registry unchanged; so each lookup of the sandbox runs it again.  Code
       that is restricted only by its parse options, with no sandbox manager, is not a sandbox: the initializations

@@ -205,6 +205,10 @@ auto sub run_bg(string what, string scheme) {
                     "changes the scheme as any thread after the run", bindCase(\endedDeregisterTest(), who, how));
             }
         }
+        addPartCase(2, "a rollback of the initialization's registration that runs after the run has ended leaves the "
+            "registration that the host made while the initialization ran", sub () { lateRollbackTest(True); });
+        addPartCase(2, "a rollback of the initialization's registration that runs after the run has ended removes the "
+            "registration when the scheme was not changed meanwhile", sub () { lateRollbackTest(False); });
         set_return_value(main());
     }
 
@@ -1286,8 +1290,9 @@ auto sub run_bg(string what, string scheme) {
             ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
         });
         Queue lq();
-        bool lread;
+        Counter ldone(1);
         int ltid = background sub () {
+            on_exit ldone.dec();
             user_lock.lock();
             on_exit user_lock.unlock();
             try {
@@ -1303,22 +1308,19 @@ auto sub run_bg(string what, string scheme) {
                 lq.push({"ok": False, "errs": errs});
             }
         }();
-        # a thread whose result the row does not read is ended, so that a broken registry fails the row instead of
+        # a thread that has not ended when the row ends is ended, so that a broken registry fails the row instead of
         # keeping the test process from ending
-        on_exit if (!lread) {
-            endUnread(label + ": the lookup", ltid, lq);
-        }
+        on_exit endUnread(label + ": the lookup", ltid, ldone);
         if (started.waitForZero(30s)) {
             fail(label + ": the initialization does not start");
             return;
         }
         Queue pq();
-        bool pread;
+        Counter pdone(1);
         int ptid;
-        on_exit if (!pread) {
-            endUnread(label + ": the publisher", ptid, pq);
-        }
+        on_exit endUnread(label + ": the publisher", ptid, pdone);
         ptid = background sub () {
+            on_exit pdone.dec();
             try {
                 pq.push(ConnectionSchemeCache::publishStableRegistrySnapshot(
                     ConnectionSchemeCache::getRegistryRevision(), string sub () {
@@ -1332,9 +1334,7 @@ auto sub run_bg(string what, string scheme) {
             }
         }();
         *hash<auto> lres = getBounded(lq, label + ": the lookup");
-        lread = exists lres;
         *string pres = getBounded(pq, label + ": the publisher");
-        pread = exists pres;
         if (!exists lres || !exists pres) {
             return;
         }
@@ -1364,6 +1364,73 @@ auto sub run_bg(string what, string scheme) {
         checkRegistered(label + " other", other);
     }
 
+    #! the initialization registers its scheme in a savepoint of ImplicitModuleTransaction that the lookup's thread
+    #! opened, as a module that a module load initializes does, and the thread rolls the savepoint back after the
+    #! lookup has returned, as the load of a module that fails after its lookup does: the rollback removes the
+    #! initialization's registration only while it is the scheme's registration (qore#9062)
+    /** @param host_change if @ref True, the host deregisters and registers the scheme on this thread while the
+        initialization waits on a gate, so the order is the same in every run
+    */
+    lateRollbackTest(bool host_change) {
+        string label = "late rollback" + (host_change ? " after the host's change" : "");
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-late-rollback" + (host_change ? "-changed" : "");
+        Counter started(1);
+        Counter gate(1);
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            ConnectionSchemeCache::registerScheme(scheme, info);
+            started.dec();
+            gate.waitForZero(LookupTimeout);
+        });
+        Queue lq();
+        Counter ldone(1);
+        int ltid = background sub () {
+            on_exit ldone.dec();
+            hash<auto> r = {};
+            try {
+                int sp = ImplicitModuleTransaction::savepoint();
+                r.lookup = exists ConnectionSchemeCache::getScheme(scheme);
+                ImplicitModuleTransaction::rollback(sp);
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            lq.push(r);
+        }();
+        # the initialization is released, and a lookup that has not ended is ended, also when an assertion fails
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            endUnread(label + ": the lookup", ltid, ldone);
+        }
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+        }
+        if (host_change) {
+            assertEq(info.cls, ConnectionSchemeCache::deregisterScheme(scheme).cls,
+                label + ": the host deregisters the initialization's registration while the initialization runs");
+            assertTrue(ConnectionSchemeCache::registerScheme(scheme, info),
+                label + ": the host registers the scheme while the initialization runs");
+        }
+        gate.dec();
+        *hash<auto> r = getBounded(lq, label + ": the lookup");
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the lookup and the rollback raise no error");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertEq(True, r.lookup, label + ": the lookup resolves the scheme");
+        if (host_change) {
+            assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+                label + ": the host's registration stands after the rollback");
+            checkRegistered(label, scheme);
+        } else {
+            assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+                label + ": the rollback removes the initialization's registration");
+        }
+    }
+
     #! the host deregisters the scheme and registers it on a thread of its own while its initialization runs, and the
     #! initialization then deregisters the scheme, or rolls back the registration that it made before the host's
     #! change (as the rollback of a failed module initialization does): the host's registration stands; after the run,
@@ -1387,8 +1454,6 @@ auto sub run_bg(string what, string scheme) {
         # the commands to the host's thread, and its results
         Queue hq();
         Queue hr();
-        # the host's thread ends also when an assertion fails before the row sends it its last command
-        on_exit hq.push("stop");
         # what the initialization's deregistration returns
         auto init_result = "not called";
         *string init_err;
@@ -1415,20 +1480,33 @@ auto sub run_bg(string what, string scheme) {
             }
         });
         Queue lq();
-        bool lread;
+        Counter ldone(1);
         int ltid = background sub () {
+            on_exit ldone.dec();
             lq.push(lookup(who, "getScheme", scheme));
         }();
-        # a lookup whose result the row does not read is ended, so that a broken registry fails the row instead of
-        # keeping the test process from ending
-        on_exit if (!lread) {
-            endUnread(label + ": the lookup", ltid, lq);
+        # a lookup that has not ended when the row ends is ended, so that a broken registry fails the row instead of
+        # keeping the test process from ending; the initialization is released first, so that a lookup that waits for
+        # it ends by itself
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            endUnread(label + ": the lookup", ltid, ldone);
         }
         if (started.waitForZero(30s)) {
             fail(label + ": the initialization does not start");
             return;
         }
-        background sub () {
+        Counter hdone(1);
+        int htid;
+        # the host's thread gets its last command and is given time to end; one that does not end is ended
+        on_exit {
+            hq.push("stop");
+            endUnread(label + ": the host's thread", htid, hdone, ChangeTimeout);
+        }
+        htid = background sub () {
+            on_exit hdone.dec();
             try {
                 ConnectionSchemeCache::deregisterScheme(scheme);
                 hr.push(ConnectionSchemeCache::registerScheme(scheme, info) ? "done" : "not registered");
@@ -1458,7 +1536,6 @@ auto sub run_bg(string what, string scheme) {
             "runs");
         gate.dec();
         *hash<auto> res = getBounded(lq, label + ": the lookup");
-        lread = exists res;
         if (changed != "done" || !exists res) {
             return;
         }
@@ -1477,17 +1554,23 @@ auto sub run_bg(string what, string scheme) {
         checkRegistered(label, scheme);
     }
 
-    #! ends a background thread of a row whose result the row did not read, and waits a bounded time for it to end
-    /** The thread pushes its result to \a q as the last thing it does; one that already pushed it is not cancelled
+    #! ends a background thread of a row that has not ended, and waits a bounded time for it to end
+    /** The thread decrements \a done when it ends (in an \c on_exit block); one that has ended is not cancelled, so
+        that a thread ID that another thread was given since is never cancelled.  A thread that was not started
+        (\a tid is 0) is not cancelled either; with a \a grace period, the thread is given that time to end first
     */
-    private endUnread(string label, int tid, Queue q) {
-        if (q.size()) {
+    private endUnread(string label, int tid, Counter done, timeout grace = 0) {
+        if (!tid || !done.getCount()) {
+            return;
+        }
+        # a thread that is told to end is given time to do so (a timeout of 0 would wait without a limit)
+        if (grace > 0 && !done.waitForZero(grace)) {
             return;
         }
         cancel_thread(tid, "test");
         timeout wait = ChangeTimeout;
-        if (!exists tryGet(q, wait)) {
-            fail(sprintf("%s: no result within %d ms after its cancellation", label, wait));
+        if (done.waitForZero(wait)) {
+            fail(sprintf("%s: not ended within %d ms after its cancellation", label, wait));
         }
     }
 
@@ -1507,7 +1590,9 @@ auto sub run_bg(string what, string scheme) {
     #! when it does not end in time, so that a broken registry fails the row instead of spinning
     private bool resolveBounded(string label, string scheme) {
         Queue q();
+        Counter done(1);
         int tid = background sub () {
+            on_exit done.dec();
             try {
                 q.push({"ok": True, "val": exists ConnectionSchemeCache::getScheme(scheme)});
             } catch (hash<ExceptionInfo> ex) {
@@ -1518,7 +1603,7 @@ auto sub run_bg(string what, string scheme) {
         *hash<auto> r = tryGet(q, wait);
         if (!exists r) {
             # the thread is ended before the row fails: fail() throws
-            endUnread(label + ": the next lookup", tid, q);
+            endUnread(label + ": the next lookup", tid, done);
             fail(sprintf("%s: the next lookup: no result within %d ms", label, wait));
         }
         assertEq({"ok": True, "val": True}, r, label + ": the next lookup resolves the scheme");

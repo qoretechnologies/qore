@@ -127,6 +127,13 @@
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
+    @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
+    Connection scheme, data provider factory, app, action and type lookups and DPQL load no module for code that a
+    sandbox governs: the host loads the modules that its sandboxes use, and such code gets \c SCHEME-ERROR,
+    \c PROVIDER-ERROR or \c DATA-PROVIDER-REGISTRATION-DENIED where a module would have been loaded (see
+    @ref sandbox_process_wide_registries;
+    <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>).
+
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
     path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
@@ -3050,7 +3057,8 @@
       - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
         (see @ref dataprovider_v3_15;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref dataprovider_v3_12 for all changes
+      - see @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12
+        for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible

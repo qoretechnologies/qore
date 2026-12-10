@@ -1872,7 +1872,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
     @section dataprovider_v3_15 DataProvider v3.15
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
-      host loads the modules that its sandboxes use (see @ref sandbox_process_wide_registries;
+      host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
+      (@ref DataProvider::DataProvider::registerKnownFactories() "registerKnownFactories()" and the others) raise
+      \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
+      raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14

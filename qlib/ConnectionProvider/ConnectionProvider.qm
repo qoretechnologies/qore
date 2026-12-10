@@ -278,6 +278,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_2 ConnectionProvider 3.2
+    - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
+      is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
+      \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
     - a lookup of a pending scheme by code that a sandbox governs no longer consumes or replaces the host's pending
       initialization, the initialization runs without the lock of the registry, a change of the scheme that the host
       makes while it runs stands, and a wait for another thread's initialization is seen by deadlock detection (see
