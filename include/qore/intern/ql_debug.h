@@ -711,6 +711,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! armed with a release Counter of 0, the point only reports it; with another, it holds the thread with no lock
     //! held; qore#8527, qore#8819)
     Http3EndUnclaimed,
+    //! a callback worker popped a dispatched timer work item (DT_CALLBACK with timer_id > 0) and is about to check
+    //! shutdown / claim the timer before invoking its callback; held with no lock held (qore#8925)
+    TimerBeforeCall,
     //! QoreCallDispatcher::workerLoop() or AbortThenDeliverTask::deliver() checked spop_obj->isCurrent() and is about
     //! to call onComplete() on the poll operation (the worker thread, with no lock held; armed for the operation's
     //! object; qore#9112)
@@ -734,6 +737,12 @@ DLLLOCAL void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target 
     no lock while the point is not armed
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_continue_poll_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::TimerBeforeCall and no thread has reached it yet
+/** Read before the hold point in QoreCallDispatcher::workerLoop(), so that normal timer dispatch takes no lock while
+    the point is not armed (qore#8925)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_timer_before_call_hold_armed;
 
 //! true while dbg_http_hold_at() has armed OnCompleteBeforeCall or AbortBeforeCall and no thread has reached it yet
 /** Read before the hold point on AsyncIoController callback dispatch paths so that the path takes no lock while
