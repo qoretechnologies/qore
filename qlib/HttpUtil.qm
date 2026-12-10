@@ -748,6 +748,19 @@ while (True) {
 */
 public class HttpRedirectFollower {
     public {
+        #! The URL schemes of HTTP over TLS, whose default port is 443 (see @ref parseOrigin())
+        const TlsSchemes = {
+            "https": True,
+            "wss": True,
+            "rests": True,
+            "sses": True,
+            "jsonrpcs": True,
+            "yamlrpcs": True,
+            "xmlrpcs": True,
+            "mcps": True,
+            "a2as": True,
+        };
+
         #! Redirect status codes that are followed
         const FollowedStatusCodes = {
             "301": True,
@@ -1094,8 +1107,9 @@ public class HttpRedirectFollower {
     /** The URL is parsed with @ref Qore::parse_url() "parse_url()", so a URL that it refuses (ex: one with a \c ":"
         before an \c "\@" after the end of the authority) raises \c HTTP-CLIENT-URL-ERROR; a redirect location is not
         parsed here as a whole (see @ref follow()).  A URL without a scheme is an \c https URL, except for a UNIX domain socket (a <tt>socket=</tt> host with a
-        URL-encoded absolute path), which is an \c http URL and has port 0; the default port of \c https is 443,
-        and 80 for any other scheme
+        URL-encoded absolute path), which is an \c http URL and has port 0; the default port of \c https and of the
+        other schemes of HTTP over TLS (@ref TlsSchemes: \c wss, \c rests and others) is 443, and 80 for any other
+        scheme
 
         @param url the URL
 
@@ -1135,9 +1149,14 @@ public class HttpRedirectFollower {
         }
         info.protocol = info.protocol ? info.protocol.lwr() : "https";
         if (!info.port) {
-            info.port = info.protocol == "https" ? 443 : 80;
+            info.port = HttpRedirectFollower::getDefaultPort(info.protocol);
         }
         return info;
+    }
+
+    #! Returns the default port of a URL scheme: 443 for a scheme of HTTP over TLS (@ref TlsSchemes), else 80
+    static int getDefaultPort(string scheme) {
+        return TlsSchemes{scheme.lwr()} ? 443 : 80;
     }
 
     #! Returns the origin of a URL parsed by @ref parseOrigin() as a URL without user information or a path
@@ -1149,7 +1168,7 @@ public class HttpRedirectFollower {
         }
         # an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2)
         string rv = info.protocol + "://" + (info.host =~ /:/ ? "[" + info.host + "]" : info.host);
-        if (info.port != (info.protocol == "https" ? 443 : 80)) {
+        if (info.port != HttpRedirectFollower::getDefaultPort(info.protocol)) {
             rv += ":" + info.port;
         }
         return rv;

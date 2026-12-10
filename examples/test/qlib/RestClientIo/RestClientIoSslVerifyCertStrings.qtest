@@ -301,6 +301,14 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
     }
 
     tlsOptionsForUrl() {
+        # an opt-out given for the implicit port 443 of a scheme of HTTP over TLS applies to that port only, not to
+        # port 80 of the same host (qore#9124)
+        foreach string scheme in (("https", "rests", "wss")) {
+            assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_verify_cert": False}, scheme + "://h",
+                scheme + "://h:80"), scheme);
+            assertEq({"ssl_verify_cert": False}, rest_tls_options_for_url({"ssl_verify_cert": False}, scheme + "://h",
+                scheme + "://h:443/x"), scheme);
+        }
         string pem = TestCertificates::CertPem;
         string client_url = "https://api.example.com";
         string other_url = "https://auth.example.com/token";
