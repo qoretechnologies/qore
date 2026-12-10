@@ -153,8 +153,9 @@ public class RegexExtractTest inherits QUnit::Test {
         # Empty string
         RegexExtract r("(a*)");
         *list<*string> result = r.extractGroups("");
-        # Empty pattern might match empty string
-        assertNothing(result);
+        # a pattern that matches an empty string matches an empty subject, and its group is an empty string, as in
+        # PCRE2 and Perl (qore#8957)
+        assertEq(("",), result);
 
         # Unicode
         RegexExtract uni("(café)");
