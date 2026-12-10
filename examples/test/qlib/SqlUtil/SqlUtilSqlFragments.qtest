@@ -51,6 +51,24 @@ hash<auto> sub run(AbstractDatasource ds, string entry, auto value, string drv, 
     return {\"r\": \"ok\", \"sql\": sql};
 }
 
+# starts a native bulk load with the names given and ends it: the result, or the code of the error
+string sub bulk(AbstractDatasource ds, string table, list<string> columns) {
+    # a bulk load that the database refused can end the connection
+    on_exit {
+        try {
+            ds.rollback();
+        } catch () {
+        }
+    }
+    try {
+        bool rv = ds.bulkLoadBegin(table, columns);
+        ds.bulkLoadEnd(False);
+        return rv ? \"started\" : \"unavailable\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # a table that is not in the database, with an integer column
 AbstractTable sub mem(AbstractDatasource ds) {
     return AbstractDatabase::getDatabase(ds).makeTable(\"t_fr\", {\"columns\": {\"id\": {\"qore_type\": Type::Int}}});
@@ -441,6 +459,7 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             addTestCase(db_name + ": data provider indexes", \dataProviderTest(), name);
             addTestCase(db_name + ": the library's own description", \libraryDescriptionTest(), name);
             addTestCase(db_name + ": sequence names", \sequenceNameTest(), name);
+            addTestCase(db_name + ": native bulk load names", \bulkLoadNameTest(), name);
             addTestCase(db_name + ": library code that sets up a table from the database", \libraryCallerTest(), name);
         }
         addTestCase("PostgreSQL: partial indexes", \partialIndexTest(), "pgsql");
@@ -656,6 +675,76 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             }
         }
         check(name, cases);
+    }
+
+    #! the table and column names of a native bulk load (a method of the core, which the driver writes into the SQL):
+    #! names are taken, any other is refused before the driver is called, with a datasource and a pool (SQLite has
+    #! no native bulk load: names are refused before the driver's capabilities are checked, others are refused by the
+    #! core as for the host)
+    bulkLoadNameTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = (
+            {"table": "t_seq", "columns": ("id", "v"), "ok": True},
+            {"table": "t_seq", "columns": ("v",), "ok": True},
+            # empty names are refused by the core first, as for the host
+            {"table": "", "columns": ("id",), "ok": True},
+            {"table": "t_seq (id) from stdin; drop table t_data; copy t_seq", "columns": ("id",), "ok": False},
+            {"table": "\"t_seq\"", "columns": ("id",), "ok": False},
+            {"table": "t_seq;", "columns": ("id",), "ok": False},
+            {"table": "t seq", "columns": ("id",), "ok": False},
+            {"table": "a.b.t_seq", "columns": ("id",), "ok": False},
+            {"table": "t_seq", "columns": ("id) from stdin; drop table t_data; copy t_seq (id",), "ok": False},
+            {"table": "t_seq", "columns": ("id", "\"v\""), "ok": False},
+            {"table": "t_seq", "columns": ("id", "v -- x"), "ok": False},
+            {"table": "t_seq", "columns": ("id", ""), "ok": False},
+            # at most 256 bytes: the database refuses the longest name as the host's
+            {"table": strmul("t", 256), "columns": ("id",), "ok": True, "host_ok": False},
+            {"table": strmul("t", 257), "columns": ("id",), "ok": False},
+            {"table": "t_seq", "columns": (strmul("c", 257),), "ok": False},
+            {"table": "1t_seq", "columns": ("id",), "ok": False},
+            {"table": "s..t_seq", "columns": ("id",), "ok": False},
+            {"table": ".t_seq", "columns": ("id",), "ok": False},
+            {"table": "t_seq.", "columns": ("id",), "ok": False},
+        );
+        string what_db = name == "sqlite" ? "SQLite" : "PostgreSQL";
+        Program h = hostProgram(name);
+        foreach bool pool in ((False, True)) {
+            # the host's results, each on a connection of its own
+            list<string> expected = map h.callFunction("bulk", newDs(name, pool), $1.table, $1.columns), cases;
+            foreach hash<auto> c in (cases) {
+                string what = sprintf("host: %s: pool %y: %y %y", what_db, pool, c.table, c.columns);
+                assertNeq("DB-SANDBOX-ERROR", expected[$#], what);
+                if (c.host_ok ?? (c.ok && c.table)) {
+                    assertEq(name == "sqlite" ? "DBI-BULK-LOAD-ERROR" : "started", expected[$#], what);
+                }
+            }
+            foreach bool strict in ((False, True)) {
+                foreach bool raw_sql in ((False, True)) {
+                    Program p = tenant(name, sprintf("frb-%s-%d-%d-%d-%d", name, pool, strict, raw_sql, ++seq),
+                        strict, raw_sql);
+                    foreach hash<auto> c in (cases) {
+                        AbstractDatasource ds = newDs(name, pool);
+                        SandboxManager::transferObjectToProgram(ds, p);
+                        string res = p.callFunction("bulk", ds, c.table, c.columns);
+                        string what = sprintf("%s: pool %y: %s, SQL text %s: %y %y", what_db, pool,
+                            strict ? "strict tenant" : "tenant", raw_sql ? "allowed" : "refused", c.table, c.columns);
+                        assertEq((!raw_sql && !c.ok) ? "DB-SANDBOX-ERROR" : expected[$#], res, what);
+                    }
+                }
+            }
+        }
+        # the table that the injection attempts named is still there (each SQLite connection has a database of its own)
+        if (name == "pgsql") {
+            Datasource hds(connstr(name));
+            on_exit hds.close();
+            assertEq(1, hds.selectRow("select count(*) as c from t_data").c);
+        }
+    }
+
+    #! a datasource or a pool for the database
+    private AbstractDatasource newDs(string name, bool pool) {
+        string cs = connstr(name);
+        return pool ? new DatasourcePool(cs) : new Datasource(cs);
     }
 
     #! native types: every value at the first entry point, one valid and one invalid value at the others

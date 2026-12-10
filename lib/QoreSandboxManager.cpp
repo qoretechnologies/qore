@@ -4861,6 +4861,71 @@ int qore_check_caller_raw_sql_intern(ExceptionSink* xsink) {
     return -1;
 }
 
+bool qore_is_plain_sql_name(const char* p, size_t len) {
+    if (!p || !len || len > 256) {
+        return false;
+    }
+    // true at the start of the name and of the name after the schema
+    bool start = true;
+    bool schema = false;
+    for (size_t i = 0; i < len; ++i) {
+        const unsigned char c = static_cast<unsigned char>(p[i]);
+        if (c == '.') {
+            // one schema, which is not empty
+            if (start || schema) {
+                return false;
+            }
+            schema = true;
+            start = true;
+            continue;
+        }
+        // the C locale's classes, whatever the locale of the process
+        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+        if (start) {
+            if (!letter) {
+                return false;
+            }
+            start = false;
+            continue;
+        }
+        if (!letter && !(c >= '0' && c <= '9') && c != '$') {
+            return false;
+        }
+    }
+    // a name after the schema
+    return !start;
+}
+
+int qore_check_caller_sql_names_intern(const QoreString* table, const QoreListNode* columns,
+        ExceptionSink* xsink) {
+    assert(xsink);
+    // the sandboxes of the calling code allow it SQL text, or the code of a library module writes or decides the names
+    if (qore_caller_program_allows_raw_sql() || qore_builtin_caller_is_library_code()) {
+        return 0;
+    }
+    // the names are not given in the message: they are not names, and can be in any encoding
+    if (!table || !qore_is_plain_sql_name(table->c_str(), table->size())) {
+        xsink->raiseException("DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give a table name of a "
+            "native bulk load that is not only a name, with an optional schema: the driver writes it into the SQL as "
+            "it is (SandboxManager::setRawSqlAllowed())");
+        return -1;
+    }
+    if (columns) {
+        ConstListIterator li(columns);
+        while (li.next()) {
+            QoreStringDataHelper name(li.getValue());
+            if (!name || !qore_is_plain_sql_name(name.c_str(), name.size())) {
+                xsink->raiseException("DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give a column "
+                    "name of a native bulk load (column %d) that is not only a name, with an optional schema: the "
+                    "driver writes it into the SQL as it is (SandboxManager::setRawSqlAllowed())",
+                    static_cast<int>(li.index() + 1));
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, ExceptionSink* xsink) {
     assert(xsink);
     // the code that transfers: trusted code that serves no sandboxed code (the host provisions the object for the

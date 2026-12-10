@@ -2783,6 +2783,11 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
         xsink->raiseException("DBI-BULK-LOAD-ERROR", "a target table and at least one target column are required");
         return -1;
     }
+    // the driver writes the names into the SQL as they are: code whose sandbox refuses SQL text gives only names
+    // (qore#9135)
+    if (qore_check_caller_sql_names(table, columns, xsink)) {
+        return -1;
+    }
     if (!(getCapabilities() & DBI_CAP_HAS_BULK_LOAD)) {
         xsink->raiseException("DBI-BULK-LOAD-ERROR", "the '%s' driver does not implement native bulk loading",
             getDriverName());

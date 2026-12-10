@@ -1072,6 +1072,11 @@ authenticate();
       @ref Qore::SQL::SQLStatement "SQLStatement", also when a subclass of @ref Qore::SQL::AbstractDatasource
       "AbstractDatasource" or a binary module's method (such as \c DataFrame::fromQuery()) calls them for it; a
       statement that was prepared before still runs
+    - the table and column names given to \c bulkLoadBegin() of @ref Qore::SQL::Datasource "Datasource" and
+      @ref Qore::SQL::DatasourcePool "DatasourcePool", which the driver writes into the SQL of the bulk load as they
+      are, must be only names, each with an optional schema (letters, digits, underscores and dollar signs, not
+      starting with a digit or a dollar sign, as in \c "app.t_1"); any other name raises \c DB-SANDBOX-ERROR for
+      such code (the \c bulkLoadBegin() method of a table of the library gives the names of its table)
     - the SQL that the code of a library module runs is not refused: the library writes it itself, or decides itself
       what SQL text it takes from its caller (it refuses SQL text of such code with the same rule, see
       @ref sqlutil_sandbox_raw_sql_policy, and takes the SQL fragments of a table description, such as a native

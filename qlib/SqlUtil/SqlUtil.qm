@@ -594,6 +594,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     |a native column definition of a temporary table (\c native_type, \c default_value_native or \c driver in a column given to \c createTempTable())|none: a column with its %Qore type (\c qore_type)|also a valid type name (\c "integer")
     |the predicate (\c where) and the driver block (\c driver) of an index of a @ref DbDataProvider::DbDataProvider "DbDataProvider" table description|none: an index of fields|any
 
+    The core checks the table and column names given to \c bulkLoadBegin() of a connection in the same way (see
+    @ref sandbox_raw_sql); the \c bulkLoadBegin() method of a table gives the names of its table.
+
     The template of a recursive query (\c "recursive" select option) is a description that the library writes itself,
     whose native types are the type names of the casts that sql_check_cast_type() checked; it is not checked again.
     A sandbox that allows SQL text changes nothing: the fragments are taken as before, under the owner rule of the

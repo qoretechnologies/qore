@@ -232,6 +232,31 @@ DLLLOCAL inline int qore_check_caller_raw_sql(ExceptionSink* xsink) {
     return qore_raw_sql_denied.load(std::memory_order_acquire) ? qore_check_caller_raw_sql_intern(xsink) : 0;
 }
 
+//! returns true if the bytes are only an SQL name, with an optional schema (qore#9135)
+/** A name of at most 256 bytes of ASCII letters, digits, underscores and dollar signs that does not start with a
+    digit or a dollar sign, with an optional schema of the same form before one dot, as SqlUtil's
+    sqlutil_sql_name_is_structured() accepts it (ex: \c "t", \c "app.t_1"); quotes, spaces and any other byte are
+    refused
+*/
+DLLLOCAL bool qore_is_plain_sql_name(const char* p, size_t len);
+
+//! raises DB-SANDBOX-ERROR and returns -1 if the code that gives the names of a native bulk load may not give them
+//! (qore#9135)
+/** The driver writes the table and column names into the SQL of the bulk load as they are, so code that may not give
+    SQL text (see qore_check_caller_raw_sql_intern()) gives only names that qore_is_plain_sql_name() accepts; the
+    code of a library module gives any names.  A column that is not a string is refused too; fails closed
+*/
+DLLLOCAL int qore_check_caller_sql_names_intern(const QoreString* table, const QoreListNode* columns,
+        ExceptionSink* xsink);
+
+//! the check of the names of a native bulk load (qore#9135): free while no sandbox refuses SQL text
+DLLLOCAL inline int qore_check_caller_sql_names(const QoreString* table, const QoreListNode* columns,
+        ExceptionSink* xsink) {
+    return qore_raw_sql_denied.load(std::memory_order_acquire)
+        ? qore_check_caller_sql_names_intern(table, columns, xsink)
+        : 0;
+}
+
 struct qore_dbi_private {
     const char* name;
     int caps;
