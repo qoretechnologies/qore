@@ -581,6 +581,10 @@ class CiConfigTest(unittest.TestCase):
                     write_exec(bin_dir / "protoc", "#!/bin/sh\nexit 0\n")
                     write_exec(bin_dir / "qore", "#!/bin/sh\necho /usr/lib/qore-modules\n")
                     write_exec(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
+                    # the scripts install missing build dependencies with the system's package manager: stub every one
+                    # so the test never installs packages and does not depend on the host's image (Alpine has no Eigen3)
+                    for tool in ("apt-get", "apk", "dnf", "yum", "cargo"):
+                        write_exec(bin_dir / tool, "#!/bin/sh\nexit 0\n")
                     write_exec(bin_dir / "make",
                                "#!/bin/sh\nmkdir -p CMakeFiles/libqore.dir\n"
                                "echo obj > CMakeFiles/libqore.dir/foo.cpp.o\n"

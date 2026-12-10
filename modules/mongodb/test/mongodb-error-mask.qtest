@@ -344,14 +344,36 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
     }
 
     parseErrorTest() {
+        int accepted = 0;
         foreach string tmpl in (ParseErrors) {
-            hash<ExceptionInfo> ex = raised(sub () { MongoClient client(withSentinel(tmpl)); }, tmpl);
+            *hash<ExceptionInfo> ex;
+            try {
+                MongoClient client(withSentinel(tmpl));
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            if (!ex) {
+                # a URI that the driver accepts: libmongoc before 2.0.0 validates neither the authMechanismProperties
+                # (it parses "AWS_SESSION_TOKEN:<S>,<S>B:x" as two properties) nor the authentication mechanism and
+                # credentials (2.0.0 NEWS): in a child, its client is created, and neither its URI nor a log message
+                # of the driver gives a part of the sentinel; the mechanism is not a credential, and getUri() gives
+                # it as it is, so it has no sentinel there
+                ++accepted;
+                string uri = withSentinel(replace(tmpl, "authMechanism=<S>", "authMechanism=NOT-A-SECRET"));
+                string out = runChild("MongoClient client(ENV.MASK_TEST_URI);\n"
+                    "stdout.printf(\"URI %s\\n\", client.getUri());\n", {"MASK_TEST_URI": uri});
+                assertTrue(out =~ /^URI mongodb/m, tmpl + ": the accepted URI gives no client");
+                assertFalse(leaks(out), tmpl + ": the client's URI or a log message has the sentinel");
+                continue;
+            }
             assertEq("MONGODB-CLIENT-ERROR", ex.err, tmpl);
             assertFalse(leaks(ex.desc), tmpl + ": the description has the sentinel");
             assertFalse(leaks(sprintf("%y", ex.arg)), tmpl + ": the argument has the sentinel");
             assertTrue(matches(ex.desc, "^failed to parse MongoDB URI: .*\\(domain [0-9]+, code [0-9]+\\)$"),
                 tmpl + ": the description");
         }
+        # most of the URIs are refused by every driver
+        assertLt(ParseErrors.size() / 2, accepted, "too many URIs were accepted");
     }
 
     parseDescriptionTest() {
@@ -363,13 +385,18 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             MongoClient client(withSentinel("mongodb://host/?sslClientCertificateKeyPassword=<S>"
                 "&tlsCertificateKeyFilePassword=other"));
         }, "conflict");
-        assertTrue(matches(ex.desc, "'sslclientcertificatekeypassword=\\*\\*\\*'"),
-            "the deprecated option's name is kept");
-        assertTrue(matches(ex.desc, "'tlscertificatekeyfilepassword=\\*\\*\\*'"),
-            "the canonical option's name is kept");
+        # libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options
+        if (!matches(ex.desc, "canonical name 'tlscertificatekeyfilepassword'")) {
+            assertTrue(matches(ex.desc, "'sslclientcertificatekeypassword=\\*\\*\\*'"),
+                "the deprecated option's name is kept");
+            assertTrue(matches(ex.desc, "'tlscertificatekeyfilepassword=\\*\\*\\*'"),
+                "the canonical option's name is kept");
+        }
+        assertFalse(leaks(ex.desc), "conflict: the description has the sentinel");
 
         ex = raised(sub () { MongoClient client(withSentinel("<S>://host/")); }, "scheme");
-        assertTrue(matches(ex.desc, "\"mongodb://\""), "the expected scheme is kept");
+        # libmongoc before 2.1.0 quotes the expected scheme with single quotes
+        assertTrue(matches(ex.desc, "[\"']mongodb://[\"']"), "the expected scheme is kept");
     }
 
     #! a client of the server with a key password (the option implies TLS, which the server does not have)

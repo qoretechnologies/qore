@@ -110,9 +110,11 @@ list<hash<auto>> docs = users.aggregate((
     - the credentials (the password, the values of \c tlsCertificateKeyFilePassword and its former name
       \c sslClientCertificateKeyPassword, and the value of \c authMechanismProperties with the value of each of its
       properties, except those that never carry secrets: \c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
-      \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE) are masked in every error text of the client
-      and of its databases, collections and cursors, as given in the connection string, percent-decoded and escaped
-      as in a JSON string, in any letter case
+      \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE, and the name of each property that the
+      driver does not know, as a driver before 2.0.0 reads a token with a <tt>,</tt> as two properties, the second
+      named with a part of the token) are masked in every error text of the client and of its databases, collections
+      and cursors, as given in the connection string, percent-decoded and escaped as in a JSON string, in any letter
+      case
     - the driver cuts a long error text to the size of its error buffer, and its structured log shortens texts to the
       length that \c MONGODB_LOG_MAX_DOCUMENT_LENGTH gives and marks them with a final <tt>...</tt>, which can leave
       the start of a credential at the end of the text: the end of a text of the size of the error buffer or longer,

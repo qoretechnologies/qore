@@ -56,6 +56,13 @@ constexpr const char* public_mechanism_properties[] = {
     "token_resource",
 };
 
+// the other authMechanismProperties properties that the driver knows, in lower case; a property of another name is
+// none: a driver before 2.0.0 does not check the names, and a token with a ',' gives a property whose name is a part
+// of the token
+constexpr const char* secret_mechanism_properties[] = {
+    "aws_session_token",
+};
+
 // the text that the driver appends to a text it shortened
 constexpr const char shortened_marker[] = "...";
 constexpr size_t shortened_marker_len = sizeof(shortened_marker) - 1;
@@ -184,6 +191,20 @@ bool isPublicMechanismProperty(const std::string& name) {
     }
     return false;
 }
+
+//! if the name is that of a property that the driver knows; the name of another can be a part of a credential
+bool isKnownMechanismProperty(const std::string& name) {
+    if (isPublicMechanismProperty(name)) {
+        return true;
+    }
+    std::string name_lc = lowerCase(name);
+    for (const char* prop : secret_mechanism_properties) {
+        if (name_lc == prop) {
+            return true;
+        }
+    }
+    return false;
+}
 }
 
 QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_t* uri) {
@@ -256,6 +277,10 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
                 size_t colon = prop.find(':');
                 if (colon != std::string::npos && !isPublicMechanismProperty(prop.substr(0, colon))) {
                     add(secrets, prop.substr(colon + 1));
+                    // the name of a property that the driver does not know can be a part of a token
+                    if (!isKnownMechanismProperty(prop.substr(0, colon))) {
+                        add(secrets, prop.substr(0, colon));
+                    }
                 }
                 pstart = pend + 1;
             }
@@ -333,6 +358,10 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
                         const char* value = bson_iter_utf8(&iter, &len);
                         add(secrets, std::string(value, len));
                     }
+                    // the name of a property that the driver does not know can be a part of a token
+                    if (!isKnownMechanismProperty(bson_iter_key(&iter))) {
+                        add(secrets, bson_iter_key(&iter));
+                    }
                 }
             }
             bson_destroy(&props);
@@ -406,7 +435,9 @@ std::string QoreMongoErrorMask::maskUri(const std::string& str) {
                     if (colon == std::string::npos
                             // the driver splits the properties after decoding them: a name with an encoded ':' or ','
                             // holds a value or another property
-                            || percentDecode(prop.substr(0, colon)).find_first_of(":,") != std::string::npos) {
+                            || percentDecode(prop.substr(0, colon)).find_first_of(":,") != std::string::npos
+                            // a name that the driver does not know can be a part of a token that has a ','
+                            || !isKnownMechanismProperty(percentDecode(prop.substr(0, colon)))) {
                         if (!prop.empty()) {
                             rv += QORE_MONGO_MASK;
                         }
