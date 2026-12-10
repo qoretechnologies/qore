@@ -62,6 +62,16 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             "auto sub makeAnchor() { return cast<hash<Anchor>>({\"a\": 42}); }\n"
             "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n";
 
+        const ExternalGenericKeeperSrc =
+            "public hashdecl Box<T> { *T v; int n = 1; }\n"
+            "Program sub makeChild() {\n"
+            "    Program c(PO_NEW_STYLE);\n"
+            "    c.parse(\"%modern\\nhashdecl Node { *hash<Child> child; string name = \\\"node\\\"; }\\n\"\n"
+            "        \"hashdecl Child inherits Node { int x = 1; }\\n\"\n"
+            "        \"auto sub make() { return cast<hash<Box<hash<Node>>>>({}); }\\n\", \"c\");\n"
+            "    return c;\n"
+            "}\n";
+
         const Generations = 5;
         const WaitTimeoutMs = 15000;
 
@@ -72,10 +82,17 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("TypeRetirementHashdeclCycleTest", "1.0", \ARGV) {
+        # Must run FIRST, before any test calls baseline() to warm up QUnit's survivor group (kills N14).
+        addTestCase("parent and child Program sharing pair without warm-up leaves no residue (S2)",
+            \sharedParentChildWithoutWarmup());
         addTestCase("single Program hashdecl pair cycle with inherits", \singleProgramCycle());
         addTestCase("empty hash<Node> value still forms a hashdecl cycle", \emptyValueCycle());
         addTestCase("parent and child Program sharing hashdecl pair", \parentChildSharedPair());
         addTestCase("shared survivor group swept while live anchor remains", \sharedGroupWithLiveAnchor());
+        addTestCase("live external generic hashdecl keeper keeps retired cycle and invalidates cache on release (B1/B2)",
+            \externalLiveGenericKeeperPreventsFree());
+        addTestCase("derived-type value keep caches negative search and invalidates on deref (S1)",
+            \derivedKeepNegativeCacheInvalidation());
         addTestCase("control: without inherits", \controls());
         addTestCase("three-hashdecl cycle and list derived-type member", \deeperAndDerivedCycles());
         addTestCase("live values keep cycle alive until released", \liveValueKeepsCycle());
@@ -311,6 +328,100 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         }
         freeRetired();
         assertBackToBaseline(base, "after releasing large-group Anchor");
+    }
+
+    sharedParentChildWithoutWarmup() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # S2: run parent/child shared pair WITHOUT calling baseline()'s warm-up first (QUnit's large survivor
+        # group is live). The quiescent drain in qore_free_retired_cycles() must reclaim the retired pair with
+        # zero permanent residue.
+        freeRetired();
+        hash<auto> before = retirementInfo();
+        for (int i = 0; i < 6; ++i) {
+            hash<auto> h1;
+            hash<auto> h2;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + SharedParentBody, "shared-nowarm");
+                Program c = p.callFunction("makeChild");
+                h1 = p.callFunction("make");
+                delete p;
+                h2 = c.callFunction("make");
+            }
+            assertEq(2, h1.child.x);
+            assertEq(5, h2.child.x);
+            remove h1;
+            remove h2;
+            freeRetired();
+            hash<auto> cur = retirementInfo();
+            assertEq(before."pending declarations", cur."pending declarations",
+                sprintf("no-warmup gen %d: zero pending residue", i));
+            assertEq(before."live mortal derived types", cur."live mortal derived types",
+                sprintf("no-warmup gen %d: zero mortal derived residue", i));
+            assertEq(0, call_function("dbg_cyclic_type_declarations"),
+                sprintf("no-warmup gen %d: zero cyclic declarations", i));
+        }
+    }
+
+    externalLiveGenericKeeperPreventsFree() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # B1 / B2 (extkeep2.q): live Program L declares Box<T>; deleted child returns hash<Box<hash<Node>>>.
+        # Box<hash<Node>> is a live external keeper via qore_type_owner_keep_type_args() (kills M3).
+        # Releasing v while L stays live destroys Box<hash<Node>> and calls type_owner_release_keeps(),
+        # which must invalidate the cycle negative cache so Node/Child are freed while L is still live (kills N1).
+        hash<auto> base = baseline();
+        for (int g = 0; g < 3; ++g) {
+            Program L(PO_NEW_STYLE);
+            L.parse("%modern\n" + ExternalGenericKeeperSrc, "ext-keeper-L");
+            auto v;
+            {
+                Program c = L.callFunction("makeChild");
+                v = c.callFunction("make");
+                delete c;
+            }
+            assertEq(0, freeRetired(), sprintf("extkeep gen %d: live Box<hash<Node>> prevents freeing cycle (kills M3)", g));
+            assertEq(base.pending + 2, retirementInfo()."pending declarations",
+                sprintf("extkeep gen %d: Node and Child stay pending while v lives", g));
+            # Second scan hits negative cache while v still lives
+            assertEq(0, freeRetired(), sprintf("extkeep gen %d: second scan while v lives stays 0", g));
+            assertEq("hash<Box<hash<Node>>>", v.fullType());
+            assertEq(1, v.n);
+            v.v = NOTHING;
+            remove v;
+            # Releasing v while L is STILL live must invalidate the negative cache and free Node + Child (kills N1)
+            assertEq(2, freeRetired(), sprintf("extkeep gen %d: releasing v frees Node and Child while L is live (kills N1)", g));
+            assertEq(base.pending, retirementInfo()."pending declarations",
+                sprintf("extkeep gen %d: zero pending after v released while L lives", g));
+            delete L;
+            freeRetired();
+            assertBackToBaseline(base, sprintf("extkeep gen %d after L deleted", g));
+        }
+    }
+
+    derivedKeepNegativeCacheInvalidation() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # S1: retired cycles kept back by live mortal derived-type values cache negatively across scans and
+        # invalidate via qore_retired_derived_deref_gen when those values are released.
+        hash<auto> base = baseline();
+        list<auto> keep = ();
+        for (int i = 0; i < 4; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairWithListDerived, "derived-keep-" + i);
+            push keep, p.callFunction("makeEmptyList");
+        }
+        assertEq(0, freeRetired(), "first scan while list<hash<Child>> values are live frees 0");
+        assertEq(0, freeRetired(), "second scan (negative cache hit) frees 0");
+        assertEq(base.pending + 8, retirementInfo()."pending declarations",
+            "all 8 retired hashdecls remain pending while derived values live");
+        remove keep;
+        assertEq(8, freeRetired(), "releasing derived values invalidates negative cache and frees all 8 hashdecls");
+        assertBackToBaseline(base, "after releasing derived-type keepers");
     }
 
     controls() {
@@ -607,23 +718,27 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         if (skipNoDebug()) {
             return;
         }
-        # Inject std::bad_alloc at Phase 1, Phase 2, and cache eviction in qore_free_retired_cycles():
-        # each must leave the cycle intact and allow a subsequent scan to free it cleanly with no leaks.
+        # Inject std::bad_alloc at Phase 1 (first + mid-phase 2nd snapshot), Phase 2 (first + mid-phase 2nd
+        # derived type), and cache eviction in qore_free_retired_cycles(): each must leave the cycle intact
+        # and allow a subsequent scan to free it cleanly with no leaks.
         foreach hash<auto> tc in ((
-            {"name": "phase 1", "point": QRAP_CYCLE_PHASE1},
-            {"name": "phase 2", "point": QRAP_CYCLE_PHASE2},
-            {"name": "cache evict", "point": QRAP_CACHE_EVICT},
+            {"name": "phase 1 (1st)", "point": QRAP_CYCLE_PHASE1, "count": 1, "npairs": 1},
+            {"name": "phase 1 (mid-phase 2nd)", "point": QRAP_CYCLE_PHASE1, "count": 2, "npairs": 2},
+            {"name": "phase 2 (1st)", "point": QRAP_CYCLE_PHASE2, "count": 1, "npairs": 1},
+            {"name": "phase 2 (mid-phase 2nd)", "point": QRAP_CYCLE_PHASE2, "count": 2, "npairs": 2},
+            {"name": "cache evict", "point": QRAP_CACHE_EVICT, "count": 1, "npairs": 1},
         )) {
             hash<auto> base = baseline();
-            {
+            int expected = tc.npairs * 2;
+            for (int k = 0; k < tc.npairs; ++k) {
                 Program p(PO_NEW_STYLE);
-                p.parse("%modern\n" + PairWithInherits, "oom-" + tc.name);
+                p.parse("%modern\n" + PairWithInherits, "oom-" + tc.name + "-" + k);
             }
             hash<auto> retired = retirementInfo();
-            assertEq(base.pending + 2, retired."pending declarations",
-                sprintf("OOM %s: both retired hashdecls are pending before scan", tc.name));
+            assertEq(base.pending + expected, retired."pending declarations",
+                sprintf("OOM %s: all %d retired hashdecls are pending before scan", tc.name, expected));
             on_exit call_function("dbg_type_retirement_fail_alloc_at", tc.point, 0);
-            call_function("dbg_type_retirement_fail_alloc_at", tc.point, 1);
+            call_function("dbg_type_retirement_fail_alloc_at", tc.point, tc.count);
             # dbg_type_retirement_free() runs two passes (in-wait and post-wait): the first hits the injected
             # std::bad_alloc (returning 0 without leaking or corrupting state); the second may already recover.
             freeRetired();
@@ -634,8 +749,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
                 after_oom."pending declarations" + after_oom."freed declarations" - retired."freed declarations",
                 sprintf("OOM %s: no declaration is lost after failed allocation", tc.name));
             freeRetired();
-            assertEq(base.freed + 2, retirementInfo()."freed declarations",
-                sprintf("OOM %s: both retired hashdecls are freed on recovery", tc.name));
+            assertEq(base.freed + expected, retirementInfo()."freed declarations",
+                sprintf("OOM %s: all %d retired hashdecls are freed on recovery", tc.name, expected));
             assertBackToBaseline(base, "OOM " + tc.name);
         }
     }

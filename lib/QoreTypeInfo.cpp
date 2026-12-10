@@ -1677,8 +1677,11 @@ static void type_owner_keep(QoreTypeOwner* keeper, QoreTypeOwner* n) {
 //! Generation of retired_type_owners and negative cache for qore_free_retired_cycles(), guarded by ctl (qore#8923)
 static uint64_t retired_type_owners_gen = 0;
 static uint64_t cycle_search_neg_gen = 0;
+static uint64_t cycle_search_neg_deref_gen = 0;
 static uint64_t cycle_search_neg_min_epoch = 0;
 static bool cycle_search_neg_valid = false;
+//! Monotonic counter bumped when a reference to an already-retired derived type is released (qore#8923)
+static std::atomic<uint64_t> qore_retired_derived_deref_gen{0};
 
 static inline void type_owner_cycle_cache_invalidate() {
     ++retired_type_owners_gen;
@@ -1886,6 +1889,10 @@ static void type_owner_group_hold(QoreTypeOwnerGroup* g, QoreTypeOwner* owner,
     owner->refTypeOwner();
     owner->type_owner_group_hold = true;
     if (++g->holds_since_sweep < std::max<size_t>(1, g->members.size() / 2)) {
+        // Mark retirement pending so qore_type_retirement_free() drains this group on the next quiescent pass (qore#8923)
+        if (!qore_type_retirement_pending.load(std::memory_order_relaxed)) {
+            qore_type_retirement_pending.store(true, std::memory_order_release);
+        }
         return;
     }
     g->holds_since_sweep = 0;
@@ -3070,8 +3077,11 @@ void qore_deref_derived_type(const QoreTypeInfo* ti) {
     // the next scan examines the groups of retired derived types again; the flag is cleared only under the type lock
     // when no retired declaration is left, so it stays set while this type's declaration is retired: it is only
     // written when it is not set, so that threads that release values of retired types do not all write its line
-    if (retired && !qore_type_retirement_pending.load(std::memory_order_relaxed)) {
-        qore_type_retirement_pending.store(true, std::memory_order_release);
+    if (retired) {
+        qore_retired_derived_deref_gen.fetch_add(1, std::memory_order_release);
+        if (!qore_type_retirement_pending.load(std::memory_order_relaxed)) {
+            qore_type_retirement_pending.store(true, std::memory_order_release);
+        }
     }
 #ifdef DEBUG
     if (held) {
@@ -4404,13 +4414,40 @@ static bool type_owner_any_retired_extra_ref() {
 
     @return the number of declarations freed
 */
+//! Drains any live survivor groups with un-swept amortized holds so retired declarations (cyclic or not)
+//! do not remain permanently stranded in a large live group (e.g. QUnit) after their external refs drop (qore#8923)
+static bool qore_drain_unswept_groups() {
+    std::vector<QoreTypeOwner*> sweep_release;
+    {
+        AutoLocker al(ctl);
+        try {
+            for (QoreTypeOwnerGroup* g : type_owner_groups) {
+                if (g->live && g->holds_since_sweep) {
+                    std::set<QoreTypeOwner*> reach = type_owner_group_reach(g);
+                    g->holds_since_sweep = 0;
+                    type_owner_group_sweep(g, reach, sweep_release);
+                }
+            }
+        } catch (std::bad_alloc&) {
+            // Leave remaining groups unswept; a later scan retries.
+        }
+    }
+    if (!sweep_release.empty()) {
+        type_owner_release(sweep_release);
+        return true;
+    }
+    return false;
+}
+
 static size_t qore_free_retired_cycles() {
     uint64_t start_gen = 0;
+    uint64_t start_deref_gen = qore_retired_derived_deref_gen.load(std::memory_order_acquire);
     uint64_t cached_neg_min_epoch = 0;
     {
         AutoLocker al(ctl);
         start_gen = retired_type_owners_gen;
-        if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen) {
+        if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen
+                && cycle_search_neg_deref_gen == start_deref_gen) {
             if (!cycle_search_neg_min_epoch) {
                 return 0;
             }
@@ -4424,21 +4461,20 @@ static size_t qore_free_retired_cycles() {
         }
         AutoLocker al(ctl);
         if (cycle_search_neg_valid && cycle_search_neg_gen == start_gen
+                && cycle_search_neg_deref_gen == start_deref_gen
                 && cycle_search_neg_min_epoch == cached_neg_min_epoch) {
             cycle_search_neg_valid = false;
         }
         start_gen = retired_type_owners_gen;
+        start_deref_gen = qore_retired_derived_deref_gen.load(std::memory_order_acquire);
     }
     std::vector<const QoreTypeInfo*> immortal;
     bool have_candidates = false;
-    bool had_live_derived = false;
     try {
         std::vector<std::pair<QoreTypeOwner*, std::unique_ptr<QoreDerivedGroupSnapshot>>> fresh;
         AutoLocker al(ctl);
-#ifdef DEBUG
-        qore_dbg_retirement_alloc(QRAP_CYCLE_PHASE1);
-#endif
         start_gen = retired_type_owners_gen;
+        start_deref_gen = qore_retired_derived_deref_gen.load(std::memory_order_acquire);
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         // Phase 1: find retired declarations whose only keepers are other retired declarations and whose mortal
         // derived types (if any) are all unreferenced and non-immortal
@@ -4453,6 +4489,9 @@ static size_t qore_free_retired_cycles() {
             }
             std::unique_ptr<QoreDerivedGroupSnapshot> snap(new QoreDerivedGroupSnapshot {
                 o->type_owner_derived_link_gen, 0, now, {}});
+#ifdef DEBUG
+            qore_dbg_retirement_alloc(QRAP_CYCLE_PHASE1);
+#endif
             bool ok = true;
             for (QoreDerivedTypeLink* l = o->type_owner_derived_head; l; l = l->next) {
                 if (l->type->isImmortalDerived()) {
@@ -4464,7 +4503,6 @@ static size_t qore_free_retired_cycles() {
                 }
                 QoreTypeRefCounts counts;
                 if (l->type->readRefCounts(counts)) {
-                    had_live_derived = true;
                     ok = false;
                     break;
                 }
@@ -4502,9 +4540,12 @@ static size_t qore_free_retired_cycles() {
                 f.first->type_owner_derived_snap = std::move(f.second);
             }
         }
-        if (!have_candidates && !had_live_derived && immortal.empty() && !qore_type_orphanings_active
-                && retired_type_owners_gen == start_gen && !type_owner_any_retired_extra_ref()) {
+        if (!have_candidates && immortal.empty() && !qore_type_orphanings_active
+                && retired_type_owners_gen == start_gen
+                && qore_retired_derived_deref_gen.load(std::memory_order_acquire) == start_deref_gen
+                && !type_owner_any_retired_extra_ref()) {
             cycle_search_neg_gen = start_gen;
+            cycle_search_neg_deref_gen = start_deref_gen;
             cycle_search_neg_min_epoch = 0;
             cycle_search_neg_valid = true;
         }
@@ -4555,9 +4596,6 @@ static size_t qore_free_retired_cycles() {
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         bool snap_changed = false;
         try {
-#ifdef DEBUG
-            qore_dbg_retirement_alloc(QRAP_CYCLE_PHASE2);
-#endif
             to_free = type_owner_find_closed_retired_set([&](QoreTypeOwner* o) {
                 if (min_epoch && min_epoch < o->type_owner_retire_epoch) {
                     return true;
@@ -4569,7 +4607,11 @@ static size_t qore_free_retired_cycles() {
                     return true;
                 }
                 QoreDerivedGroupSnapshot* snap = o->type_owner_derived_snap.get();
-                if (!snap || snap->epoch > scan_epoch || (min_epoch && min_epoch < snap->epoch)) {
+                if (!snap || snap->epoch > scan_epoch) {
+                    snap_changed = true;
+                    return true;
+                }
+                if (min_epoch && min_epoch < snap->epoch) {
                     return true;
                 }
                 bool same = now - snap->taken <= QORE_DERIVED_GROUP_MAX_WINDOW
@@ -4599,6 +4641,9 @@ static size_t qore_free_retired_cycles() {
             });
             for (QoreTypeOwner* o : to_free) {
                 for (QoreDerivedTypeLink* l = o->type_owner_derived_head; l; l = l->next) {
+#ifdef DEBUG
+                    qore_dbg_retirement_alloc(QRAP_CYCLE_PHASE2);
+#endif
                     dead.insert(l->type);
                 }
             }
@@ -4610,9 +4655,12 @@ static size_t qore_free_retired_cycles() {
             return 0;
         }
         if (to_free.empty()) {
-            if (min_epoch && !snap_changed && !had_live_derived && immortal.empty() && !qore_type_orphanings_active
-                    && retired_type_owners_gen == start_gen && !type_owner_any_retired_extra_ref()) {
+            if (min_epoch && !snap_changed && immortal.empty() && !qore_type_orphanings_active
+                    && retired_type_owners_gen == start_gen
+                    && qore_retired_derived_deref_gen.load(std::memory_order_acquire) == start_deref_gen
+                    && !type_owner_any_retired_extra_ref()) {
                 cycle_search_neg_gen = start_gen;
+                cycle_search_neg_deref_gen = start_deref_gen;
                 cycle_search_neg_min_epoch = min_epoch;
                 cycle_search_neg_valid = true;
             }
@@ -4688,8 +4736,15 @@ size_t qore_type_retirement_free() {
             // the candidates are read before the threads are scanned (see qore_type_retirement_info())
             std::vector<std::pair<QoreTypeOwner*, uint64_t>> candidates;
             bool has_kept = false;
+            bool has_unswept_groups = false;
             {
                 AutoLocker al(ctl);
+                for (QoreTypeOwnerGroup* g : type_owner_groups) {
+                    if (g->live && g->holds_since_sweep) {
+                        has_unswept_groups = true;
+                        break;
+                    }
+                }
                 for (QoreTypeOwner* o : retired_type_owners) {
                     if (o->type_owner_kept_by) {
                         has_kept = true;
@@ -4705,11 +4760,14 @@ size_t qore_type_retirement_free() {
                     candidates.emplace_back(o, o->type_owner_retire_epoch);
                     }
                 }
-                if (retired_type_owners.empty()) {
+                if (retired_type_owners.empty() && !has_unswept_groups) {
                     qore_type_retirement_pending.store(false, std::memory_order_relaxed);
                 }
             }
             if (candidates.empty()) {
+                if (has_unswept_groups && qore_drain_unswept_groups()) {
+                    continue;
+                }
                 if (has_kept) {
                     size_t cyc = qore_free_retired_cycles();
                     if (cyc) {
@@ -4756,6 +4814,9 @@ size_t qore_type_retirement_free() {
                 }
             }
             if (to_free.empty()) {
+                if (has_unswept_groups && qore_drain_unswept_groups()) {
+                    continue;
+                }
                 if (has_kept) {
                     size_t cyc = qore_free_retired_cycles();
                     if (cyc) {
