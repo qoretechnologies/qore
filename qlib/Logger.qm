@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.1";
+    version = "1.2";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -286,6 +286,11 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_2 v1.2
+    Security behaviour change: a module that depends on it requires <tt>Logger >= 1.2</tt>.
+    - the \c %%E{VAR} field of the file names of the file appenders gives no value of the host's environment for an
+      appender that code restricted from external information created (see @ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>)
 
     @section logger_v1_1 v1.1
     - added @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper", a logger wrapper that masks everything that it

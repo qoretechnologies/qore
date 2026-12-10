@@ -3041,7 +3041,12 @@
       - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
         a ping and can be stopped with a timeout that reports the ping tasks still running (see
         @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
-      - see @ref connectionprovider_3_1 for all changes
+      - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" lent to code whose file system policy
+        refuses its directory does not name the directory in its errors (see @ref connectionprovider_3_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9177">issue 9177</a>)
+      - a lent connection gives its information to code that may not load modules (see @ref connectionprovider_3_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9178">issue 9178</a>)
+      - see @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3298,7 +3303,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - see @ref logger_v1_1 for all changes
+      - the \c %%E{VAR} field of a file appender's names gives no host environment for code restricted from external
+        information (see @ref logger_v1_2; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
+      - see @ref logger_v1_2 and @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -3562,6 +3569,8 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - the functions that read host information for their caller give code restricted from external information none
+        of it (see @ref util_3_1; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
