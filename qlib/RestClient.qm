@@ -40,7 +40,7 @@
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) RestSchemaValidator >= 2.5
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires(reexport) Logger
@@ -353,6 +353,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       that may not read external information use the CA certificates that TLS connections trusted by default at
       the first such use
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+    - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
+      which can be shared or published and immutable: the validator uses them in the client's view of it (see
+      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section restclientv2_9 RestClient v2.9
     - logged OpenAPI 3 and Swagger schema locations during connection pings now mask URLs with
@@ -432,10 +436,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       the client; the ping of a REST connection whose \c ping_path is the URL of another origin is made with it, and
       a token of the connection in its refresh window is refreshed on its own origin first
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
-      which can be shared or published and immutable: the validator uses them in the client's view of it (see
-      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
-      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -3545,7 +3545,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
         @return the value that \a code returns
 
-        @since RestClient 2.7
+        @since RestClient 2.10
     */
     auto runInValidatorView(code code) {
         if (!exists validator) {

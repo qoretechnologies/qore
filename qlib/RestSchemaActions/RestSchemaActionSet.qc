@@ -301,7 +301,7 @@ public class RestSchemaActionSet inherits DataProvider::PublishedSchemaObject {
         # (qore#7714)
         foreach hash<auto> i in (opmap.pairIterator()) {
             if (i.value.isResponseTypeDeferred()) {
-                output_type_callbacks{i.key} = RestSchemaActionSet::makeOutputTypeCallback(i.value);
+                output_type_callbacks{i.key} = RestSchemaActionSet::makeOutputTypeCallback(i.value, schema);
             }
         }
         ++construction_count;
@@ -494,16 +494,28 @@ DataProviderActionCatalog::getActions("Stripe");
         # created when the set was built (qore#7714)
         AutoLock al(callback_lock);
         return output_type_callbacks{action}
-            ?? (output_type_callbacks{action} = RestSchemaActionSet::makeOutputTypeCallback(op));
+            ?? (output_type_callbacks{action} = RestSchemaActionSet::makeOutputTypeCallback(op, schema));
     }
 
     #! Returns a new callback building an operation's output type
-    /** Static, so that the closure refers to the operation only and the set holding it creates no reference
-        cycle
+    /** Static, so that the closure refers to the operation and the schema only and the set holding it creates no
+        reference cycle
+
+        An output type that is already committed when the catalog calls the callback (another thread read it from the
+        operation first, or committed it while this thread waited for the schema's type build lock) is named for the
+        catalog's batch with the schema as its owner and nothing to commit: the batch then walks it with the schema's
+        type build lock held, as it walks a deferred type, so that a type build of another thread, which writes the
+        schema, does not make the walk fail as busy (qore#6947)
     */
-    private static code makeOutputTypeCallback(RestSchemaActionOperation op) {
+    private static code makeOutputTypeCallback(RestSchemaActionOperation op, AbstractRestSchemaValidator schema) {
         return *AbstractDataProviderType sub () {
-            return op.getResponseType();
+            *AbstractDataProviderType rv = op.getResponseType();
+            # a deferred type is still pending: it is committed by the batch
+            if (rv && !op.isResponseTypePending() && SandboxManager::isSharedObject(op)
+                    && SandboxManager::isRegisteredObject(op)) {
+                DataProvider::deferPublishedObject(rv, sub () {}, schema);
+            }
+            return rv;
         };
     }
 

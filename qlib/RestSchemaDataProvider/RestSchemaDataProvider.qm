@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider
-%requires(reexport) RestSchemaValidator
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) Swagger
 %requires(reexport) OpenApi3
@@ -41,7 +41,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4";
+    version = "2.5";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -92,6 +92,10 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_5 RestSchemaDataProvider v2.5
+    - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider::setConsumes() "RestSchemaRequestDataProvider::setConsumes()"
+      raises \c SCHEMA-PUBLISHED-ERROR for an operation of a published schema, which is immutable (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection restschemamdataprovider_v2_4 RestSchemaDataProvider v2.4
     - initial release

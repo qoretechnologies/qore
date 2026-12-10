@@ -134,7 +134,7 @@ public class PublishedSchemaObject inherits Qore::Serializable {
 
         @return the value that \a publish returns
 
-        @since DataProvider 3.14
+        @since DataProvider 3.20
     */
     auto runPublication(code publish) {
         return publish();
@@ -154,7 +154,7 @@ public class PublishedSchemaObject inherits Qore::Serializable {
 
         @return the value that \a code returns
 
-        @since DataProvider 3.14
+        @since DataProvider 3.20
     */
     private static auto runWithSchemaLock(code code) {
         _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
@@ -1244,7 +1244,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
 
-        @since DataProvider 3.13
+        @since DataProvider 3.20
     */
     static freezePublishedObjects(auto value) {
         DataProvider::publishObjects(value, False);
@@ -1258,7 +1258,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the check
 
-        @since DataProvider 3.13
+        @since DataProvider 3.20
     */
     static checkPublication(auto value) {
         DataProvider::publishObjects(value, True);
@@ -1290,7 +1290,9 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         commits run under it; see @ref dataprovider_deferred_output_type_publication.
 
         @param value the value to publish with the batch
-        @param commit the code that stores \a value; called with no arguments after the batch was published
+        @param commit the code that stores \a value; called with no arguments after the batch was published, with the
+        lock of \a owner held, if given: it must not use the action catalog, whose changes and released values would
+        then be delivered and released with that lock held
         @param owner the shared object whose state \a commit changes and whose writers the walk of \a value is to
         exclude (such as the schema that built the value); @ref nothing for none
 
@@ -1300,7 +1302,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         nested in it, the caller is sandboxed, or the batch holds a value of another owner): the caller publishes
         \a value itself
 
-        @since DataProvider 3.14
+        @since DataProvider 3.20
     */
     static bool deferPublishedObject(auto value, code commit, *PublishedSchemaObject owner) {
         if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
@@ -1324,11 +1326,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Returns @ref True if the calling thread holds a lock recorded by PublishedSchemaObject::runWithSchemaLock()
-    /** A schema module records its lock only through that method, whose record ends with its call, so code that a
-        sandbox governs cannot change the record of a thread: it can add a record for a call of its own (in which the
-        catalog then collects no batch, which only costs time), and end none
+    /** A schema module records its lock only through that method, which is private and whose record ends with its
+        call; code that a sandbox governs cannot call it (a class that sandboxed code declares cannot use the private
+        methods of a class that trusted code declared), so it can neither add nor end a record of a thread
 
-        @since DataProvider 3.14
+        @since DataProvider 3.20
     */
     static bool holdsSchemaLock() {
         return _dp_schema_locks > 0;

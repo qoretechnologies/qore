@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.20
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -112,6 +112,17 @@ module RestSchemaValidator {
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
+    @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
+    - a published schema, one that a process-wide publication registered and shares with every Program, is immutable:
+      its public mutators (such as
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "AbstractRestSchemaValidator::setBasePath()"
+      and @ref RestSchemaValidator::AbstractRestSchemaValidator::setLogger() "setLogger()") raise
+      \c SCHEMA-PUBLISHED-ERROR, and the code that uses it keeps its own base path and logger in a view (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a shared or published schema object fills its validation caches when it is created, copied or deserialized, and
+      validation no longer writes to it (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
     @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
     - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
       annotated @ref RestSchemaValidator::AbstractRestSchemaValidator::setTimeZoneLocale() "setTimeZoneLocale()",
@@ -141,13 +152,6 @@ module RestSchemaValidator {
       (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
-    - a published schema, one that a process-wide publication registered and shares with every Program, is immutable:
-      its public mutators (such as
-      @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "AbstractRestSchemaValidator::setBasePath()"
-      and @ref RestSchemaValidator::AbstractRestSchemaValidator::setLogger() "setLogger()") raise
-      \c SCHEMA-PUBLISHED-ERROR, and the code that uses it keeps its own base path and logger in a view (see
-      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
-      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
     - @ref RestSchemaValidator::RestSchemaLoader::fromFile() "RestSchemaLoader::fromFile()" raises
       \c PERMISSION-DENIED for a file of code restricted from the file system (see @ref sandbox_caller_domains;
@@ -413,7 +417,7 @@ public namespace RestSchemaValidator {
     }
 
     #! The settings of one user of a schema: its base path and logger (see AbstractRestSchemaValidator::runInView())
-    /** @since RestSchemaValidator 2.5
+    /** @since RestSchemaValidator 2.7
     */
     public hashdecl RestSchemaViewInfo {
         #! the base path of the user, which replaces the schema's own; an empty string clears it; @ref nothing "NOTHING"
@@ -4333,7 +4337,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.7
         */
         auto runPublication(code publish) {
             SandboxManager::checkSharedObjectCallback(self, publish, "run a publication");
@@ -4948,7 +4952,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             logger of a schema that its sandbox did not create
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.7
         */
         setLogger(*LoggerInterface logger) {
             AbstractRestSchemaValidator::checkNotPublished(self, "set the logger");
@@ -4963,12 +4967,17 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             keeps the settings that it does not give from the view of this schema around it.  Other threads see the
             schema unchanged.
 
+            A view applies to all code that uses the schema in the thread while \a code runs, also to code of another
+            user that runs there (such as host code that \a code calls, and that uses the same schema through a REST
+            client without a base path or logger of its own): that code then gets the base path of the view and logs
+            to its logger.
+
             @param view the base path and logger of the user
             @param code the code to run, called with no arguments
 
             @return the value that \a code returns
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.7
         */
         auto runInView(hash<RestSchemaViewInfo> view, code code) {
             # the settings that the view does not give are those of the view around it, if any; an untyped hash, as
@@ -5012,7 +5021,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw SCHEMA-PUBLISHED-ERROR the object is published
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.7
         */
         static checkNotPublished(object obj, string action) {
             if (SandboxManager::isRegisteredObject(obj) && SandboxManager::isSharedObject(obj)) {
@@ -5039,7 +5048,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         #! Returns the base path that the request processing uses: the view's, if one sets it, or \a own
         /** @param own the base path of the schema itself (@ref nothing "NOTHING" if it has none)
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.7
         */
         private *string getEffectiveBasePath(*string own) {
             # no further call when the thread runs no view, as on the validation path

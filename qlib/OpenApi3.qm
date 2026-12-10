@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.6
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.20
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -384,6 +384,13 @@ or a date, and a \c date-time string property of an object alternative a date
     - The JSON body of an error response can be given with field lines and a type on its \c \@error in a
       @ref openapi3_schema_block "schema block"
       (<a href="https://github.com/qoretechnologies/qore/issues/9074">issue 9074</a>).
+    - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
+      and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the discriminator mappings of a schema are resolved when its document is built; the resolved mappings that
+      serialized data carries are used only if the data is trusted, as are the external references of the document
+      (see @ref OpenApi3::OpenApi3Schema::externalReferencesTrusted() "OpenApi3Schema::externalReferencesTrusted()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
     @section openapi3_1_1 OpenApi3 v1.1
     - a deserialized schema reads the files of its external references only if trusted code of the same process
@@ -1257,7 +1264,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
         @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
 
-        @since OpenApi3 1.0
+        @since OpenApi3 1.2
     */
     auto runPublication(code publish) {
         return AbstractRestSchemaValidator::runPublication(publish);
@@ -2512,6 +2519,18 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
+    }
+
+    #! Returns @ref True if the external references of the document are trusted
+    /** They are trusted if trusted code built the document, or deserialized data of it that trusted code of this
+        process serialized (see
+        @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences"); the discriminator
+        mappings that the serialized data of its schema objects carries are used only then (qore#9182)
+
+        @since OpenApi3 1.2
+    */
+    bool externalReferencesTrusted() {
+        return ext_refs ? ext_refs.isTrusted() : False;
     }
 
     #! Copies the document without its type cache, which a copy builds for itself
@@ -6300,6 +6319,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! Resolved discriminator branches, retained when the weak document reference is serialized away
         hash<string, SchemaObject> mappedSchemas = {};
 
+        #! @ref True if the branches in mappedSchemas were restored from serialized data: they are used only if the
+        #! data of the document is trusted, or if the document is not there (qore#9182)
+        transient bool mappings_restored = False;
+
         #! The data type of the schema as a union alternative, if it differs from its data type
         *AbstractDataProviderType alternativeDataType;
 
@@ -6389,6 +6412,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        mappings_restored = boolean(mappedSchemas);
         if (SandboxManager::createsSharedObjects()) {
             remove alternativeDataType;
         }
@@ -7299,7 +7323,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         to it; validation follows mapping edges with the same value, so such a cycle never terminates
     */
     private SchemaObject getDiscriminatorSchema(string key) {
-        if (mappedSchemas{key}) {
+        # a branch that serialized data carries is used only if the data of the document is trusted, as are the
+        # external references of the document (qore#9182); without its document, the schema object resolves nothing
+        if (mappedSchemas{key} && (!mappings_restored || !exists openapi3 || openapi3.externalReferencesTrusted())) {
             return mappedSchemas{key};
         }
         OpenApi3Schema doc = getLiveDocument();

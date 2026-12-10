@@ -304,9 +304,8 @@ results of each app in one walk:
   batch of its own (the batch is removed while its callbacks run), and for sandboxed callers: the caller then
   publishes the value itself. A resolution in a thread that holds an owner lock (`DataProvider::holdsSchemaLock()`:
   a thread-local count that `runTypeBuild()` and `runPublication()` keep through the private
-  `PublishedSchemaObject::runWithSchemaLock()`, whose record ends with its call, so that code a sandbox governs can
-  add a record for a call of its own, which only makes its resolutions collect no batch, and end none) collects no
-  batch.
+  `PublishedSchemaObject::runWithSchemaLock()`, whose record ends with its call; code that a sandbox governs cannot
+  call it, so it can neither add nor end a record) collects no batch.
 - the build lock across the publication (`publishAppBatch()`): the values of an app are published in groups, one walk
   each: first those of the actions whose deferred values name no owner, then one group per owner (an action goes with
   the owner of its first deferred value). A group with an owner is walked in

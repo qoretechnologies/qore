@@ -116,6 +116,8 @@ public class ValidationCacheWritesTest inherits QUnit::Test {
             + "schema object is not cached", \discriminatorTest());
         addTestCase("OpenAPI 3 discriminator mappings: the schema objects that resolving a mapping creates in the build "
             + "have their own mappings resolved", \nestedDiscriminatorTest());
+        addTestCase("OpenAPI 3 discriminator mappings: a mapped schema object that cannot be built fails the validation "
+            "that needs it, not the build of the document", \failedMappingTest());
         set_return_value(main());
     }
 
@@ -302,6 +304,42 @@ public class ValidationCacheWritesTest inherits QUnit::Test {
         hash<auto> v = {"kind": "shark", "bites": True};
         fish.check(False, True, "/p", "POST", "body", \v);
         assertEq(("shark",), keys TestSchemaObjectMappings::get(fish));
+    }
+
+    failedMappingTest() {
+        # Fish, in an external document, has a mapping of its own (resolving Pet's mapping registers it for the
+        # resolution of the build) and an invalid readOnly, so its constructor fails after it registered
+        string ext = make_json({
+            "Fish": {
+                "type": "object",
+                "readOnly": "not a boolean",
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {"propertyName": "kind", "mapping": {"shark": "ext.json#/Shark"}},
+            },
+            "Shark": {"type": "object", "properties": {"kind": {"type": "string"}}},
+        });
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "t", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {
+                "Pet": {
+                    "type": "object",
+                    "required": ("kind",),
+                    "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {"fish": "ext.json#/Fish"}},
+                },
+            }},
+        }), True, {"try_import": string sub (string name) { return ext; }});
+        # the document is built
+        assertTrue(doc.isLoadComplete());
+        OpenApi3::SchemaObject pet = doc.components.schemas.Pet;
+        assertEq(NOTHING, TestSchemaObjectMappings::get(pet).fish, "the mapping is not resolved");
+        # the validation that needs the mapping fails with the error of the schema object
+        hash<auto> v = {"kind": "fish"};
+        assertThrows("INVALID-FIELD-TYPE", \pet.check(), (False, True, "/p", "POST", "body", \v));
+        # and again: the failure is not cached
+        assertThrows("INVALID-FIELD-TYPE", \pet.check(), (False, True, "/p", "POST", "body", \v));
     }
 
     #! Returns a minimal OpenAPI 3 document

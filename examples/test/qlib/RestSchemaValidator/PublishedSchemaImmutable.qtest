@@ -39,6 +39,7 @@ public class PublishedSchemaImmutableTest inherits QUnit::Test {
     constructor() : Test("PublishedSchemaImmutableTest", "1.0") {
         addTestCase("the mutators of a published schema raise SCHEMA-PUBLISHED-ERROR", \refusalTest());
         addTestCase("the mutators of a schema that is not published change it", \unpublishedTest());
+        addTestCase("a type build of a published schema creates and caches schema objects", \typeBuildTest());
         addTestCase("a view gives a base path and a logger to the code that runs in it", \viewTest());
         addTestCase("the REST clients and handlers keep their base path and logger in a view", \clientsTest());
         set_return_value(main());
@@ -97,6 +98,20 @@ public class PublishedSchemaImmutableTest inherits QUnit::Test {
         return schema instanceof SwaggerSchema
             ? cast<SwaggerSchema>(schema).definitions{name}
             : cast<OpenApi3Schema>(schema).components.schemas{name};
+    }
+
+    #! creates a schema object of the given schema, which caches it in the document
+    static object newSchemaObject(AbstractRestSchemaValidator schema, string name, hash<auto> def) {
+        if (schema instanceof SwaggerSchema) {
+            return Swagger::SchemaObject::newSchemaObject(name, def, cast<SwaggerSchema>(schema));
+        }
+        return OpenApi3::SchemaObject::newSchemaObject(name, def, cast<OpenApi3Schema>(schema));
+    }
+
+    #! the schema object that the document caches for the given name and definition, if any
+    static *object cachedSchemaObject(AbstractRestSchemaValidator schema, string name, hash<auto> def) {
+        string hash_str;
+        return schema.tryGetSchemaObject(name, def, \hash_str);
     }
 
     #! the operation of the test schema
@@ -186,6 +201,25 @@ public class PublishedSchemaImmutableTest inherits QUnit::Test {
             AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
             assertThrows("SCHEMA-PUBLISHED-ERROR", \schema.setBasePath(), schema.getBasePath());
             assertThrows("SCHEMA-PUBLISHED-ERROR", \schema.setLogger(), NOTHING);
+        }
+    }
+
+    typeBuildTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string fmt = openapi3 ? "OpenAPI 3" : "Swagger";
+            AbstractRestSchemaValidator schema = PublishedSchemaImmutableTest::publish(openapi3);
+            hash<auto> def = {"type": "object", "properties": {"n": {"type": "integer"}}};
+            # outside a type build, creating a schema object, which caches it in the document, is refused
+            assertThrows("SCHEMA-PUBLISHED-ERROR", "cache a schema object",
+                \PublishedSchemaImmutableTest::newSchemaObject(), (schema, "Outside", def), fmt);
+            # a type build creates and caches it: the build holds the schema's type build lock
+            object so;
+            schema.runTypeBuild(sub () {
+                so = PublishedSchemaImmutableTest::newSchemaObject(schema, "InBuild", def);
+            });
+            assertEq(("n",), keys so.properties, fmt);
+            assertTrue(PublishedSchemaImmutableTest::cachedSchemaObject(schema, "InBuild", def) === so,
+                fmt + ": the type build cached the schema object");
         }
     }
 

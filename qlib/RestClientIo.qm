@@ -28,11 +28,11 @@
 
 %requires Logger
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.10
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo
 %requires(reexport) HttpClientStreamingIo
-%requires(reexport) RestSchemaValidator >= 2.5
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
@@ -254,6 +254,10 @@ resp = rc.restGet("/api/data");
       \c "@#" URL forms, and invalid-encoding URLs are masked consistently; its masked password placeholder changed
       from \c "***" to \c "<masked>"
       (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+    - a client no longer sets the base path of its options in its schema validator, which can be shared or published
+      and immutable: the validator uses it in the client's view of it (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection restclientio_v1_0 Version 1.0
     - initial release

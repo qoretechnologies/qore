@@ -2012,6 +2012,21 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       blocks is no longer aggregated row by row from its second block on, also with \c first() and \c last(), when
       its group-by fields are whole numbers, strings or booleans
       (<a href="https://github.com/qoretechnologies/qore/issues/9457">issue 9457</a>)
+    - the data types, fields and schema objects that a process-wide catalog or registry stores are published:
+      shared with every Program and immutable (see
+      @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"); a value
+      that cannot be published raises \c DATA-PROVIDER-REGISTRATION-DENIED, and one that another thread holds raises
+      \c SANDBOX-REGISTRATION-BUSY, which can be retried; either leaves the previous entry in place
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - actions that share a schema are registered as one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()", and the deferred output
+      types that a getter resolves are published per application (see
+      @ref dataprovider_deferred_output_type_publication), each in one publication walk; a shared object adds the
+      values that an output-type callback builds to that walk with
+      @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()", and the catalog publishes
+      them with the lock of their owner held, such as the type build lock of a REST schema (see
+      @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section dataprovider_v3_19 DataProvider v3.19
     - the tenant build modules of @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
@@ -2089,15 +2104,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
-    - actions that share a schema are registered as one list with
-      @ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()", and the deferred output
-      types that a getter resolves are published per application (see
-      @ref dataprovider_deferred_output_type_publication), each in one publication walk; a shared object adds the
-      values that an output-type callback builds to that walk with
-      @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()", and the catalog publishes
-      them with the lock of their owner held, such as the type build lock of a REST schema (see
-      @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()")
-      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
       denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and
       \c APP-SANDBOX-ACCESS-DENIED) with their original code and description during app-action provider resolution

@@ -88,6 +88,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             "references", \identityTest(), "OpenApi3");
         addTestCase("Swagger: data of other content with the identity of a sealed document reads only its sealed "
             "references", \identityTest(), "Swagger");
+        addTestCase("OpenAPI 3: the discriminator mappings that data carries are used only if it is trusted",
+            \mappingTest());
         addTestCase("restricted code: its deserialization reads no files; its references are never sealed",
             \restrictedCodeTest());
         addTestCase("the key of the seals cannot be read by sandboxed or restricted code", \keySecrecyTest());
@@ -380,6 +382,50 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         return data;
     }
 
+    #! Removes the given key from the serialized hashes of a schema whose value is not a string (the branches of
+    #! discriminator mappings that the data carries), in place
+    static hash<auto> dropCarried(hash<auto> data, string key) {
+        foreach string k in (keys data._index) {
+            if (data._index{k}.typeCode() != NT_HASH || !data._index{k}.hasKey("_members")
+                    || data._index{k}._members.typeCode() != NT_HASH) {
+                continue;
+            }
+            if (data._index{k}._members.hasKey(key) && data._index{k}._members{key}.typeCode() != NT_STRING) {
+                remove data._index{k}._members{key};
+            }
+        }
+        return data;
+    }
+
+    #! the discriminator mappings that data carries are used only if it is trusted (qore#9182)
+    mappingTest() {
+        # the build resolves the mapping from the file (qore#6947), so the data carries the mapped schema object
+        string src = make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "m", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {"Pet": {
+                "type": "object",
+                "required": ("kind",),
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {"propertyName": "kind", "mapping": {"cat": "pets.json#/Cat"}},
+            }}},
+        });
+        hash<auto> data = Serializable::serializeToData(OpenApi3Loader::fromString(src, True, {"def_path": dir}));
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        # sealed data: the carried mapping is used
+        OpenApi3Schema s = restore(data);
+        s.getSchemaObjectAt("#/components/schemas/Pet").check(False, True, "/p", "POST", "body", \v);
+        # the same data changed by sandboxed code, with or without the seal: the carried mapping is not used, and the
+        # file is not read
+        foreach bool keep_seal in ((True, False)) {
+            hash<auto> crafted = Slot::sb.callFunction("craft", data, refsEntry(data), "pets.json#/Cat", keep_seal);
+            OpenApi3Schema u = restore(crafted);
+            assertThrows("PERMISSION-DENIED", "not trusted|sealed references of its document",
+                \u.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
+        }
+    }
+
     #! A reference that changed document data names, here a discriminator mapping that is resolved when a value is
     #! validated, is not read, also with the seal of the data
     contentTest() {
@@ -401,7 +447,9 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         s.getSchemaObjectAt("#/components/schemas/Pet").check(False, True, "/p", "POST", "body", \v);
         # the mapping changed to name a file that the document does not name; the seal is unchanged
         foreach string target in ("secret.json#/A", dir + DirSep + "secret.json#/A") {
-            hash<auto> changed = replaceString(data, "pets.json#/Cat", target);
+            # the chain resolves the mapping when it builds the document and carries the branch in the data
+            # (qore#6947); without it the changed mapping is resolved when a value needs it
+            hash<auto> changed = dropCarried(replaceString(data, "pets.json#/Cat", target), "cat");
             assertNeq(data, changed, "the premise: the mapping changed");
             assertEq(NT_BINARY, refsEntry(changed).members.seal.typeCode(), "the premise: the seal is kept");
             OpenApi3Schema u = restore(changed);

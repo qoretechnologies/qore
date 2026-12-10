@@ -4512,7 +4512,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk; nothing of the list
         is registered, and the call can be repeated
 
-        @since DataProvider 3.14
+        @since DataProvider 3.20
     */
     static registerActions(list<hash<DataProviderActionInfo>> actions) [dom=PROCESS_CONTROL] {
         if (!actions) {
@@ -6934,8 +6934,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         lck after it.
 
         The output types of the app are stored only once every group has been published, so a refusal of any walk
-        has the result of a refused batch: the output types are published one at a time, and no deferred value is
-        committed.  The last group's walk stores the output types with its lock still held, and its commits run under
+        has the result of a refused batch: the output types are published one at a time, each with the lock of its
+        own group's owner, and no deferred value is committed.  The last group's walk stores the output types with its lock still held, and its commits run under
         it, without lck held; the commits of the groups before it run after it, each with the lock of its own owner.
         A stopped walk or a busy lock raises the exception, with nothing of the app stored.
 
@@ -7009,6 +7009,22 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         @assert(state.stored);
         if (state.refused) {
+            # the output types of the other groups, each published alone with the lock of its own group's owner, so
+            # that no walk reads the values of an owner whose lock it does not hold
+            for (int g = 0; g < groups.size(); ++g) {
+                list<int> rest = select groups[g].idxs, !state.results[$1].stored;
+                if (!rest) {
+                    continue;
+                }
+                code store = sub () {
+                    DataProviderCatalogLock al(lck);
+                    DataProviderActionCatalog::waitForPublication(app);
+                    foreach int idx in (rest) {
+                        state.failures += DataProviderActionCatalog::storeOutputType(\state.results[idx], False);
+                    }
+                };
+                DataProviderActionCatalog::runOutsideOwnerLock(groups[g].owner, store);
+            }
             return state.failures;
         }
         # the commits of the groups before the last, each with the lock of its own owner, which is not held now
@@ -7041,6 +7057,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @param walk the group's publication
     */
     private:internal static runOutsideOwnerLock(*PublishedSchemaObject owner, code walk) {
+        # the next catalog section of the thread would also deliver and release them, without the owner's lock, but
+        # only when it ends: a caller that the publication's exception reaches, or that waits for no other section,
+        # gets them here, at once
         on_exit {
             # the values kept are released after the delivery, also if it raised an exception, as a section does
             on_exit remove Priv::_catalog_released;
@@ -7099,7 +7118,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
             }
             if (last || state.refused) {
-                foreach int idx in (idxs) {
+                # a refused walk stores the output types of its own group, each published alone; those of the other
+                # groups are stored by publishAppBatch(), each with the lock of its own group's owner
+                foreach int idx in (state.refused ? group_idxs : idxs) {
                     # only the values of an action that the batch included are published
                     state.failures += DataProviderActionCatalog::storeOutputType(\state.results[idx], !state.refused);
                 }

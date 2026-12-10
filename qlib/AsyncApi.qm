@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.0";
+    version = "1.1";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -90,6 +90,11 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_1 AsyncApi v1.1
+    - a schema object compiles its pattern when it is built or copied, so a pattern that is not valid is an error of
+      the schema, not of each value that it validates, and validation no longer writes to a shared or published
+      schema (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section asyncapi_1_0 AsyncApi v1.0
     - initial release

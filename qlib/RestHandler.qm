@@ -35,7 +35,7 @@
 %requires Util
 %requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
-%requires(reexport) RestSchemaValidator >= 2.5
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires(reexport) Logger
 %requires reflection
 
@@ -496,12 +496,12 @@ Content-Length: 16
       the handler filters the requests of all its classes (setFilterRequests()) and for
       @ref RestHandler::RestHandler::handleExternalRequest() "handleExternalRequest()" with the context of another
       request
-
-    @section rh_1_6_8 RestHandler v1.6.8
     - a handler no longer sets its logger in its schema validator, which can be shared or published and immutable:
       the validator logs into it in the handler's view of it (see
       @ref RestHandler::RestHandler::runInValidatorView() "RestHandler::runInValidatorView()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
+    @section rh_1_6_8 RestHandler v1.6.8
     - chunked requests with an unsupported \c Content-Encoding (\c HTTP-UNSUPPORTED-CONTENT-ENCODING) are now answered
       with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
       @ref HttpServer::AbstractHttpRequestHandler::SupportedRequestContentEncodings
@@ -1754,7 +1754,7 @@ public namespace RestHandler {
 
             @return the value that \a code returns
 
-            @since RestHandler 1.6.8
+            @since RestHandler 1.7
         */
         auto runInValidatorView(code code) {
             return validator.runInView(<RestSchemaViewInfo>{"set_logger": True, "logger": logger}, code);
