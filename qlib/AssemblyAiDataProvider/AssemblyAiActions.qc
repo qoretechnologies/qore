@@ -36,20 +36,33 @@ public class AssemblyAiActions {
     static list<hash<DataProviderActionInfo>> getActionInfoList(string app = AppName) {
         list<hash<DataProviderActionInfo>> result = ();
         foreach RestSchemaActionSet set in (AssemblyAiSchema::getActionSets().iterator()) {
-            foreach hash<DataProviderActionInfo> action in (set.getActionInfoList(app)) {
-                # an output type built on first use comes from the callback
-                if (!action.output_type && !action.get_output_type) {
-                    action.output_type = EmptyResponseType;
-                }
-                if (action.action == "create-chat-completion") {
-                    action.billing = <DataProviderBillingInfo>{"unit": "token"};
-                } else if (set.getOperationEx(action.action).getMethod().upr() == "GET") {
-                    action.billing = <DataProviderBillingInfo>{"model": "included"};
-                }
-                result += action;
-            }
+            result += getSetActionInfoList(set, app);
         }
-        result += <DataProviderActionInfo>{
+        result += getTranscribeActionInfo(app);
+        return result;
+    }
+
+    #! Returns the action definitions of one of the schema sets for the requested application
+    private static list<hash<DataProviderActionInfo>> getSetActionInfoList(RestSchemaActionSet set, string app) {
+        list<hash<DataProviderActionInfo>> result = ();
+        foreach hash<DataProviderActionInfo> action in (set.getActionInfoList(app)) {
+            # an output type built on first use comes from the callback
+            if (!action.output_type && !action.get_output_type) {
+                action.output_type = EmptyResponseType;
+            }
+            if (action.action == "create-chat-completion") {
+                action.billing = <DataProviderBillingInfo>{"unit": "token"};
+            } else if (set.getOperationEx(action.action).getMethod().upr() == "GET") {
+                action.billing = <DataProviderBillingInfo>{"model": "included"};
+            }
+            result += action;
+        }
+        return result;
+    }
+
+    #! Returns the definition of the submit-and-wait helper action for the requested application
+    private static hash<DataProviderActionInfo> getTranscribeActionInfo(string app) {
+        return <DataProviderActionInfo>{
             "app": app, "action": "transcribe", "path": "/transcribe",
             "display_name": "Transcribe audio",
             "short_desc": "Submit an audio URL and wait for its completed transcript",
@@ -60,13 +73,27 @@ public class AssemblyAiActions {
                 AssemblyAiTranscribeDataProvider::requestType().getFields()),
             "output_type": AssemblyAiTranscribeDataProvider::responseType(),
         };
-        return result;
     }
 
     #! Registers the complete explicit action inventory
-    /** @param app application identity */
+    /** The actions of each schema's set are registered in a list of their own, which the catalog publishes with the
+        lock of the set's schema held, so that a type build of the schema in another thread waits for the walk
+        instead of making it fail as busy (see
+        @ref DataProvider::DataProvider::runRegistrationScope() "DataProvider::runRegistrationScope()"); a list that
+        reached several schemas would take no lock.  If a list is refused, the actions of the lists before it stay
+        registered; registering again registers the rest and keeps what is registered already, and the module's
+        deferred registration is run again by the next read of the app if the refusal was transient (busy, or the
+        thread stopped), or retained as the app's initialization failure otherwise
+
+        @param app application identity
+    */
     static registerActions(string app = AppName) [dom=PROCESS_CONTROL] {
-        DataProviderActionCatalog::registerActions(getActionInfoList(app));
+        DataProvider::runRegistrationScope(sub () {
+            foreach RestSchemaActionSet set in (AssemblyAiSchema::getActionSets().iterator()) {
+                DataProviderActionCatalog::registerActions(getSetActionInfoList(set, app));
+            }
+            DataProviderActionCatalog::registerActions((getTranscribeActionInfo(app),));
+        });
     }
 }
 }

@@ -123,13 +123,16 @@ module PineconeDataProvider {
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(PineconeDataProvider::AppName, sub () {
             # every action generated from the vendored Pinecone API descriptions; see PineconeManifest for
-            # what is exported and why; the actions of all sets are registered in one list, so that they are published
-            # together, in one walk (qore#6947)
-            list<hash<DataProviderActionInfo>> batch = ();
+            # what is exported and why
+            # the actions of each set are registered in a list of their own, which is published in one walk with
+            # the lock of the set's schema held, so that a type build of the schema in another thread waits for the
+            # walk instead of making it fail as busy; a list that reached several schemas would take no lock
+            # (qore#6947).  If a list is refused as busy (or the thread is stopped), the next read of the app runs
+            # the registration again, which replaces the actions that its stopped run registered; any other
+            # refusal is retained as the app's initialization failure, with the lists before it registered
             foreach RestSchemaActionSet action_set in (PineconeSchema::getActionSets()) {
-                batch += action_set.getActionInfoList(PineconeDataProvider::AppName);
+                DataProviderActionCatalog::registerActions(action_set.getActionInfoList(PineconeDataProvider::AppName));
             }
-            DataProviderActionCatalog::registerActions(batch);
             RestSchemaTablesDataProvider::registerRecordActions(PineconeDataProvider::AppName, "tables",
                 PineconeSchema::getActionSets(), PineconeRecordTables::Tables,
                 <RestSchemaRecordActionIds>{}, {"groups": ("Record-Based",)});
@@ -254,6 +257,10 @@ hash<auto> found = pinecone.getChildProviderEx("search-records").doRequest({
       \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password), enforcing
       @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on file-path TLS options when creating the
       underlying HTTP client (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
+    - the actions generated from each of the module's API descriptions are registered in a list of their own,
+      which the catalog publishes with the lock of that description's schema held, so that the first read of the
+      application waits for a type build of the schema in another thread instead of failing as busy
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection PineconeDataProviderv1_0 PineconeDataProvider v1.0
     - initial release
