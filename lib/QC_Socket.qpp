@@ -2972,7 +2972,7 @@ AbstractPollOperation<auto> Socket::startPollSend(binary data) [flags=NAMED_ARGS
     }
     @endcode
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @note This method properly handles the \c Content-Length header by calculating it from the body size, ignoring
     any \c Content-Length header passed in the \a headers argument.
@@ -3060,7 +3060,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponse(int status_code, s
       headers) and \c "info" (header info) keys
     - If \c getState() returns \c "timeout": the idle timeout expired; connection should be closed
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -3257,7 +3257,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
 
     @since %Qore 3.0
 
-    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 */
 AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeader(int status_code,
         string status_description, string http_version, *hash<auto> headers,
@@ -3456,7 +3456,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStream(int stat
 
     @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
 
-    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -5557,7 +5557,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5604,7 +5604,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5641,7 +5641,7 @@ sock.sendHTTPMessageWithCallback(send_callback, "POST", "/RPC2", "1.1", ("Conten
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5681,7 +5681,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", ("Connection":"Keep-Alive"));
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 */
 nothing Socket::sendHTTPResponse(softint status_code, string status_description, string http_version,
         hash<auto> headers, string body, timeout timeout_ms = -1) {
@@ -5735,7 +5735,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", ("Connection":"Keep-Alive"));
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.9.4
 */
@@ -5785,7 +5785,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection":"Keep-Alive"}, bin);
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 */
 nothing Socket::sendHTTPResponse(softint status_code, string status_description, string http_version,
         hash<auto> headers, *binary body, timeout timeout_ms = -1) {
@@ -5831,7 +5831,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection":"Keep-Alive"}, bin);
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.9.4
 */
@@ -5885,7 +5885,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection": "Keep-Alive", "Transfer-E
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed or the InputStream is not I/O-thread-safe, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed or the InputStream is not I/O-thread-safe, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-CHUNK-ERROR the chunk size given is not greater than 0
     @throw HTTP-TRAILER-ERROR the trailer callback must return either @ref nothing or @ref hash_type "hash"; this
     exception is thrown is another type is returned
@@ -5945,7 +5945,7 @@ sock.sendHTTPResponseWithCallback(send_callback, 200, "OK", "1.1", {"Connection"
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.8.10
 */
@@ -5997,7 +5997,7 @@ sock.sendHTTPResponseWithCallback(send_callback, 200, "OK", "1.1", {"Connection"
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref socket_http_fields
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.9.4
 */
@@ -6054,7 +6054,7 @@ sock.close();
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP2-ERROR the socket has an HTTP/2 session; a response header without a message body is an HTTP/1 message
 
     @since %Qore 3.0
