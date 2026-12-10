@@ -273,10 +273,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
       credential request and the cache key parts that they give, for clients that cache tokens
-    - the \c RESTCLIENT-ERROR for an unknown \c content_encoding, send encoding or data serialization option, and the
-      \c OAUTH2-ERROR for missing OAuth2 grant options, describe a string or an option name that is not valid in its
-      encoding instead of giving its invalid bytes (UTF-8) or raising \c ENCODING-CONVERSION-ERROR (UTF-16); the module
-      requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c RESTCLIENT-ERROR for an unknown \c content_encoding, send encoding or data serialization option or
+      incomplete custom token options, the \c OAUTH2-ERROR for missing OAuth2 grant options or an unknown grant type,
+      the \c OAUTH2-SEALED-ERROR of @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials", the
+      \c NEGOTIATE-AUTH-ERROR for an unknown \c negotiate_delegation_mode and the errors of an unknown custom token
+      auth method or location describe a string or an option name that is not valid in its encoding instead of giving
+      its invalid bytes (UTF-8) or raising \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
       empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
       \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
@@ -2119,7 +2122,9 @@ public final class SealedOAuth2Credentials {
                 throw "OAUTH2-SEALED-ERROR", sprintf("option %y is required and must be a non-empty string", k);
             }
         }
-        if (opts.token_url !~ /^https:\/\/[^\/?#]+/i) {
+        # a URL that is not valid in its encoding is refused before the match, which would raise
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.token_url)
+                || opts.token_url !~ /^https:\/\/[^\/?#]+/i) {
             # not the value, which can be anything
             throw "OAUTH2-SEALED-ERROR", "the token URL must be an absolute \"https\" URL";
         }
@@ -2131,8 +2136,11 @@ public final class SealedOAuth2Credentials {
             throw "OAUTH2-SEALED-ERROR", "at least one grant type is required";
         }
         foreach auto g in (gl) {
-            if (g.typeCode() != NT_STRING || !RestClient::OAuth2GrantOptions{g} && g != "refresh_token") {
-                throw "OAUTH2-SEALED-ERROR", sprintf("invalid grant type %y; known grant types: %y", g,
+            # a grant type that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+            if (g.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(g)
+                    || (!RestClient::OAuth2GrantOptions{g} && g != "refresh_token")) {
+                throw "OAUTH2-SEALED-ERROR", sprintf("invalid grant type %s; known grant types: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(g),
                     keys RestClient::OAuth2GrantOptions + ("refresh_token",));
             }
             grant_types{g} = True;
@@ -3100,8 +3108,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if ((*hash<auto> custom_token_opts = opts{keys CustomTokenOptions})) {
             if (custom_token_opts.size() != CustomTokenOptions.size()) {
                 throw "RESTCLIENT-ERROR", sprintf("Custom token options are not all set; all of must be set; have "
-                    "options: %y missing options: %y", custom_token_opts, CustomTokenOptions -
-                    keys custom_token_opts);
+                    "options: %s missing options: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(custom_token_opts),
+                    CustomTokenOptions - keys custom_token_opts);
             }
 
             if (custom_token_opts.custom_token_auth == "body-user-pass") {
@@ -4836,8 +4845,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 break;
 
             default:
-                throw "REST-CUSTOM-TOKEN-ERROR", sprintf("Invalid custom token auth method: %y",
-                    custom_token_auth);
+                throw "REST-CUSTOM-TOKEN-ERROR", sprintf("Invalid custom token auth method: %s",
+                    DataProvider::AbstractDataProvider::getErrorValue(custom_token_auth));
         }
         return body;
     }
@@ -4897,8 +4906,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     resp.body.fullType());
             }
         } else {
-            throw "REST-TOKEN-ERROR", sprintf("Invalid / unknown custom token location: %y",
-                custom_token_location);
+            throw "REST-TOKEN-ERROR", sprintf("Invalid / unknown custom token location: %s",
+                DataProvider::AbstractDataProvider::getErrorValue(custom_token_location));
         }
         hash<auto> rv = {
             "token_type": "Bearer",
@@ -5313,10 +5322,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (opts.negotiate_delegation_mode) {
             hash<auto> allowed_modes = map {$1.value: True},
                 ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues;
-            if (!allowed_modes{opts.negotiate_delegation_mode}) {
+            # a mode that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.negotiate_delegation_mode)
+                    || !allowed_modes{opts.negotiate_delegation_mode}) {
                 throw "NEGOTIATE-AUTH-ERROR",
-                    sprintf("invalid negotiate_delegation_mode %y; valid values: %y",
-                        opts.negotiate_delegation_mode,
+                    sprintf("invalid negotiate_delegation_mode %s; valid values: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(opts.negotiate_delegation_mode),
                         map $1.value, ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues);
             }
             negotiate_delegation_mode = opts.negotiate_delegation_mode;
@@ -5600,10 +5611,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     static *list<string> getMissingOAuth2GrantOptions(string grant_type, hash<auto> opts,
             *hash<string, bool> satisfied) {
-        *list<string> req_opts = OAuth2GrantOptions{grant_type};
+        # a grant type that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+        *list<string> req_opts = DataProvider::AbstractDataProvider::isEncodingInvalid(grant_type)
+            ? NOTHING
+            : OAuth2GrantOptions{grant_type};
         if (!req_opts) {
-            throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y is unknown; known grant types: %y", grant_type,
-                keys OAuth2GrantOptions);
+            throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %s is unknown; known grant types: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(grant_type), keys OAuth2GrantOptions);
         }
         if (grant_type == "password") {
             req_opts += ("username", "password");
