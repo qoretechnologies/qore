@@ -71,6 +71,9 @@ public:
     const QoreParseOptions* call_ref_po = nullptr;
     //! the arguments of the pending call of a call reference
     const QoreListNode* call_ref_args = nullptr;
+    //! true if the pending call of a call reference is made by library code for a reference that the code of a
+    //! library module did not create (qore#9172; see QoreCallReferenceCallHelper)
+    bool call_ref_foreign = false;
 
     //! Current object context (if in method)
     QoreObject* obj = nullptr;
@@ -190,16 +193,26 @@ public:
     @return the effective parse options of the context that created the call reference, or nullptr if the call is not
     the reference's call
 */
-DLLLOCAL inline const QoreParseOptions* rc_take_call_reference_call(RuntimeConfig& rc, const QoreListNode* args) {
+DLLLOCAL inline const QoreParseOptions* rc_take_call_reference_call(RuntimeConfig& rc, const QoreListNode* args,
+        bool* foreign = nullptr) {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
     const QoreParseOptions* po = i.call_ref_po;
     if (!po) {
         return nullptr;
     }
     const QoreListNode* marked_args = i.call_ref_args;
+    const bool marked_foreign = i.call_ref_foreign;
     i.call_ref_po = nullptr;
     i.call_ref_args = nullptr;
-    return marked_args == args ? po : nullptr;
+    i.call_ref_foreign = false;
+    if (marked_args != args) {
+        return nullptr;
+    }
+    // the call of library code for a reference that other code created (qore#9172)
+    if (foreign) {
+        *foreign = marked_foreign;
+    }
+    return po;
 }
 
 /**

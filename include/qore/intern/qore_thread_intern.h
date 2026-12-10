@@ -2841,10 +2841,15 @@ class QoreCallReferenceCallHelper {
 public:
     //! marks the next call on the thread of \a rc with the given arguments as the call of a call reference created
     //! with \a creator_po
-    /** if \a creator_po is nullptr (a reference that its own code calls in place), nothing is marked
+    /** if \a creator_po is nullptr (a reference that its own code calls in place), nothing is marked; the call is
+        marked as one that library code makes for other code if library code calls a reference that the code of
+        a library module did not create (\a creator_library; qore#9172), or if the call of such a reference runs with
+        the call Program context of a library module, \a call_pgm (a function reference that builtin code made in a
+        library's Program)
     */
     DLLLOCAL QoreCallReferenceCallHelper(RuntimeConfig& rc, const QoreListNode* args,
-            const QoreParseOptions* creator_po);
+            const QoreParseOptions* creator_po, bool creator_library,
+            const QoreProgram* call_pgm = nullptr);
     DLLLOCAL ~QoreCallReferenceCallHelper();
 
     QoreCallReferenceCallHelper(const QoreCallReferenceCallHelper&) = delete;
@@ -2854,6 +2859,7 @@ private:
     RuntimeConfig* rc = nullptr;
     const QoreParseOptions* old_po = nullptr;
     const QoreListNode* old_args = nullptr;
+    bool old_foreign = false;
 };
 
 //! Hides the pending call of a call reference while the arguments of that call are evaluated
@@ -2878,6 +2884,7 @@ private:
     const QoreParseOptions* saved_po;
     const QoreListNode* saved_args;
     const QoreListNode* args;
+    bool saved_foreign;
 };
 
 //! Makes the next user call on the current thread a call made on behalf of another Program
@@ -4292,6 +4299,24 @@ DLLLOCAL int64 qore_caller_denied_user_domains(int64 domain);
     example) has the restrictions of the Program that loaded it and is calling code (qore#6337)
 */
 DLLLOCAL bool qore_program_is_library_module(const QoreProgram* pgm);
+
+//! Makes \a frame the innermost frame of the thread of a call that library code made for a call reference that the
+//! code of a library module did not create; returns the previous one, which qore_leave_foreign_call_reference_frame()
+//! restores when the frame is popped (qore#9172)
+/** qore_caller_of_builtin_caller_is_library_code() does not count such a call as one that library code made
+*/
+DLLLOCAL const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame);
+
+//! Restores the frame returned by qore_enter_foreign_call_reference_frame()
+DLLLOCAL void qore_leave_foreign_call_reference_frame(const QoreStackLocation* prev);
+
+//! Returns true if the code that creates a call reference now on the thread of \a td, running in \a pgm, is the user
+//! code of a library module, which library code that calls the reference can act for (qore#9172)
+/** Only Qore code of a library module in a frame of its own: not builtin code that makes a reference (such as a
+    pseudo-method that a borrower's reference calls, or that a thread that a builtin started for a borrower's call
+    runs in the library's Program), and not code without a frame (a Program's top-level code)
+*/
+DLLLOCAL bool qore_creating_code_is_library_code(ThreadData* td, const QoreProgram* pgm);
 
 //! Keeps the code that parses code or loads a module in another Program the caller of what runs there (issue #5659)
 /** Parsing code in a Program and loading a module into it (Program::parse(), Program::loadModule(), and their

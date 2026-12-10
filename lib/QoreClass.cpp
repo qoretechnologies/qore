@@ -19022,7 +19022,7 @@ public:
         // Qore code must never be started on an async I/O thread answering a fast route (see
         // CodeEvaluationHelper::CodeEvaluationHelper())
         QORE_ASSERT_NOT_IN_FAST_ROUTE();
-        rc_take_call_reference_call(rc, nullptr);
+        rc_take_call_reference_call(rc, nullptr, &call_ref_foreign);
     }
 
     //! sets up the call of \a variant on \a self in \a pgm_ctx, the Program of the class; returns -1 with an exception
@@ -19089,10 +19089,18 @@ public:
         // the frame shows the caller's Program for a call that entered the class's Program
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, pgm_ctx ? old_pgm : nullptr);
         restore_stack = true;
+        // see CodeEvaluationHelper::initImpl() (qore#9172)
+        if (call_ref_foreign) [[unlikely]] {
+            old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
+            restore_foreign_call_ref_frame = true;
+        }
         return 0;
     }
 
     ~QoreDirectUserCall() {
+        if (restore_foreign_call_ref_frame) [[unlikely]] {
+            qore_leave_foreign_call_reference_frame(old_foreign_call_ref_frame);
+        }
         if (restore_stack) {
             update_runtime_stack_location(stack_loc);
         }
@@ -19177,6 +19185,10 @@ private:
     bool restore_return_type_info = false;
     //! see CodeEvaluationHelper::resume_module_own_access
     bool resume_module_own_access = false;
+    //! see CodeEvaluationHelper::call_ref_foreign (qore#9172)
+    bool call_ref_foreign = false;
+    bool restore_foreign_call_ref_frame = false;
+    const QoreStackLocation* old_foreign_call_ref_frame = nullptr;
 };
 
 //! Calls a user constructor without a CodeEvaluationHelper (qore#7336)

@@ -1333,6 +1333,12 @@ protected:
     QoreCallerCode caller_code{QoreCallerCode::NoDomInit()};
     //! the creator's parse options if the call is made through a call reference (see QoreCallReferenceCallHelper)
     const QoreParseOptions* call_ref_po = nullptr;
+    //! the frame that was the thread's innermost frame of a foreign call reference call before this one (qore#9172)
+    const QoreStackLocation* old_foreign_call_ref_frame = nullptr;
+    //! true if library code makes the call for a call reference that other code created (qore#9172)
+    bool call_ref_foreign = false;
+    //! true if the frame is the thread's innermost foreign call reference call frame, to be restored
+    bool restore_foreign_call_ref_frame = false;
     //! the runtime parse options override of code entered in a module Program from another Program; see init()
     RuntimeParseOptionsOverrideHelper module_po_override;
     QoreProgram* exec_pgm = nullptr;
