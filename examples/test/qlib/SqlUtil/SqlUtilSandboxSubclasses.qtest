@@ -493,7 +493,8 @@ string sub call(code c) { return (new Caller()).call(c); }";
             "N3: DbTableDataProvider execDdlSql()": "execDdlSql()",
             "N3: DbTableDataProvider table replaced while alignTable() runs": "table",
             # SQL text on the connection of a lent database object: restricted code gives none, a tenant gives it only
-            # on a connection that it owns (DB-SANDBOX-ERROR, qore#9135), and the host's code, which owns it, runs it
+            # through a database object whose connection it may use, not one that it was lent (DB-SANDBOX-ERROR,
+            # qore#9135), and the host's code, which owns it, runs it
             "N4: DbExecSqlDataProvider request": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
@@ -883,8 +884,8 @@ string sub call(code c) { return (new Caller()).call(c); }";
         }
 
         # SQL text of a closure of one tenant that the code of another tenant calls: the calling code mixes the code
-        # of two tenants, which has no isolation domain of its own and may not give it either; SQL text follows the
-        # connection, the host's, which neither tenant owns (DB-SANDBOX-ERROR, qore#9135)
+        # of two tenants; SQL text follows the owner rule of the connection: the host's database object, which the host
+        # only lent, gives it to neither tenant (DB-SANDBOX-ERROR, qore#9135)
         {
             Program a = tenant(name, MixedTenantSource, "tenant-a-" + name);
             Program b = tenant(name, MixedTenantSource, "tenant-b-" + name);

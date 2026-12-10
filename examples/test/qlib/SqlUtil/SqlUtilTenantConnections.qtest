@@ -6,18 +6,17 @@
 # connection of an object belongs to the owner of its datasource, with one test in every owner check.  A tenant gets
 # the connection, runs SQL (tryExecRaw(), and SQL text: DbExecSqlDataProvider, the "sql" search option, also in a bulk
 # search) and reaches the other tables of the connection by name on a datasource that it opened itself or that the
-# host transferred or lent (sqlutil_lend_datasource()) to it, also through objects that the host created on it, and,
-# except for SQL text, on one that the host provided for it: a datasource or a DatasourceConnection that the host lent it, a datasource name that the host's datasource lookup
-# resolves, or an object that the host gave it with setDatasourceOwner().  This holds also for the Table and Database
-# wrappers (also through methodGate(), for every method of the contained object that gives the connection or runs SQL
-# that the caller gives), the mappers of TableMapper, the bulk operations of BulkSqlUtil, the schemas of Schema and
-# the reversed objects of SchemaReverse that the host created on such a datasource.  An object on another datasource
-# that it was only lent (the host's, one of a host Program, or another tenant's) gives it neither, and a table name
-# that it gives such a table gives no other table (qore#8947).  SQL text through the DbDataProvider classes follows the
-# connection alone: a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it there only on a
-# datasource that it opened itself or that the host transferred or lent to it, not on one that the host only provided
-# (which still gives the tenant the connection itself: tryExecRaw() of its own objects on it works), code that mixes
-# the code of two tenants gives none, and restricted code that is not a tenant gives none (qore#6578, qore#9135).
+# host transferred or lent (sqlutil_lend_datasource()) to it, also through objects that the host created on it, and
+# on one that the host provided for it: a datasource or a DatasourceConnection that the host passed or lent it, a
+# datasource name that the host's datasource lookup resolves, or an object that the host gave it with
+# setDatasourceOwner().  This holds also for the Table and Database wrappers (also through methodGate(), for every
+# method of the contained object that gives the connection or runs SQL that the caller gives), the mappers of
+# TableMapper, the bulk operations of BulkSqlUtil, the schemas of Schema and the reversed objects of SchemaReverse
+# that the host created on such a datasource.  An object on another datasource that it was only lent (the host's, one
+# of a host Program, or another tenant's) gives it neither (SQL text through the DbDataProvider classes:
+# DB-SANDBOX-ERROR), and a table name that it gives such a table gives no other table (qore#8947).  This holds whether
+# or not the tenant's sandbox allows uncontrolled APIs; code that mixes the code of two tenants gives no SQL text
+# through the DbDataProvider classes, and restricted code that is not a tenant gives none (qore#6578, qore#9135).
 # Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
@@ -678,16 +677,10 @@ hash<string, string> sub use_name(string name) {
         return map {$1: result}, uses;
     }
 
-    #! the results of the uses of a connection that the code may use: SQL text through the DbDataProvider classes
-    #! follows the connection alone, so a tenant gives it only on a connection that it owns (\a owns: one that its
-    #! sandbox created or that the host transferred or lent to it), whether or not its sandbox allows uncontrolled APIs
-    #! (qore#9135)
-    private static hash<string, string> allowed(list<string> uses, bool owns) {
-        hash<string, string> rv = all(uses, "ok");
-        if (!owns) {
-            rv += map {$1: "DB-SANDBOX-ERROR"}, uses, RestrictedSqlTextUses.contains($1);
-        }
-        return rv;
+    #! the results of the uses of a connection that the code may use: also SQL text through the DbDataProvider
+    #! classes, whether or not its sandbox allows uncontrolled APIs (qore#9135)
+    private static hash<string, string> allowed(list<string> uses) {
+        return all(uses, "ok");
     }
 
     #! the public methods of the classes of SqlUtil in the files that check the frame of their caller (that give the
@@ -835,13 +828,13 @@ hash<string, string> sub use_name(string name) {
             {
                 Datasource own = tenantDatasource(p, name);
                 on_exit own.rollback();
-                assertEq(allowed(DsUses, True), p.callFunction("use_ds", own), kind + ": own datasource");
+                assertEq(allowed(DsUses), p.callFunction("use_ds", own), kind + ": own datasource");
                 # also through a database object that the host created on it
-                assertEq(allowed(DbUses, True), p.callFunction("use_db", AbstractDatabase::getDatabase(own)),
+                assertEq(allowed(DbUses), p.callFunction("use_db", AbstractDatabase::getDatabase(own)),
                     kind + ": own datasource, the host's database object");
                 own.rollback();
                 # the host's Table and Database wrappers on it
-                assertEq(allowed(WrapperUses, True), p.callFunction("use_wrappers", new Table(own, "t_data"),
+                assertEq(allowed(WrapperUses), p.callFunction("use_wrappers", new Table(own, "t_data"),
                     new Database(own)), kind + ": own datasource, the host's wrappers");
                 own.rollback();
                 # the host's mappers, bulk operation and schemas on it
@@ -851,26 +844,27 @@ hash<string, string> sub use_name(string name) {
                         o.bulk_insert.discard();
                         own.rollback();
                     }
-                    assertEq(allowed(MapperUses, True), p.callFunction("use_mappers", o),
+                    assertEq(allowed(MapperUses), p.callFunction("use_mappers", o),
                         kind + ": own datasource, the host's mappers and schemas");
                 }
                 # and through one that a Program of the host created on it
-                assertEq(allowed(DbUses, True), p.callFunction("use_db", host(name).callFunction("mkdb", own)),
+                assertEq(allowed(DbUses), p.callFunction("use_db", host(name).callFunction("mkdb", own)),
                     kind + ": own datasource, a host Program's database object");
             }
 
-            # a datasource that the host only passed to the tenant: no SQL text (qore#9135)
+            # a datasource that the host only passed to the tenant: the tenant's objects on it give it the
+            # connection, also SQL text (qore#9135)
             {
                 Datasource lent = hostDatasource(connstr(name), name == "sqlite");
                 on_exit lent.rollback();
-                assertEq(allowed(DsUses, False), p.callFunction("use_ds", lent), kind + ": passed datasource");
+                assertEq(allowed(DsUses), p.callFunction("use_ds", lent), kind + ": passed datasource");
             }
 
             # a connection that the host lent the tenant
             {
                 DatasourceConnection c("conn", "the host's connection", "db://" + (name == "sqlite"
                     ? "sqlite3:x/x@" + ds.getDBName() : connstr(name)));
-                assertEq(allowed(ConnUses, False), p.callFunction("use_conn", c), kind + ": lent connection");
+                assertEq(allowed(ConnUses), p.callFunction("use_conn", c), kind + ": lent connection");
             }
 
             # a datasource name that the host's datasource lookup resolves
@@ -878,7 +872,7 @@ hash<string, string> sub use_name(string name) {
                 string dsname = sprintf("lookup-%s-%s", name, strict ? "strict" : "tenant");
                 lookup{dsname} = hostDatasource(connstr(name), name == "sqlite");
                 on_exit lookup{dsname}.rollback();
-                assertEq(allowed(NameUses, False), p.callFunction("use_name", dsname), kind + ": datasource name");
+                assertEq(allowed(NameUses), p.callFunction("use_name", dsname), kind + ": datasource name");
             }
 
             # a database object that the host gave the tenant
@@ -887,7 +881,7 @@ hash<string, string> sub use_name(string name) {
                 on_exit given.rollback();
                 AbstractDatabase gdb = AbstractDatabase::getDatabase(given);
                 assertTrue(gdb.setDatasourceOwner(p.getProgramId()), kind + ": setDatasourceOwner()");
-                assertEq(allowed(DbUses, False), p.callFunction("use_db", gdb), kind + ": given database object");
+                assertEq(allowed(DbUses), p.callFunction("use_db", gdb), kind + ": given database object");
             }
         }
     }
@@ -985,9 +979,9 @@ hash<string, string> sub use_name(string name) {
                 "restricted: own datasource");
         }
         # code that mixes the code of two tenants (an object of one calls a closure of the other) uses the connections
-        # of the code that runs, the closure's, as the closure's tenant would, but gives no SQL text on them, also on a
-        # datasource that the host lent to the closure's tenant (qore#9135); the closure's tenant gives SQL text on its
-        # own and its lent datasource, also when its sandbox does not allow uncontrolled APIs
+        # of the code that runs, the closure's, as the closure's tenant would, also for SQL text, on the closure
+        # tenant's own datasource and on one that the host lent to it (qore#9135), also when its sandbox does not allow
+        # uncontrolled APIs
         foreach bool strict in (False, True) {
             string kind = strict ? "strict mixed" : "mixed";
             Program a = tenant(name, kind + "-a-" + name, strict);
@@ -1000,12 +994,12 @@ hash<string, string> sub use_name(string name) {
                 assertEq("ok", b.callFunction("call", closure), kind + ": " + c + ": its own tenant");
                 bds.rollback();
                 # called by an object of the other tenant
-                assertEq("DB-SANDBOX-ERROR", a.callFunction("call", closure),
+                assertEq("ok", a.callFunction("call", closure),
                     kind + ": " + c + ": the other tenant");
                 bds.rollback();
             }
-            # a datasource that the host lent to the closure's tenant: the lend is for the code of its Program alone, not
-            # for mixed code that runs a closure of that Program
+            # a datasource that the host lent to the closure's tenant: the lend is for the code of its Program, which
+            # the closure is, also when an object of another tenant calls it
             {
                 Datasource lds = hostDatasource(connstr(name), name == "sqlite");
                 on_exit lds.rollback();
@@ -1015,8 +1009,7 @@ hash<string, string> sub use_name(string name) {
                     code closure = b.callFunction(c, lds);
                     assertEq("ok", b.callFunction("call", closure), kind + ": " + c + ": lent, its own tenant");
                     lds.rollback();
-                    assertEq("DB-SANDBOX-ERROR", a.callFunction("call", closure),
-                        kind + ": " + c + ": lent, the other tenant");
+                    assertEq("ok", a.callFunction("call", closure), kind + ": " + c + ": lent, the other tenant");
                     lds.rollback();
                 }
             }
@@ -1150,10 +1143,10 @@ hash<string, string> sub use_name(string name) {
             Datasource tds = p.callFunction("invoke", provision);
             on_exit tds.rollback();
             # the host builds objects on it and lends them: the connection is the tenant's
-            assertEq(allowed(DbUses, True), p.callFunction("use_db", AbstractDatabase::getDatabase(tds)),
+            assertEq(allowed(DbUses), p.callFunction("use_db", AbstractDatabase::getDatabase(tds)),
                 kind + ": the host's database object");
             tds.rollback();
-            assertEq(allowed(WrapperUses, True), p.callFunction("use_wrappers", new Table(tds, "t_data"),
+            assertEq(allowed(WrapperUses), p.callFunction("use_wrappers", new Table(tds, "t_data"),
                 new Database(tds)), kind + ": the host's wrappers");
             tds.rollback();
             {
@@ -1162,12 +1155,12 @@ hash<string, string> sub use_name(string name) {
                     o.bulk_insert.discard();
                     tds.rollback();
                 }
-                assertEq(allowed(MapperUses, True), p.callFunction("use_mappers", o), kind + ": the host's mappers");
+                assertEq(allowed(MapperUses), p.callFunction("use_mappers", o), kind + ": the host's mappers");
             }
             assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", (new Table(tds, "t_data")).getTable()),
                 kind + ": the host's table, the names of other tables");
             tds.rollback();
-            assertEq(allowed(DsUses, True), p.callFunction("use_ds", tds), kind + ": the datasource");
+            assertEq(allowed(DsUses), p.callFunction("use_ds", tds), kind + ": the datasource");
 
             # another tenant that the host lends the same objects is refused
             Program q = tenant(name, "transferred-other-" + kind + "-" + name, strict);
@@ -1299,9 +1292,9 @@ hash<string, string> sub use_name(string name) {
     private static hash<string, hash<string, string>> hostObjectResults(bool may) {
         if (may) {
             return {
-                "db": allowed(DbUses, True),
-                "wrappers": allowed(WrapperUses, True),
-                "mappers": allowed(MapperUses, True),
+                "db": allowed(DbUses),
+                "wrappers": allowed(WrapperUses),
+                "mappers": allowed(MapperUses),
                 "names": all(TableNameUses, "ok"),
                 "gate": gateResults(True, "ok"),
             };
@@ -1329,7 +1322,7 @@ hash<string, string> sub use_name(string name) {
 
             # a datasource that the host only passes to the tenant: the tenant's own objects on it use it, as before
             # (but no SQL text: qore#9135)
-            assertEq(allowed(DsUses, False), p.callFunction("use_ds", lent),
+            assertEq(allowed(DsUses), p.callFunction("use_ds", lent),
                 kind + ": passed datasource, own objects");
             assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", p.callFunction("mktable", lent)),
                 kind + ": passed datasource, own table");

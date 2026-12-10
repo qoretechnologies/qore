@@ -31,6 +31,8 @@
 %requires FsUtil
 %requires SqlUtil
 %requires DbDataProvider
+%requires TableMapper
+%requires BulkSqlUtil
 %requires ./PgsqlTestIsolation.qm
 
 %exec-class SqlUtilTenantSqlTest
@@ -40,6 +42,8 @@ class SqlUtilTenantSqlTest inherits QUnit::Test {
         #! the code of every Program
         const Source = "%requires SqlUtil
 %requires DbDataProvider
+%requires TableMapper
+%requires BulkSqlUtil
 const Sql = \"select id from t_data order by id\";
 
 # \"ok\" if the call gives the ids of t_data, otherwise the code of its error
@@ -75,6 +79,108 @@ DbExecSqlDataProvider sub exec_provider(AbstractDatasource ds) {
     return new DbExecSqlDataProvider(ds);
 }
 
+# SQL text through a provider that the code creates from a connection string (a datasource of its own)
+string sub use_connstr(string connstr) {
+    return r(auto sub () {
+        DbExecSqlDataProvider prov({\"datasource\": connstr});
+        return prov.doRequest({\"sql\": Sql}).result.id;
+    });
+}
+
+# the uses of objects that the host created and lent: SQL text through them, and the connection that they would give
+hash<string, string> sub use_host(hash<auto> o) {
+    hash<string, string> rv = {
+        \"exec-sql\": r(auto sub () { return o.exec.doRequest({\"sql\": Sql}).result.id; }),
+        \"sql search\": r(auto sub () { return map $1.id, o.prov.searchRecords(NOTHING, {\"sql\": Sql}); }),
+        \"bulk sql search\": r(auto sub () {
+            return o.prov.searchRecordsBulk(10, NOTHING, {\"sql\": Sql}).getValue().id; }),
+        \"tryExecRaw\": r(auto sub () { return o.db.tryExecRaw(Sql).id; }),
+        \"tryExecArgs\": r(auto sub () { return o.db.tryExecArgs(Sql, ()).id; }),
+        \"getDatasource\": r(auto sub () { return o.db.getDatasource().select(Sql).id; }),
+        \"table tryExecRaw\": r(auto sub () { return o.table.tryExecRaw(Sql).id; }),
+        \"table tryExecArgs\": r(auto sub () { return o.table.tryExecArgs(Sql, ()).id; }),
+        \"table getDatasource\": r(auto sub () { return o.table.getDatasource().select(Sql).id; }),
+        \"table getStatement\": r(auto sub () {
+            AbstractSQLStatement i = o.table.getStatement({\"columns\": \"id\"});
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"table getRowIterator\": r(auto sub () {
+            AbstractSQLStatement i = o.table.getRowIterator({\"columns\": \"id\"});
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"may give sql\": o.db.callerMayGiveSql() ? \"ok\" : \"no\",
+    };
+    if (o.table_wrapper) {
+        rv += {
+            \"table wrapper tryExecRaw\": r(auto sub () { return o.table_wrapper.tryExecRaw(Sql).id; }),
+            \"table wrapper getDatasource\": r(auto sub () {
+                return o.table_wrapper.getDatasource().select(Sql).id; }),
+            \"database wrapper tryExecRaw\": r(auto sub () { return o.db_wrapper.tryExecRaw(Sql).id; }),
+            \"database wrapper getDatasource\": r(auto sub () {
+                return o.db_wrapper.getDatasource().select(Sql).id; }),
+        };
+    }
+    return rv;
+}
+
+# what the libraries do for the code with the objects that the host created and lent, which use the connection
+# internally: an insert and a select through a mapper, a table data provider and a bulk operation
+hash<string, string> sub use_lent(hash<auto> o) {
+    on_exit o.table.rollback();
+    return {
+        # the selects first: the inserts are not committed
+        \"outbound mapper\": r(auto sub () {
+            SqlStatementMapperIterator i = o.outbound.iterator();
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"table provider search\": r(auto sub () {
+            AbstractDataProviderRecordIterator i = o.table_prov.searchRecords();
+            list<auto> l = ();
+            while (i.next()) {
+                l += i.getValue().id;
+            }
+            return l;
+        }),
+        \"mapper insert\": r(auto sub () {
+            o.inbound.insertRow({\"id\": 2});
+            o.inbound.flush();
+            return o.table.select({\"columns\": \"id\", \"where\": {\"id\": 2}}).id == (2,) ? (1,) : NOTHING;
+        }),
+        \"table provider create\": r(auto sub () {
+            o.table_prov.createRecord({\"id\": 3});
+            return o.table.select({\"columns\": \"id\", \"where\": {\"id\": 3}}).id == (3,) ? (1,) : NOTHING;
+        }),
+        \"bulk insert\": r(auto sub () {
+            o.bulk.queueData({\"id\": 4});
+            o.bulk.flush();
+            return o.table.select({\"columns\": \"id\", \"where\": {\"id\": 4}}).id == (4,) ? (1,) : NOTHING;
+        }),
+    };
+}
+
+# the uses of a connection that the host lent: its datasource, and SQL text through objects on it
+hash<string, string> sub use_conn(DbDataProvider::DatasourceConnection c) {
+    AbstractDatasource ds = c.get();
+    on_exit ds.rollback();
+    return {
+        \"get\": r(auto sub () { return ds.select(Sql).id; }),
+        \"exec-sql\": r(auto sub () { return (new DbExecSqlDataProvider(ds)).doRequest({\"sql\": Sql}).result.id; }),
+        \"table tryExecRaw\": r(auto sub () { return (new Table(ds, \"t_data\")).getTable().tryExecRaw(Sql).id; }),
+    };
+}
+
 # a Program that the code creates
 Program sub new_program() {
     return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
@@ -108,7 +214,13 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
         \"bulk iterator\": r(auto sub () {
             return (new DbSelectBulkRecordInterface(10, ds, NOTHING, {\"sql\": Sql})).getValue().id; }),
         \"select\": r(auto sub () { return (new Table(ds, \"t_data\")).select({\"columns\": \"id\"}).id; }),
-        \"may give sql\": sqlutil_caller_may_give_sql(ds) ? \"ok\" : \"no\",
+        \"tryExecRaw\": r(auto sub () { return AbstractDatabase::getDatabase(ds).tryExecRaw(Sql).id; }),
+        \"tryExecArgs\": r(auto sub () { return AbstractDatabase::getDatabase(ds).tryExecArgs(Sql, ()).id; }),
+        \"table tryExecRaw\": r(auto sub () { return (new Table(ds, \"t_data\")).getTable().tryExecRaw(Sql).id; }),
+        \"database wrapper tryExecRaw\": r(auto sub () { return (new Database(ds)).tryExecRaw(Sql).id; }),
+        \"getDatasource\": r(auto sub () {
+            return AbstractDatabase::getDatabase(ds).getDatasource().select(Sql).id; }),
+        \"may give sql\": sqlutil_caller_may_give_sql(SandboxManager::getCallerProgramId(), ds) ? \"ok\" : \"no\",
         \"database may give sql\": AbstractDatabase::getDatabase(ds).callerMayGiveSql() ? \"ok\" : \"no\",
     };
 }
@@ -117,6 +229,20 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
         #! the uses that give SQL text
         const SqlUses = ("exec-sql", "exec-sql (database)", "sql search", "bulk sql search", "iterator",
             "bulk iterator");
+
+        #! the uses of the connection of the code's own objects that run SQL that it gives or give the connection
+        const ConnUses = ("tryExecRaw", "tryExecArgs", "table tryExecRaw", "database wrapper tryExecRaw",
+            "getDatasource");
+
+        #! the uses of use_host() that give the connection or run SQL that the code gives
+        const HatchUses = ("tryExecRaw", "tryExecArgs", "getDatasource", "table tryExecRaw", "table tryExecArgs",
+            "table getDatasource", "table getStatement", "table getRowIterator");
+        #! the uses of use_host() through the Table and Database wrappers
+        const WrapperHatchUses = ("table wrapper tryExecRaw", "table wrapper getDatasource",
+            "database wrapper tryExecRaw", "database wrapper getDatasource");
+        #! the uses of use_lent(): the work of the libraries
+        const LentLibUses = ("mapper insert", "outbound mapper", "table provider search", "table provider create",
+            "bulk insert");
 
         #! the driver modules of SqlUtil, by the name of the database
         const DriverModules = {
@@ -142,7 +268,8 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             addTestCase(db_name + ": own datasources", \ownTest(), name);
             addTestCase(db_name + ": datasources transferred to a Program", \programTransferTest(), name);
             addTestCase(db_name + ": transferred and lent datasources", \transferLendTest(), name);
-            addTestCase(db_name + ": datasources of others", \refusedTest(), name);
+            addTestCase(db_name + ": datasources that the host passed", \passedTest(), name);
+            addTestCase(db_name + ": objects that the host lent", \lentObjectsTest(), name);
             addTestCase(db_name + ": the host and restricted code", \notTenantTest(), name);
             addTestCase(db_name + ": a Program of several tenants", \mixedProgramTest(), name);
         }
@@ -256,7 +383,8 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
 
     #! loads the modules and the code into the Program, and sets its sandbox
     private Program setupProgram(Program p, string name, *SandboxManager sm) {
-        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+            "TableMapper", "BulkSqlUtil");
         p.parse(Source, "code");
         if (sm) {
             p.setSandboxManager(sm);
@@ -276,8 +404,9 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
     }
 
     #! the results of use_sql(): SQL text and the predicates as \a sql gives, the select always works
-    private static hash<string, string> results(string sql) {
+    private static hash<string, string> results(string sql, string conn = "ok") {
         hash<string, string> rv = map {$1: sql}, SqlUses;
+        rv += map {$1: conn}, ConnUses;
         rv.select = "ok";
         rv."may give sql" = rv."database may give sql" = (sql == "ok" ? "ok" : "no");
         return rv;
@@ -297,6 +426,13 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             on_exit own.rollback();
             # a datasource that the tenant opened itself, also when its sandbox does not allow uncontrolled APIs
             assertEq(results("ok"), p.callFunction("use_sql", own), kind + ": own datasource");
+            # a provider that the tenant creates from a connection string: its datasource is the tenant's
+            {
+                string cs = connstr(name);
+                Datasource cds = p.callFunction("open", cs, name == "sqlite");
+                on_exit cds.rollback();
+                assertEq("ok", p.callFunction("use_connstr", cs), kind + ": a connection string");
+            }
         }
     }
 
@@ -313,11 +449,11 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             # a datasource that the host creates when it sets the tenant up, transferred to its Program
             Datasource tds = newHostDatasource(name);
             on_exit tds.rollback();
-            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", tds), kind + ": before the transfer");
+            assertEq(results("ok"), p.callFunction("use_sql", tds), kind + ": passed, before the transfer");
             SandboxManager::transferObjectToProgram(tds, p);
             assertEq(results("ok"), p.callFunction("use_sql", tds), kind + ": transferred datasource");
             assertEq(results("ok"), p2.callFunction("use_sql", tds), kind + ": another Program of the sandbox");
-            assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", tds), kind + ": another tenant");
+            assertEq(results("ok"), q.callFunction("use_sql", tds), kind + ": passed to another tenant");
             # the host still uses it
             assertEq(results("ok"), program(name).callFunction("use_sql", tds), kind + ": the host");
 
@@ -332,7 +468,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                 pool.commit();
             }
             assertEq(results("ok"), p.callFunction("use_sql", pool), kind + ": the helper's pool");
-            assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", pool), kind + ": another tenant, pool");
+            assertEq(results("ok"), q.callFunction("use_sql", pool), kind + ": pool passed to another tenant");
         }
     }
 
@@ -354,38 +490,38 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             Datasource tds = p.callFunction("invoke", provision);
             on_exit tds.rollback();
             assertEq(results("ok"), p.callFunction("use_sql", tds), kind + ": transferred to the caller");
-            assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", tds),
+            assertEq(results("ok"), q.callFunction("use_sql", tds),
                 kind + ": transferred to the caller, another tenant");
 
             # lent to the tenant's Program, until it is returned
             Datasource lent = newHostDatasource(name);
             on_exit lent.rollback();
-            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", lent), kind + ": before the lend");
+            assertEq(results("ok"), p.callFunction("use_sql", lent), kind + ": passed, before the lend");
             sqlutil_lend_datasource(lent, p);
             {
                 on_exit sqlutil_return_datasource(lent, p);
                 assertEq(results("ok"), p.callFunction("use_sql", lent), kind + ": lent datasource");
-                assertEq(results("DB-SANDBOX-ERROR"), q.callFunction("use_sql", lent),
+                assertEq(results("ok"), q.callFunction("use_sql", lent),
                     kind + ": lent datasource, another tenant");
             }
-            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", lent), kind + ": returned datasource");
+            assertEq(results("ok"), p.callFunction("use_sql", lent), kind + ": passed, after the return");
         }
     }
 
-    refusedTest(string name) {
+    passedTest(string name) {
         Datasource ds = db(name);
         on_exit ds.rollback();
         foreach bool strict in (strictness()) {
             string kind = strict ? "strict tenant" : "tenant";
             Program p = tenant(name, "refused-" + kind + "-" + name, strict);
-            # the host's datasource that the host only passes to the tenant: its own objects select, but give no SQL
-            # text
-            assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", ds), kind + ": the host's datasource");
+            # the host's datasource that the host only passes to the tenant: it gives the tenant the connection, and
+            # the tenant's own objects on it take SQL text (qore#9135)
+            assertEq(results("ok"), p.callFunction("use_sql", ds), kind + ": the host's datasource");
             # a datasource of a Program of the host
             {
                 Datasource hds = program(name).callFunction("open", connstr(name), name == "sqlite");
                 on_exit hds.rollback();
-                assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", hds),
+                assertEq(results("ok"), p.callFunction("use_sql", hds),
                     kind + ": a host Program's datasource");
             }
             # another tenant's datasource, which that tenant uses
@@ -393,7 +529,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                 Program q = tenant(name, "refused-other-" + kind + "-" + name, False);
                 Datasource qds = tenantDatasource(q, name);
                 on_exit qds.rollback();
-                assertEq(results("DB-SANDBOX-ERROR"), p.callFunction("use_sql", qds),
+                assertEq(results("ok"), p.callFunction("use_sql", qds),
                     kind + ": another tenant's datasource");
                 assertEq(results("ok"), q.callFunction("use_sql", qds), kind + ": the other tenant's own");
             }
@@ -427,8 +563,96 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
         }
     }
 
-    #! a Program that one tenant created and the host put under the sandbox of another: its code mixes the code of two
-    #! tenants and gives no SQL text, on the host's datasource nor on one that the host lent to either tenant
+    #! the objects that the host creates on the database object and lends, without the datasource; \a wrappers adds
+    #! the Table and Database wrappers on \a ds
+    private static hash<auto> hostObjects(AbstractDatabase db, AbstractDatasource ds, bool wrappers = True) {
+        AbstractTable t = db.getTable("t_data");
+        hash<auto> o = {
+            "db": db,
+            "table": t,
+            "exec": new DbExecSqlDataProvider(db),
+            "prov": new DbDataProvider(db),
+            "inbound": new InboundTableMapper(t, {"id": "id"}),
+            "outbound": new SqlStatementOutboundMapper(t, {"columns": "id", "where": {"id": 1}}, {"id": "id"}),
+            "table_prov": new DbTableDataProvider(t),
+            "bulk": new BulkInsertOperation(t),
+        };
+        if (wrappers) {
+            o += {
+                "table_wrapper": new Table(ds, "t_data"),
+                "db_wrapper": new Database(ds),
+            };
+        }
+        return o;
+    }
+
+    #! the results of use_host() for code that may not use the connection of the objects
+    private static hash<string, string> hostRefused(bool wrappers = True) {
+        hash<string, string> rv = map {$1: "PERMISSION-DENIED"}, HatchUses;
+        rv += map {$1: "DB-SANDBOX-ERROR"}, ("exec-sql", "sql search", "bulk sql search");
+        rv."may give sql" = "no";
+        if (wrappers) {
+            rv += map {$1: "PERMISSION-DENIED"}, WrapperHatchUses;
+        }
+        return rv;
+    }
+
+    #! objects that the host lends without the datasource give the tenant neither SQL text nor the connection, while
+    #! the libraries still do their work with them for it (qore#8977, qore#9135)
+    lentObjectsTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (strictness()) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "lent-objects-" + kind + "-" + name, strict);
+
+            # the host's objects on the host's datasource
+            {
+                hash<auto> o = hostObjects(AbstractDatabase::getDatabase(ds), ds);
+                on_exit {
+                    o.bulk.discard();
+                    ds.rollback();
+                }
+                assertEq(hostRefused(), p.callFunction("use_host", o), kind + ": the host's objects");
+                assertEq((map {$1: "ok"}, LentLibUses), p.callFunction("use_lent", o),
+                    kind + ": the libraries with the host's objects");
+                # a data provider commits the record that it creates
+                ds.rollback();
+                ds.exec("delete from t_data where id > 1");
+                ds.commit();
+            }
+
+            # objects on a database object that the host gave another tenant (setDatasourceOwner()), which that
+            # tenant uses fully
+            {
+                Program q = tenant(name, "lent-objects-other-" + kind + "-" + name, strict);
+                AbstractDatabase gdb = AbstractDatabase::getDatabase(ds);
+                assertTrue(gdb.setDatasourceOwner(q.getProgramId()), kind + ": setDatasourceOwner()");
+                hash<auto> o = hostObjects(gdb, ds, False);
+                on_exit {
+                    o.bulk.discard();
+                    ds.rollback();
+                }
+                assertEq(hostRefused(False), p.callFunction("use_host", o), kind + ": given to another tenant");
+                ds.rollback();
+                hash<string, string> ok = map {$1: "ok"}, HatchUses + ("exec-sql", "sql search", "bulk sql search");
+                ok."may give sql" = "ok";
+                assertEq(ok, q.callFunction("use_host", o), kind + ": the tenant that it was given to");
+            }
+
+            # a connection that the host lent: it gives the tenant the datasource, and SQL text on it
+            {
+                DatasourceConnection c("conn", "the host's connection", "db://" + (name == "sqlite"
+                    ? "sqlite3:x/x@" + ds.getDBName() : connstr(name)));
+                assertEq({"get": "ok", "exec-sql": "ok", "table tryExecRaw": "ok"}, p.callFunction("use_conn", c),
+                    kind + ": a lent connection");
+            }
+        }
+    }
+
+    #! a Program that one tenant created and the host put under the sandbox of another: its domain is not known, and
+    #! it is decided as the code of a tenant (fails closed): SQL text through its own objects on a datasource that it
+    #! was given, none through objects that the host lent it, whether or not its sandboxes allow uncontrolled APIs
     mixedProgramTest(string name) {
         Datasource ds = db(name);
         on_exit ds.rollback();
@@ -437,15 +661,25 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             Program a = tenant(name, "mixed-a-" + kind + "-" + name, strict);
             Program c = setupProgram(a.callFunction("new_program"), name,
                 tenantSandbox(name, "mixed-b-" + kind + "-" + name, strict));
-            hash<string, string> sql = map {$1: "DB-SANDBOX-ERROR"}, SqlUses;
-            sql."may give sql" = sql."database may give sql" = "no";
-            assertEq(sql, (c.callFunction("use_sql", ds) - "select"), kind + ": the host's datasource");
-            # a lend to the Program that created it is not a lend to it
+            assertEq(results("ok"), c.callFunction("use_sql", ds), kind + ": the host's datasource, passed");
+            # the host's objects
+            hash<auto> o = hostObjects(AbstractDatabase::getDatabase(ds), ds);
+            on_exit {
+                o.bulk.discard();
+                ds.rollback();
+            }
+            assertEq(hostRefused(), c.callFunction("use_host", o), kind + ": the host's objects");
+            ds.rollback();
+            # a datasource lent to A: a lend to the Program that created it is not a lend to it
             sqlutil_lend_datasource(ds, a);
             {
                 on_exit sqlutil_return_datasource(ds, a);
-                assertEq(sql, (c.callFunction("use_sql", ds) - "select"), kind + ": a datasource lent to A");
-                assertEq(results("ok"), a.callFunction("use_sql", ds), kind + ": A on the datasource lent to it");
+                assertEq(hostRefused(), c.callFunction("use_host", o), kind + ": the host's objects, lent to A");
+                ds.rollback();
+                hash<string, string> ok = map {$1: "ok"}, HatchUses + WrapperHatchUses
+                    + ("exec-sql", "sql search", "bulk sql search");
+                ok."may give sql" = "ok";
+                assertEq(ok, a.callFunction("use_host", o), kind + ": A on the host's objects, lent to it");
             }
         }
     }

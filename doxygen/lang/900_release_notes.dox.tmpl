@@ -650,12 +650,6 @@
     created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
     another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
-    @par SQL Text of a Tenant Through DbDataProvider Follows the Connection
-    DbDataProvider takes SQL text from a tenant only on a datasource that it created or that the host transferred or
-    lent to it (\c DB-SANDBOX-ERROR); a passed datasource still gives the tenant the connection, so a host lends
-    objects instead (see @ref sqlutil_sandbox_sql_text;
-    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
-
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
     string that is not valid in its encoding, which it took as one that does not match, and a pattern with \c \\C
@@ -2716,9 +2710,9 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
 
     @par The Host Hands Objects to a Sandboxed Program
-    @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created, also in a helper
-    %Program, to the code of a sandboxed %Program, whose sandbox then owns it, such as a datasource provisioned for a
-    tenant (see @ref sqlutil_sandbox_connection_provisioning;
+    @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
+    sandboxed %Program, such as a datasource provisioned for a tenant; a datasource given to a tenant gives it the
+    connection, including SQL text, while lent objects give neither (see @ref sqlutil_sandbox_sql_text;
     <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created

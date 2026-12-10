@@ -220,8 +220,9 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     }
 
     #! Throws \c DB-SANDBOX-ERROR if the caller may not give SQL text to run on the given connection
-    /** Code of a tenant gives SQL text only on a connection of its own (one that its sandbox created, or that the host
-        transferred or lent to it), and other restricted code gives none (qore#6578, qore#9135); see
+    /** For a datasource that the calling code gives the library itself (such as to the constructor of a record
+        iterator): code of a tenant gives SQL text on it, as it could run it on the datasource itself; other restricted
+        code gives none (qore#6578, qore#9135); see
         @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()" and @ref sqlutil_sandbox_sql_text
 
         @param what what the caller gives, for the error message
@@ -232,16 +233,22 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @since DbDataProvider 2.5
     */
     static checkRawSqlAllowed(string what, AbstractDatasource ds) {
-        sqlutil_check_caller_sql(ds, what);
+        # a datasource that the calling code gives the library itself: the caller's own (qore#9135)
+        sqlutil_check_caller_sql(SandboxManager::getCallerProgramId(), ds, what);
     }
 
     #! Throws an exception if the calling code may not run SQL text that it gives on the database object's connection
-    /** Code of a tenant gives SQL text only on a connection of its own, also through a database object that it owns
-        (see checkRawSqlAllowed(string, AbstractDatasource)); other restricted code gives none (qore#6578), and other
-        code that the library acts for gives it only on the connection of a database object that it may use (see
+    /** Code of a tenant gives SQL text only through a database object whose connection it may use: one that it
+        created (on a datasource that it was given or owns), one that the host made its own, or one on a connection that
+        it owns; not through one that it was only lent (\c DB-SANDBOX-ERROR, see
+        @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()"); other restricted
+        code gives none (qore#6578), and other code that the library acts for gives it only on the connection of a
+        database object that it may use (\c PERMISSION-DENIED, see
         @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"):
         SQL text runs on the connection as it is, with every table of the connection, as
-        @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it (qore#8977)
+        @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it (qore#8977,
+        qore#9135).  Every provider of the module that calls it has a database object; one without (a subclass that
+        sets none) knows no connection that the caller may use, and refuses SQL text of a tenant (fails closed)
 
         @param what what the caller gives, for the error message
 
@@ -253,10 +260,11 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     final private checkSqlOnConnection(string what) {
         *AbstractDatabase d = db;
         if (!d) {
-            DbDataProviderBase::checkRawSqlAllowed(what);
+            # no connection that the caller may use: fails closed for a tenant, and for restricted code (qore#6578)
+            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
             return;
         }
-        # the connection's rule (qore#9135)
+        # the owner rule of the connection (qore#8977, qore#9135)
         d.checkCallerSql(what);
         if (!d.callerMayUseConnection()) {
             throw "PERMISSION-DENIED", sprintf("code that was only lent the database object of %y cannot give %s: it "
