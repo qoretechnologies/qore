@@ -40,6 +40,7 @@ SUITE_SCRIPTS = {
     DOCKER / "test-ubuntu.sh": ["./run_tests.sh"],
     DOCKER / "test-alpine.sh": ["./run_tests.sh"],
     DOCKER / "test-macos.sh": [
+        "check-stack-usage.py",
         "test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link",
         "test_loaded_libqore.LoadedLibqoreTest", "./run_tests.sh",
     ],
@@ -126,6 +127,41 @@ class SuiteHelperTest(unittest.TestCase):
         self.assertEqual(0, r.returncode)
         self.assertIn("2 suites, 0 failed", r.stdout)
         self.assertIn("rc=0", r.stdout)
+
+    def test_skipped_suite(self):
+        # a suite run with qore_ci_suite_skippable that exits with 77 is shown as skipped, neither passed nor failed,
+        # and does not fail the job; another non-zero status still fails it
+        for shell in ("sh", "bash"):
+            r = run_shell(shell, f'set -e; . "{SUITES}"; qore_ci_suite one true; '
+                                 "qore_ci_suite_skippable two sh -c 'echo stack usage: SKIPPED; exit 77'; "
+                                 "qore_ci_suites_summary; echo rc=$?")
+            self.assertEqual(0, r.returncode, shell)
+            self.assertIn("SKIPPED (exit code 77)", r.stdout, shell)
+            summary = r.stdout[r.stdout.index("CI suite summary"):]
+            self.assertIn("passed: one", summary, shell)
+            self.assertIn("skipped: two (see its output)", summary, shell)
+            self.assertNotIn("FAILED", summary, shell)
+            self.assertIn("2 suites, 0 failed, 1 skipped", summary, shell)
+            self.assertIn("rc=0", r.stdout, shell)
+            r = run_shell(shell, f'set -e; . "{SUITES}"; qore_ci_suite_skippable one sh -c "exit 78"; '
+                                 "qore_ci_suites_summary; echo not-reached")
+            self.assertNotEqual(0, r.returncode, shell)
+            self.assertIn("FAILED: one (exit code 78)", r.stdout, shell)
+
+    def test_exit_77_fails_a_suite_that_is_not_skippable(self):
+        # skipping is opt-in: run_tests.sh exits with the number of failed tests, so 77 from a suite run with
+        # qore_ci_suite is a failure, also after a skippable suite (whose opt-in does not carry over)
+        for shell in ("sh", "bash"):
+            r = run_shell(shell, f'set -e; . "{SUITES}"; '
+                                 "qore_ci_suite_skippable one sh -c 'exit 77'; "
+                                 "qore_ci_suite two sh -c 'echo 77 tests failed; exit 77'; "
+                                 "qore_ci_suites_summary; echo not-reached")
+            self.assertNotEqual(0, r.returncode, shell)
+            self.assertNotIn("not-reached", r.stdout, shell)
+            summary = r.stdout[r.stdout.index("CI suite summary"):]
+            self.assertIn("skipped: one (see its output)", summary, shell)
+            self.assertIn("FAILED: two (exit code 77)", summary, shell)
+            self.assertIn("2 suites, 1 failed, 1 skipped", summary, shell)
 
     def test_suite_output_is_shown(self):
         r = run_shell("sh", f'. "{SUITES}"; qore_ci_suite one sh -c "echo shown; echo err >&2; exit 3"; '
@@ -221,7 +257,8 @@ class JobScriptTest(unittest.TestCase):
                          and re.search(r"(?<!-o )" + re.escape(suite) + r"(\s|$|[\"'])", c)]
                 self.assertTrue(found, f"{script.name} runs {suite}")
                 for c in found:
-                    self.assertTrue(c.startswith("qore_ci_suite "), f"{script.name}: {suite} is a suite: {c}")
+                    self.assertTrue(c.startswith("qore_ci_suite ") or c.startswith("qore_ci_suite_skippable "),
+                                    f"{script.name}: {suite} is a suite: {c}")
             # a suite's status is never left to set -e or kept aside where it would stop or hide the next suite
             self.assertNotRegex(text, r"run_tests\.sh[^\n]*\|\| TEST_RC=", script.name)
             self.assertNotRegex(text, r"unittest discover[^\n]*\|\| TEST_RC=", script.name)
