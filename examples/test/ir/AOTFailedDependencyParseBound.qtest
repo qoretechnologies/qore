@@ -70,10 +70,10 @@ class AOTFailedDependencyParseBoundTest inherits QUnit::Test {
             \testMidParseModuleRegistrationInvalidation());
         addTestCase("restricted Program AOT failure does not poison trusted Program in same parse",
             \testBinaryRestrictedProgramDoesNotPoisonTrusted());
-        addTestCase("copyBounded allocation failure under dbg_fail_allocation does not leak (B)",
+        addTestCase("copyBounded allocation failure in %requires does not leak or corrupt error (B1/S2)",
             \testCopyBoundedAllocFailureNoLeak());
-        addTestCase("copyBounded suppression note preserves sandboxed origin past position 20 (C)",
-            \testCopyBoundedSuppressionNoteSandboxedMark());
+        addTestCase("copyBounded suppression note location and 2nd-replay suffix in sandboxed Program (S3)",
+            \testCopyBoundedSuppressionNoteLocationAndSuffix());
 
         set_return_value(main());
     }
@@ -261,8 +261,8 @@ class AOTFailedDependencyParseBoundTest inherits QUnit::Test {
             assertNeq(0, rc, "depth-12 AOT ladder must fail");
             int exc_lines = (out =~ x/(PARSE-EXCEPTION:)/g).size();
             assertGe(1, exc_lines, "AOT ladder must report at least one PARSE-EXCEPTION");
-            assertLe(1000, exc_lines,
-                sprintf("depth-12 AOT ladder exception count must stay bounded O(nodes*K) (<= 1000, vs 13060 unfixed), got %d", exc_lines));
+            assertLe(700, exc_lines,
+                sprintf("depth-12 AOT ladder exception count must stay bounded O(nodes*K) (<= 700, actual ~662, vs 13060 unfixed), got %d", exc_lines));
         }
     }
 
@@ -584,36 +584,56 @@ class AOTFailedDependencyParseBoundTest inherits QUnit::Test {
         TmpDir td("qore-9179-allocfail-");
         string mod_dir = td.path + "/mods";
         mkdir(mod_dir);
-        # Module with 25 parse errors so copyBounded() hits the suppression-note branch (copyLocation + note_desc)
+        # Module with 25 parse errors so copyBounded() hits the suppression-note branch
         string mod_src = "%modern\nmodule AllocFail25_9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n";
         for (int i = 1; i <= 25; ++i) {
             mod_src += sprintf("public sub f%d() { int v = undef_alloc_%d_9179; }\n", i, i);
         }
         writeFile(mod_dir + "/AllocFail25_9179.qm", mod_src);
 
-        # 25 parse errors perform 50 exception-construction allocations during parseFile(); starting at n=51
-        # targets every allocation inside QoreException::copyBounded() (19 node copies, note_desc, note,
-        # note->copyLocation()) without tripping the pre-existing parser unwind leak during parseFile().
+        # Premise control without injection: %try-module + %requires caches on the first load (attempts == 1).
+        call_function("dbg_reset_module_load_attempts");
+        {
+            Program p0(PO_NEW_STYLE);
+            try {
+                p0.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%try-module AllocFail25_9179\n%%endtry\n%%requires AllocFail25_9179\n",
+                    mod_dir), "alloc-ctrl");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err);
+            }
+            assertEq(1, call_function("dbg_get_module_load_attempts", "AllocFail25_9179"),
+                "control without OOM injection caches the first failure (1 load attempt)");
+        }
+
+        # 25 parse errors perform 50 exception-construction allocations during parseFile(); n=51..72 targets
+        # every allocation inside QoreException::copyBounded() (19 node copyLocation()s, then the note's init(),
+        # setLocation(), and copyLocation()).  Running through %requires ensures an uncaught std::bad_alloc
+        # turns into MEMORY-ALLOCATION-ERROR (killing NOCATCH) and verifies zero leaks under valgrind (killing RAII).
         on_exit call_function("dbg_fail_allocation", 0, -6);
-        int failed_loads = 0;
-        for (int n = 51; n <= 110; ++n) {
+        int injected_misses = 0;
+        for (int n = 51; n <= 72; ++n) {
+            call_function("dbg_reset_module_load_attempts");
             Program p(PO_NEW_STYLE);
-            p.parse(sprintf("%%modern\n%%prepend-module-path %y\n", mod_dir), sprintf("alloc-prep-%d", n));
+            *string got_err;
             call_function("dbg_fail_allocation", n, -6);
             try {
-                p.loadModule("AllocFail25_9179");
+                p.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%try-module AllocFail25_9179\n%%endtry\n%%requires AllocFail25_9179\n",
+                    mod_dir), sprintf("alloc-req-%d", n));
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "PARSE-EXCEPTION") {
-                    ++failed_loads;
-                }
+                got_err = ex.err;
             }
             call_function("dbg_fail_allocation", 0, -6);
+            assertEq("PARSE-EXCEPTION", got_err,
+                sprintf("dbg_fail_allocation(%d, -6) through %%requires preserved PARSE-EXCEPTION (kills NOCATCH)", n));
+            if (call_function("dbg_get_module_load_attempts", "AllocFail25_9179") == 2) {
+                ++injected_misses;
+            }
         }
-        assertEq(60, failed_loads,
-            "all 60 dbg_fail_allocation(51..110, -6) loadModule() calls preserved PARSE-EXCEPTION without crash or leak");
+        assertEq(22, injected_misses,
+            "all 22 points n=51..72 injected OOM inside copyBounded() (skipping cache store -> 2 attempts)");
     }
 
-    testCopyBoundedSuppressionNoteSandboxedMark() {
+    testCopyBoundedSuppressionNoteLocationAndSuffix() {
         TmpDir td("qore-9179-sbcap-");
         string mod_dir = td.path + "/mods";
         mkdir(mod_dir);

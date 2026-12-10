@@ -314,7 +314,10 @@ public:
     }
 
     //! Copies at most \a max_count exceptions from \a old, appending a single summary note if more were omitted;
-    //! the summary note inherits the sandboxed-origin mark of any omitted exception (qore#9179)
+    //! the summary note inherits the sandboxed-origin mark of any omitted exception (qore#9179).
+    /** Releasing copied nodes with a \c nullptr sink on error is safe because \a old still holds references to all
+        copied values, so no user value can drop to refcount 0 here.
+    */
     DLLLOCAL static QoreException* copyBounded(const QoreException& old, size_t max_count) {
         assert(max_count > 0);
         QoreException* head = new QoreException(old, CopyOne);
@@ -373,7 +376,10 @@ public:
     }
 
     //! Copies only the head exception of \a old (keeping err, desc, arg, location, call stack, and sandbox mark)
-    //! and appends \a suffix to its description if not already present (qore#9179)
+    //! and appends \a suffix to its description if not already present (qore#9179).
+    /** Releasing copied values with a \c nullptr sink is safe because \a old still holds references to them,
+        so no user value can drop to refcount 0 here.
+    */
     DLLLOCAL static QoreException* copyOneWithDescSuffix(const QoreException& old, const char* suffix) {
         struct ExcDeleter {
             void operator()(QoreException* e) const noexcept {
