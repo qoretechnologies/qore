@@ -2274,8 +2274,18 @@ struct QoreDbgStandardRefillPlan {
     const char* race_path = nullptr;
     //! the standard descriptors that the simulated thread closes after its open
     int race_close_mask = 0;
+    //! the number of times that \c race_path is opened again after the closes, as when other threads take the
+    //! lowest free descriptors meanwhile (their descriptors are left open)
+    int race_retake = 0;
+    //! set to the standard descriptors that the opens of \c race_retake took (bit n: descriptor n)
+    int race_retaken_mask = 0;
     //! set to the descriptor that the simulated thread opened, or -1
     int race_opened_fd = -1;
+    //! the identification of this standard descriptor by the record of the reopening fails (once), as when another
+    //! thread closes a descriptor that the check found open before the record identifies it (qore#8593); -1: none
+    int record_gone_fd = -1;
+    //! the number of identifications of \c record_gone_fd that succeed before the one that fails
+    int record_gone_skip = 0;
 };
 
 //! Sets the plan of qore_refill_standard_descriptors() in this thread (debug builds, tests; qore#8347)
@@ -2302,13 +2312,16 @@ struct QoreDbgStandardRefillRecord {
         Reopened = 2,
         //! found closed, and not reopened (the reopening failed)
         Closed = 3,
+        //! found open, but closed before the file could be identified: another thread's descriptor, which it closed
+        //! meanwhile (qore#8593); the device and inode are 0
+        Gone = 4,
     };
 
     //! the state of each standard descriptor
     State state[3] = {Unchecked, Unchecked, Unchecked};
-    //! the device of the file of a descriptor found open
+    //! the device of the file of a descriptor found open (state Open), 0 otherwise
     int64 dev[3] = {0, 0, 0};
-    //! the inode of the file of a descriptor found open
+    //! the inode of the file of a descriptor found open (state Open), 0 otherwise
     int64 ino[3] = {0, 0, 0};
 };
 
