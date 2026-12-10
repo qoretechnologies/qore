@@ -9,175 +9,296 @@
 
 %exec-class RegexExtractEmptyGlobalTest
 
-#! Tests for qore#8957: empty sole capture extraction, non-overlapping RE_Global, and code-point empty-match advance
+#! Tests of qore#8957: empty captures and the matches of a global match
+/** The expected results are those of Perl's \c //g and of PCRE2's reference global loop (pcre2demo): matches do not
+    overlap, a non-empty match is looked for at the position of an empty one before the search continues after the
+    next character (a CR LF pair is one character with the CRLF, ANYCRLF and ANY newline conventions), and a match is
+    looked for at the end of the subject and in an empty subject.
+*/
 class RegexExtractEmptyGlobalTest inherits QUnit::Test {
     constructor() : QUnit::Test("RegexExtractEmptyGlobalTest", "1.0") {
-        addTestCase("empty sole capture preserved", \emptySoleCaptureTest());
-        addTestCase("RE_Global non-overlapping advance from match end", \globalNonOverlappingTest());
-        addTestCase("empty matches at start, middle, end without infinite loop", \emptyMatchesStartMiddleEndTest());
-        addTestCase("multi-byte UTF-8 and non-UTF-8 encodings around empty matches", \multibyteAndEncodingsTest());
+        addTestCase("an empty capture is an empty string", \emptySoleCaptureTest());
+        addTestCase("global matches do not overlap", \globalNonOverlappingTest());
+        addTestCase("empty matches at the start, in the middle and at the end of the subject",
+            \emptyMatchesStartMiddleEndTest());
+        addTestCase("a match in an empty subject", \emptySubjectTest());
+        addTestCase("a non-empty match at the position of an empty match", \nonEmptyAfterEmptyTest());
+        addTestCase("a global extraction has an element for every group of every match", \alignedGroupsTest());
+        addTestCase("multi-byte characters and other encodings around empty matches", \multibyteAndEncodingsTest());
+        addTestCase("a CR LF pair is one character after an empty match with a CRLF newline convention",
+            \crlfTest());
         addTestCase("named and non-capturing groups", \namedAndNonCapturingGroupsTest());
-        addTestCase("sibling regex loops advance empty matches by code point from ovector[1]", \siblingLoopsEmptyMatchTest());
+        addTestCase("every global match function finds the same matches", \consistencyTest());
+        addTestCase("split separators are the global matches", \splitTest());
+        addTestCase("substitution", \substTest());
         set_return_value(main());
     }
 
     emptySoleCaptureTest() {
-        # Exact issue #8957 repros across every entry point
-        assertEq(("",), "\nclass".regexExtract("\\n(x?)class"), "<string>::regexExtract empty sole optional capture");
-        assertEq(("",), regex_extract("\nclass", "\\n(x?)class"), "regex_extract() empty sole optional capture");
-        assertEq(("",), ("\nclass" =~ x/\n(x?)class/), "=~ x// empty sole optional capture");
-        assertEq(("",), new Regex("\\n(x?)class").extractGroups("\nclass"), "Regex::extractGroups empty sole capture");
-        assertEq(("",), new RegexExtract("\\n(x?)class").extractGroups("\nclass"), "RegexExtract::extractGroups empty sole capture");
+        # the repro of issue #8957 with every entry point
+        assertEq(("",), "\nclass".regexExtract("\\n(x?)class"), "<string>::regexExtract()");
+        assertEq(("",), regex_extract("\nclass", "\\n(x?)class"), "regex_extract()");
+        assertEq(("",), ("\nclass" =~ x/\n(x?)class/), "=~ x//");
+        assertEq(("",), new Regex("\\n(x?)class").extractGroups("\nclass"), "Regex::extractGroups()");
+        assertEq(("",), new RegexExtract("\\n(x?)class").extractGroups("\nclass"), "RegexExtract::extractGroups()");
 
-        # Multi-group control case
-        assertEq(("", "cl"), "\nclass".regexExtract("\\n(x?)(cl)ass"), "empty first capture with second group");
+        # an empty first group before a non-empty one
+        assertEq(("", "cl"), "\nclass".regexExtract("\\n(x?)(cl)ass"));
 
-        # Ungreedy / *-quantified empty sole capture
-        assertEq(("",), "aXbXc".regexExtract("a(.*)X", RE_Ungreedy), "ungreedy empty sole capture");
-        assertEq(("",), ("aXbXc" =~ x/a(.*?)X/), "lazy empty sole capture via =~ x//");
-        assertEq(("",), "ab".regexExtract("a(z*)b"), "*-quantified empty sole capture");
+        # ungreedy, lazy and *-quantified empty captures
+        assertEq(("",), "aXbXc".regexExtract("a(.*)X", RE_Ungreedy));
+        assertEq(("",), ("aXbXc" =~ x/a(.*?)X/));
+        assertEq(("",), "ab".regexExtract("a(z*)b"));
 
-        # Empty sole capture at start, middle, and end of a non-empty match
-        assertEq(("",), "abc".regexExtract("(x?)abc"), "empty sole capture at start of match");
-        assertEq(("",), "abc".regexExtract("a(x?)bc"), "empty sole capture in middle of match");
-        assertEq(("",), "abc".regexExtract("abc(x?)"), "empty sole capture at end of match");
+        # an empty capture at the start, in the middle and at the end of a match
+        assertEq(("",), "abc".regexExtract("(x?)abc"));
+        assertEq(("",), "abc".regexExtract("a(x?)bc"));
+        assertEq(("",), "abc".regexExtract("abc(x?)"));
 
-        # RE_Global with empty sole captures
-        assertEq(("", ""), "ab ab".regexExtract("a(x?)b", RE_Global), "RE_Global multiple empty sole captures");
+        assertEq(("", ""), "ab ab".regexExtract("a(x?)b", RE_Global), "global empty captures");
 
-        # Optional group that did NOT participate vs participated empty
-        assertNothing("class".regexExtract("(x)?class"), "unmatched sole optional group returns NOTHING");
-        assertEq((NOTHING, "cl"), "class".regexExtract("(x)?(cl)ass"), "unmatched optional group before matched group");
-        assertEq(("a",), "b ab".regexExtract("(a)?b", RE_Global), "RE_Global continues after unmatched optional group");
+        # an unset group is NOTHING; without RE_Global, the groups after the last set one are not returned
+        assertNothing("class".regexExtract("(x)?class"), "a match that sets no group");
+        assertEq((NOTHING, "cl"), "class".regexExtract("(x)?(cl)ass"));
+        assertEq(("a",), "ac".regexExtract("(a)(b)?c"), "an unset last group without RE_Global");
 
-        # Patterns without capturing groups still return NOTHING
-        assertNothing("hello world".regexExtract("hello"), "no capture groups non-global");
-        assertNothing("hello world".regexExtract("hello", RE_Global), "no capture groups RE_Global");
+        # a pattern without groups gives NOTHING
+        assertNothing("hello world".regexExtract("hello"));
+        assertNothing("hello world".regexExtract("hello", RE_Global));
     }
 
     globalNonOverlappingTest() {
-        # Exact issue #8957 repros across every entry point
-        assertEq(("a",), "aaa".regexExtract("(a)a", RE_Global), "<string>::regexExtract RE_Global non-overlapping");
-        assertEq(("a",), regex_extract("aaa", "(a)a", RE_Global), "regex_extract() RE_Global non-overlapping");
-        assertEq(("a",), ("aaa" =~ x/(a)a/g), "=~ x//g non-overlapping");
-        assertEq(("a",), new Regex("(a)a", RE_Global).extractGroups("aaa"), "Regex::extractGroups RE_Global non-overlapping");
-        assertEq(("a",), new RegexExtract("(a)a", RE_Global).extractGroups("aaa"), "RegexExtract::extractGroups RE_Global non-overlapping");
+        # the repro of issue #8957 with every entry point
+        assertEq(("a",), "aaa".regexExtract("(a)a", RE_Global), "<string>::regexExtract()");
+        assertEq(("a",), regex_extract("aaa", "(a)a", RE_Global), "regex_extract()");
+        assertEq(("a",), ("aaa" =~ x/(a)a/g), "=~ x//g");
+        assertEq(("a",), new Regex("(a)a", RE_Global).extractGroups("aaa"), "Regex::extractGroups()");
+        assertEq(("a",), new RegexExtract("(a)a", RE_Global).extractGroups("aaa"), "RegexExtract::extractGroups()");
 
-        # Adjacent non-overlapping matches
-        assertEq(("a", "a"), "aaaa".regexExtract("(a)a", RE_Global), "two non-overlapping pairs in 4 chars");
-        assertEq(("a", "a"), "aaaaa".regexExtract("(a)a", RE_Global), "two non-overlapping pairs in 5 chars");
-        assertEq(("a",), "ababa".regexExtract("(a)ba", RE_Global), "3-char match consumes trailing 'ba' before next search");
-        assertEq(("a", "b", "a", "b"), "abxabx".regexExtract("(a)(b)x", RE_Global), "multi-group with trailing literal");
-        assertEq(("a", "1"), "a1 a".regexExtract("(a)(1)? ", RE_Global), "trailing literal consumed after optional group");
+        assertEq(("a", "a"), "aaaa".regexExtract("(a)a", RE_Global));
+        assertEq(("a", "a"), "aaaaa".regexExtract("(a)a", RE_Global));
+        assertEq(("a",), "ababa".regexExtract("(a)ba", RE_Global), "the next match starts after the whole match");
+        assertEq(("a", "b", "a", "b"), "abxabx".regexExtract("(a)(b)x", RE_Global));
+        assertEq(("a", "1"), "a1 a".regexExtract("(a)(1)? ", RE_Global));
     }
 
     emptyMatchesStartMiddleEndTest() {
-        # Multiline empty match at start of line 1 followed by non-empty matches on lines 2 and 3 (#2083 + #8957)
-        assertEq(("", "\t", "\t "), regex_extract("qaz\n\twsx\n\t edc", "(^[ \t]*)", RE_MultiLine | RE_Global),
-            "multiline empty match at line 1 advances to lines 2 and 3");
-        assertEq(("", "\t", "\t "), ("qaz\n\twsx\n\t edc" =~ x/(^[ \t]*)/mg), "=~ x//mg multiline empty + non-empty");
+        # the subject of #2083: an empty match at the start of the first line, non-empty ones on the others
+        assertEq(("", "\t", "\t "), regex_extract("qaz\n\twsx\n\t edc", "(^[ \t]*)", RE_MultiLine | RE_Global));
+        assertEq(("", "\t", "\t "), ("qaz\n\twsx\n\t edc" =~ x/(^[ \t]*)/mg));
 
-        # Empty matches at start, middle, and end (multiline ^ and $)
-        assertEq(("", "", ""), "a\nb\nc".regexExtract("(^[ \t]*)", RE_MultiLine | RE_Global),
-            "empty matches at start, middle, and final line");
-        assertEq(("", ""), "a\nb".regexExtract("(x?)$", RE_MultiLine | RE_Global),
-            "empty matches at middle newline and end of string");
-        assertEq(("",), "abc".regexExtract("^(x?)"), "empty match at start");
-        assertEq(("",), "ab".regexExtract("(?<=a)(x?)(?=b)"), "empty match in middle");
-        assertEq(("",), "abc".regexExtract("(x?)$"), "empty match at end");
+        assertEq(("", "", ""), "a\nb\nc".regexExtract("(^[ \t]*)", RE_MultiLine | RE_Global));
+        assertEq(("", ""), "a\nb".regexExtract("(x?)$", RE_MultiLine | RE_Global));
+        assertEq(("",), "abc".regexExtract("^(x?)"));
+        assertEq(("",), "ab".regexExtract("(?<=a)(x?)(?=b)"));
+        assertEq(("",), "abc".regexExtract("(x?)$"));
 
-        # Zero-length global patterns terminate without infinite loop
-        assertEq(("", "", ""), "abc".regexExtract("(x?)", RE_Global), "global (x?) terminates with 3 empty matches");
-        assertEq(("", "", ""), ("abc" =~ x/()/g), "global () via =~ x//g terminates cleanly");
-        assertEq(("",), "a".regexExtract("(x*)", RE_Global), "global (x*) on single char terminates cleanly");
-        assertNothing("".regexExtract("(a*)"), "empty subject non-global returns NOTHING");
-        assertNothing("".regexExtract("(a*)", RE_Global), "empty subject global returns NOTHING");
+        # an empty match before every character and at the end of the subject, as in Perl
+        assertEq(("", "", "", ""), "abc".regexExtract("(x?)", RE_Global));
+        assertEq(("", "", "", ""), ("abc" =~ x/()/g));
+        assertEq(("", ""), "a".regexExtract("(x*)", RE_Global));
+        assertEq(("", "x", "", ""), "axb".regexExtract("(x*)", RE_Global));
+        assertEq(("b", ""), "ab".regexExtract("(b?)$", RE_Global), "an empty match at the end after a non-empty one");
+        assertEq(("ab", "", "cd", ""), "ab cd".regexExtract("(\\w*)", RE_Global));
+        assertEq(("ab", "", "cd", ""), ("ab cd" =~ x/(\w*)/g));
+        assertEq(("12", "", "", "3", ""), "12,,3".regexExtract("(\\d*)", RE_Global));
 
-        # Zero-length match located after current offset advances from ovector[1], not old offset
-        assertEq(("",), "xxxa".regexExtract("(z?)(?=a)", RE_Global), "zero-length lookahead match fires once, not 4 times");
-        assertEq(("a",), "xxxa".regexExtract("(?=(a))", RE_Global), "lookahead capture fires once");
-        assertEq(("a", "b", "c"), "abc".regexExtract("(?=([a-z]))", RE_Global), "lookahead capture across full string");
+        # an empty match found after the start position
+        assertEq(("",), "xxxa".regexExtract("(z?)(?=a)", RE_Global));
+        assertEq(("a",), "xxxa".regexExtract("(?=(a))", RE_Global));
+        assertEq(("a", "b", "c"), "abc".regexExtract("(?=([a-z]))", RE_Global));
+    }
+
+    emptySubjectTest() {
+        # an empty subject has a match as for <string>::regex()
+        assertTrue("".regex("(a*)"));
+        assertEq(("",), "".regexExtract("(a*)"));
+        assertEq(("",), "".regexExtract("(a*)", RE_Global));
+        assertEq(("",), ("" =~ x/^(.*)$/));
+        assertEq(("",), regex_extract("", "^(.*)$", RE_Global));
+        assertEq(1, "".regexCount("a*"));
+        assertEq(({"a": ""},), "".regexExtractNamed("(?<a>a*)", RE_Global));
+        *list<hash<RegexMatchInfo>> d = "".regexExtractDetailed("a*", RE_Global);
+        assertEq(1, d.size());
+        assertEq(0, d[0].offset);
+        assertEq(0, d[0].length);
+        assertEq(1, getIteratorOffsets(new Regex("a*", RE_Global), "").size());
+
+        # a pattern that does not match an empty subject
+        assertNothing("".regexExtract("(a)"));
+        assertEq(0, "".regexCount("a"));
+    }
+
+    nonEmptyAfterEmptyTest() {
+        # an empty-first alternation and a lazy quantifier: the non-empty match at the same position is found
+        assertEq(("", "a", "", "a", ""), "aa".regexExtract("(|a)", RE_Global));
+        assertEq(("", "a", "", ""), "ab".regexExtract("(a??)", RE_Global));
+        assertEq(("", "ab", "", "ab", ""), "abab".regexExtract("(|ab)", RE_Global));
+        assertEq(5, "aa".regexCount("|a"));
+        assertEq(("", "é", "", "é", ""), "éé".regexExtract("(|é)", RE_Global));
+        assertEq(("", "", "😀", ""), "a😀".regexExtract("(|😀)", RE_Global));
+    }
+
+    alignedGroupsTest() {
+        # every match of a global extraction gives one element for every group, NOTHING for an unset one
+        assertEq((NOTHING, "a"), "b ab".regexExtract("(a)?b", RE_Global));
+        assertEq((NOTHING, "a"), ("b ab" =~ x/(a)?b/g));
+        assertEq((NOTHING, NOTHING, "a", NOTHING, NOTHING, "b"), "c ac bc".regexExtract("(a)?(b)?c", RE_Global));
+        assertEq(("a", NOTHING, NOTHING, "b"), "a b".regexExtract("(a)|(b)", RE_Global));
+        assertEq(("a", NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, "c"),
+            "ab c".regexExtract("(a)(x)?b|(z)?(c)", RE_Global), "trailing unset groups of a match");
+        # the list can be read in strides of the group count
+        *list<*string> l = "k1=v1;k2;k3=v3".regexExtract("(\\w+)(?:=(\\w+))?", RE_Global);
+        assertEq(6, l.size());
+        assertEq(("k1", "v1", "k2", NOTHING, "k3", "v3"), l);
     }
 
     multibyteAndEncodingsTest() {
-        # 2-byte (é), 3-byte (€), and 4-byte (😀) UTF-8 characters around empty matches
-        assertEq(("a", "", "b"), "a€b".regexExtract("(a|b|)", RE_Global), "empty match before 3-byte UTF-8 advances whole char");
-        assertEq(("€", "😀", "a"), "€😀a".regexExtract("(?=(.))", RE_Global), "lookahead advances by 3-byte and 4-byte code points");
-        assertEq(("", "", ""), "é€😀".regexExtract("(x?)", RE_Global), "3 multi-byte chars yield 3 empty matches, not 9 bytes");
-        assertEq(("", "\t", ""), "café\n\t€\n😀".regexExtract("(^[ \t]*)", RE_MultiLine | RE_Global),
-            "multiline empty matches across multi-byte lines");
-        assertEq(("€",), "€€€".regexExtract("(€)€", RE_Global), "multi-byte non-overlapping RE_Global");
-        assertEq(("",), "€class".regexExtract("€(x?)class"), "multi-byte empty sole capture");
+        # 2-byte (é), 3-byte (€) and 4-byte (😀) UTF-8 characters around empty matches
+        assertEq(("a", "", "b", ""), "a€b".regexExtract("(a|b|)", RE_Global));
+        assertEq(("€", "😀", "a"), "€😀a".regexExtract("(?=(.))", RE_Global));
+        assertEq(("", "", "", ""), "é€😀".regexExtract("(x?)", RE_Global), "4 empty matches, not one per byte");
+        assertEq(("", "\t", ""), "café\n\t€\n😀".regexExtract("(^[ \t]*)", RE_MultiLine | RE_Global));
+        assertEq(("€",), "€€€".regexExtract("(€)€", RE_Global));
+        assertEq(("",), "€class".regexExtract("€(x?)class"));
+        assertEq(4, "é€😀".regexCount("(?:)"));
 
-        # ISO-8859-1 encoding preserved through empty matches and captures
+        # ISO-8859-1 captures keep the subject's encoding
         string latin1 = convert_encoding("café", "ISO-8859-1");
         *list<*string> l1 = latin1.regexExtract("(?=(.))", RE_Global);
-        assertEq(4, l1.size(), "ISO-8859-1 lookahead yields 4 chars");
-        assertEq(("c", "a", "f", convert_encoding("é", "ISO-8859-1")), l1, "ISO-8859-1 extracted chars match");
+        assertEq(("c", "a", "f", convert_encoding("é", "ISO-8859-1")), l1);
         foreach string s in (l1) {
-            assertEq("ISO-8859-1", s.encoding(), "ISO-8859-1 encoding preserved on capture");
+            assertEq("ISO-8859-1", s.encoding());
         }
         *list<*string> l1_empty = convert_encoding("\nclass", "ISO-8859-1").regexExtract("\\n(x?)class");
-        assertEq((convert_encoding("", "ISO-8859-1"),), l1_empty, "ISO-8859-1 empty sole capture");
-        assertEq("ISO-8859-1", l1_empty[0].encoding(), "ISO-8859-1 encoding preserved on empty capture");
+        assertEq((convert_encoding("", "ISO-8859-1"),), l1_empty);
+        assertEq("ISO-8859-1", l1_empty[0].encoding());
         *list<*string> l1_nonoverlap = convert_encoding("ééé", "ISO-8859-1").regexExtract("(é)é", RE_Global);
-        assertEq((convert_encoding("é", "ISO-8859-1"),), l1_nonoverlap, "ISO-8859-1 non-overlapping RE_Global");
+        assertEq((convert_encoding("é", "ISO-8859-1"),), l1_nonoverlap);
+        *list<*string> l1_alt = latin1.regexExtract("(|é)", RE_Global);
+        assertEq(("", "", "", "", "é", ""), (map convert_encoding($1, "UTF-8"), l1_alt));
 
-        # UTF-16BE and UTF-16LE (including 3-byte/4-byte UTF-8 / UTF-16 surrogate pair 😀)
+        # UTF-16BE and UTF-16LE, with a surrogate pair (😀)
         foreach string enc in ("UTF-16BE", "UTF-16LE") {
             string u16 = convert_encoding("a€😀b", enc);
             *list<*string> res = u16.regexExtract("(?=(.))", RE_Global);
-            assertEq(4, res.size(), enc + " lookahead yields 4 code points");
-            assertEq(("a", "€", "😀", "b"), (map convert_encoding($1, "UTF-8"), res), enc + " extracted code points match");
+            assertEq(("a", "€", "😀", "b"), (map convert_encoding($1, "UTF-8"), res), enc);
             foreach string s in (res) {
-                assertEq(enc, s.encoding(), enc + " encoding preserved on capture");
+                assertEq(enc, s.encoding(), enc);
             }
             *list<*string> res2 = u16.regexExtract("(a|b|)", RE_Global);
-            assertEq(("a", "", "", "b"), (map convert_encoding($1, "UTF-8"), res2), enc + " empty matches advance by code point");
+            assertEq(("a", "", "", "b", ""), (map convert_encoding($1, "UTF-8"), res2), enc);
         }
     }
 
-    namedAndNonCapturingGroupsTest() {
-        # Named groups with empty sole capture and RE_Global non-overlapping
-        assertEq(("",), "\nclass".regexExtract("\\n(?<opt>x?)class"), "named empty sole capture");
-        assertEq(("a",), "aaa".regexExtract("(?<ch>a)a", RE_Global), "named RE_Global non-overlapping");
-        assertEq(("a",), "xa".regexExtract("(?:x)|(?<ch>a)", RE_Global), "non-capturing branch before named capture");
-
-        # Non-capturing groups
-        assertEq(("",), "\nclass".regexExtract("(?:\\n)(x?)(?:class)"), "non-capturing around empty sole capture");
-        assertEq(("a",), "aaa".regexExtract("(a)(?:a)", RE_Global), "non-capturing trailing text not overlapped");
-        assertEq(("a", "a"), "xa yb xa".regexExtract("(?:x)(a)|(?:y)b", RE_Global),
-            "RE_Global continues past non-capturing match");
-        assertNothing("hello world".regexExtract("(?:hello)", RE_Global), "only non-capturing group returns NOTHING");
+    crlfTest() {
+        # with the CRLF, ANYCRLF and ANY newline conventions, an empty match does not split a CR LF pair
+        foreach string nl in ("(*CRLF)", "(*ANYCRLF)", "(*ANY)") {
+            assertEq((0, 1, 3, 4), getDetailedOffsets(nl, "a\r\nb"), nl);
+            assertEq(4, "a\r\nb".regexCount(nl), nl);
+            assertEq((0, 1, 3, 4), getIteratorOffsets(new Regex(nl, RE_Global), "a\r\nb"), nl);
+            assertEq(("", "", "", ""), "a\r\nb".regexExtract(nl + "()", RE_Global), nl);
+        }
+        # with the LF convention, CR and LF are two characters
+        assertEq((0, 1, 2, 3, 4), getDetailedOffsets("(*LF)", "a\r\nb"));
+        assertEq((0, 1, 2, 3, 4), getDetailedOffsets("", "a\r\nb"));
+        assertEq((0, 2, 4), getDetailedOffsets("(*CRLF)x*", "\r\n\r\n"));
+        assertEq((1, 4, 6), getDetailedOffsets("(*CRLF)(?m)$", "a\r\nb\r\n"));
     }
 
-    siblingLoopsEmptyMatchTest() {
-        # countMatches() advances empty matches by UTF-8 code point from ovector[1]
-        assertEq(2, "\u00e9a".regexCount("(?=.)"), "regexCount advances past 2-byte UTF-8 char");
-        assertEq(2, "€😀".regexCount("(?=.)"), "regexCount advances past 3-byte and 4-byte UTF-8 chars");
-        assertEq(1, "xxxa".regexCount("(?=a)"), "regexCount advances from ovector[1], not old offset");
+    namedAndNonCapturingGroupsTest() {
+        assertEq(("",), "\nclass".regexExtract("\\n(?<opt>x?)class"));
+        assertEq(("a",), "aaa".regexExtract("(?<ch>a)a", RE_Global));
+        assertEq((NOTHING, "a"), "xa".regexExtract("(?:x)|(?<ch>a)", RE_Global));
 
-        # extractNamedGroups() advances empty matches by UTF-8 code point from ovector[1]
-        assertEq(({"c": ""}, {"c": ""}), "\u00e9a".regexExtractNamed("(?<c>(?=.))", RE_Global),
-            "regexExtractNamed advances past 2-byte UTF-8 char");
-        assertEq(({"ch": "€"}, {"ch": "😀"}), "€😀".regexExtractNamed("(?=(?<ch>.))", RE_Global),
-            "regexExtractNamed advances past 3-byte and 4-byte UTF-8 chars");
-        assertEq(({"p": ""},), "xxxa".regexExtractNamed("(?<p>)(?=a)", RE_Global),
-            "regexExtractNamed advances from ovector[1], not old offset");
-        assertEq(({"ch": "a"},), "aaa".regexExtractNamed("(?<ch>a)a", RE_Global),
-            "regexExtractNamed RE_Global is non-overlapping");
+        assertEq(("",), "\nclass".regexExtract("(?:\\n)(x?)(?:class)"));
+        assertEq(("a",), "aaa".regexExtract("(a)(?:a)", RE_Global));
+        assertEq(("a", NOTHING, "a"), "xa yb xa".regexExtract("(?:x)(a)|(?:y)b", RE_Global));
+        assertNothing("hello world".regexExtract("(?:hello)", RE_Global));
 
-        # extractDetailed() advances empty matches by UTF-8 code point from ovector[1] (matching RegexMatchIterator)
-        *list<hash<RegexMatchInfo>> d1 = "\u00e9a".regexExtractDetailed("(?=.)", RE_Global);
-        assertEq((0, 2), (map $1.offset, d1), "regexExtractDetailed offsets on 2-byte UTF-8 match RegexMatchIterator");
-        *list<hash<RegexMatchInfo>> d2 = "€😀".regexExtractDetailed("(?=.)", RE_Global);
-        assertEq((0, 3), (map $1.offset, d2), "regexExtractDetailed offsets on 3-byte + 4-byte UTF-8");
-        *list<hash<RegexMatchInfo>> d3 = "xxxa".regexExtractDetailed("(?=a)", RE_Global);
-        assertEq((3,), (map $1.offset, d3), "regexExtractDetailed advances from ovector[1], not old offset");
+        assertEq(({"ch": "a"},), "aaa".regexExtractNamed("(?<ch>a)a", RE_Global));
+        assertEq(({"c": ""}, {"c": "a"}, {"c": ""}, {"c": "a"}, {"c": ""}),
+            "aa".regexExtractNamed("(?<c>|a)", RE_Global));
+    }
 
-        # splitRegex and regex_subst sibling consistency checks
-        assertEq(("a", "€", "b"), "a€b".splitRegex("(?<=.)(?=.)"), "splitRegex advances empty match past multi-byte UTF-8");
-        assertEq("[a]a", regex_subst("aaa", "(a)a", "[$1]", RE_Global), "regex_subst RE_Global is non-overlapping");
+    consistencyTest() {
+        # count, extraction, named and detailed extraction and the iterator find the same matches; each case is
+        # the pattern, the subject and the pattern with its group named "g"
+        list<list<string>> cases = (
+            ("(x*)", "axb", "(?<g>x*)"), ("(|a)", "aa", "(?<g>|a)"), ("(a??)", "ab", "(?<g>a??)"),
+            ("(x?)", "abc", "(?<g>x?)"), ("(b?)$", "ab", "(?<g>b?)$"), ("(\\w*)", "ab cd", "(?<g>\\w*)"),
+            ("(a*)", "", "(?<g>a*)"), ("^(.*)$", "", "^(?<g>.*)$"), ("(a)?b", "b ab", "(?<g>a)?b"),
+            ("(a)a", "aaa", "(?<g>a)a"), ("(|é)", "aé", "(?<g>|é)"),
+            ("(?m)(^[ \t]*)", "qaz\n\twsx\n\t edc", "(?m)(?<g>^[ \t]*)"), ("(\\d*)", "12,,3", "(?<g>\\d*)"),
+        );
+        foreach list<string> c in (cases) {
+            string pat = c[0];
+            string subj = c[1];
+            string label = sprintf("%y on %y", pat, subj);
+            list<int> offsets = getDetailedOffsets(pat, subj);
+            assertEq(offsets.size(), subj.regexCount(pat), label + ": count");
+            assertEq(offsets, getIteratorOffsets(new Regex(pat, RE_Global), subj), label + ": iterator");
+            *list<*string> ext = subj.regexExtract(pat, RE_Global);
+            assertEq(offsets.size(), ext.size(), label + ": one element per match");
+            *list<hash<auto>> named = subj.regexExtractNamed(c[2], RE_Global);
+            assertEq(ext, (map $1.g, named) ?? (), label + ": named groups");
+        }
+    }
+
+    splitTest() {
+        # the separators of a split are the global matches; there is no piece after a separator at the end
+        assertEq(("", "", "", ""), "aa".splitRegex("|a"));
+        assertEq(("", "", "", "b"), "ab".splitRegex("a??"));
+        assertEq(("", "a", "", "b"), "axb".splitRegex("x*"));
+        assertEq(("a", "ba", "b"), "abab".splitRegex("(?=b)"));
+        assertEq(("a", "€", "b"), "a€b".splitRegex("(?<=.)(?=.)"));
+        assertEq(("a", "b"), "a,b,".splitRegex(","));
+        # nor after one that can also match an empty string: the empty match at the end is not another separator
+        assertEq(("", "a", "", "b"), "a b ".splitRegex("\\s*"));
+        assertEq(("a",), "a,".splitRegex(",|$"));
+        assertEq(("a",), "ab".splitRegex("b|$"));
+        assertEq(("", "a", "", "b"), "a,b,".splitRegex(",?"));
+        assertEq(("a,", "b,"), "a,b,".splitRegex(",|$", True));
+        assertEq(("äö",), "äö,".splitRegex(",|$"));
+        assertEq(("", "a b "), "a b ".splitRegex("\\s*", False, 2));
+        assertEq(("", "a", "b "), "a b ".splitRegex("\\s*", False, 3));
+        # an empty subject has no pieces, also when the separator matches it
+        assertEq((), "".splitRegex("(?:)"));
+        assertEq((), "".splitRegex("x*", True));
+        # an empty separator at the end ends the last piece
+        assertEq(("", "a", "b"), "ab".splitRegex("(?:)"));
+        # an empty separator does not split a CR LF pair with the CRLF newline convention
+        assertEq(("", "a", "\r\n", "b"), "a\r\nb".splitRegex("(*CRLF)(?:)"));
+        assertEq(("", "a", "\r", "\n", "b"), "a\r\nb".splitRegex("(*LF)(?:)"));
+        # the iterator gives the same pieces for non-empty subjects that do not end with a non-empty separator (it
+        # gives an empty last piece after such a separator and for an empty subject, as in earlier versions)
+        foreach list<string> c in ((("|a", "aab")), (("a??", "ab")), (("x*", "axb")), (("(?=b)", "abab"))) {
+            list<string> pieces = ();
+            StringRegexSplitIterator i(c[1], c[0]);
+            while (i.next()) {
+                pieces += i.getValue();
+            }
+            assertEq(c[1].splitRegex(c[0]), pieces, sprintf("iterator: %y on %y", c[0], c[1]));
+        }
+    }
+
+    substTest() {
+        assertEq("[a]a", regex_subst("aaa", "(a)a", "[$1]", RE_Global), "regex_subst RE_Global does not overlap");
         assertThrows("REGEX-SUBST-ERROR", \regex_subst(), ("ab", "", "-", RE_Global));
+    }
+
+    #! returns the offsets of the global matches of regexExtractDetailed()
+    private list<int> getDetailedOffsets(string pat, string subj) {
+        return (map $1.offset, subj.regexExtractDetailed(pat, RE_Global)) ?? ();
+    }
+
+    #! returns the offsets of the matches of a RegexMatchIterator
+    private list<int> getIteratorOffsets(Regex re, string subj) {
+        list<int> rv = ();
+        RegexMatchIterator i(re, subj);
+        while (i.next()) {
+            rv += i.getValue().offset;
+        }
+        return rv;
     }
 }

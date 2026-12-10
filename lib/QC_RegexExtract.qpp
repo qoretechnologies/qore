@@ -107,7 +107,8 @@ RegexExtract::copy() {
     If the pattern has no capturing groups, nothing is returned even if the pattern matches.
 
     When \c RE_Global is set, all matches are found and all captured groups from all matches
-    are returned in a single flat list.
+    are returned in a single flat list, with an element for every capturing group of every match and @ref nothing
+    for a group that a match does not set (see @ref qore_regex_global_matches).
 
     @par Example:
     @code{.py}

@@ -114,6 +114,28 @@
     UTF-8 (raising \c ENCODING-CONVERSION-ERROR on invalid input), and on Windows @ref Qore::basename() and
     @ref Qore::dirname() no longer split DBCS paths on a \c 0x5c trail byte (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
 
+    @par Regular Expression Extraction Returns Empty Captures and Finds Every Global Match
+    @parblock
+    @ref regex_extract_operator "=~ x//", @ref Qore::regex_extract() "regex_extract()",
+    @ref <string>::regexExtract() "<string>::regexExtract()" and the \c extractGroups() methods return different
+    results for some patterns, and so do binary modules that call \c QoreRegexInterface::extractSubstrings() (see
+    @ref qore_regex_global_matches; <a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>):
+    - an empty sole capture gives <tt>("",)</tt> instead of @ref nothing, so that
+      <tt>if (*list l = s =~ x/(\d*)/)</tt> is now true, and a match in an empty subject is found
+    - a global extraction no longer stops at a match whose first group is empty or that sets no group, and returns
+      an element for every group of every match, with @ref nothing for an unset group: <tt>"b ab" =~ x/(a)?b/g</tt>
+      gives <tt>(NOTHING, "a")</tt> instead of @ref nothing
+    - global matches no longer overlap: <tt>"aaa" =~ x/(a)a/g</tt> gives <tt>("a",)</tt> instead of
+      <tt>("a", "a")</tt>
+    - after an empty match, a non-empty match at the same position is found, and an empty match at the end of the
+      subject is found, as in Perl: <tt>"ab cd" =~ x/(\w*)/g</tt> gives <tt>("ab", "", "cd", "")</tt>
+    - <tt>regex_extract("qaz\n\twsx\n\t edc", "(^[ \t]*)", RE_MultiLine | RE_Global)</tt> gives
+      <tt>("", "\t", "\t ")</tt> instead of @ref nothing
+    - @ref <string>::splitRegex() "<string>::splitRegex()" splits also at a non-empty separator that starts where
+      an empty one matches; \c TextWrap::dedent() and the \c SqlUtil modules return different results as described
+      in their release notes
+    @endparblock
+
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
@@ -3388,6 +3410,10 @@
         parts (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - see @ref mime_1_9 for all changes
 
+    - @ref mysqlsqlutilintro "MysqlSqlUtil" module
+      - an empty string literal in a partition bound, such as <tt>''</tt>, is the empty string; it was not read as a
+        value (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+
     - @ref openaidataproviderintro "OpenAiDataProvider" module
       - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
       - the \c multipart/form-data boundary of a file upload is random
@@ -3414,6 +3440,8 @@
       - a create-as-select gives the values of its select in the SQL as literals that give them exactly, as Oracle
         refuses bind values in it
         (<a href="https://github.com/qoretechnologies/qore/issues/6495">issue 6495</a>)
+      - an empty string literal in a partition bound, such as <tt>''</tt>, is the empty string; it was not read as a
+        value (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref pgsqlsqlutilbaseintro "PgsqlSqlUtilBase" module
       - tables, sequences, and materialized views are listed only from the schemas of the connection's
@@ -3425,6 +3453,9 @@
       - fixed a column declared with \c "default null", which was described with a default value such as
         \c NULL::character varying, so @ref schemareverseintro "SchemaReverse" gave it as a default and alignment
         dropped it (<a href="https://github.com/qoretechnologies/qore/issues/1746">issue 1746</a>)
+      - an empty string literal in a partition bound or a column default, such as <tt>''</tt> or <tt>E''</tt>, is the
+        empty string; it was not read as a value
+        (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref pop3clientintro "Pop3Client" module
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
@@ -3523,6 +3554,8 @@
     - @ref salesforcerestclientintro "SalesforceRestClient" module
       - the org identity is available to other APIs, such as the Pub/Sub API
         (<a href="https://github.com/qoretechnologies/qore/issues/5365">issue 5365</a>)
+      - an identity service URL that starts with a query or a fragment gives no org ID instead of raising a type
+        error (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
       - see @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
@@ -3614,6 +3647,11 @@
     - @ref telnetclientintro "TelnetClient" module
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+
+    - @ref textwrapintro "TextWrap" module
+      - @ref TextWrap::dedent() "dedent()" takes the margin from every line, as Python's \c textwrap.dedent() does;
+        the lines after the first unindented one were ignored, so that <tt>dedent("  a\nb\n  c\n")</tt> removed
+        the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
@@ -4062,10 +4100,10 @@
       @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences" in RestSchemaValidator 2.6;
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
-    - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
-      @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
-      @ref Qore::RE_Global "RE_Global" at the end of the whole match instead of the last capture, and advance empty
-      matches by one code point (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+    - regular expression extraction returns empty captures, and global extraction continues after empty matches and
+      matches with unset groups and no longer returns overlapping matches; every global match, count, split and
+      iterator finds the same matches as PCRE2 and Perl (see @ref qore_3_0_0_compatibility;
+      <a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false

@@ -2354,7 +2354,10 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
     @param pattern the regular expression to use for matching, elements should be given in parentheses
     @param options regular expression options; see @ref regex_constants for possible values
 
-    @return a list of substrings in a string based on matching patterns defined by a regular expression or @ref nothing if no match was made; a match whose sole capturing group is empty returns <tt>("",)</tt>, and with @ref Qore::RE_Global "RE_Global" each subsequent match begins at the end of the whole match (advancing one code point after a zero-length match)
+    @return a list of substrings in a string based on matching patterns defined by a regular expression or
+    @ref nothing if no match was made; with @ref Qore::RE_Global "RE_Global" the list has an element for every
+    capturing group of every match, with @ref nothing for a group that a match does not set (see
+    @ref qore_regex_global_matches)
 
     @par Example:
     @code{.py}
