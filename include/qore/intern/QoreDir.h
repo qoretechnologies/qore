@@ -35,7 +35,9 @@
 
 #define _QORE_QOREDIR_H
 
+#ifdef _QORE_LIB_INTERN
 #include "qore/intern/config.h"
+#endif
 
 #include <dirent.h>
 #include <string>

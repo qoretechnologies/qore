@@ -33,6 +33,7 @@
 
 #define _QORE_CLASS_FTPDATAPOLLOPERATION_H
 
+#include <qore/Qore.h>
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 #include "qore/InputStream.h"

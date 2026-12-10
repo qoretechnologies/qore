@@ -35,6 +35,8 @@
 
 #define _QORE_CLASS_SOCKET_H
 
+#include <qore/Qore.h>
+
 DLLLOCAL QoreClass* initSocketClass(QoreNamespace& qorens);
 DLLEXPORT extern qore_classid_t CID_SOCKET;
 DLLEXPORT extern QoreClass* QC_SOCKET;

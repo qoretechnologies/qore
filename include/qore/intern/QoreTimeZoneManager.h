@@ -33,7 +33,9 @@
 
 #define QORE_TIMEZONEMANAGER_H
 
+#ifdef _QORE_LIB_INTERN
 #include "qore/intern/config.h"
+#endif
 
 #include <cinttypes>
 #include <cstddef>

@@ -1,18 +1,14 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
-"""Static and compiler guards for qore#9149: libqore visibility and config macros must not depend on include order.
-
-When libqore is built from separate compilation units (-DSINGLE_COMPILATION_UNIT=OFF), a source file that includes
-another Qore header before qore/Qore.h reaches qore/common.h first.  qore/common.h must include qore/intern/config.h
-under #ifdef _QORE_LIB_INTERN before evaluating HAVE_GCC_VISIBILITY so DLLLOCAL and DLLEXPORT_BOUND are never silently
-defined empty.  Internal headers that test unix-config.h macros must likewise include qore/intern/config.h (directly
-or transitively) before testing those macros.
+"""Static, behavioural, and compiler guards for qore#9149: libqore visibility and config macros must not depend on
+header include order, and internal headers must not break external-style module builds (such as modules/i18n).
 """
 
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -28,6 +24,39 @@ TEST_MACOS_SH = os.path.join(ROOT, "examples", "test", "docker_test", "test-maco
 # - qore_relocated_dirs.h is compiled standalone into install-prefix test fixtures without HAVE_UNIX_CONFIG_H
 #   (examples/test/cmake/test_install_prefix.py) and guards macOS with `defined(DARWIN) || defined(__APPLE__)`.
 INTERN_CONFIG_ALLOWLIST = frozenset({"qore_relocated_dirs.h"})
+
+# Internal headers that include qore/intern/config.h unconditionally because they are themselves only ever included
+# under `#ifdef _QORE_LIB_INTERN` (from qore/Qore.h).
+INTERN_UNCONDITIONAL_CONFIG_ALLOWLIST = frozenset({"QoreLibIntern.h"})
+
+# Internal headers that directly include qore/intern/config.h under #ifdef _QORE_LIB_INTERN.
+CONFIG_GUARDED_INTERN_HEADERS = (
+    "ModuleInfo.h",
+    "QoreDir.h",
+    "QoreIoUring.h",
+    "QoreNamespaceList.h",
+    "QorePollCompat.h",
+    "QoreSignal.h",
+    "QoreTimeZoneManager.h",
+    "qore_number_private.h",
+    "qore_qd_private.h",
+    "xxhash.h",
+)
+
+# Internal socket/poll-operation headers that include QoreSocketObject.h and must compile as the first include
+# in a libqore TU (avoiding the QoreSocketObject.h -> Qore.h -> QoreLibIntern.h -> QoreHttpClientObject.h cycle).
+SOCKET_FIRST_INCLUDE_INTERN_HEADERS = (
+    "QC_FtpControlPollOperation.h",
+    "QC_FtpDataPollOperation.h",
+    "QC_Http2PollOperationBase.h",
+    "QC_HttpAcceptPollOperationBase.h",
+    "QC_HttpIdlePollOperationBase.h",
+    "QC_HttpKeepAlivePollOperationBase.h",
+    "QC_HttpWebSocketPollOperationBase.h",
+    "QC_Socket.h",
+    "QC_WebSocketClientPollOperationBase.h",
+    "QoreSocketObjectPrivate.h",
+)
 
 
 def _strip_shell_comment(line):
@@ -169,6 +198,51 @@ def check_separate_units_export_check(text):
     return violations
 
 
+def run_stubbed_separate_units_script(script_text, export_check_rc):
+    """Runs a stubbed copy of build-separate-units.sh with a fake check-libqore-exports.py returning
+    export_check_rc.  Returns (returncode, ran_export_check, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as td:
+        src_dir = os.path.join(td, "src")
+        docker_dir = os.path.join(src_dir, "test", "docker_test")
+        tools_dir = os.path.join(src_dir, "tools")
+        bin_dir = os.path.join(td, "bin")
+        build_dir = os.path.join(td, "build")
+        sentinel = os.path.join(td, "export_check_ran")
+        os.makedirs(docker_dir)
+        os.makedirs(tools_dir)
+        os.makedirs(bin_dir)
+        os.makedirs(build_dir)
+
+        script_path = os.path.join(docker_dir, "build-separate-units.sh")
+        with open(script_path, "w", encoding="utf-8") as f:
+            f.write(script_text)
+        os.chmod(script_path, 0o755)
+
+        def write_exec(path, content):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+        write_exec(os.path.join(docker_dir, "github-auth.sh"), "#!/bin/sh\n:\n")
+        write_exec(os.path.join(docker_dir, "print-ci-provenance.sh"), "#!/bin/sh\nexit 0\n")
+        write_exec(os.path.join(docker_dir, "ci-build-deps.sh"), "qore_ci_install_build_deps() { :; }\n")
+        write_exec(os.path.join(docker_dir, "ci-build-log.sh"), "qore_ci_build_logged() { shift; \"$@\"; }\n")
+        write_exec(os.path.join(bin_dir, "cmake"), "#!/bin/sh\nexit 0\n")
+        write_exec(
+            os.path.join(tools_dir, "check-libqore-exports.py"),
+            f"import sys\nwith open({sentinel!r}, 'w', encoding='utf-8') as f:\n"
+            f"    f.write(' '.join(sys.argv[1:]))\n"
+            f"sys.exit({int(export_check_rc)})\n",
+        )
+
+        env = os.environ.copy()
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+        env["QORE_SRC_DIR"] = src_dir
+        env["QORE_SEPARATE_UNITS_BUILD_DIR"] = build_dir
+        res = subprocess.run(["sh", script_path], env=env, capture_output=True, text=True)
+        return res.returncode, os.path.isfile(sentinel), res.stdout, res.stderr
+
+
 def check_macos_script_runs_visibility_test(text):
     """Returns a list of violations if test-macos.sh does not run test_libqore_visibility in its runner suite."""
     for lineno, line in _iter_logical_shell_lines(text):
@@ -189,10 +263,11 @@ def check_macos_script_runs_visibility_test(text):
 
 
 def _load_unix_config_macros(unix_config_cmake_path):
+    """Loads both #cmakedefine/#cmakedefine01 and #define NAME @VAR@ macro names from unix-config.h.cmake."""
     macros = set()
     with open(unix_config_cmake_path, encoding="utf-8") as f:
         for line in f:
-            m = re.match(r"^\s*#cmakedefine\d*\s+(\w+)", line)
+            m = re.match(r"^\s*#(?:cmakedefine\d*|define)\s+(\w+)", line)
             if m:
                 macros.add(m.group(1))
     return macros
@@ -202,7 +277,7 @@ def check_intern_headers_include_config_before_macros(
     include_dir=INCLUDE_DIR, unix_config_cmake_path=UNIX_CONFIG_CMAKE, allowlist=INTERN_CONFIG_ALLOWLIST
 ):
     """Returns violations for any include/qore/intern/*.h header that tests a unix-config.h.cmake macro
-    before transitively including qore/intern/config.h."""
+    before transitively including qore/intern/config.h, or includes qore/intern/config.h without #ifdef _QORE_LIB_INTERN."""
     cfg_macros = _load_unix_config_macros(unix_config_cmake_path)
     cache = {}
 
@@ -236,13 +311,40 @@ def check_intern_headers_include_config_before_macros(
         if not fn.endswith(".h") or fn in ("config.h", "unix-config.h", "win32-config.h") or fn in allowlist:
             continue
         path = os.path.join(intern_dir, fn)
+        guard_depth = 0
+        in_lib_intern = False
+        has_config = False
         with open(path, encoding="utf-8", errors="ignore") as f:
             for lineno, raw in enumerate(f, 1):
                 s = raw.strip()
+                if re.match(r"^#\s*if\b|^#\s*ifdef\b|^#\s*ifndef\b", s):
+                    guard_depth += 1
+                    if re.match(r"^#\s*ifdef\s+_QORE_LIB_INTERN\b", s) or re.match(
+                        r"^#\s*if\b.*\bdefined\s*\(\s*_QORE_LIB_INTERN\s*\)", s
+                    ):
+                        in_lib_intern = guard_depth
+                elif re.match(r"^#\s*endif\b", s):
+                    if in_lib_intern == guard_depth:
+                        in_lib_intern = False
+                    guard_depth = max(0, guard_depth - 1)
+                elif re.match(r"^#\s*else\b|^#\s*elif\b", s):
+                    if in_lib_intern == guard_depth:
+                        in_lib_intern = False
+
                 m = re.match(r'^#\s*include\s+[<"](qore/[^>"]+)[>"]', s)
-                if m and pulls_config(m.group(1)):
-                    break
-                if re.match(r"^#\s*if(?:n?def)?\b", s):
+                if m:
+                    if m.group(1) == "qore/intern/config.h":
+                        if not in_lib_intern and fn not in INTERN_UNCONDITIONAL_CONFIG_ALLOWLIST:
+                            violations.append(
+                                f"include/qore/intern/{fn}:{lineno}: qore/intern/config.h include is not guarded "
+                                f"by _QORE_LIB_INTERN"
+                            )
+                        has_config = True
+                    elif pulls_config(m.group(1)):
+                        has_config = True
+                    continue
+
+                if not has_config and re.match(r"^#\s*if(?:n?def)?\b", s):
                     if re.match(r"^#\s*ifndef\s+_?QORE_", s):
                         continue
                     tokens = set(re.findall(r"\b[A-Z][A-Z0-9_]{2,}\b", s))
@@ -304,6 +406,20 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
         with open(SEPARATE_UNITS_SH, encoding="utf-8") as f:
             text = f.read()
         self.assertEqual([], check_separate_units_export_check(text))
+
+    def test_separate_units_script_fails_when_export_check_fails(self):
+        """Behavioural test: running a stubbed build-separate-units.sh must actually invoke
+        tools/check-libqore-exports.py and propagate its non-zero exit status."""
+        with open(SEPARATE_UNITS_SH, encoding="utf-8") as f:
+            text = f.read()
+        # Positive control: passing export check exits 0 and runs the script
+        rc_ok, ran_ok, out_ok, err_ok = run_stubbed_separate_units_script(text, 0)
+        self.assertTrue(ran_ok, f"check-libqore-exports.py was not invoked (out={out_ok!r}, err={err_ok!r})")
+        self.assertEqual(0, rc_ok, f"expected rc=0 when export check passes (err={err_ok!r})")
+        # Negative case: failing export check must fail the CI script
+        rc_fail, ran_fail, out_fail, err_fail = run_stubbed_separate_units_script(text, 1)
+        self.assertTrue(ran_fail, f"check-libqore-exports.py was not invoked (out={out_fail!r}, err={err_fail!r})")
+        self.assertNotEqual(0, rc_fail, "build-separate-units.sh must fail when check-libqore-exports.py fails")
 
     def test_separate_units_script_negative_missing_and_commented(self):
         v = check_separate_units_export_check("#!/bin/sh\nset -e\ncmake --build build\n")
@@ -369,7 +485,11 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
             intern_dir = os.path.join(td, "qore", "intern")
             os.makedirs(intern_dir)
             with open(os.path.join(intern_dir, "good.h"), "w", encoding="utf-8") as f:
-                f.write('#ifndef _QORE_GOOD_H\n#define _QORE_GOOD_H\n#include "qore/intern/config.h"\n#ifdef HAVE_POLL\n#endif\n#endif\n')
+                f.write(
+                    '#ifndef _QORE_GOOD_H\n#define _QORE_GOOD_H\n'
+                    '#ifdef _QORE_LIB_INTERN\n#include "qore/intern/config.h"\n#endif\n'
+                    '#ifdef HAVE_POLL\n#endif\n#endif\n'
+                )
             self.assertEqual(
                 [],
                 check_intern_headers_include_config_before_macros(
@@ -378,14 +498,51 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
             )
             with open(os.path.join(intern_dir, "bad_missing.h"), "w", encoding="utf-8") as f:
                 f.write("#ifndef _QORE_BAD_H\n#define _QORE_BAD_H\n#ifdef HAVE_IO_URING\n#endif\n#endif\n")
+            with open(os.path.join(intern_dir, "bad_define_macro.h"), "w", encoding="utf-8") as f:
+                f.write("#pragma once\n#if TARGET_BITS == 64\n#endif\n")
+            with open(os.path.join(intern_dir, "bad_unguarded.h"), "w", encoding="utf-8") as f:
+                f.write('#ifndef _QORE_BAD3_H\n#define _QORE_BAD3_H\n#include "qore/intern/config.h"\n#ifdef HAVE_POLL\n#endif\n#endif\n')
             with open(os.path.join(intern_dir, "bad_order.h"), "w", encoding="utf-8") as f:
-                f.write('#ifndef _QORE_BAD2_H\n#define _QORE_BAD2_H\n#ifdef HAVE_POLL\n#endif\n#include "qore/intern/config.h"\n#endif\n')
+                f.write(
+                    '#ifndef _QORE_BAD2_H\n#define _QORE_BAD2_H\n#ifdef HAVE_POLL\n#endif\n'
+                    '#ifdef _QORE_LIB_INTERN\n#include "qore/intern/config.h"\n#endif\n#endif\n'
+                )
             v = check_intern_headers_include_config_before_macros(
                 include_dir=td, unix_config_cmake_path=UNIX_CONFIG_CMAKE, allowlist=frozenset()
             )
-            self.assertEqual(2, len(v), v)
+            self.assertEqual(4, len(v), v)
             self.assertTrue(any("bad_missing.h" in x and "HAVE_IO_URING" in x for x in v), v)
+            self.assertTrue(any("bad_define_macro.h" in x and "TARGET_BITS" in x for x in v), v)
+            self.assertTrue(any("bad_unguarded.h" in x and "not guarded" in x for x in v), v)
             self.assertTrue(any("bad_order.h" in x and "HAVE_POLL" in x for x in v), v)
+
+    def test_external_module_preprocess_of_config_intern_headers(self):
+        """External-style modules (such as modules/i18n) build without _QORE_LIB_INTERN or HAVE_UNIX_CONFIG_H;
+        the config-guarded internal headers must not pull config.h and trigger `#error` in that mode."""
+        cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        if not cxx:
+            self.skipTest("requires a C++ compiler")
+        extra_cppflags = shlex.split(os.environ.get("CPPFLAGS", ""))
+        for hdr in CONFIG_GUARDED_INTERN_HEADERS:
+            with self.subTest(header=hdr):
+                res = subprocess.run(
+                    [
+                        cxx,
+                        "-std=c++20",
+                        "-E",
+                        "-DHAVE_GCC_VISIBILITY=1",
+                        "-DBUILDING_DLL=1",
+                        "-I" + INCLUDE_DIR,
+                        *extra_cppflags,
+                        "-x",
+                        "c++",
+                        "-",
+                    ],
+                    input=f'#include "qore/intern/{hdr}"\n',
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(0, res.returncode, f"{hdr} failed external-module preprocess: {res.stderr}")
 
     def test_compiler_dlllocal_hidden_when_header_precedes_qore_h(self):
         cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
@@ -413,7 +570,7 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
                 "-DHAVE_UNIX_CONFIG_H",
                 "-DQORE_BUILDING_LIBQORE",
                 "-I" + cfg_inc,
-                "-I" + os.path.join(ROOT, "include"),
+                "-I" + INCLUDE_DIR,
                 cpp,
                 "-o",
                 so,
@@ -425,8 +582,8 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
             self.assertNotIn("qore_test_visibility_hidden_sym", nm_res.stdout)
             self.assertIn("qore_test_visibility_exported_sym", nm_res.stdout)
 
-    def test_compiler_ftp_control_poll_operation_compiles_first(self):
-        """QC_FtpControlPollOperation.h must compile as the first include in a libqore TU (qore#9149)."""
+    def test_compiler_socket_intern_headers_compile_first(self):
+        """Internal socket/poll-operation headers must compile as the first include in a libqore TU (qore#9149)."""
         cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
         cfg_inc = _find_unix_config_include_dir()
         if not cxx or not cfg_inc:
@@ -438,26 +595,27 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
         build_mode_flag = "-DDEBUG" if re.search(r"^\s*#\s*define\s+DEBUG\b", cfg_text, re.M) else "-DNDEBUG"
         extra_cppflags = shlex.split(os.environ.get("CPPFLAGS", ""))
 
-        src = '#include "qore/intern/QC_FtpControlPollOperation.h"\n'
         with tempfile.TemporaryDirectory() as td:
-            cpp = os.path.join(td, "ftp_ctrl_first.cpp")
-            with open(cpp, "w", encoding="utf-8") as f:
-                f.write(src)
-            cmd = [
-                cxx,
-                "-std=c++20",
-                "-fsyntax-only",
-                build_mode_flag,
-                "-D_QORE_LIB_INTERN",
-                "-DHAVE_UNIX_CONFIG_H",
-                "-DQORE_BUILDING_LIBQORE",
-                "-I" + cfg_inc,
-                "-I" + os.path.join(ROOT, "include"),
-                *extra_cppflags,
-                cpp,
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            self.assertEqual(0, res.returncode, f"compile failed: {res.stderr}")
+            for hdr in SOCKET_FIRST_INCLUDE_INTERN_HEADERS:
+                with self.subTest(header=hdr):
+                    cpp = os.path.join(td, hdr + ".cpp")
+                    with open(cpp, "w", encoding="utf-8") as f:
+                        f.write(f'#include "qore/intern/{hdr}"\n')
+                    cmd = [
+                        cxx,
+                        "-std=c++20",
+                        "-fsyntax-only",
+                        build_mode_flag,
+                        "-D_QORE_LIB_INTERN",
+                        "-DHAVE_UNIX_CONFIG_H",
+                        "-DQORE_BUILDING_LIBQORE",
+                        "-I" + cfg_inc,
+                        "-I" + INCLUDE_DIR,
+                        *extra_cppflags,
+                        cpp,
+                    ]
+                    res = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertEqual(0, res.returncode, f"{hdr} failed first-include compile: {res.stderr}")
 
 
 if __name__ == "__main__":

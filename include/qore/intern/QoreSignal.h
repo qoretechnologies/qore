@@ -32,7 +32,9 @@
 #ifndef _QORE_QORESIGNAL_H
 #define _QORE_QORESIGNAL_H
 
+#ifdef _QORE_LIB_INTERN
 #include "qore/intern/config.h"
+#endif
 
 #ifdef HAVE_SIGNAL_HANDLING
 

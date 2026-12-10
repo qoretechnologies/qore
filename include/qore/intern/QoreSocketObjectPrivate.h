@@ -32,6 +32,7 @@
 #ifndef _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 #define _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 
+#include <qore/Qore.h>
 #include <qore/QoreSocketObject.h>
 
 #include <utility>
