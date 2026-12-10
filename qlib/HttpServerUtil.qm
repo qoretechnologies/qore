@@ -417,9 +417,12 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       (@ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()",
       @ref HttpServer::AbstractStreamRequest::HandlerStateKeys "AbstractStreamRequest::HandlerStateKeys"); the
       trusted code of its base class gets them with @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess";
-      the request filter finds the query of the paths of a request with the target that the dispatch received,
-      which the code of a handler cannot change, and makes the masked path again with the dispatch's own masking
-      of a target, once for each request; added
+      the request handler's own filter of a request that the server dispatches to it finds the query of the paths
+      with the target that the dispatch received, which the code of a handler cannot change, always removes the
+      query parameters that the handler's trusted authenticators declared from it, and makes the masked path again
+      with the dispatch's own masking of a target, once for each request; the public
+      @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()" works on the
+      request context that it is given alone (its own \c raw_path), as before; added
       @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "AbstractHttpRequestHandler::withholdQueryOriginArguments()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
@@ -4529,10 +4532,11 @@ class HttpServerDispatchCapability {
         dispatch creates it before any code of the handler runs for the request, and keeps it until the request ends
         (see HttpRequestAuthScope).
 
-        The dispatch also gives the request's target as it received it (qore#9161): the request filter
-        (AbstractStreamRequest::filterRequest()) then finds the query parameters of the paths of the request with this
-        target, never with the \c raw_path of a request context, which the code of a handler can change, and makes
-        the masked path again with the dispatch's own masking of a target.
+        The dispatch also gives the request's target as it received it (qore#9161): the handler's own filter of the
+        request (AbstractHttpRequestHandler::filterRequestForDispatch()) then finds the query parameters of the paths
+        of the request with this target, never with the \c raw_path of a request context, which the code of a handler
+        can change, and makes the masked path again with the dispatch's own masking of a target.  The public request
+        filter (AbstractStreamRequest::filterRequest()) never uses it: the target holds the credentials of the request.
 
         @param handler the handler that the request is dispatched to
         @param request the request's target: \c id: the ID of the request (the \c id key of its context), \c raw_path:
@@ -5211,6 +5215,13 @@ public class AbstractStreamRequest {
         - the user information of the request URI and the query parameters of \a opts.platform_query_params are
           removed from the request URI, the paths of the request context and the paths of the header fields
 
+        The query parameters are found with the query boundary of the context's own \c raw_path, and a masked path
+        made again is masked as the context's \c query_log_mask and \c mask_data select: the filter works on the
+        context that it is given alone.  The request handler's own filtering of a request that the server dispatches
+        to it (AbstractHttpRequestHandler::withholdCredentialsForDispatch() and the other methods of the handler that
+        filter a request for the code that it calls) uses the target that the dispatch received instead, which no
+        code of a handler can change (qore#9161).
+
         @param cx the request context
         @param hdr the request header fields
         @param opts the options of the platform and the handler; without them, every credential is withheld
@@ -5221,6 +5232,26 @@ public class AbstractStreamRequest {
     */
     static hash<HttpFilteredRequestInfo> filterRequest(hash<auto> cx, hash<auto> hdr,
             *hash<HttpRequestFilterOptions> opts) {
+        return AbstractStreamRequest::filterRequestImpl(cx, hdr, opts);
+    }
+
+    #! @cond nodoc
+    #! the request filter of the request handler's own dispatch paths, with the target that the dispatch received
+    /** Only the code of the module can call it: an object of the class of the target (HttpRequestTarget) is never
+        given to other code (qore#9161).  The caller passes the options of the handler for the request: the query
+        parameters that the handler's trusted authenticators declared are always among those removed (see
+        AbstractHttpRequestHandler::filterRequestForDispatch())
+    */
+    static hash<HttpFilteredRequestInfo> filterRequestForTarget(HttpRequestTarget target, hash<auto> cx,
+            hash<auto> hdr, hash<HttpRequestFilterOptions> opts) {
+        return AbstractStreamRequest::filterRequestImpl(cx, hdr, opts, target);
+    }
+    #! @endcond
+
+    #! the request filter (see filterRequest()); with the target that the dispatch received when the request
+    #! handler's own dispatch paths give it, else with the context's own raw_path
+    private:internal static hash<HttpFilteredRequestInfo> filterRequestImpl(hash<auto> cx, hash<auto> hdr,
+            *hash<HttpRequestFilterOptions> opts, *HttpRequestTarget request_target) {
         # the header fields withheld: lower-case names
         hash<string, bool> withheld_headers = map {$1: True}, keys CredentialHeaders;
         hash<string, bool> platform_headers;
@@ -5247,9 +5278,9 @@ public class AbstractStreamRequest {
         hash<string, bool> withheld = {};
         # the raw request target, whose query the decoded paths end with: the query parameters are found with the
         # query boundary of the raw target, as a percent-encoded "?" in the path decodes to a "?" (qore#9161)
-        # the target that the dispatch of the request received, which no code of a handler can change; without a
-        # dispatch that keeps it (a request context that other code made), the context's raw_path (qore#9161)
-        *HttpRequestTarget request_target = HttpRequestAuthScope::getTarget(cx);
+        # the target that the dispatch of the request received, which no code of a handler can change, only when the
+        # request handler's own dispatch paths give it (never looked up from the context, which any code can make:
+        # the target holds the declared credentials); otherwise the context's own raw_path (qore#9161)
         *string raw_target = request_target
             ? request_target.raw_path
             : (cx.raw_path.typeCode() == NT_STRING ? cx.raw_path : NOTHING);
@@ -6967,10 +6998,12 @@ hashdecl HttpAuthenticatorTrustInfo {
 /** Not public: only HttpRequestAuthScope changes it; see there */
 thread_local *list<hash<auto>> http_request_auths;
 
-#! The target of a request as the dispatch received it, for the request filter (qore#9161)
+#! The target of a request as the dispatch received it, for the handler's own filter of the request (qore#9161)
 /** Not public: kept by the scope of the request (HttpRequestAuthScope) from before any code of the handler runs, so
     that the code of a handler, which can change the request context, cannot change where the filter finds the query
-    parameters of the paths of the request
+    parameters of the paths of the request.  It holds the credentials of the request: an object of the class is never
+    given to code outside of the module; only AbstractHttpRequestHandler::filterRequestForDispatch() looks it up, and
+    passes it to AbstractStreamRequest::filterRequestForTarget()
 */
 class HttpRequestTarget {
     public {
@@ -7038,18 +7071,26 @@ class HttpRequestAuthScope {
             "target": target};
     }
 
-    #! Returns the target of the request with the ID of the request context that is dispatched on this thread, if any
-    /** The innermost scope of the thread with a target of the request with the same ID (qore#9161)
+    #! Returns the target of the request of the handler with the ID of the request context that is dispatched on this
+    #! thread, and the authenticator that the request started with, if any
+    /** The innermost scope of the thread of the handler with a target of the request with the same ID (qore#9161):
+        only the handler's own dispatch paths look it up (see
+        AbstractHttpRequestHandler::filterRequestForDispatch()), and they filter the target with the handler's own
+        options for the request, never with options that other code gives
+
+        @return a hash with the keys \c target and \c authenticator (which can be no value, or a deleted object), or
+        no value if no request of the handler with the ID has a scope with a target on this thread
     */
-    static *HttpRequestTarget getTarget(hash<auto> cx) {
+    static *hash<auto> getTarget(AbstractHttpRequestHandler handler, hash<auto> cx) {
         if (!exists cx.id) {
             return;
         }
         HttpRequestAuthScope::dropInvalid();
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
-            *HttpRequestTarget t = http_request_auths[i].target;
-            if (t && t.id === cx.id) {
-                return t;
+            hash<auto> h = http_request_auths[i];
+            *HttpRequestTarget t = h.target;
+            if (t && h.handler === handler && t.id === cx.id) {
+                return {"target": t, "authenticator": h.authenticator};
             }
         }
     }
@@ -7918,7 +7959,7 @@ public class AbstractHttpRequestHandler {
         # the credentials that the trusted authenticators of the handler declared stay withheld from it, also when
         # restricted code replaced the trusted authenticator (qore#9161): the platform reads them, never this code
         hash<auto> declared = platformDeclaration(authenticator);
-        hash<HttpFilteredRequestInfo> filtered = AbstractStreamRequest::filterRequest(cx, hdr,
+        hash<HttpFilteredRequestInfo> filtered = filterRequestForDispatch(cx, hdr,
             <HttpRequestFilterOptions>{
                 # the authenticator consumes the credentials: none was consumed before it
                 "platform_authenticated": False,
@@ -8409,7 +8450,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.6
     */
     private final hash<HttpFilteredRequestInfo> withholdRequestCredentials(hash<auto> cx, hash<auto> hdr) {
-        return AbstractStreamRequest::filterRequest(cx, hdr, getRequestFilterOptions());
+        return filterRequestForDispatch(cx, hdr, getRequestFilterOptions());
     }
 
     #! Returns @ref True if the code of this handler is restricted by a sandbox (qore#7303)
@@ -8650,7 +8691,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             *hash<auto> platform_changes) {
         # the filter of the authenticator that authenticated the request, if any (authenticateRestrictedRequest())
         hash<HttpFilteredRequestInfo> filtered = platform_changes.filter_options
-            ? AbstractStreamRequest::filterRequest(cx, hdr,
+            ? filterRequestForDispatch(cx, hdr,
                 cast<hash<HttpRequestFilterOptions>>(platform_changes.filter_options))
             : filterRequestForHandler(cx, hdr);
         # the raw Authorization value
@@ -8702,7 +8743,35 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     /** @since HttpServerUtil 1.6
     */
     private final hash<HttpFilteredRequestInfo> filterRequestForHandler(hash<auto> cx, hash<auto> hdr) {
-        return AbstractStreamRequest::filterRequest(cx, hdr, getRequestFilterOptions());
+        return filterRequestForDispatch(cx, hdr, getRequestFilterOptions());
+    }
+
+    #! Returns the request filtered with the given options: with the target that the dispatch of the request of this
+    #! handler received, if one is current on the thread (qore#9161)
+    /** The request filter finds the query parameters of the paths of a request that the server dispatches to this
+        handler with the target that the dispatch received (see HttpServerDispatchCapability::beginRequest()), which
+        no code of the handler can change; without one (a context that other code made, or a dispatch that keeps no
+        target), with the context's own \c raw_path, as AbstractStreamRequest::filterRequest() does.
+
+        The target holds the credentials of the request, so it is looked up only here, for this handler's own
+        request with the ID of the context, and the query parameters that the trusted authenticators of the handler
+        declared (see platformDeclaration()) are always removed from it, whatever options the caller gives: code that
+        calls a method of the handler with a context of its own that has the ID of its request and options of its own
+        gets nothing of the target that the handler's own filter does not give.  The public
+        AbstractStreamRequest::filterRequest() never uses the target.
+    */
+    private:internal hash<HttpFilteredRequestInfo> filterRequestForDispatch(hash<auto> cx, hash<auto> hdr,
+            hash<HttpRequestFilterOptions> opts) {
+        *hash<auto> request = HttpRequestAuthScope::getTarget(self, cx);
+        if (!request) {
+            return AbstractStreamRequest::filterRequest(cx, hdr, opts);
+        }
+        # the query parameters that the trusted authenticators of the handler declared for the request are removed
+        # from the server's target in any case (fails closed: a declaration that cannot be read refuses the request)
+        if (*list<string> declared = platformDeclaration(request.authenticator).query_params) {
+            opts.platform_query_params = (opts.platform_query_params ?? ()) + declared;
+        }
+        return AbstractStreamRequest::filterRequestForTarget(request.target, cx, hdr, opts);
     }
 
     #! Returns the request context for code that the handler calls: without the credentials of the request for the
@@ -8775,7 +8844,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         if (withheld_headers) {
             opts.platform_headers = (opts.platform_headers ?? ()) + withheld_headers;
         }
-        hash<HttpFilteredRequestInfo> rv = AbstractStreamRequest::filterRequest(cx, hdr, opts);
+        hash<HttpFilteredRequestInfo> rv = filterRequestForDispatch(cx, hdr, opts);
         # the keys that the handler adds for the code that it calls: plain data only, never the request keys or the
         # server's objects
         foreach string key in (getDispatchContextKeys()) {

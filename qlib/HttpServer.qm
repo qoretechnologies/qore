@@ -510,8 +510,8 @@ log("started listener on %s", lh.desc);
     - the code of a handler of restricted code gets no value of the server in any of its methods (also
       handleExpectHeader(), preprocessRequest(), the authenticator, and the start of a WebSocket connection); a
       change that its code makes to the ID or the raw target (\c raw_path) of the request is not taken over; the
-      request filter uses the target that the server received and the server's own masking of a target
-      (maskRequestTarget(), maskData()); the server sets the message limit of the WebSocket decoder of an HTTP/2 or
+      handler's own filter of the request uses the target that the server received and the server's own masking of a
+      target (maskRequestTarget(), maskData()), never for code that calls the public request filter; the server sets the message limit of the WebSocket decoder of an HTTP/2 or
       HTTP/3 stream of such a handler itself
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
@@ -7483,8 +7483,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # handler runs for the request: the authentication of the request, the request filter and the end of the
             # request use that value, not the member again (code of the handler or of other threads can change it while
             # the request is served)
-            # with the request's target as received, which the request filter uses instead of the context's raw_path,
-            # which the code of the handler can change, and the server's own masking of a target (qore#9161)
+            # with the request's target as received, which the handler's own filter of the request uses instead of the
+            # context's raw_path, which the code of the handler can change, and the server's own masking of a target
+            # (qore#9161)
             *object request_scope = handler && dispatch_capability
                 ? dispatch_capability.beginRequest(handler, {
                     "id": cx.id,
