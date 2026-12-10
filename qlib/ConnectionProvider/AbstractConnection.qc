@@ -126,8 +126,9 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             has never been checked (then @ref status is \c "not checked" and @ref last_check is @ref nothing, so a
             reader can tell a connection that was never checked from one that is down).
 
-            It is set to @ref True "True" by a successful ping (@ref handlePingSuccess(), called by @ref ping() and by
-            connection monitoring), by a successful connection made with @ref get() with \a connect
+            It is set to @ref True "True" by a successful ping (@ref handlePingSuccessIntern(), called by @ref ping()
+            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or the
+            connection's owner), by a successful connection made with @ref get() with \a connect
             @ref True "True", and by the first connection that an async HTTP or REST client acquired with
             @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
             \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
@@ -449,6 +450,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         transient *HttpClientIo::HttpClientCreatorProof creator_proof;
 
         #! The program id of the code that created the connection, for owner checks (qore#9213)
+        /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
+            @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections);
+            this member tracks ownership for all @ref AbstractConnection subclasses.
+        */
         transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
         #! The members that the connection's clients are created from, as the code that created it set them (qore#7327)
@@ -2479,7 +2484,17 @@ class MyDataProvider inherits AbstractDataProvider {
         does not own (qore#9213)
     */
     handlePingSuccess(date delta) {
-        checkPingStateOwner();
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
         handlePingSuccessIntern(delta);
     }
 
@@ -2493,7 +2508,17 @@ class MyDataProvider inherits AbstractDataProvider {
         does not own (qore#9213)
     */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        checkPingStateOwner();
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex1) {
+                if (ex1.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
         handlePingFailedIntern(delta, ex);
     }
 
@@ -2507,21 +2532,39 @@ class MyDataProvider inherits AbstractDataProvider {
         does not own (qore#9213)
     */
     handlePingFailed(date delta, string err) {
-        checkPingStateOwner();
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
         handlePingFailedIntern(delta, err);
     }
 
     #! Internal ping-success state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingSuccess()
+        so pings initiated by restricted or tenant borrowers update connection state without bypassing the owner check
+        on public @ref handlePingSuccess().
+    */
     private:hierarchy handlePingSuccessIntern(date delta) {
         setState(True, "OK", False);
     }
 
     #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
     private:hierarchy handlePingFailedIntern(date delta, hash<ExceptionInfo> ex) {
         setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
     }
 
     #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
     private:hierarchy handlePingFailedIntern(date delta, string err) {
         setState(False, err, True);
     }
@@ -3182,8 +3225,9 @@ class MyDataProvider inherits AbstractDataProvider {
         }
     }
 
-    #! Enforces that restricted or tenant callers cannot directly change the state of a connection they do not own (qore#9213)
-    private:internal checkPingStateOwner() {
+    #! Checks non-sandboxed parse-option-restricted callers; returns @ref True when the public caller must also run
+    #! @ref Qore::SandboxManager::checkSecretAccess() directly in its own frame (qore#9213)
+    private:internal bool checkPingStateOwner() {
         if (!SandboxManager::isRestricted()
             && (!SandboxManager::callerMayReceiveHostSecrets()
                 || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE))) {
@@ -3192,17 +3236,9 @@ class MyDataProvider inherits AbstractDataProvider {
                 throw "PERMISSION-DENIED", "restricted code cannot change the state of a connection that it does "
                     "not own";
             }
-            return;
+            return False;
         }
-        try {
-            SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "PERMISSION-DENIED") {
-                throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection that "
-                    "it does not own";
-            }
-            rethrow;
-        }
+        return True;
     }
 
     #! Sets the state of the connection atomically

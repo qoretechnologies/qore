@@ -9,6 +9,8 @@
 %requires QUnit
 %requires Logger
 %requires ConnectionProvider
+%requires ServerSentEventClient
+%requires WebSocketClient
 
 %exec-class ConnectionPingStateOwnershipTest
 
@@ -194,8 +196,10 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             \pingCallbackExploitBlockedTest());
         addTestCase("subclass pingIntern() override and host PollingConnectionMonitor paths still work",
             \subclassAndMonitorPathTest());
-        addTestCase("restricted/tenant PollingConnectionMonitor on lent connection does not mutate state or hang stop()",
-            \restrictedPollingMonitorTest());
+        addTestCase("real ServerSentEventConnection and WebSocketConnection pingIntern() work for PO_NO_NETWORK borrower",
+            \realSseAndWsPingInternTest());
+        addTestCase("PO_NO_NETWORK PollingConnectionMonitor on lent connection does not mutate state or hang stop()",
+            \poRestrictedPollingMonitorTest());
         addTestCase("deserialized connection is owned by the deserializing Program and ignores forged creator_program_id",
             \deserializedOwnershipTest());
         set_return_value(main());
@@ -256,6 +260,14 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             label + ": handlePingSuccess(date) blocked");
         assertFalse(conn.up, label + ": up unchanged after blocked handlePingSuccess");
         assertEq("HOST-DOWN: maintenance", conn.status, label + ": status unchanged after blocked handlePingSuccess");
+
+        # S1: Borrower must not be able to reach private:hierarchy handlePing*Intern() methods either
+        assertThrows("METHOD-IS-PRIVATE", \p.callFunction(), ("trySuccessIntern", conn),
+            label + ": handlePingSuccessIntern() is private and unreachable by borrower");
+        assertThrows("METHOD-IS-PRIVATE", \p.callFunction(), ("tryFailIntern", conn, "INTERN-FORGED"),
+            label + ": handlePingFailedIntern() is private and unreachable by borrower");
+        assertFalse(conn.up, label + ": up unchanged after blocked Intern calls");
+        assertEq("HOST-DOWN: maintenance", conn.status, label + ": status unchanged after blocked Intern calls");
     }
 
     private string borrowerHelpers() {
@@ -271,6 +283,12 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             }
             nothing sub trySuccess(AbstractConnection c) {
                 c.handlePingSuccess(0s);
+            }
+            nothing sub trySuccessIntern(AbstractConnection c) {
+                call_object_method(c, \"handlePingSuccessIntern\", 0s);
+            }
+            nothing sub tryFailIntern(AbstractConnection c, string s) {
+                call_object_method(c, \"handlePingFailedIntern\", 0s, s);
             }
             hash<PingInfo> sub doPing(AbstractConnection c) {
                 return c.ping();
@@ -483,30 +501,22 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
                 return l;
             }
 
-            hash<auto> sub attackViaUpdateOptions(UpdateOptionsInterface c) {
-                *string cb_err;
-                *bool mid_up;
-                *string mid_status;
-                int calls = 0;
-                AbstractConnection ac = cast<AbstractConnection>(c);
-                c.setUpdateOptionsCode(sub (hash<auto> new_opts) {
-                    ++calls;
+            hash<auto> sub makeUpdateOptionsAttack(AbstractConnection ac) {
+                hash<auto!> st = {\"calls\": 0};
+                code cb = sub (hash<auto> new_opts) {
+                    ++st.calls;
                     try {
                         ac.handlePingFailed(0s, \"TENANT-SET: down\");
                     } catch (hash<ExceptionInfo> ex) {
-                        cb_err = ex.err;
+                        st.cb_err = ex.err;
                     }
-                    mid_up = ac.up;
-                    mid_status = ac.status;
-                });
-                hash<PingInfo> pr = ac.ping();
-                return {
-                    \"ok\": pr.ok,
-                    \"calls\": calls,
-                    \"cb_err\": cb_err,
-                    \"mid_up\": mid_up,
-                    \"mid_status\": mid_status,
+                    st.mid_up = ac.up;
+                    st.mid_status = ac.status;
                 };
+                return {\"cb\": cb, \"getState\": hash<auto> sub () { return st; }};
+            }
+            hash<PingInfo> sub runPing(AbstractConnection ac) {
+                return ac.ping();
             }
         ";
 
@@ -540,6 +550,7 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         }
 
         # 2. UpdateOptionsInterface closure mid-ping across PO_NO_NETWORK, sandboxed, and tenant borrowers
+        #    (host installs the borrower's closure so this check is independent of #9220's setUpdateOptionsCode guard)
         SandboxManager sm_sbx();
         SandboxManager sm_ten();
         sm_ten.setIsolationDomain("tenant-uo");
@@ -554,12 +565,15 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             assertEq("OK", c.status, cfg.label + " premise: starts OK");
 
             Program p = makeBorrower(cfg.po, cfg.sm, exploit_src, "uo-" + cfg.label);
-            hash<auto> r = p.callFunction("attackViaUpdateOptions", c);
-            assertTrue(r.ok, cfg.label + " update_options ping() succeeded");
-            assertEq(1, r.calls, cfg.label + " update_options closure ran mid-ping");
-            assertEq("PERMISSION-DENIED", r.cb_err, cfg.label + " update_options closure refused handlePingFailed()");
-            assertTrue(r.mid_up, cfg.label + " mid-ping up remained True");
-            assertEq("OK", r.mid_status, cfg.label + " mid-ping status remained OK");
+            hash<auto> atk = p.callFunction("makeUpdateOptionsAttack", c);
+            c.setUpdateOptionsCode(atk.cb);
+            hash<PingInfo> pr = p.callFunction("runPing", c);
+            hash<auto> st = atk.getState();
+            assertTrue(pr.ok, cfg.label + " update_options ping() succeeded");
+            assertEq(1, st.calls, cfg.label + " update_options closure ran mid-ping");
+            assertEq("PERMISSION-DENIED", st.cb_err, cfg.label + " update_options closure refused handlePingFailed()");
+            assertTrue(st.mid_up, cfg.label + " mid-ping up remained True");
+            assertEq("OK", st.mid_status, cfg.label + " mid-ping status remained OK");
             assertTrue(c.up, cfg.label + " post-ping up remained True");
             assertEq("OK", c.status, cfg.label + " post-ping status remained OK");
         }
@@ -610,7 +624,77 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         assertRegex("MONITOR-PING-FAIL", mconn.status);
     }
 
-    restrictedPollingMonitorTest() {
+    realSseAndWsPingInternTest() {
+        # S2: Exercise the real ServerSentEventConnection::pingIntern() and WebSocketConnectionObject::pingIntern()
+        # conversions with a PO_NO_EXTERNAL_INFO borrower against local 127.0.0.1:0 loopback listeners (kills revert mutants).
+        Program ppo = makeBorrower(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, NOTHING, borrowerHelpers(), "poei-real-sse-ws");
+
+        # 1. ServerSentEventConnection
+        {
+            Socket srv();
+            srv.bind("127.0.0.1:0");
+            srv.listen();
+            int port = srv.getSocketInfo().port;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    *Socket cli = srv.accept(5s);
+                    if (cli) {
+                        cli.readHTTPHeader(5s);
+                        cli.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                        cli.close();
+                    }
+                } catch () {}
+                srv.close();
+            }();
+            on_exit done.waitForZero();
+            ServerSentEventClient::ServerSentEventConnection sse({
+                "name": "real-sse", "desc": "test", "url": sprintf("sse://127.0.0.1:%d/", port),
+            }, {"monitor": False});
+            hash<PingInfo> pr = ppo.callFunction("doPing", sse);
+            assertTrue(pr.ok, "PO_NO_NETWORK borrower ping() on real ServerSentEventConnection succeeds: "
+                + (pr.info ?? ""));
+            assertTrue(sse.up, "real ServerSentEventConnection marked up");
+            assertEq("OK", sse.status, "real ServerSentEventConnection status OK");
+        }
+
+        # 2. WebSocketConnection
+        {
+            Socket srv();
+            srv.bind("127.0.0.1:0");
+            srv.listen();
+            int port = srv.getSocketInfo().port;
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    *Socket cli = srv.accept(5s);
+                    if (cli) {
+                        hash<auto> hdr = cli.readHTTPHeader(5s);
+                        string key = hdr."sec-websocket-key" ?? "";
+                        string accept = make_base64_string(SHA1_bin(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+                        cli.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                            "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept));
+                        try { cli.recv(1024, 1s); } catch () {}
+                        cli.close();
+                    }
+                } catch () {}
+                srv.close();
+            }();
+            on_exit done.waitForZero();
+            WebSocketClient::WebSocketConnectionObject ws({
+                "name": "real-ws", "desc": "test", "url": sprintf("ws://127.0.0.1:%d/", port),
+            }, {"monitor": False});
+            hash<PingInfo> pr = ppo.callFunction("doPing", ws);
+            assertTrue(pr.ok, "PO_NO_NETWORK borrower ping() on real WebSocketConnection succeeds: "
+                + (pr.info ?? ""));
+            assertTrue(ws.up, "real WebSocketConnection marked up");
+            assertEq("OK", ws.status, "real WebSocketConnection status OK");
+        }
+    }
+
+    poRestrictedPollingMonitorTest() {
         # S1: A PO_NO_NETWORK program running PollingConnectionMonitor on a host-lent connection must NOT mutate
         # the host connection's state, and must NOT skip releasePollOperation()/rescheduling or hang mon.stop().
         string mon_src = "
