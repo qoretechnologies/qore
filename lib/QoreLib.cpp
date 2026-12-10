@@ -3236,6 +3236,7 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
 // a method with a space or another character that is not in a token would be read as more than one field of the
 // request line, so that a lenient proxy could take a URL in it as the target (qore#9089)
 static int q_check_http_method_bytes(const char* str, size_t len, const char* err, ExceptionSink* xsink) {
+    // the token characters of the token table (q_http_token_end()), as for field names
     const char* end = str + len;
     const char* p = str + q_http_token_end(str, len);
     if (len && p == end) {

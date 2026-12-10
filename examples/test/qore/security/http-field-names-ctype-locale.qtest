@@ -90,13 +90,14 @@ class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
         if (!locale) {
             # glibc reads LOCPATH when a locale is set, so a locale made here can be used in this process
             locale_dir = new TmpDir("qore-ctype-locale-");
+            # the path is given in single quotes, with any single quote in it escaped for the shell
+            string path = replace(locale_dir.path + "/tr_TR.ISO-8859-9", "'", "'\\''");
             int status;
-            string out = backquote(sprintf("localedef -i tr_TR -f ISO-8859-9 '%s/tr_TR.ISO-8859-9' 2>&1",
-                locale_dir.path), \status);
-            if (!status) {
-                setenv("LOCPATH", locale_dir.path);
-                findLocale();
-            } else if (m_options.verbose) {
+            string out = backquote(sprintf("localedef -i tr_TR -f ISO-8859-9 '%s' 2>&1", path), \status);
+            # an exit code of 1 means warnings, with the locale written: whether it is usable is checked by setting it
+            setenv("LOCPATH", locale_dir.path);
+            findLocale();
+            if (!locale && m_options.verbose) {
                 printf("localedef: exit code %d: %s\n", status, trim(out));
             }
         }
@@ -270,13 +271,16 @@ class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
         }).port;
-        h3_port = http_server.addListener(<HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0,
-            "cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            "enable_h3": True,
-        }).port;
+        # a library without HTTP/3 has no HTTP/3 listener; its case skips
+        if (Option::HAVE_HTTP3) {
+            h3_port = http_server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": True,
+            }).port;
+        }
         http_server.waitForAsyncIo();
     }
 
@@ -319,6 +323,9 @@ class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
     }
 
     http3ServerTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
         serverTest("h3");
     }
 
