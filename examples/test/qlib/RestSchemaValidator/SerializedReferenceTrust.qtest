@@ -94,7 +94,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             "which read no file", \documentlessTest());
         addTestCase("OpenAPI 3: a schema object of untrusted document data that names no document uses the mappings of "
             "its own data, which read no file", \noDocumentReferenceTest());
-        addTestCase("OpenAPI 3: a carried mapping that leads back to its schema object is refused", \carriedCycleTest());
+        addTestCase("OpenAPI 3: a carried mapping that leads back to its schema object is refused",
+            \carriedCycleTest());
         addTestCase("restricted code: its deserialization reads no files; its references are never sealed",
             \restrictedCodeTest());
         addTestCase("the key of the seals cannot be read by sandboxed or restricted code", \keySecrecyTest());
@@ -542,7 +543,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         assertEq(NOTHING, data._index{pet_key}._class_data{"OpenApi3::SchemaObject"}.openapi3,
             "the premise: the data names no document");
         assertEq(NOTHING, (map $1, data._index.iterator(),
-            $1.hasKey("_class") && $1._class == "OpenApi3::OpenApi3Schema")[0], "the premise: the data holds no document");
+            $1.hasKey("_class") && $1._class == "OpenApi3::OpenApi3Schema")[0],
+            "the premise: the data holds no document");
 
         hash<auto> v = {"kind": "cat", "purrs": True};
         OpenApi3::SchemaObject pet = restore(data);
