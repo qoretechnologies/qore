@@ -1488,7 +1488,9 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatGeneric(con
 
 int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
     //printd(5, "concat() buf='%s' str='%s'\n", ownedBuffer(), str->priv->effective_buf());
-    if (getEncoding() != QCS_UTF8) {
+    const QoreEncoding* enc = getEncoding();
+    // only a generic Unicode string (UTF-16, UTF-32) can start with a byte order mark that gives its byte order
+    if (enc != QCS_UTF8 && qore_encoding_private::get(*enc)->isGenericUnicode()) [[unlikely]] {
         return concatGeneric(str, xsink);
     }
     // if it's not a null string
@@ -1496,7 +1498,7 @@ int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
         return 0;
     }
 
-    TempEncodingHelper cstr(str, QCS_UTF8, xsink);
+    TempEncodingHelper cstr(str, enc, xsink);
     if (*xsink) {
         return -1;
     }
@@ -1544,7 +1546,9 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatRaisingGene
 }
 
 int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsink) {
-    if (getEncoding() != QCS_UTF8) {
+    const QoreEncoding* enc = getEncoding();
+    // only a generic Unicode string (UTF-16, UTF-32) can start with a byte order mark that gives its byte order
+    if (enc != QCS_UTF8 && qore_encoding_private::get(*enc)->isGenericUnicode()) [[unlikely]] {
         return concatRaisingGeneric(str, xsink);
     }
     // if it's not a null string
@@ -1552,7 +1556,7 @@ int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsi
         return 0;
     }
 
-    TempEncodingHelper cstr(str, QCS_UTF8, xsink);
+    TempEncodingHelper cstr(str, enc, xsink);
     if (*xsink) {
         return -1;
     }
@@ -3501,8 +3505,9 @@ QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink*
             return 0;
 
         // generic BOMs are already stripped by convert_encoding_intern(); any U+FEFF in targ is a literal character,
-        // matching QoreStringNode::convertEncoding(); tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE
-        if (nccs != QCS_UTF8 && targ->priv->len) {
+        // matching QoreStringNode::convertEncoding(); tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE (only
+        // a generic target can have one)
+        if (nccs != QCS_UTF8 && targ->priv->len && qore_encoding_private::get(*nccs)->isGenericUnicode()) {
             targ->priv->encoding = qore_encoding_private::get(*nccs)->getPartEncoding(
                 nccs, nullptr, 0, targ->c_str(), targ->priv->len, false);
         }

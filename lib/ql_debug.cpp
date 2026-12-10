@@ -41242,6 +41242,30 @@ static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
             && !memcmp(n16_plain->c_str(), "\x00\x71", 2),
             "QoreStringNode::createAndConvertEncoding: plain q to UTF-16 keeps generic UTF-16");
     }
+
+    // M10: getPartEncoding() tags a part at the start of a generic string with a little-endian BOM that is shorter
+    // than the BOM (bytes of its first character) with the explicit little-endian encoding, as the part has no BOM to
+    // give its byte order; a part that holds the whole BOM stays generic (qore#9024 fu7)
+    {
+        const QoreEncoding* utf32le = QEM.findCreate("UTF-32LE");
+        const qore_encoding_private* ep16 = qore_encoding_private::get(*QCS_UTF16);
+        const char le16[] = "\xff\xfe\x41\x00";
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, le16, 4, le16, 1, true) == QCS_UTF16LE,
+            "getPartEncoding: 1 byte at the start of an LE-BOM UTF-16 string is UTF-16LE");
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, le16, 4, le16, 2, true) == QCS_UTF16,
+            "getPartEncoding: the whole LE BOM at the start of a UTF-16 string stays UTF-16");
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, le16, 4, le16 + 2, 2, false) == QCS_UTF16LE,
+            "getPartEncoding: a part after the LE BOM of a UTF-16 string is UTF-16LE");
+        const char be16[] = "\xfe\xff\x00\x41";
+        UT_ASSERT(c, ep16->getPartEncoding(QCS_UTF16, be16, 4, be16, 1, true) == QCS_UTF16,
+            "getPartEncoding: 1 byte at the start of a BE-BOM UTF-16 string stays UTF-16");
+        const qore_encoding_private* ep32 = qore_encoding_private::get(*utf32);
+        const char le32[] = "\xff\xfe\x00\x00\x41\x00\x00\x00";
+        UT_ASSERT(c, ep32->getPartEncoding(utf32, le32, 8, le32, 2, true) == utf32le,
+            "getPartEncoding: 2 bytes at the start of an LE-BOM UTF-32 string are UTF-32LE");
+        UT_ASSERT(c, ep32->getPartEncoding(utf32, le32, 8, le32, 4, true) == utf32,
+            "getPartEncoding: the whole LE BOM at the start of a UTF-32 string stays UTF-32");
+    }
     xsink.clear();
 }
 

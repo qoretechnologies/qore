@@ -1810,10 +1810,10 @@
     (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
 
     @par Implicit Conversion to UTF-8 Keeps a Leading U+FEFF Character
-    Implicit conversion to UTF-8 (\c +, \c sprintf(), regex matching) now keeps a leading \c U+FEFF character instead
-    of stripping it — e.g. <tt>"" + convert_encoding(chr(0xfeff) + "q", "UTF-16BE")</tt> keeps \c U+FEFF and
-    <tt>/^A/</tt> on a BOM followed by \c U+FEFF and \c "A" is @ref False — while a generic \c "UTF-16" / \c "UTF-32"
-    byte order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
+    Implicit conversion to UTF-8 (\c +, \c +=, hash keys, \c sprintf(), regex matching) now keeps a leading
+    \c U+FEFF character instead of stripping it — e.g. <tt>"" + convert_encoding(binary_to_string(&lt;efbbbf71&gt;,
+    "UTF-8"), "UTF-16BE")</tt> gives \c U+FEFF followed by \c "q" — while a generic \c "UTF-16" / \c "UTF-32" byte
+    order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
 
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
