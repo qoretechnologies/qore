@@ -812,14 +812,16 @@ def calibration_mismatch(settings, config):
 
 def target_budgets(target, directory=None):
     """Returns (path, settings) of the stack-usage-budgets*.txt files in directory (tools/) whose @target is target
-    (without the version of Darwin), in the order of their names"""
+    (without the version of Darwin), in the order of their names.  Raises InputError if one of the files cannot be
+    read or parsed: it may be the file of the target, whose build would otherwise be skipped as UNCALIBRATED-TARGET."""
     directory = Path(directory) if directory else DEFAULT_BUDGETS.parent
     found = []
     for path in sorted(directory.glob("stack-usage-budgets*.txt")):
         try:
-            settings, _ = parse_budgets(path.read_text(), str(path))
-        except (OSError, InputError):
-            continue
+            text = path.read_text()
+        except OSError as e:
+            raise InputError("cannot read %s: %s" % (path, e))
+        settings, _ = parse_budgets(text, str(path))
         if normalize_target(settings.get("target")) == normalize_target(target):
             found.append((path, settings))
     return found
@@ -978,6 +980,11 @@ def main(argv=None):
             config = parse_config(config_path.read_text())
         except OSError:
             raise InputError("%s not found: configure the build with -DQORE_STACK_USAGE_REPORT=ON" % config_path)
+        # the target is the compiler's -dumpmachine triple, which CMake runs without failing the configuration: an
+        # empty one would match no budget file and skip the build as UNCALIBRATED-TARGET
+        if not config.get("target"):
+            raise InputError("%s has no target (the compiler's -dumpmachine triple, which CMake writes): check that "
+                "the compiler runs with -dumpmachine and reconfigure the build" % config_path)
         budget_path = Path(args.budgets) if args.budgets else select_budgets(config.get("target", ""),
             compiler=config.get("compiler"), version=config.get("compiler-version"))
         # a target without a budget file of its own is checked against none (the default file, of another target, is

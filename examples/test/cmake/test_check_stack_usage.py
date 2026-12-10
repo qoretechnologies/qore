@@ -1675,6 +1675,61 @@ class CalibrationTest(unittest.TestCase):
             self.assertIn("FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are not "
                 "calibrated for this build: target riscv64-linux-gnu, budgets for x86_64-linux-gnu", out)
 
+    def test_empty_or_missing_target_is_an_input_error(self):
+        # a configuration whose -dumpmachine failed (CMake runs it with ERROR_QUIET) has an empty target, which would
+        # match no budget file and skip an otherwise calibrated build as UNCALIBRATED-TARGET: an input error instead,
+        # also with --budgets
+        for target in ("", None):
+            with build_dir(GCC_SU, target=target or "") as d:
+                config = Path(d) / "stack-usage-config.txt"
+                if target is None:
+                    config.write_text("".join(line + "\n" for line in config.read_text().splitlines()
+                        if not line.startswith("target=")))
+                for argv in (["--skip-exit-code", "77", str(d)], ["--budgets", str(csu.DEFAULT_BUDGETS), str(d)]):
+                    rc, out, err = run(argv)
+                    self.assertEqual(2, rc, "%r %s: %s" % (target, argv, out + err))
+                    self.assertIn("stack usage: ERROR: %s has no target (the compiler's -dumpmachine triple" % config,
+                        err)
+                    self.assertNotIn("SKIPPED", out)
+        # the same configuration with its target is checked (and passes the default budgets' settings)
+        with build_dir(GCC_SU) as d:
+            rc, out, err = run(["--skip-exit-code", "77", str(d)])
+            self.assertEqual(1, rc, out + err)
+            self.assertIn("MISSING", out)
+            self.assertNotIn("SKIPPED", out)
+
+    def test_corrupt_budget_file_is_an_input_error(self):
+        # a budget file that cannot be parsed or read may be the one of the build's target, whose build would
+        # otherwise be skipped as UNCALIBRATED-TARGET: an input error
+        settings = ("@compiler GNU\n@compiler-version 15.2.0\n@build-type Release\n@target riscv64-linux-gnu\n")
+        for name, corrupt in (("missing target", settings.replace("@target riscv64-linux-gnu\n", "") + "100 f\n"),
+                ("bad line", settings + "100 f g\n"), ("Debug budgets", settings.replace("Release", "Debug")),
+                ("unreadable", None)):
+            with tempfile.TemporaryDirectory() as tools, build_dir(GCC_SU, target="riscv64-linux-gnu") as d, \
+                    unittest.mock.patch.object(csu, "DEFAULT_BUDGETS", Path(tools) / "stack-usage-budgets.txt"):
+                (Path(tools) / "stack-usage-budgets.txt").write_text(BUDGETS.read_text())
+                path = Path(tools) / "stack-usage-budgets-riscv64-linux-gnu.txt"
+                if corrupt is None:
+                    path.mkdir()
+                else:
+                    path.write_text(corrupt)
+                with self.assertRaises(csu.InputError, msg=name) as e:
+                    csu.target_budgets("riscv64-linux-gnu")
+                self.assertIn(str(path), str(e.exception), name)
+                rc, out, err = run(["--skip-exit-code", "77", str(d)])
+                self.assertEqual(2, rc, "%s: %s" % (name, out + err))
+                self.assertIn("stack usage: ERROR: ", err)
+                self.assertIn(str(path), err)
+                self.assertNotIn("SKIPPED", out)
+                # without the corrupt file, the target has none: skipped
+                if corrupt is None:
+                    path.rmdir()
+                else:
+                    path.unlink()
+                rc, out, err = run(["--skip-exit-code", "77", str(d)])
+                self.assertEqual(77, rc, "%s: %s" % (name, out + err))
+                self.assertIn("UNCALIBRATED-TARGET", out)
+
     def test_target_with_budget_file_is_strict(self):
         # GNU 15 Release builds of the targets with budget files (chosen by the build's target): other flags fail as
         # MISCALIBRATED, another major version of GCC is skipped (UNCALIBRATED-COMPILER)
