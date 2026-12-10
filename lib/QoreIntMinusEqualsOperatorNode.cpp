@@ -37,6 +37,8 @@ QoreValue QoreIntMinusEqualsOperatorNode::evalImpl(bool &needs_deref, ExceptionS
     QoreMutationOperandHolder rh(left, right, false, xsink);
     if (*xsink)
         return QoreValue();
+    // a borrowed value can be freed while resolving lvalue path keys or a reference accessor (qore#8997)
+    rh.pinBorrowed();
 
     LValueHelper v(left, xsink);
     if (*xsink)

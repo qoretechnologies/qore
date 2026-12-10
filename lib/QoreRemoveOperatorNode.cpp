@@ -55,8 +55,10 @@ QoreValue QoreRemoveOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsi
     bool static_assignment = false;
     QoreValue rv = lvrh.remove(static_assignment);
     assert(needs_deref);
-    if (static_assignment)
+    if (static_assignment) {
         needs_deref = false;
+        qore_clear_weak_object_borrow();
+    }
     return rv;
 }
 

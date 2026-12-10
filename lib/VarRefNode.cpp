@@ -1039,6 +1039,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue VarRefNewObjectNode::evalImplInternal(Runtim
     if (*xsink)
         return QoreValue();
     needs_deref = false;
+    qore_clear_weak_object_borrow();
     return QoreValue(rv);
 }
 

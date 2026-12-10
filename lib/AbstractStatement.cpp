@@ -74,6 +74,8 @@ QoreElementScopeParseHelper::~QoreElementScopeParseHelper() {
     }
 }
 
+constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls = nullptr;
+
 QoreStatementTempScope* qore_suspend_statement_temp_scope() {
     QoreStatementTempScope* scope = qore_current_temp_scope;
     qore_current_temp_scope = nullptr;

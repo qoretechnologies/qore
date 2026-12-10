@@ -523,8 +523,12 @@ public:
         signed char s = snapshot_left.load(std::memory_order_relaxed);
         if (s < 0) {
             // a variable reference that has an effect is a declaration that constructs its value, whose constructor
-            // and arguments can change a variable
-            s = right.needsEval() && (right.getType() != NT_VARREF || right.hasEffect()) ? 1 : 0;
+            // and arguments can change a variable; a variable whose type allows a reference can hold a ReferenceNode
+            // whose evaluation runs an object accessor or memberGate() (qore#7722, qore#8997)
+            s = right.needsEval()
+                && (right.getType() != NT_VARREF || right.hasEffect()
+                    || QoreTypeInfo::parseAcceptsReturns(right.get<const VarRefNode>()->getTypeInfo(), NT_REFERENCE))
+                ? 1 : 0;
             snapshot_left.store(s, std::memory_order_relaxed);
         }
         return s;

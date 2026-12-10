@@ -309,7 +309,9 @@ public:
 
         if (val.getType() == NT_WEAKREF) {
             needs_deref = false;
-            return val.get<WeakReferenceNode>()->get();
+            QoreObject* obj = val.get<WeakReferenceNode>()->get();
+            qore_mark_weak_object_borrow(obj);
+            return obj;
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
@@ -631,7 +633,9 @@ public:
 
         if (val.getType() == NT_WEAKREF) {
             needs_deref = false;
-            return val.get<WeakReferenceNode>()->get();
+            QoreObject* obj = val.get<WeakReferenceNode>()->get();
+            qore_mark_weak_object_borrow(obj);
+            return obj;
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {

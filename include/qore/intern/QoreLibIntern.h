@@ -1840,6 +1840,22 @@ public:
 
 #include "qore/intern/NamedScope.h"
 #include "qore/intern/QoreTypeInfo.h"
+//! Tracks the QoreObject* most recently returned as a weak borrow (from NT_WEAKREF with needs_deref == false)
+//! so operand snapshot holders take a weak tRef() instead of upgrading it to a strong ref() (qore#8997)
+DLLLOCAL extern constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls;
+
+//! Records \a obj as the most recent weak-borrowed object on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_mark_weak_object_borrow(const QoreObject* obj) {
+    qore_last_weak_object_borrow_tls = obj;
+}
+
+//! Clears any recorded weak-borrowed object when a subsequent strong borrow is produced on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_clear_weak_object_borrow() {
+    if (qore_last_weak_object_borrow_tls) [[unlikely]] {
+        qore_last_weak_object_borrow_tls = nullptr;
+    }
+}
+
 #include "qore/intern/ParseNode.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/lvalue_ref.h"

@@ -74,6 +74,7 @@ protected:
         if (!obj->isValid()) {
             return QoreValue();
         }
+        qore_mark_weak_object_borrow(obj);
         return obj;
     }
 

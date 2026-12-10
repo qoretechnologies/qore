@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/qore_program_private.h"
@@ -250,7 +251,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreListAssignmentOperatorNode::evalStores(V
         }
     }
 
-    return ref_rv ? new_value.takeValue(needs_deref) : QoreValue();
+    if (!ref_rv) {
+        return QoreValue();
+    }
+    QoreValue rv = new_value.takeReferencedValue();
+    needs_deref = rv.needsRef();
+    return rv;
 }
 
 template <bool Lexical>
@@ -280,9 +286,13 @@ QoreValue QoreListAssignmentOperatorNode::evalCommon(bool& needs_deref, Exceptio
         for the variable assignment - however it does need to be
         copied/referenced for the return value
     */
+    qore_clear_weak_object_borrow();
     ValueEvalOptimizedRefHolder new_value(right, xsink);
     if (*xsink)
         return QoreValue();
+    // a borrowed value (e.g. (l, b) = l) can be freed when an earlier lvalue is assigned or its path keys
+    // are evaluated before later elements are read or the value is returned (qore#8997)
+    QoreBorrowedValuePin pin(new_value);
 
     // the first run of the assignment and an assignment with an lvalue path whose keys are evaluated first are made out
     // of line (qore#7391)
