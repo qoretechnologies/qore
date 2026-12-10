@@ -5335,7 +5335,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
 
         @return a hash with \c body: the body, and \c content_type: the value of the \c Content-Type header
     */
-    private hash<auto> getNegotiatedErrorBody(int status_code, string msg, hash<auto> cx, string encoding) {
+    private:internal hash<auto> getNegotiatedErrorBody(int status_code, string msg, hash<auto> cx, string encoding) {
         bool html = acceptsHtml(cx);
         return {
             "body": html ? getHtmlErrorMessage(status_code, msg) : msg,
