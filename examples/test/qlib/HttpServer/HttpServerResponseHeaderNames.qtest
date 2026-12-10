@@ -4,9 +4,9 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 #
 # a response header name of a handler that is empty, not an ASCII HTTP token or a pseudo-header field name is handled
-# the same way on GET as on HEAD over HTTP/1.1: GET responses are sent with Socket::sendHTTPResponse() and HEAD
-# responses with the 3.0 response operations, which refuse such a name alike, so the name never reaches the client
-# on either (qore#9138)
+# the same way on GET as on HEAD over HTTP/1.1: for a handler of a persistent session, HttpServer sends a GET response
+# with Socket::sendHTTPResponse() and a HEAD response with the 3.0 response operations, which now refuse such a name
+# alike, so the name never reaches the client on either (qore#9138)
 
 %modern
 
@@ -18,7 +18,8 @@
 
 %exec-class HttpServerResponseHeaderNamesTest
 
-#! returns a response with the header named by the request's x-kind header
+#! returns a response with the header named by the request's x-kind header, as a handler of a persistent session,
+#! whose responses HttpServer sends synchronously
 class NamesHandler inherits AbstractHttpRequestHandler {
     public {
         const Names = {
@@ -33,6 +34,7 @@ class NamesHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        setPersistent(True);
         string name = Names{hdr."x-kind"};
         return <HttpResponseInfo>{"code": 200, "hdr": {"X-Ok": "1", name: "SECRETVALUE"}, "body": "body"};
     }
@@ -55,7 +57,7 @@ class HttpServerResponseHeaderNamesTest inherits QUnit::Test {
             logger.addAppender(new StdoutAppender());
         }
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
-        server.setHandler("names", "/names", NOTHING, new NamesHandler());
+        server.setHandler("names", "/names", NOTHING, new NamesHandler(), NOTHING, False);
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.waitForAsyncIo();
     }
