@@ -577,8 +577,14 @@ reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndex
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexedFactories
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getModuleDiagnosticSink
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::hasConnectionAlternatives
+helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::keepsRead
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::mayUseGlobalLogger
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readCachedActionSummaries
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readDataProviderIndex
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readMetadataCacheManifest
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readMetadataDataProviderIndex
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readProcessFactoryInfo
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readProcessFailureInfo
 unchecked data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::reloadIndex provider-index  # only its functional domain (PROCESS_CONTROL)
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::removeCachedApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::searchCachedActionRegex
