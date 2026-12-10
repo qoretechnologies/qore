@@ -1661,10 +1661,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 } else if ((opts.oauth2_pkce === False) || (opts.oauth2_pkce == "0")) {
                     oauth2_pkce = "none";
                 } else {
-                    if (!PkceValueSet{opts.oauth2_pkce}) {
+                    # a value that is not valid in its encoding is not looked up, which would raise for a UTF-16
+                    # string
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
+                            || !PkceValueSet{opts.oauth2_pkce}) {
                         throw "RESTCLIENTIO-OPTION-ERROR",
-                            sprintf("invalid oauth2_pkce option value %y; valid values: %y",
-                                opts.oauth2_pkce, keys PkceValueSet);
+                            sprintf("invalid oauth2_pkce option value %s; valid values: %y",
+                                DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce),
+                                keys PkceValueSet);
                     }
                     oauth2_pkce = opts.oauth2_pkce;
                 }
@@ -1693,7 +1697,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 if (custom_token_opts.size() != CustomTokenOptions.size()) {
                     throw "RESTCLIENTIO-OPTION-ERROR",
                         sprintf("custom token options are not all set; all of must be set; have "
-                            "options: %y missing options: %y", custom_token_opts,
+                            "options: %s missing options: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(custom_token_opts),
                             CustomTokenOptions - keys custom_token_opts);
                 }
                 if (custom_token_opts.custom_token_auth == "body-user-pass") {
@@ -3527,10 +3532,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<auto> allowed_modes = map {$1.value: True},
                 ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues;
             string delegation_mode = opts.negotiate_delegation_mode ?? "none";
-            if (!allowed_modes{delegation_mode}) {
+            # a mode that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(delegation_mode)
+                    || !allowed_modes{delegation_mode}) {
                 throw "NEGOTIATE-AUTH-ERROR",
-                    sprintf("invalid negotiate_delegation_mode %y; valid values: %y",
-                        delegation_mode,
+                    sprintf("invalid negotiate_delegation_mode %s; valid values: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(delegation_mode),
                         map $1.value, ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues);
             }
             if (delegation_mode != "none") {
@@ -6353,7 +6360,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
                 default:
                     throw "REST-CUSTOM-TOKEN-ERROR",
-                        sprintf("invalid custom token auth method: %y", c_auth);
+                        sprintf("invalid custom token auth method: %s",
+                            DataProvider::AbstractDataProvider::getErrorValue(c_auth));
             }
 
             # Serialize the body. body-plain uses text serialization; body-direct
@@ -6374,7 +6382,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 };
             } else {
                 throw "REST-TOKEN-ERROR",
-                    sprintf("invalid / unknown custom token location: %y", c_location);
+                    sprintf("invalid / unknown custom token location: %s",
+                        DataProvider::AbstractDataProvider::getErrorValue(c_location));
             }
 
             # Direct HTTP request via connection manager — no restDoRequest recursion,

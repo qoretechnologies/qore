@@ -25,6 +25,7 @@ class RestClientIoOptionInvalidEncodingTest inherits QUnit::Test {
     constructor() : QUnit::Test("RestClientIoOptionInvalidEncoding", "1.0") {
         addTestCase("invalid options", \invalidOptions());
         addTestCase("valid options", \validOptions());
+        addTestCase("PKCE, delegation modes and custom token options", \authOptions());
         set_return_value(main());
     }
 
@@ -45,6 +46,64 @@ class RestClientIoOptionInvalidEncodingTest inherits QUnit::Test {
             "^data serialization option \"zzz\" is unknown; valid options: \\[\"auto\", ");
         checkException("RESTCLIENT-ERROR", "valid send encoding", getError(sub () { rio.setSendEncoding("zzz"); }),
             "^send content encoding option \"zzz\" is unknown; valid options: \\[\"gzip\", ");
+    }
+
+    #! looking up a value that is not valid in its encoding raised ENCODING-CONVERSION-ERROR for a UTF-16 string before
+    #! the error; the values were written with "%y"
+    authOptions() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RESTCLIENTIO-OPTION-ERROR", "oauth2_pkce " + e, getError(sub () {
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                    "oauth2_pkce": str});
+            }), "^invalid oauth2_pkce option value " + Desc + "; valid values: ");
+            checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode " + e, getError(sub () {
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                    "negotiate_auth": True, "negotiate_delegation_mode": str});
+            }), "^invalid negotiate_delegation_mode " + Desc + "; valid values: ");
+            checkException("RESTCLIENTIO-OPTION-ERROR", "custom token options " + e, getError(sub () {
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                    "custom_token_location": str});
+            }), "^custom token options are not all set; all of must be set; have options: a hash that holds " + Desc
+                + " missing options: ");
+            checkException("REST-TOKEN-ERROR", "custom_token_location " + e, getError(sub () {
+                customTokenClient({"custom_token_location": str}).getNewToken();
+            }), "^invalid / unknown custom token location: " + Desc + "$");
+            checkException("REST-CUSTOM-TOKEN-ERROR", "custom_token_auth " + e, getError(sub () {
+                customTokenClient({"custom_token_auth": str}).getNewToken();
+            }), "^invalid custom token auth method: " + Desc + "$");
+        }
+        # valid values are given and accepted as before
+        checkException("RESTCLIENTIO-OPTION-ERROR", "oauth2_pkce valid", getError(sub () {
+            new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                "oauth2_pkce": "zz"});
+        }), "^invalid oauth2_pkce option value \"zz\"; valid values: ");
+        assertEq("RestClientIo", new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1",
+            "do_not_connect": True, "oauth2_pkce": "S256"}).className());
+        checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode valid", getError(sub () {
+            new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                "negotiate_auth": True, "negotiate_delegation_mode": "zz"});
+        }), "^invalid negotiate_delegation_mode \"zz\"; valid values: ");
+        checkException("REST-TOKEN-ERROR", "custom_token_location valid", getError(sub () {
+            customTokenClient({"custom_token_location": "zz"}).getNewToken();
+        }), "^invalid / unknown custom token location: \"zz\"$");
+        checkException("REST-CUSTOM-TOKEN-ERROR", "custom_token_auth valid", getError(sub () {
+            customTokenClient({"custom_token_auth": "zz"}).getNewToken();
+        }), "^invalid custom token auth method: \"zz\"$");
+    }
+
+    #! returns a client with the custom token options, which are not checked until a token is requested
+    private RestClientIo::RestClientIo customTokenClient(hash<auto> opts) {
+        return new RestClientIo::RestClientIo({
+            "url": "http://127.0.0.1:1",
+            "do_not_connect": True,
+            "username": "u",
+            "password": "p",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_method": "POST",
+            "custom_token_path": "/token",
+            "custom_token_location": "body-direct",
+        } + opts);
     }
 
     #! checks an error: its code and its message, which is valid in its encoding
