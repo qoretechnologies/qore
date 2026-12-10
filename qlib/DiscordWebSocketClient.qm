@@ -38,7 +38,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) WebSocketClient >= 1.3.1
+%requires(reexport) WebSocketClient >= 2.5
 %requires(reexport) ConnectionProvider >= 1.4
 %requires AsyncSocketIo
 %requires HttpClientIo
@@ -98,9 +98,10 @@ module DiscordWebSocketClient {
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
     - a verification opt-out of the client (\c ssl_verify_cert @ref False "False", \c accept_all_certs, or an
-      \c ssl_verify_mode without \c SSL_VERIFY_PEER) and its pinned certificate apply only to the origin of the
-      gateway URL that the client was given: a reconnect to a resume gateway URL of another origin, which the gateway
-      chooses, verifies the server's TLS certificate with the trust options of the client
+      \c ssl_verify_mode without \c SSL_VERIFY_PEER), its pinned certificate and its client certificate apply only
+      to the origin of the gateway URL that the client was given: a reconnect to a resume gateway URL of another
+      origin, which the gateway chooses, verifies the server's TLS certificate with the trust options of the client
+      and presents no client certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the log of a reconnect gives the gateway URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -1356,10 +1357,11 @@ hash<auto> h = ws.getInfo();
 
     #! Verifies the server of a gateway URL of another origin than the one that the client was given (qore#9124)
     /** A verification opt-out of the client (\c ssl_verify_cert @ref False "False", \c accept_all_certs, or an
-        \c ssl_verify_mode without \c SSL_VERIFY_PEER) and its pinned certificate apply only to the origin of the
-        gateway URL that the client was given: for a URL of another origin, such as a resume gateway URL, which the
-        gateway chooses, they are removed from the options of the connections, which then verify the server's TLS
-        certificate with the trust options of the client (as @ref RestClient::rest_tls_options_for_url()
+        \c ssl_verify_mode without \c SSL_VERIFY_PEER), its pinned certificate and its client certificate apply only
+        to the origin of the gateway URL that the client was given: for a URL of another origin, such as a resume
+        gateway URL, which the gateway chooses, they are removed from the options of the connections, which then
+        verify the server's TLS certificate with the trust options of the client (as
+        @ref RestClient::rest_tls_options_for_url()
         "rest_tls_options_for_url()" gives another origin), and they stay removed for the later connections
 
         @param new_url the gateway URL that the client connects to next
@@ -1377,10 +1379,15 @@ hash<auto> h = ws.getInfo();
         bool opt_out = (http_opts.ssl_verify_cert.typeCode() == NT_BOOLEAN && !http_opts.ssl_verify_cert)
             || (http_opts.accept_all_certs.typeCode() == NT_BOOLEAN && http_opts.accept_all_certs)
             || (exists http_opts.ssl_verify_mode && !(http_opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER));
-        if (!opt_out && !exists http_opts.ssl_pinned_cert) {
+        bool client_cert = hasClientCertificate();
+        if (!opt_out && !exists http_opts.ssl_pinned_cert && !client_cert) {
             return;
         }
         remove http_opts{"accept_all_certs", "ssl_pinned_cert"};
+        # the client certificate is not presented to a server of another origin
+        if (client_cert) {
+            removeClientCertificate();
+        }
         if (exists http_opts.ssl_verify_mode) {
             http_opts.ssl_verify_mode = http_opts.ssl_verify_mode.toInt() | SSL_VERIFY_PEER;
         }

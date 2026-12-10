@@ -57,6 +57,7 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         addTestCase("a resume gateway URL of another origin is verified", \otherOrigin());
         addTestCase("the trust options of the client verify the resume server", \trusted());
         addTestCase("a resume gateway URL on the client's origin keeps the opt-out", \sameOrigin());
+        addTestCase("the client certificate is not presented to another origin", \clientCert());
         set_return_value(main());
     }
 
@@ -141,6 +142,32 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             string err = errorText(connectError(c, what));
             assertFalse(err =~ /certificate verify failed/, what + ": the resume server is verified with the CA");
             assertRegex("404", err, what + ": the resume server was reached");
+        }
+    }
+
+    #! the client certificate applies only to the client's origin: a resume server of another origin that requires a
+    #! client certificate refuses the handshake (qore#9124)
+    clientCert() {
+        checkPki();
+        string mtls_url = "wss" + resume.mtls_url.substr(5) + "/";
+        hash<auto> opts = {"token": "t", "connect_timeout": 10s, "ssl_ca_file": resume.pki.ca_file};
+        foreach hash<auto> cert in (({"ssl_cert_data": resume.client_cert, "ssl_key_data": resume.client_key},
+                {"ssl_cert_path": resume.client_cert_file, "ssl_key_path": resume.client_key_file})) {
+            string what = sprintf("%y", cert.firstKey());
+            # premise: a client of the resume server's origin presents its certificate, and reaches the server
+            {
+                ResumeOriginClient c(opts + cert + {"url": mtls_url + "gw"});
+                on_exit c.disconnect();
+                c.ready(mtls_url);
+                c.preamble();
+                assertRegex("404", errorText(connectError(c, what)), what + ": own origin");
+            }
+            ResumeOriginClient c(opts + cert + {"url": "wss://127.0.0.2:1/"});
+            on_exit c.disconnect();
+            c.ready(mtls_url);
+            c.preamble();
+            string err = errorText(connectError(c, what));
+            assertFalse(err =~ /404/, what + ": the client certificate was presented to another origin: " + err);
         }
     }
 

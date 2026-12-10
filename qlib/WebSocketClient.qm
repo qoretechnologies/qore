@@ -6793,6 +6793,26 @@ ws.setEventQueue();
         cid = seq.next();
     }
 
+    #! Returns @ref True if the client has a client certificate or key in its TLS options
+    /** @since WebSocketClient 2.5 (qore#9124)
+    */
+    private bool hasClientCertificate() {
+        return client_tls.client_cert || client_tls.client_pk || http_opts.ssl_cert_path.val()
+            || http_opts.ssl_cert_data.val() || http_opts.ssl_key_path.val() || http_opts.ssl_key_data.val();
+    }
+
+    #! Removes the client certificate and key from the TLS options of the later connections of the client
+    /** For a subclass whose client connects to a URL of another origin than the one that it was given, to which the
+        client certificate of its options is not presented (qore#9124)
+
+        @since WebSocketClient 2.5
+    */
+    private removeClientCertificate() {
+        client_tls = {};
+        remove http_opts{"ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+            "ssl_key_der", "ssl_key_password"};
+    }
+
     #! Checks the TLS options of the client that its connection manager takes (qore#9124)
     /** @param opts the options of the client
 
