@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires reflection
 
 %exec-class ProgramEmbeddedLogicReflectionTest
@@ -14,8 +15,9 @@
 #! Code restricted with PO_NO_EMBEDDED_LOGIC may inspect only the declarations of another Program (qore#9125)
 /** The reflection APIs that take a Program are in the EMBEDDED_LOGIC domain, and a reflection object of another
     %Program that other code gives the restricted code gives it the declarations only: the values, the calls and the
-    navigation of that %Program are refused.  Reflection in the code's own %Program, and code without the option,
-    are not affected.
+    navigation of that %Program are refused, while its namespaces can still be navigated.  Reflection in the code's
+    own %Program and in the %Program of a module that it loaded, and code without the option, are not affected.  The
+    code runs in each execution mode.
 */
 class ProgramEmbeddedLogicReflectionTest inherits QUnit::Test {
     public {
@@ -37,6 +39,40 @@ class ProgramEmbeddedLogicReflectionTest inherits QUnit::Test {
             "PluginRegistry::get": "",
         };
 
+        #! the execution modes of the code
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the source of a module that gives the reflection objects that it creates in its own Program to the code
+        #! that loads it; a module that restricted code loads by its path cannot be used by other code, so each
+        #! execution mode has a module of its own, named for it
+        const ModuleSource = "%modern
+%requires reflection
+module PelReflectionProbe_MODE {
+    version = \"1.0\";
+    desc = \"test module: reflection objects of a module's Program\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace PelReflectionProbe_MODE {
+    public const K = 3;
+    public int sub f() {
+        return 7;
+    }
+    public Function sub function_handle() {
+        return Function::forName(\"PelReflectionProbe_MODE::f\");
+    }
+    public Constant sub constant_handle() {
+        return Constant::forName(\"PelReflectionProbe_MODE::K\");
+    }
+}
+";
+
         #! the code of the Program of the host whose objects are given to the checked code
         const TargetSource = "
 our int g = 1;
@@ -49,17 +85,39 @@ namespace N { const X = 1; }
 ";
     }
 
+    private {
+        #! the execution mode of the Programs of the current test case
+        string mode;
+
+        #! the directory of the modules that the code loads by their paths
+        TmpDir tmp("program-embedded-logic-reflection-");
+    }
+
     constructor() : QUnit::Test("ProgramEmbeddedLogicReflectionTest", "1.0", \ARGV) {
-        addTestCase("the reflection APIs that take a Program", \apis());
-        addTestCase("the reflection objects of another Program", \objects());
-        addTestCase("reflection in the code's own Program", \ownProgram());
-        addTestCase("reflection in a Program that the code created", \createdProgram());
+        foreach string m in (keys ExecModes) {
+            addTestCase(m + ": the reflection APIs that take a Program", getTest(m, \apis()));
+            addTestCase(m + ": the reflection objects of another Program", getTest(m, \objects()));
+            addTestCase(m + ": the namespaces of another Program", getTest(m, \structural()));
+            addTestCase(m + ": reflection in the code's own Program", getTest(m, \ownProgram()));
+            addTestCase(m + ": reflection in a Program that the code created", getTest(m, \createdProgram()));
+            addTestCase(m + ": reflection in the Program of a module that the code loaded", getTest(m,
+                \moduleProgram()));
+        }
         set_return_value(main());
+    }
+
+    #! returns a test case that runs the code of the test in the execution mode m
+    private code getTest(string m, code test) {
+        return sub () {
+            mode = m;
+            test();
+        };
     }
 
     #! returns a Program of the host, restricted with PO_NO_EMBEDDED_LOGIC if restricted is True
     private Program target(*bool restricted) {
         Program p(PO_MODERN | (restricted ? PO_NO_EMBEDDED_LOGIC : 0));
+        p.setExecMode(ExecModes{mode});
         p.parse(TargetSource, "target");
         # initializes the global variable
         p.run();
@@ -69,6 +127,7 @@ namespace N { const X = 1; }
     #! returns a Program with the code, restricted with PO_NO_EMBEDDED_LOGIC if restricted is True
     private Program child(bool restricted, string code) {
         Program p(PO_MODERN | (restricted ? PO_NO_EMBEDDED_LOGIC : 0));
+        p.setExecMode(ExecModes{mode});
         p.parse("%requires reflection\n" + code, "child");
         return p;
     }
@@ -176,6 +235,54 @@ hash<auto> sub t(hash<auto> h) {
         assertEq(2, r.static);
         assertEq(3, r."const");
         assertEq(5, t.getGlobalVariable("g"));
+    }
+
+    structural() {
+        # the restricted code navigates the namespaces of another Program, as its declarations, but does not read the
+        # values that it finds there
+        Program t = target(True);
+        string code = "
+auto sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+hash<auto> sub t(Namespace ns) {
+    return {
+        \"names\": run(auto sub () { return map $1.getName(), ns.getConstants(); }),
+        \"value\": run(auto sub () { return ns.getConstants()[0].getValue(); }),
+    };
+}
+";
+        hash<auto> r = child(True, code).callFunction("t", Namespace::forName(t, "N"));
+        assertEq(("X",), r.names);
+        assertEq("hash<ExceptionInfo>", r.value.fullType());
+        assertEq("REFLECTION-ACCESS-ERROR", r.value.err);
+        assertRegex("EMBEDDED_LOGIC", r.value.desc);
+        # without the option: the value as well
+        Program u = target();
+        r = child(False, code).callFunction("t", Namespace::forName(u, "N"));
+        assertEq(("X",), r.names);
+        assertEq(1, r.value);
+    }
+
+    moduleProgram() {
+        # the reflection objects that a module that the restricted code loaded creates in its own Program, which has
+        # the restrictions of the code; the module is loaded by its path, so that it is loaded for the code
+        string name = "PelReflectionProbe_" + mode;
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(ModuleSource, "PelReflectionProbe_MODE", name));
+        f.close();
+        Program c = child(True, "%requires " + path + "
+list<auto> sub t() {
+    return (" + name + "::function_handle().call(), " + name + "::constant_handle().getValue());
+}
+");
+        assertEq((7, 3), c.callFunction("t"));
     }
 
     ownProgram() {

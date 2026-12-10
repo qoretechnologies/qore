@@ -87,7 +87,7 @@ const BreakpointPolicyReject = BKP_PO_REJECT;
 
     @since %Qore 0.8.13
 */
-qclass Breakpoint [dom=DEBUGGER,EMBEDDED_LOGIC; arg=QoreBreakpoint* bkpt;];
+qclass Breakpoint [dom=DEBUGGER,EMBEDDED_LOGIC; arg=QoreBreakpoint* bkpt; delete_dom=EMBEDDED_LOGIC];
 
 //! Creates the breakpoint object with notification functions without any functionality
 /**

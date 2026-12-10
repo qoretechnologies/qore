@@ -1035,8 +1035,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     @section schema_v1_9_1 Schema Module v1.9.1
     - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
-      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see @ref sandbox_program_capability;
-      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - a migration script is not run for code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @section schema_v1_9_0 Schema Module v1.9.0
     - fixed @ref Schema::MigrationExecutor "MigrationExecutor" script migrations to commit parsed code via

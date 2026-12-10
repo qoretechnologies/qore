@@ -5196,6 +5196,13 @@ static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po) {
     return (neg & opts) | (pos & ~opts);
 }
 
+// returns true if \a variant, a user variant, is a variant of a static method
+static bool is_user_static_method_variant(const AbstractQoreFunctionVariant* variant) {
+    assert(variant->isUser());
+    const MethodVariantBase* mvb = variant->getMethodVariantBase();
+    return mvb && mvb->method()->isStatic();
+}
+
 int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
         const QoreCallerCode* caller_code, const QoreProgram* run_pgm) {
@@ -5206,6 +5213,15 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // the Program that defines the variant
     if (variant->isUser()) {
         int64 declared = variant->getUserVariantBase()->getDeclaredDomain();
+        // a static method of a Qore class that inherits functional domains from a builtin class: the class domain is
+        // checked against the restrictions of the caller as well, as the parse-time check of a call of the method
+        // checks it against the options of the calling code; a static method has no object, which, when the caller
+        // holds one, is a capability given to the caller (the constructor checks the class domain against the
+        // restrictions of the creator).  Its own options are those of the module that defines the class, which allow
+        // the domain (qore#9125)
+        if ((vflags & ~declared) && is_user_static_method_variant(variant)) {
+            declared = vflags;
+        }
         if (declared) {
             const QoreParseOptions& dom_po = user_dom_po ? *user_dom_po : ppo;
             // code of a module that declares a domain may use it, also in a call resolved at run time

@@ -562,11 +562,17 @@ public class Registry {
       including a call that dispatches to an override in a subclass, @ref Qore::call_function() "call_function()",
       @ref Qore::call_object_method() "call_object_method()", @ref Qore::create_object() "create_object()", a base
       class constructor run for a subclass without a base class constructor list, and the reflection API raise an
-      \c INVALID-FUNCTION-ACCESS exception naming the restricted domain.  This includes a call of a builtin method that a %Qore class (also one of
-      a module or of another %Program) inherits from a builtin class of the domain and that the call reaches through a
-      method of the %Qore class, such as the implementation of an abstract method that the class inherits from another
-      parent class, or an overload of a method that the class declares itself: the builtin method is checked against
-      the restrictions of the code that calls it, as when it is called on an object of the builtin class.  A builtin
+      \c INVALID-FUNCTION-ACCESS exception naming the restricted domain.  This includes a call of a static method
+      of a %Qore class (also one of a module) that inherits the domain from a builtin class, such as a call through
+      @ref Qore::get_call_reference() "get_call_reference()" or
+      @ref Qore::call_static_method_args() "call_static_method_args()", as a typed call of it is refused when the code
+      is parsed; the normal methods of such a class are called on an object of it, which code restricted from the
+      domain cannot create, and which is a capability when other code gives it one.  This also includes a call of a
+      builtin method that a %Qore class (also one of a module or of another %Program) inherits from a builtin class of
+      the domain and that the call reaches through a method of the %Qore class, such as the implementation of an
+      abstract method that the class inherits from another parent class, or an overload of a method that the class
+      declares itself: the builtin method is checked against the restrictions of the code that calls it, as when it is
+      called on an object of the builtin class.  A builtin
       class that a module creates for a %Program at run time (such as the classes of the Python objects of the
       \c python module and of the Java classes of the \c jni module) runs that %Program's foreign code: the
       \c UNCONTROLLED_API domain of its methods is checked against the options of that %Program, so an object of the

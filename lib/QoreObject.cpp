@@ -359,6 +359,11 @@ int qore_check_object_delete(const QoreObject& obj, const char* action, Exceptio
     return dom ? qore_check_delete_domain(obj, dom, action, xsink) : 0;
 }
 
+int qore_check_object_delete_domain(const QoreObject& obj, const char* action, ExceptionSink* xsink) {
+    int64 dom = qore_class_private::get(*obj.getClass())->delete_domain;
+    return dom ? qore_check_delete_domain(obj, dom, action, xsink) : 0;
+}
+
 void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
     // the same order as qore_check_object_delete(): the shared-object rule, then the owner rule
     if (qore_object_private::get(*o)->checkSharedChange(nullptr, xsink, true)) {

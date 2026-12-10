@@ -13,22 +13,23 @@
 %exec-class ProgramEmbeddedLogicDeleteTest
 
 #! Code restricted from embedded logic cannot delete a Program, an Expression or a ProgramControl (qore#9125)
-/** Code restricted with PO_NO_EMBEDDED_LOGIC cannot delete a Program, an Expression or a ProgramControl that the host
-    gives it, with the delete operator (on a typed or an untyped variable) or by deleting the hash key, the list
-    element, the object member or the thread data that holds it, or (in a library debug build) with the C++ API
-    that deletes an object member; the host's object stays valid.  Code without the option can delete
-    it, and restricted code can still release its last reference.  The checks are in
-    program-embedded-logic-delete/program-embedded-logic-delete-worker.q, which is run in each execution mode.
+/** Code restricted with PO_NO_EMBEDDED_LOGIC cannot delete a Program, an Expression, a ProgramControl, a DebugProgram
+    or a Breakpoint that the host gives it, nor an object of a class of the host that inherits Program or DebugProgram
+    (also one that another Program imported), with the delete operator (on a typed or an untyped variable) or by
+    deleting the hash key, the list element, the object member or the thread data that holds it, or (in a library debug
+    build) with the C++ APIs that delete an object member or an object for the caller; the host's object stays
+    valid.  Code without the option can delete it, and restricted code can still release its last reference.  The checks
+    are in program-embedded-logic-delete/program-embedded-logic-delete-worker.q, which is run in each execution mode.
 */
 class ProgramEmbeddedLogicDeleteTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker: for each of the restricted and the unrestricted code, two checks
-        #! for each of the 18 deletions (21 in a library debug build, which also deletes with the C++ API of
-        #! binary modules) and one for each of the 3 releases
+        #! for each of the 40 deletions (54 in a library debug build, which also deletes with the C++ APIs of
+        #! binary modules) and one for each of the 7 releases
 %ifdef QoreDebug
-        const Checks = 2 * (21 * 2 + 3);
+        const Checks = 2 * (54 * 2 + 7);
 %else
-        const Checks = 2 * (18 * 2 + 3);
+        const Checks = 2 * (40 * 2 + 7);
 %endif
     }
 

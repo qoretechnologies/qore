@@ -12,22 +12,27 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    "method_dom=EMBEDDED_LOGIC", which tags each of their methods unless the method declares
    "[dom_exempt=EMBEDDED_LOGIC: <reason>]"; the methods so exempted are exactly those of EXEMPT below, so that a new
    exemption is reviewed;
-2. the debugger classes have EMBEDDED_LOGIC in their class domains;
+2. the debugger classes have EMBEDDED_LOGIC in their class domains, and the classes of rules 1 and 2 declare the qpp
+   class property "delete_dom=EMBEDDED_LOGIC", so that such code cannot delete their objects;
 3. every qpp function or method of the library and of the binary modules that takes or returns a Program, a
    ProgramControl or an Expression, and every method of a class whose private data is a Program, has the domain (its
    own, its class's or its class's method_dom) or is in EXEMPT or SWEEP_ALLOWED;
-4. no public function or method of a module in qlib/ calls an API of the domain on a Program, a ProgramControl or
-   an Expression that its caller gives it (a parameter of such a type or an untyped one, or what another parameter of
-   a type that is not scalar leads to: an element p{k} or p[i], a member p.x or a method's value p.get(), directly or
-   through a local of a state type, auto or untyped, or through the functions and methods of the same file that it
-   passes it to): such code would let
-   a caller restricted from the domain reach that API through the module, whose own code is not restricted.  This
-   holds whatever domains the module declares, since the declaration of a module relieves only its own use of the
-   domain; a function or method that declares the domain itself, and a method of a class that inherits a class of
-   the domain, cannot be called by such a caller and do not count.  A Program that the caller gives so, and that the
-   code stores in a member of a state type on which its class calls an API of the domain, counts as a use at the
-   assignment.  Values are not followed through other files, closures, globals or containers that the code builds
-   and reads back.  A site that must stay is listed in
+4. no public function, and no method of a public class that a subclass can call or override (any method but a
+   private:internal one), of a module in qlib/ calls an API of the domain on a Program, a ProgramControl or an
+   Expression that its caller gives it (a parameter of such a type or an untyped one, a member of the class or of a base
+   class in the module that a subclass can set (any member but a private:internal one) of such a type or untyped, or
+   what another such parameter or member of a type that is not scalar leads to: an element p{k} or p[i], a member p.x or
+   a method's value p.get(), which a subclass of the value's class can override, directly or through a local of a state
+   type, auto or untyped, or through the functions and methods of the same file that it passes it to): code restricted
+   from the domain can subclass a public class of the module and set such a member or call such a method, and such code
+   would let a caller restricted from the domain reach that API through the module, whose own code is not
+   restricted.  This holds whatever domains the module declares, since the declaration of a module relieves only its own
+   use of the domain; a function or method that declares the domain itself, and a normal method or constructor of a
+   class that inherits a class of the domain (whose objects such a caller cannot have), cannot be called by such a
+   caller and do not count; a static method of such a class declares the domain itself.  A Program that the caller gives
+   so, and that the code stores in a member of a state type, or of a type that can hold one (untyped, auto or object),
+   on which its class calls an API of the domain, counts as a use at the assignment.  Values are not followed through
+   other files, closures, globals or containers that the code builds and reads back.  A site that must stay is listed in
    PROXY_ALLOWED with the reason why the Program that the caller gives is safe;
 5. a module in qlib/ whose code calls an API of the domain on a variable, parameter or member of a Program, a
    ProgramControl or an Expression, or creates an Expression, declares the domain in its module declaration (or is in
@@ -111,6 +116,19 @@ SWEEP_ALLOWED = {
 #! Expression that the caller gives: {(qlib path, definition, parameter): reason}; the code of each site gives the
 #! reason in a comment as well
 PROXY_ALLOWED = {
+    ("qlib/WebUtil.qm", "StaticTextTemplateBase::checkTemplateSandboxUnchanged", "t"):
+        "the Program is the template's own (TextTemplateBase::getProgram()), only read to compare its sandbox manager "
+        "with the accepted one: code restricted from the domain cannot create a TextTemplateBase or a subclass of it "
+        "(its constructor declares the domain), so a template that it has was given to it",
+    ("qlib/QoreModelRegistry/ModelExecutableAdapter.qc", "ModelExecutableAdapter::constructor", "model"):
+        "the class calls run() on the model only with arguments, which Program::run() does not take: the module's "
+        "strict argument rules refuse the call before it reaches a Program",
+    ("qlib/QoreModelRegistry/ModelExecutableAdapter.qc", "ModelExecutableAdapter::predict", "model"):
+        "run() is called on the model with an argument, which Program::run() does not take: the module's strict "
+        "argument rules refuse the call before it reaches a Program",
+    ("qlib/QoreModelRegistry/ModelExecutableAdapter.qc", "ModelExecutableAdapter::run", "model"):
+        "run() is called on the model with two arguments, which Program::run() does not take: the module's strict "
+        "argument rules refuse the call before it reaches a Program",
 }
 
 #! the modules whose code calls an API of the domain without declaring it: {module path: reason}
@@ -257,6 +275,10 @@ def class_problems(classes):
             problems.append("%s: class %s not found" % (path, cls))
         elif DOMAIN not in domains(classes[cls].get("dom", "")):
             problems.append("%s: class %s does not have %s in its class domains" % (path, cls, DOMAIN))
+    # the objects of the classes of both rules: code restricted from the domain cannot delete them (rule 2b)
+    for cls, path in list(METHOD_DOM_CLASSES.items()) + list(CLASS_DOM_CLASSES.items()):
+        if cls in classes and DOMAIN not in domains(classes[cls].get("delete_dom", "")):
+            problems.append("%s: class %s does not declare delete_dom=%s" % (path, cls, DOMAIN))
     return problems
 
 
@@ -422,20 +444,29 @@ def all_params(params):
 CALL = re.compile(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(?:\w+::)*(\w+)\s*\(")
 
 
-def definition_uses(code, start, end, header, tagged):
+def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None):
     """Returns (params, names, uses, passes) for the definition whose body is code[start:end].
 
     params lists the names of its parameters in order; names maps each variable that can hold a state type that the
     caller gives (a parameter, or a local variable assigned from one) to its type; uses lists (offset, variable, use)
     for each call of a tagged method or construction of an Expression on one; passes lists (offset, variable, callee,
-    position) for each call that passes one as an argument.
+    position) for each call that passes one as an argument.  member_names and member_carriers are the members of the
+    class of a method that a subclass can set (see class_visible_members()), which count as its parameters do; a
+    parameter or a local variable of the same name hides a member.
     """
     params = all_params(params_of(header))
     names = state_params(params_of(header))
     # the other parameters, which can lead to a Program that the caller gives (an element of a container, a member of
     # an object or what a method of an object returns)
     carriers = carrier_params(params_of(header)) - set(names)
-    body = code[start:end]
+    # a member is referred to with or without "self." or "$." (removed with the offsets kept)
+    body = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[start:end])
+    if member_names or member_carriers:
+        hidden = set(params) | set(re.findall(r"(?:%s)\s+(\w+)\s*[=;]" % VALUE_TYPE, body))
+        for k, v in (member_names or {}).items():
+            if k not in hidden:
+                names.setdefault(k, v)
+        carriers |= {k for k in (member_carriers or ()) if k not in hidden and k not in names}
     if not names and not carriers:
         return params, names, [], []
     # the local variables that a parameter, or what one leads to, is assigned to
@@ -531,12 +562,152 @@ def hash_params(params):
     return rv
 
 
+#! a class definition: its name, up to the "{" of its body
+CLASS_DEF = re.compile(r"(?<![\w.:$])class\s+(\w+)\b[^{;]*\{")
+
+#! the access of a block of member declarations that a subclass cannot see
+INTERNAL_BLOCK = re.compile(r"private\s*:\s*internal")
+
+
+def visible_members(code):
+    """Returns {class: (names, carriers)} for the classes defined in code: names maps the members that a subclass can
+    set (those of the public and private blocks, not of the private:internal ones) that can hold a state type to the
+    type ("" for an untyped one), and carriers lists those of the other types that are not scalar, which can lead to
+    one."""
+    rv = {}
+    for cm in CLASS_DEF.finditer(code):
+        start = cm.end() - 1
+        end = close_brace(code, start)
+        names, carriers = {}, set()
+        depth = 0
+        k = start + 1
+        while k < end:
+            c = code[k]
+            if c == "{":
+                if depth == 0:
+                    head = code[max(start + 1, code.rfind(";", start + 1, k) + 1, code.rfind("}", start + 1, k) + 1):k]
+                    bm = MEMBER_BLOCK.search(head + "{")
+                    if bm and not INTERNAL_BLOCK.search(head):
+                        bend = close_brace(code, k)
+                        for decl in split_top(code[k + 1:bend], ";"):
+                            decl = decl.split("=", 1)[0].strip()
+                            words = decl.split()
+                            if words and words[0] == "static":
+                                words = words[1:]
+                            if not words or not re.fullmatch(r"\$?\w+", words[-1]):
+                                continue
+                            name = words[-1].lstrip("$")
+                            mtype = " ".join(words[:-1]).replace("Qore::", "")
+                            if mtype.lstrip("*") in STATE_TYPES:
+                                names[name] = mtype.lstrip("*")
+                            elif mtype in UNTYPED:
+                                names[name] = ""
+                            elif mtype.lstrip("*") not in SCALAR_TYPES:
+                                carriers.add(name)
+                        k = bend + 1
+                        continue
+                depth += 1
+            elif c == "}":
+                depth -= 1
+            k += 1
+        rv.setdefault(cm.group(1), ({}, set()))
+        rv[cm.group(1)][0].update(names)
+        rv[cm.group(1)][1].update(carriers)
+    return rv
+
+
+def class_visible_members(cls, members, bases):
+    """Returns (names, carriers) of the members that a subclass of cls can set, its own and those of its base classes
+    that the scan has read (members: see visible_members(); bases: {class: {base}})."""
+    names, carriers = {}, set()
+    seen = set()
+    todo = [cls]
+    while todo:
+        c = todo.pop()
+        if c in seen:
+            continue
+        seen.add(c)
+        n, cr = members.get(c, ({}, set()))
+        for k, v in n.items():
+            names.setdefault(k, v)
+        carriers |= cr
+        todo += [b.split("::")[-1] for b in bases.get(c, ())]
+    return names, carriers - set(names)
+
+
+#! the bracketed properties of a definition header, before a base class constructor list
+HEADER_ATTRS = re.compile(r"\[([^\[\]]*)\]\s*(?::(?!:)[^{]*)?$")
+
+
+def header_declares_domain(header):
+    """True if a definition header declares the domain."""
+    attrs = HEADER_ATTRS.search(header.strip())
+    return bool(attrs) and DOMAIN in domains(properties(attrs.group(1)).get("dom", ""))
+
+
+def ctor_domain_classes(code):
+    """Returns the classes defined in code that have constructors and whose every constructor declares the domain:
+    code restricted from the domain cannot create an object of such a class or of a subclass."""
+    ctors = {}
+    for cm in CLASS_DEF.finditer(code):
+        end = close_brace(code, cm.end() - 1)
+        for m in re.finditer(r"(?<![\w.:$])constructor\s*\(", code[cm.end():end]):
+            # the header: to the "{" of the body that is not in parentheses
+            k = cm.end() + m.start()
+            depth = 0
+            while k < end and not (code[k] == "{" and depth == 0):
+                if code[k] in "([":
+                    depth += 1
+                elif code[k] in ")]":
+                    depth -= 1
+                k += 1
+            ctors.setdefault(cm.group(1), []).append(header_declares_domain(code[cm.end() + m.start():k]))
+    return {cls for cls, decl in ctors.items() if all(decl)}
+
+
+#! the start of a block of member declarations
+MEMBER_BLOCK = re.compile(r"(?<![\w.:$])(?:public|private(?:\s*:\s*(?:internal|hierarchy))?)\s*\{")
+
+
+def untyped_members(code):
+    """Returns the names of the members declared in the member blocks of code without a type or with a type that can
+    hold any of the state types (auto, object)."""
+    rv = set()
+    for m in MEMBER_BLOCK.finditer(code):
+        end = close_brace(code, m.end() - 1)
+        for decl in split_top(code[m.end():end], ";"):
+            decl = decl.split("=", 1)[0].strip()
+            words = decl.split()
+            if not words or words[0] == "static" or not re.fullmatch(r"\$?\w+", words[-1]):
+                continue
+            if " ".join(words[:-1]) in UNTYPED:
+                rv.add(words[-1].lstrip("$"))
+    return rv
+
+
+def close_brace(code, start):
+    """Returns the offset of the "}" that closes the "{" at start (the end of code if there is none)."""
+    depth = 0
+    for k in range(start, len(code)):
+        if code[k] == "{":
+            depth += 1
+        elif code[k] == "}":
+            depth -= 1
+            if not depth:
+                return k
+    return len(code)
+
+
 def member_uses(code, defs, tagged):
-    """Returns {class: {member: method}} for the members of a state type on which a definition of the class calls an
-    API of the domain (the first such method found)."""
+    """Returns {class: {member: method}} for the members of a state type, or of a type that can hold one (untyped,
+    auto or object), on which a definition of the class calls an API of the domain (the first such method found)."""
     types = {}
     for m in STATE_MEMBER.finditer(code):
         types.setdefault(m.group(2), set()).add(m.group(1))
+    # a member that can hold any of the state types ("")
+    for name in untyped_members(code):
+        types.setdefault(name, set()).add("")
+    any_state = set().union(*(v for k, v in tagged.items() if k in STATE_TYPES))
     rv = {}
     for start, end, name in defs:
         if "::" not in name:
@@ -544,7 +715,7 @@ def member_uses(code, defs, tagged):
         cls = name.split("::")[0]
         body = code[start:end]
         for var, vtypes in types.items():
-            methods = set().union(*(tagged.get(t, set()) for t in vtypes))
+            methods = set().union(*(any_state if not t else tagged.get(t, set()) for t in vtypes))
             if not methods:
                 continue
             m = re.search(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
@@ -587,20 +758,30 @@ SCALAR_TYPES = {"string", "int", "bool", "float", "number", "date", "binary", "s
                 "softfloat", "softnumber", "softdate"}
 
 
-def proxy_sites(code, path, tagged, bases=None):
+def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None):
     """Returns the proxy sites of a Qore source file (without comments and strings): [(path, line, definition,
     parameter, use)], for each call of a method in tagged, or construction of an Expression, on a parameter of a
     public function or method that can hold a state type that the caller gives, or on a local variable assigned from
     one, and for each call that passes one to a function or method of the file that does so with that argument (by
-    the name of the callee, through any number of calls)."""
+    the name of the callee, through any number of calls).  A method of a public class that a subclass can call or
+    override counts as public, and the members that a subclass can set (members: see visible_members(), of all the
+    files that the scan reads; those of code if not given) count as its parameters."""
     bases = inv.BASES if bases is None else bases
+    members = visible_members(code) if members is None else members
+    ctor_classes = ctor_domain_classes(code) if ctor_classes is None else ctor_classes
     public_classes = set(re.findall(r"\bpublic\s+(?:(?:abstract|final)\s+)*class\s+(\w+)", code))
     local_bases = {}
     defs = []
     spans = inv.definitions_in(code, local_bases)
+    all_bases_early = {k: set(v) for k, v in bases.items()}
+    for k, v in local_bases.items():
+        all_bases_early.setdefault(k, set()).update(v)
     for start, end, name in spans:
         header = header_before(code, start)
-        defs.append((start, name, header) + definition_uses(code, start, end, header, tagged))
+        mnames, mcarriers = {}, set()
+        if "::" in name and not re.search(r"\bstatic\b", header):
+            mnames, mcarriers = class_visible_members(name.split("::")[0], members, all_bases_early)
+        defs.append((start, name, header) + definition_uses(code, start, end, header, tagged, mnames, mcarriers))
     members = member_uses(code, spans, tagged)
     ends = {start: end for start, end, _ in spans}
     all_bases = dict(bases)
@@ -631,19 +812,27 @@ def proxy_sites(code, path, tagged, bases=None):
             continue
         if "::" in name:
             cls = name.split("::")[0]
-            if cls not in public_classes or re.search(r"\bprivate\b", header):
+            # a subclass can call or override every method but a private:internal one
+            if cls not in public_classes or INTERNAL_BLOCK.search(header):
                 continue
+            # the class domain refuses a caller restricted from the domain an object of the class and a subclass,
+            # and so its normal methods and those that only a subclass can call; a public static method has no
+            # object, so it declares the domain itself.  Such a caller cannot create an object of a class whose
+            # constructors declare the domain (or of a subclass), so its normal methods do not count either, but it
+            # can define a subclass, whose static methods can call the static methods of the class
+            static = re.search(r"\bstatic\b", header)
             saved = inv.BASES
             inv.BASES = all_bases
             try:
-                if inv.inherits(cls, DOMAIN_CLASSES):
+                if inv.inherits(cls, DOMAIN_CLASSES) and (not static or re.search(r"\bprivate\b", header)):
+                    continue
+                if not static and inv.inherits(cls, ctor_classes):
                     continue
             finally:
                 inv.BASES = saved
         elif not (re.search(r"\bpublic\b", header) and re.search(r"\bsub\b", header)):
             continue
-        attrs = re.search(r"\[([^\[\]]*)\]\s*$", header.strip())
-        if attrs and DOMAIN in domains(properties(attrs.group(1)).get("dom", "")):
+        if header_declares_domain(header):
             continue
         sites = list(uses) + stored + [(off, var, "passes it to %s()" % callee) for off, var, callee, pos in passes
                                        if pos in unsafe.get(callee, ())]
@@ -669,11 +858,19 @@ def proxy_problems(tagged, allowed=None):
         code = inv.strip(f.read_text(encoding="utf-8", errors="replace"), True)
         codes[f] = code
         inv.definitions_in(code, bases)
+    members = {}
+    ctor_classes = set()
+    for code in codes.values():
+        ctor_classes |= ctor_domain_classes(code)
+        for k, v in visible_members(code).items():
+            members.setdefault(k, ({}, set()))
+            members[k][0].update(v[0])
+            members[k][1].update(v[1])
     problems = []
     found = set()
     for f, code in codes.items():
         rel = f.relative_to(ROOT).as_posix()
-        for path, line, name, param, use in proxy_sites(code, rel, tagged, bases):
+        for path, line, name, param, use in proxy_sites(code, rel, tagged, bases, members, ctor_classes):
             key = (path, name, param)
             found.add(key)
             if key in allowed:
@@ -684,9 +881,10 @@ def proxy_problems(tagged, allowed=None):
                 what = "passes it to %s()" % use[4:]
             else:
                 what = "calls %s() on it" % use
-            problems.append("%s:%d: public %s() takes '%s' from its caller and %s, an API of the %s domain, so a "
-                            "caller restricted from the domain could use the API through the module (whatever "
-                            "domains the module declares); declare the domain on %s(), or list the site in "
+            problems.append("%s:%d: %s() takes '%s' from its caller (a parameter, or a member that a subclass can "
+                            "set) and %s, an API of the %s domain, so a caller restricted from the domain could use "
+                            "the API through the module (whatever domains the module declares); declare the domain "
+                            "on %s(), make the method or the member private:internal, or list the site in "
                             "PROXY_ALLOWED with the reason" % (path, line, name, param, what, DOMAIN, name))
     for key in sorted(set(allowed) - found):
         problems.append("PROXY_ALLOWED lists %s %s(%s), which the scan no longer finds" % key)
@@ -1031,6 +1229,17 @@ class ProgramStateDomainsCheckTest(unittest.TestCase):
                             for p in problems), problems)
         self.assertTrue(any("does not declare method_dom" in p for p in class_problems(classes)))
 
+    def test_delete_dom_missing(self):
+        # the classes as declared have the delete domain; one that drops it is flagged
+        classes, _ = read_qpp()
+        self.assertEqual([], [p for p in class_problems(classes) if "delete_dom" in p])
+        for cls in ("Program", "Expression", "ProgramControl", "DebugProgram", "Breakpoint"):
+            changed = {k: dict(v) for k, v in classes.items()}
+            changed[cls].pop("delete_dom", None)
+            self.assertEqual(["%s: class %s does not declare delete_dom=%s"
+                              % ({**METHOD_DOM_CLASSES, **CLASS_DOM_CLASSES}[cls], cls, DOMAIN)],
+                             [p for p in class_problems(changed) if "delete_dom" in p], cls)
+
     def test_exemption_not_pinned(self):
         classes, decls = self.read(FRAGMENT.replace("auto Program::callFunction(string name, ...) {",
                                                     "auto Program::callFunction(string name, ...) "
@@ -1108,7 +1317,7 @@ public class C {
     run(Program p) {
         p.callFunction("f");
     }
-    private hidden(Program p) {
+    private:internal hidden(Program p) {
         p.callFunction("f");
     }
 }
@@ -1120,8 +1329,8 @@ class Hidden {
 }
 """)
         # the module declares the domain: a call on a parameter is still a proxy; the calls on a Program that the
-        # code created, in a function that is not public, in one that declares the domain, and in a private method
-        # or a class that is not public are not
+        # code created, in a function that is not public, in one that declares the domain, and in a private:internal
+        # method or a class that is not public are not
         self.assertEqual([("call_it", "p", "callFunction"), ("call_untyped", "x", "getGlobalVariable"),
                           ("C::run", "p", "callFunction")],
                          [(s[2], s[3], s[4]) for s in sites])
@@ -1161,13 +1370,13 @@ public class T {
     static string addSafe(Program p, string src) {
         return T::other(src, p);
     }
-    private static string addIntern(Program p, string src) {
+    private:internal static string addIntern(Program p, string src) {
         return T::deeper(1, p);
     }
-    private static string deeper(int x, Program p) {
+    private:internal static string deeper(int x, Program p) {
         return p.callFunction("f");
     }
-    private static string other(string src, Program p) {
+    private:internal static string other(string src, Program p) {
         return src;
     }
 }
@@ -1205,7 +1414,7 @@ public sub other(Program p) {
         # the class calls an API of the domain
         sites = self.proxies("""
 public class Holder {
-    private {
+    private:internal {
         *Program pgm;
         *Program other;
         hash<auto> opts;
@@ -1230,7 +1439,7 @@ public class Holder {
     setDeclared(Program p) [dom=EMBEDDED_LOGIC] {
         pgm = p;
     }
-    private setPrivate(Program p) {
+    private:internal setPrivate(Program p) {
         pgm = p;
     }
     auto run() {
@@ -1250,7 +1459,7 @@ class Hidden {
 }
 """)
         # the member "other" is never used with an API of the domain; the Program that the class creates, a method
-        # that declares the domain, a private method and a class that is not public are not proxies
+        # that declares the domain, a private:internal method and a class that is not public are not proxies
         self.assertEqual([("Holder::constructor", "opts", "stores it in member pgm, on which its class calls "
                            "callFunction()"),
                           ("Holder::setProgram", "p", "stores it in member pgm, on which its class calls "
@@ -1314,16 +1523,177 @@ public auto sub expr(Program p) {
 """)
         self.assertEqual([("expr", "p", "new Expression")], [(s[2], s[3], s[4]) for s in sites])
 
+    def test_proxy_subclass_visible(self):
+        # code restricted from the domain can subclass a public class: a method that a subclass can call (any but a
+        # private:internal one) is an entry point, and a member that a subclass can set (any but a private:internal
+        # one), or a method that it can override on such a member, gives the caller's Program
+        sites = self.proxies("""
+public class Manager {
+    private {
+        hash<string, Container> toh;
+        *Program given;
+        auto untyped_member;
+        int count;
+    }
+    private:internal {
+        hash<string, Container> own;
+        Program own_pgm;
+    }
+    auto render(string name) {
+        Program tp = toh{name}.getProgram();
+        return tp.callFunction("f");
+    }
+    auto renderOwn(string name) {
+        Program tp = own{name}.getProgram();
+        return tp.callFunction("f");
+    }
+    auto runGiven() {
+        return given.callFunction("f");
+    }
+    auto runUntyped() {
+        return untyped_member.getGlobalVariable("g");
+    }
+    auto runOwn() {
+        return own_pgm.callFunction("f");
+    }
+    private runProgram(Program p) {
+        p.callFunction("f");
+    }
+    private:internal runInternal(Program p) {
+        p.callFunction("f");
+    }
+    private static addIntern(Program p) {
+        p.callFunction("f");
+    }
+    private static addDeclared(Program p) [dom=EMBEDDED_LOGIC] {
+        p.callFunction("f");
+    }
+    auto shadowed(string name) {
+        Program given = new Program(PO_NEW_STYLE);
+        return given.callFunction("f");
+    }
+}
+public class Sub inherits Manager {
+    auto subRun() {
+        return given.callFunction("f");
+    }
+}
+public class Creator {
+    private {
+        Program child;
+    }
+    constructor() [dom=EMBEDDED_LOGIC] {
+    }
+    int main() {
+        return child.callFunction("f");
+    }
+    static helper(Program p) {
+        p.callFunction("f");
+    }
+}
+public class CreatorSub inherits Creator {
+    int run() {
+        return child.callFunction("f");
+    }
+}
+public class Injected {
+    private {
+        Program child;
+    }
+    constructor(string name) [dom=FILESYSTEM,EMBEDDED_LOGIC] : Base(name) {
+    }
+    int main() {
+        return child.callFunction("f");
+    }
+}
+""")
+        # the members and methods that only the class can see, a static method that declares the domain, a local
+        # that hides a member, and the normal methods of classes whose constructors declare the domain are not
+        # proxies; a static method of such a class is
+        self.assertEqual([("Manager::render", "tp", "callFunction"),
+                          ("Manager::runGiven", "given", "callFunction"),
+                          ("Manager::runUntyped", "untyped_member", "getGlobalVariable"),
+                          ("Manager::runProgram", "p", "callFunction"),
+                          ("Manager::addIntern", "p", "callFunction"),
+                          ("Sub::subRun", "given", "callFunction"),
+                          ("Creator::helper", "p", "callFunction")],
+                         [(s[2], s[3], s[4]) for s in sites])
+
     def test_proxy_domain_subclass(self):
+        # a normal method of a class that inherits a class of the domain does not count, nor does a private static
+        # method, which only a subclass, which such a caller cannot define, calls; a public static method, which has
+        # no object, does unless it declares the domain
         bases = {"Dbg": {"DebugProgram"}}
         sites = proxy_sites(inv.strip("""
 public class Dbg inherits DebugProgram {
     run(Program p) {
         p.callFunction("f");
     }
+    static set(Program p) {
+        p.callFunction("f");
+    }
+    static setDeclared(Program p) [dom=EMBEDDED_LOGIC] {
+        p.callFunction("f");
+    }
+    private static helper(Program p) {
+        p.callFunction("f");
+    }
 }
 """, True), "qlib/Probe.qm", {"Program": {"callFunction"}}, bases)
-        self.assertEqual([], sites)
+        self.assertEqual([("Dbg::set", "p", "callFunction")], [(s[2], s[3], s[4]) for s in sites])
+
+    def test_proxy_untyped_member(self):
+        # a Program that the caller gives, stored in an untyped, auto or object member on which the class calls an
+        # API of the domain
+        sites = self.proxies("""
+public class Holder {
+    private:internal {
+        auto pp;
+        untyped;
+        *object obj;
+        auto unused;
+        int count = 0;
+        hash<auto> h = {"a": 1};
+        static auto shared;
+    }
+    constructor(auto p) {
+        pp = p;
+    }
+    setUntyped(p) {
+        untyped = p;
+    }
+    setObject(Program p) {
+        obj = p;
+    }
+    setUnused(auto p) {
+        unused = p;
+    }
+    setDeclared(auto p) [dom=EMBEDDED_LOGIC] {
+        pp = p;
+    }
+    setCount(int c) {
+        count = c;
+    }
+    auto run() {
+        return pp.getGlobalVariable("g");
+    }
+    auto runUntyped() {
+        return untyped.callFunction("f");
+    }
+    auto runObject() {
+        return obj.callFunction("f");
+    }
+}
+""")
+        # the member "unused" is never used with an API of the domain, and a method that declares the domain is not
+        # a proxy
+        self.assertEqual([("Holder::constructor", "p", "stores it in member pp, on which its class calls "
+                           "getGlobalVariable()"),
+                          ("Holder::setUntyped", "p", "stores it in member untyped, on which its class calls "
+                           "callFunction()"),
+                          ("Holder::setObject", "p", "stores it in member obj, on which its class calls "
+                           "callFunction()")],
+                         [(s[2], s[3], s[4]) for s in sites])
 
 
 if __name__ == "__main__":

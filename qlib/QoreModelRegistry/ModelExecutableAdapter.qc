@@ -134,6 +134,8 @@ public class ModelExecutableAdapter {
     */
     auto predict(hash<auto> input) {
         if (isOnnx()) {
+            # Program::run() takes no argument: the strict argument rules of the module refuse such a call on a
+            # Program that a caller or a subclass gives as the model before it is made (qore#9125)
             return model.run(input);
         }
         return model.predict(input);
@@ -173,6 +175,8 @@ public class ModelExecutableAdapter {
     */
     hash<auto> run(hash<auto> inputs, *list<string> output_names) {
         if (isOnnx()) {
+            # Program::run() takes no argument: the strict argument rules of the module refuse such a call on a
+            # Program that a caller or a subclass gives as the model before it is made (qore#9125)
             return model.run(inputs, output_names);
         }
         if (exists output_names) {

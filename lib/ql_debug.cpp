@@ -47333,6 +47333,17 @@ static QoreValue f_dbg_object_delete_member_value(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Deletes an object with the exported C++ API that a binary module uses for an explicit deletion for its caller
+//! (qore_check_caller_deletes_object(), as for a call of a destructor with the reflection API), then deletes it if
+//! the API allows it (qore#9125)
+static QoreValue f_dbg_caller_delete_object(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    if (!qore_check_caller_deletes_object(*obj, xsink)) {
+        obj->doDelete(xsink);
+    }
+    return QoreValue();
+}
+
 //! Debug-only: releases a reference that dbg_object_external_ref() holds, from C++ (#6329)
 static QoreValue f_dbg_object_external_deref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 id = get_param_value(params, 0).getAsBigInt();
@@ -58314,6 +58325,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_object_delete_member_value", f_dbg_object_delete_member_value, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo,
         QORE_PARAM_NO_ARG, "key");
+    qns.addBuiltinVariant("dbg_caller_delete_object", f_dbg_caller_delete_object, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_object_external_deref", f_dbg_object_external_deref, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id");
     qns.addBuiltinVariant("dbg_class_member_index_info", f_dbg_class_member_index_info, QCF_NO_FLAGS,

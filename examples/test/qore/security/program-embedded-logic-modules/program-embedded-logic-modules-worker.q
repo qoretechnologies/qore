@@ -81,20 +81,21 @@ const Common = {
     # a call on a Program that the caller gives in a public function of a module, whatever domains it declares)
     "declared_own_untyped": 2,
     "declared_given_untyped": 1,
-    "webutil": "<p>2</p>",
     "logger": "pel",
     "datasourceprovider": "pgsql:user/pass@db",
     "dataprovider": "string",
 };
 
 #! the callers: their options, whether a sandbox governs them, and the results that depend on them; a call resolved
-#! at run time in the module's code is checked against the restrictions of a sandboxed caller only
+#! at run time in the module's code is checked against the restrictions of a sandboxed caller only; a template is not
+#! compiled for code restricted from the domain
 const Callers = {
     "restricted-sandboxed": {"po": PO_NO_EMBEDDED_LOGIC, "sandbox": True, "own_untyped": Refused,
-        "given_untyped": Refused, "qorerepl": Refused},
+        "given_untyped": Refused, "qorerepl": Refused, "webutil": Refused},
     "restricted": {"po": PO_NO_EMBEDDED_LOGIC, "sandbox": False, "own_untyped": 2, "given_untyped": 1,
-        "qorerepl": Refused},
-    "sandboxed": {"po": 0, "sandbox": True, "own_untyped": 2, "given_untyped": 1, "qorerepl": 2},
+        "qorerepl": Refused, "webutil": Refused},
+    "sandboxed": {"po": 0, "sandbox": True, "own_untyped": 2, "given_untyped": 1, "qorerepl": 2,
+        "webutil": "<p>2</p>"},
 };
 
 ExecMode mode = Modes{ARGV[0] ?? ""} ?? EM_AST;
@@ -112,9 +113,95 @@ foreach hash<auto> i in (Callers.pairIterator()) {
     }
     c.parse(CallerSource, i.key);
     hash<auto> r = c.callFunction("t", given);
-    hash<auto> expected = Common + i.value{"own_untyped", "given_untyped", "qorerepl"};
+    hash<auto> expected = Common + i.value{"own_untyped", "given_untyped", "qorerepl", "webutil"};
     foreach string k in (sort(keys expected)) {
         printf("%s.%s=%s\n", i.key, k, expected{k} === r{k} ? "ok" : sprintf("expected %y, got %y", expected{k},
             r{k}));
     }
+}
+
+#! subclasses of public classes of library modules that code restricted with PO_NO_EMBEDDED_LOGIC defines, to have
+#! the module act on a Program that it holds through a member that the subclass sets, a method that it overrides or a
+#! method that it calls: {name: source}; each defines "auto sub t(Program p)", which is called with a Program of the
+#! host whose function counts its calls
+const Probes = {
+    # sets the templates of a StaticTemplateManager to a template whose Program is the host's
+    "webutil-members": "%requires WebUtil
+class MyM inherits StaticTemplateManager {
+    go(TextTemplateBase t) {
+        toh.x = t;
+        th.x = {\"func\": \"f\", \"ct\": \"text/plain\"};
+    }
+}
+auto sub t(Program p) {
+    MyM m();
+    m.go(new TextTemplateBase());
+    return m.render(\"x\", {}).body;
+}",
+    # a template whose getProgram() returns the host's Program
+    "webutil-template": "%requires WebUtil
+class MyT inherits TextTemplateBase {
+    private:internal {
+        Program tp;
+    }
+    constructor(Program p) {
+        tp = p;
+    }
+    Program getProgram() {
+        return tp;
+    }
+}
+auto sub t(Program p) {
+    return (new MyT(p)).getProgram().getProgramId();
+}",
+    # a DependencyInjectedTest whose child Program is the host's
+    "qunit": "%requires QUnit
+class Inj inherits DependencyInjectedTest {
+    constructor() : DependencyInjectedTest(\"inj\", \"1.0\", ()) {
+    }
+    private createProgram() {
+        child = given;
+    }
+    private reloadAndCommitProgram() {
+    }
+    private performInjectionsImpl() {
+    }
+    private string getScriptPathImpl() {
+        return \"x.q\";
+    }
+}
+our Program given;
+auto sub t(Program p) {
+    given = p;
+    return (new Inj()).main();
+}",
+};
+
+#! the expected errors of the probes: {name: regex}; the host's function is called by none of them
+const ProbeErrors = {
+    # the members are private:internal
+    "webutil-members": "^PARSE-EXCEPTION: cannot resolve bareword 'toh'",
+    # the constructor of TextTemplateBase declares the domain
+    "webutil-template": "^INVALID-FUNCTION-ACCESS: .*TextTemplateBase::constructor.*functional domain: EMBEDDED_LOGIC",
+    # the constructors of DependencyInjectedTest declare the domain
+    "qunit": "^PARSE-EXCEPTION: .*DependencyInjectedTest::constructor.*functional domain: EMBEDDED_LOGIC",
+};
+
+foreach hash<auto> i in (Probes.pairIterator()) {
+    Program host(PO_MODERN);
+    host.setExecMode(mode);
+    host.parse("our int calls = 0; int sub f(*hash<auto> ctx) { return ++calls; } ++calls;", "host");
+    string rv;
+    try {
+        Program c(PO_MODERN | PO_NO_EMBEDDED_LOGIC);
+        c.setExecMode(mode);
+        c.parse(i.value, "probe-" + i.key);
+        auto v = c.callFunction("t", host);
+        rv = sprintf("ran: %y", v);
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err + ": " + ex.desc;
+    }
+    printf("probe.%s=%s\n", i.key, regex(rv, ProbeErrors{i.key}) ? "ok" : sprintf("expected %y, got %y",
+        ProbeErrors{i.key}, rv));
+    printf("probe.%s.host=%s\n", i.key, host.getGlobalVariable("calls") ? "called" : "ok");
 }

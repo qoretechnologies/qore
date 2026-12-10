@@ -160,6 +160,7 @@ public class DebugMcpServerTest inherits QUnit::Test {
         addTestCase("an attached session: the connection ends before a command is sent",
             \remoteClosedBeforeSendTest());
         addTestCase("tools of the server", \toolListTest());
+        addTestCase("a subclass of a local session cannot run a Program", \runProgramTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
         addTestCase("the time that a tool waits for a thread to pause", \timeoutTest());
@@ -323,6 +324,22 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the "
             "connection$", \remote.doCommandImpl(), {"cmd": "session/get"});
         assertTrue(server.finish(), "the session connected to the server");
+    }
+
+    #! runProgram() is private:internal: a subclass of DebugMcpLocalSession that code restricted with
+    #! PO_NO_EMBEDDED_LOGIC defines cannot have it run a Program that it gives; launch(), which declares the domains of
+    #! running a script, is its only caller (qore#9125)
+    runProgramTest() {
+        foreach int po in ((PO_NO_EMBEDDED_LOGIC, 0)) {
+            Program c(PO_NEW_STYLE | po);
+            assertThrows("PARSE-EXCEPTION", "function 'runProgram\\(\\)' cannot be found", \c.parse(),
+                ("%requires DebugMcpServer
+class S inherits DebugMcpLocalSession {
+    go(Program p) {
+        runProgram(p);
+    }
+}", "probe"), sprintf("po: %d", po));
+        }
     }
 
 %ifdef NoProcess

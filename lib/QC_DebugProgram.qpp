@@ -225,7 +225,7 @@ hashdecl JumpTargetInfo {
 
     @since %Qore 0.8.13
 */
-qclass DebugProgram [dom=DEBUGGER,EMBEDDED_LOGIC; arg=QoreDebugProgramWithQoreObject* dpgm;];
+qclass DebugProgram [dom=DEBUGGER,EMBEDDED_LOGIC; arg=QoreDebugProgramWithQoreObject* dpgm; delete_dom=EMBEDDED_LOGIC];
 
 //! Creates the debug program object with notification functions without any functionality
 /**

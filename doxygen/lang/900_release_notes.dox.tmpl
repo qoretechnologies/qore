@@ -116,7 +116,7 @@
     @par Code Restricted From Embedded Logic Cannot Use Program Objects
     Code with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot reach the code, data or settings of a
     %Program through @ref Qore::Program "Program", @ref Qore::Expression "Expression", debugger or reflection calls,
-    nor delete Program, Expression or ProgramControl objects, also ones that other code gave it (see
+    nor delete their objects, also ones that other code gave it (see
     @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
@@ -3219,7 +3219,8 @@
       - stopped threads read and set variables and evaluate expressions; breakpoints have conditions, hit conditions
         and log messages
       - data breakpoints, which all clients share (see @ref debugging_data_breakpoints)
-      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass its class, a debugger class
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass its class, a
+        debugger class, nor call its static method that changes a Program
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref dc_v0_1_4 and @ref dc_v0_1_3 for all changes
 
@@ -3530,7 +3531,10 @@
         @ref QUnit::Test::assertNContains() "Test::assertNContains()" test that a list has an element, a hash a key or
         a string a substring (issue #3374)
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
-        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot create a
+        @ref QUnit::DependencyInjectedTest "DependencyInjectedTest" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref qunit_v0_5_3 and @ref qunit_v0_5_2 for all changes
 
     - @ref reflectionintro "reflection" module
@@ -3611,6 +3615,8 @@
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - a migration script is not run for code restricted with
         @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref schema_relnotes (versions 1.5.0 to 1.9.1) for all changes
 
@@ -3789,6 +3795,9 @@
         sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
         @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - templates are not compiled for code restricted with
         @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref webutil_v1_10, @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
@@ -4156,6 +4165,9 @@
       matches with unset groups and no longer returns overlapping matches; every global match, count, split and
       iterator finds the same matches as PCRE2 and Perl (see @ref qore_3_0_0_compatibility;
       <a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+    - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
+      restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
+      (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false

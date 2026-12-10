@@ -267,7 +267,9 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     }
 
     #! Runs the program, and reports its end
-    private runProgram(Program pgm) {
+    /** private:internal: only launch(), which requires the domains of a debugger, gives it the program (qore#9125)
+    */
+    private:internal runProgram(Program pgm) {
         programTid = gettid();
         on_exit running.dec();
         # a command that waits for a thread to pause ends with the program

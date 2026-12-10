@@ -900,9 +900,8 @@ const PO_NO_DATABASE = PO_NO_DATABASE;
     it holds an object of such a class that other code gave it (see @ref sandbox_program_capability).  The methods
     that give only information about a %Program, such as @ref Qore::Program::getProgramId() "Program::getProgramId()"
     and @ref Qore::Program::getParseOptions() "Program::getParseOptions()", are not in the domain; the documentation
-    of each method that is gives this option in its restrictions.  Such code cannot delete a
-    @ref Qore::Program "Program", an @ref Qore::Expression "Expression" or a @ref Qore::ProgramControl "ProgramControl"
-    object either; it can release one
+    of each method that is gives this option in its restrictions.  Such code cannot delete an object of these classes
+    either; it can release one
 
     @since %Qore 3.0 the methods of the classes above are refused to code with this option also on an object that
     other code gave it

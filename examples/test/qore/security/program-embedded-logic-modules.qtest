@@ -25,6 +25,8 @@ class ProgramEmbeddedLogicModulesTest inherits QUnit::Test {
         const Callers = ("restricted-sandboxed", "restricted", "sandboxed");
         const Cases = ("dataprovider", "datasourceprovider", "declared_given_untyped", "declared_own_untyped",
             "given_typed", "given_untyped", "logger", "own_typed", "own_untyped", "qorerepl", "webutil");
+        #! the subclasses of module classes that restricted code defines to act on a Program of the host
+        const Probes = ("webutil-members", "webutil-template", "qunit");
     }
 
     private {
@@ -56,6 +58,9 @@ class ProgramEmbeddedLogicModulesTest inherits QUnit::Test {
             foreach string c in (Cases) {
                 rv += caller + "." + c + "=ok\n";
             }
+        }
+        foreach string p in (Probes) {
+            rv += "probe." + p + "=ok\nprobe." + p + ".host=ok\n";
         }
         return rv;
     }

@@ -808,9 +808,18 @@ public class MigrationExecutor {
         @throw FILE-READ-ERROR script file cannot be read (for example, the path is a directory)
         @throw PARSE-EXCEPTION script has syntax errors or top-level statements
         @throw NO-FUNCTION script does not define a \c migrate() entry point
+        @throw PERMISSION-DENIED the calling code is restricted from the
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain (also when a subclass calls this method
+        directly; executeStep() refuses a \c script step to such code first, with \c MIGRATION-ACCESS-ERROR)
     */
     private executeScript(hash<auto> step, *SqlUtil::Tables table_cache) {
         validateStepField(step, "file");
+        # the script is code that the caller names: code restricted from embedded logic may not have it parsed, as
+        # for %EVAL= in Util (qore#9125)
+        if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+            throw "PERMISSION-DENIED", sprintf("migration script %y cannot be run: the calling code is restricted "
+                "from the EMBEDDED_LOGIC functional domain", step.file);
+        }
         on_error ds.rollback();
         on_success ds.commit();
         string file_path = step.file;

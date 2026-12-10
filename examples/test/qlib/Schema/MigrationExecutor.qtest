@@ -12,6 +12,8 @@
 %requires ../../../../qlib/SqlUtil/SqlUtil.qmod
 # qlib-requires-by-path: the test runs the AOT-compiled modules; by name, a module not built would load its source
 %requires ../../../../qlib/QUnit.qmod
+# qlib-requires-by-path: the test runs the AOT-compiled modules; by name, a module not built would load its source
+%requires ../../../../qlib/FsUtil.qmod
 
 # the datasources that do not connect use the jdbc driver
 %try-module jni
@@ -68,6 +70,7 @@ class MigrationExecutorTest inherits QUnit::Test {
         addTestCase("validateStepField negative tests", \validateStepFieldTests());
         addTestCase("action-to-switch completeness", \actionSwitchCompletenessTests());
         addTestCase("sql steps: the statements of the driver", \sqlDriverStatementsTests());
+        addTestCase("script steps: not run for code restricted from embedded logic", \scriptEmbeddedLogicTests());
         set_return_value(main());
     }
 
@@ -385,5 +388,43 @@ class MigrationExecutorTest inherits QUnit::Test {
         Schema::MigrationExecutor me(ds);
         me.executeMigrations(migrations, "1.0", "2.0", "pre_align");
         assertEq(("oracle 1",), ds.sql, "jdbc empty, oracle set");
+    }
+
+    #! a migration script is code that the caller names: it is not parsed for code restricted with
+    #! PO_NO_EMBEDDED_LOGIC, as with Util's %EVAL= (qore#9125); it is parsed for unrestricted code
+    scriptEmbeddedLogicTests() {
+%ifdef NoJni
+        testSkip("no jni module");
+%endif
+        TmpDir tmp("migration-executor-embedded-logic-");
+        string script = tmp.path + DirSep + "migrate.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        # the script does not parse: the error shows that it is parsed for unrestricted code only
+        f.write("sub migrate(AbstractDatasource ds) { ds.execRaw(\"migrated\") + }\n");
+        f.close();
+        string code = "%requires Schema
+auto sub t(AbstractDatasource ds, string script) {
+    Schema::MigrationExecutor me(ds);
+    try {
+        me.executeMigrations(({\"version\": \"2.0\", \"pre_align\": ({\"action\": \"script\", \"id\": \"s\",
+            \"file\": script},)},), \"1.0\", \"2.0\", \"pre_align\");
+        return \"ran\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+        foreach hash<auto> i in ({"restricted": PO_NO_EMBEDDED_LOGIC, "unrestricted": 0}.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | i.value);
+            p.parse(code, i.key);
+            RecordingDatasource ds("pgsql", "PostgreSQL");
+            auto rv = p.callFunction("t", ds, script);
+            assertEq(i.value ? "PERMISSION-DENIED" : "PARSE-EXCEPTION", rv.split(":")[0], i.key + ": " + rv);
+            if (i.value) {
+                assertRegex("EMBEDDED_LOGIC", rv, i.key);
+            }
+            assertEq((), ds.sql, i.key);
+        }
     }
 }

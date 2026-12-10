@@ -1934,7 +1934,8 @@ DLLEXPORT int qore_check_caller_owns_object(const QoreObject& obj, const char* w
     reflection API).  The checks are made in the order of the \c delete operator: a system constant object is never
     deleted (\c SYSTEM-OBJECT-ERROR); code that is restricted or acts for restricted code cannot delete a shared object
     (\c SHARED-OBJECT-ERROR, see \c SandboxManager::shareObject()), whoever created it; then the owner check of
-    qore_check_caller_owns_object() (\c SANDBOX-OBJECT-ACCESS-ERROR)
+    qore_check_caller_owns_object() (\c SANDBOX-OBJECT-ACCESS-ERROR); then the functional domains that deleting an
+    object of its class needs, such as \c EMBEDDED_LOGIC for a \c Program (\c INVALID-FUNCTION-ACCESS)
 
     @param obj the object to delete
     @param xsink for the exception if the deletion is refused
