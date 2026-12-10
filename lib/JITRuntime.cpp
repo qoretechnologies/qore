@@ -6741,6 +6741,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t obje
             method = qc->findStaticMethod(mname, access);
         }
         if (!method) {
+            // a static method of a class whose Program has been deleted is not found (qore#8592): the reference looks
+            // it up by name through the object when it is called, as the call through the object does
+            if (qc && qore_class_private::get(*qc)->ownerDeleted()) {
+                return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, mname)));
+            }
             xsink->raiseException("OBJECT-METHOD-REFERENCE-ERROR", "cannot resolve reference to static method "
                 "%s::%s()", qc ? qc->getName() : class_ref.c_str(), mname);
             return toBits(QoreValue());
@@ -6774,6 +6779,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t obje
             if (qore_object_has_pseudo_or_member_method(qore_class_private::get(*obj_class), method_name,
                     runtime_get_class())) {
                 return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name, true)));
+            }
+            // as in ParseObjectMethodReferenceNode::makeReferenceForClass() (qore#8592)
+            if (qore_class_private::get(*obj_class)->ownerDeleted()) {
+                return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name)));
             }
             xsink->raiseException("OBJECT-METHOD-REFERENCE-ERROR",
                 "cannot resolve reference to %s::%s(): unknown method", obj->getClassName(), method_name);
