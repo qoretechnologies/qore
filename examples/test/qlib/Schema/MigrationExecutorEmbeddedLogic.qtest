@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# qlib-requires-by-path: the test runs the AOT-compiled modules; by name, a module not built would load its source
+%requires ../../../../qlib/Schema/Schema.qmod
+# qlib-requires-by-path: the test runs the AOT-compiled modules; by name, a module not built would load its source
+%requires ../../../../qlib/QUnit.qmod
+# qlib-requires-by-path: the test runs the AOT-compiled modules; by name, a module not built would load its source
+%requires ../../../../qlib/FsUtil.qmod
+
+# the datasource uses the native sqlite3 driver (no JVM)
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class MigrationExecutorEmbeddedLogicTest
+
+#! An SQLite datasource that records the calls that a migration makes on it
+class CallRecordingDatasource inherits Datasource {
+    public {
+        list<string> calls = ();
+    }
+
+    constructor() : Datasource("sqlite3:x@:memory:") {
+    }
+
+    string getDriverName() {
+        calls += "getDriverName";
+        return Datasource::getDriverName();
+    }
+
+    auto execRaw(string str) {
+        calls += "execRaw";
+        return Datasource::execRaw(str);
+    }
+
+    nothing commit() {
+        calls += "commit";
+        Datasource::commit();
+    }
+
+    nothing rollback() {
+        calls += "rollback";
+        Datasource::rollback();
+    }
+}
+
+#! A migration script is code that the caller names: it is not parsed for code restricted with PO_NO_EMBEDDED_LOGIC,
+#! as with Util's %EVAL= (qore#9125); the refusal comes before the executor uses the datasource
+class MigrationExecutorEmbeddedLogicTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MigrationExecutorEmbeddedLogicTest", "1.0", \ARGV) {
+        addTestCase("script steps: not run for code restricted from embedded logic", \scriptTest());
+        set_return_value(main());
+    }
+
+    scriptTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        TmpDir tmp("migration-executor-embedded-logic-");
+        string script = tmp.path + DirSep + "migrate.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        # the script does not parse: the error shows that it is parsed for unrestricted code only
+        f.write("sub migrate(AbstractDatasource ds) { ds.execRaw(\"migrated\") + }\n");
+        f.close();
+        string code = "%requires Schema
+string sub t(AbstractDatasource ds, string script) {
+    Schema::MigrationExecutor me(ds);
+    try {
+        me.executeMigrations(({\"version\": \"2.0\", \"pre_align\": ({\"action\": \"script\", \"id\": \"s\",
+            \"file\": script},)},), \"1.0\", \"2.0\", \"pre_align\");
+        return \"ran\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+        foreach hash<auto> i in ({"restricted": PO_NO_EMBEDDED_LOGIC, "unrestricted": 0}.pairIterator()) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | i.value);
+            p.parse(code, i.key);
+            CallRecordingDatasource ds();
+            string rv = p.callFunction("t", ds, script);
+            if (i.value) {
+                assertEq("PERMISSION-DENIED", rv.split(":")[0], i.key + ": " + rv);
+                assertRegex("EMBEDDED_LOGIC", rv, i.key);
+                # refused before the executor used the datasource
+                assertEq((), ds.calls, i.key);
+            } else {
+                assertEq("PARSE-EXCEPTION", rv.split(":")[0], i.key + ": " + rv);
+                # the script step's transaction is rolled back on the error
+                assertEq(("rollback",), ds.calls, i.key);
+            }
+        }
+    }
+}
