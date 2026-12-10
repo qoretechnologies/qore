@@ -40,7 +40,7 @@
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) RestSchemaValidator >= 2.7
+%requires(reexport) RestSchemaValidator >= 2.6
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires(reexport) Logger
