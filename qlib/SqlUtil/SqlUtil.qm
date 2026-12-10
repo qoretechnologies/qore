@@ -547,10 +547,10 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
       as at the untrusted access level of that module; the SQL statement of a
       @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper"; and the \c where_sql filter
       of the PostgreSQL vector store of the QoreRagUtils module
-
-    The values of the structured keys of a table description (the native type and the default value of a column, an
-    index expression given to SqlUtil directly, the SQL bounds of a partition) are written into the SQL as fragments
-    and are not refused here; a schema of the Schema module refuses them as at its untrusted access level.
+    - the library takes the SQL fragments of the structured keys of a description that it gives (the native type and
+      the native default value of a column, an index expression, the predicate of a partial index, the SQL bounds of a
+      partition, the driver block and the automatic policy of a partition strategy, the native column definitions of a
+      temporary table) only in a structured form (see @ref sqlutil_sandbox_sql_fragments)
 
     The structured operations of the library are not affected: the selects, inserts, updates, deletes and upserts of a
     table, the creation, alignment and dropping of a table from its description, and the record operations of the data
@@ -566,6 +566,36 @@ sm.setRawSqlAllowed(False);
 tenant_pgm.setSandboxManager(sm);
 SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @endcode
+
+    @anchor sqlutil_sandbox_sql_fragments
+    @par SQL Fragments of Structured Descriptions
+    The library writes some values of a structured description into the DDL as they are.  Where it takes a description
+    from its caller (\c setupTable(), the @ref SqlUtil::Table "Table" constructor, \c makeTable(), \c addColumn(),
+    \c modifyColumn(), \c addIndex(), the partition methods, \c createTempTable(), and their \c get*Sql()
+    variants), it takes such a value from code whose sandbox refuses SQL text only in a structured form, and refuses
+    any other with \c DB-SANDBOX-ERROR (sqlutil_check_caller_sql_fragment(), with the one rule of
+    sqlutil_caller_may_give_sql_text()); the check is made where the description is read (the column, the index, the
+    partition and the partition strategy), so it also applies to the values that a \c driver block of a column, an
+    index or a partition gives.  The code of a library module (a schema of the Schema module, a data provider, a
+    mapper) is not refused, and decides itself what it takes from its own caller: the Schema module checks a schema at
+    its untrusted access level, and @ref DbDataProvider::DbDataProvider "DbDataProvider" refuses the predicate and the
+    driver block of the index of a table that it creates, as it refuses an index expression.  The fragments and their
+    structured forms (the type names, qualifiers and functions of each driver are in NativeTypeMultiWordTypes,
+    NativeTypeQualifiers and NativeDefaultFunctions):
+    |!Fragment|!Structured form (accepted)|!Refused (examples)
+    |the native type of a column (\c native_type)|a type name (sqlutil_native_type_is_structured()): one word (an ASCII identifier) with an optional schema, or a type of more than one word of NativeTypeMultiWordTypes (ex: \c "double precision", \c "timestamp with time zone"); a size right after each word (digits, \c max or \c *, an optional scale and an optional \c char or \c byte unit: \c "numeric(10,2)", \c "varchar2(10 char)", \c "nvarchar(max)"); then the qualifiers of the driver (\c "int unsigned", \c "varchar(10) character set utf8mb4" for MySQL, \c "blob sub_type text" for Firebird); then array brackets for PostgreSQL (\c "int[]"); single spaces only|\c "int; drop table t", \c "varchar(10)) ; --", \c "int -- x", comments, \c "int references t", \c "int default 1", quoted identifiers, nested or repeated sizes, tabs and line breaks, non-ASCII characters (lookalikes), a qualifier of another driver
+    |the default value of a column with \c default_value_native|a number, a boolean, \c NULL, or a string that is a numeric literal, a string literal in single quotes (any quote in it doubled, no backslash or NUL character), \c NULL, \c TRUE, \c FALSE, or a function of the driver without arguments in NativeDefaultFunctions (ex: \c "current_timestamp", \c "now()", \c "getdate()", \c "sysdate", \c "current_timestamp(3)"); for PostgreSQL also a literal with a cast to a type name (\c "'a'::character varying") (sqlutil_native_default_is_structured())|\c "(select 1)", \c "1; drop table t", \c "'a'; drop table t; --", \c "1 + 1", \c "pg_sleep(1)", a function with arguments or of another driver, \c "nextval('s')", typographic quotes
+    |an index column that is not a column of the table (an index expression)|none: an index of columns of the table|\c "(id + 1)", \c "lower(name)", \c "id desc"
+    |the predicate of a partial index (the \c where index option of PostgreSQL)|none: an index without a predicate|\c "status = 0"
+    |the SQL bounds of a partition (\c bound_from_sql, \c bound_to_sql, \c bound_sql, \c values_sql)|none: typed bounds (\c bound_from, \c bound_to) and values (\c values)|\c "date '2026-03-01'"
+    |the \c driver block and the automatic policy (\c auto) of a partition strategy|none|any
+    |a native column definition of a temporary table (\c native_type, \c default_value_native or \c driver in a column given to \c createTempTable())|none: a column with its %Qore type (\c qore_type)|also a valid type name (\c "integer")
+    |the predicate (\c where) and the driver block (\c driver) of an index of a @ref DbDataProvider::DbDataProvider "DbDataProvider" table description|none: an index of fields|any
+
+    The template of a recursive query (\c "recursive" select option) is a description that the library writes itself,
+    whose native types are the type names of the casts that sql_check_cast_type() checked; it is not checked again.
+    A sandbox that allows SQL text changes nothing: the fragments are taken as before, under the owner rule of the
+    method.
 
     @section sqlutil_sandbox_subclasses Subclasses of the Library's Classes in Restricted Code and Code of a Tenant
 
@@ -766,6 +796,17 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::AbstractSqlUtilBase::checkCallerSqlMayUseConnection()
       "AbstractSqlUtilBase::checkCallerSqlMayUseConnection()" (see
       @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - code whose sandbox refuses SQL text gives the SQL fragments of a structured description (native column types and
+      default values, index expressions and predicates, partition bounds and strategy driver blocks, the native
+      columns of a temporary table) only in a structured form: added
+      @ref SqlUtil::sqlutil_native_type_is_structured() "sqlutil_native_type_is_structured()",
+      @ref SqlUtil::sqlutil_native_default_is_structured() "sqlutil_native_default_is_structured()",
+      @ref SqlUtil::sqlutil_sql_fragment_is_structured() "sqlutil_sql_fragment_is_structured()",
+      @ref SqlUtil::sqlutil_check_caller_sql_fragment() "sqlutil_check_caller_sql_fragment()",
+      @ref SqlUtil::SqlFragmentKinds "SqlFragmentKinds", @ref SqlUtil::NativeTypeMultiWordTypes
+      "NativeTypeMultiWordTypes", @ref SqlUtil::NativeTypeQualifiers "NativeTypeQualifiers" and
+      @ref SqlUtil::NativeDefaultFunctions "NativeDefaultFunctions" (see @ref sqlutil_sandbox_sql_fragments;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
       "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
@@ -9978,6 +10019,431 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         if (!sqlutil_caller_may_give_sql_text(owner, ds, caller)) {
             sqlutil_check_caller_sql(owner, ds, what);
         }
+    }
+
+    #! The kinds of the SQL fragments of a structured description that the library writes into the DDL as they are (for the library)
+    /** The value of a kind is @ref True "True" if the kind has a structured form, which code whose sandbox refuses SQL
+        text still gives (see sqlutil_sql_fragment_is_structured() and @ref sqlutil_sandbox_sql_fragments):
+        - \c "native_type": the native type of a column (sqlutil_native_type_is_structured())
+        - \c "default_value_native": the default value of a column with \c default_value_native
+          (sqlutil_native_default_is_structured())
+
+        and @ref False "False" if it has none, so that such code gives none of it:
+        - \c "index_expression": an index column that is not a column of the table, which is written as an expression
+        - \c "index_where": the predicate of a partial index (the \c where index option of PostgreSQL)
+        - \c "index_driver": the driver overrides of an index of a
+          @ref DbDataProvider::DbDataProvider "DbDataProvider" description
+        - \c "partition_bound": a partition bound given as SQL (\c bound_from_sql, \c bound_to_sql, \c bound_sql,
+          \c values_sql), also in the \c driver key of a partition, which is merged into the partition
+        - \c "partition_driver": the \c driver key of a partition strategy
+        - \c "partition_auto": the automatic partition policy (\c auto) of a partition strategy
+        - \c "temp_table_native": a native column definition of a temporary table (\c native_type,
+          \c default_value_native or \c driver in a column of
+          @ref SqlUtil::AbstractDatabase::createTempTable() "AbstractDatabase::createTempTable()")
+
+        @since %SqlUtil 3.11.0
+    */
+    public const hash<string, bool> SqlFragmentKinds = {
+        "native_type": True,
+        "default_value_native": True,
+        "index_expression": False,
+        "index_where": False,
+        "index_driver": False,
+        "partition_bound": False,
+        "partition_driver": False,
+        "partition_auto": False,
+        "temp_table_native": False,
+    };
+
+    #! The native types of more than one word that sqlutil_native_type_is_structured() accepts (for the library)
+    /** In lower case, with single spaces and without their sizes; a word after the type is otherwise a column clause
+        (ex: \c "int references t", \c "int default 1"), so a type of more than one word is accepted only if it is one
+        of these, followed only by the qualifiers of NativeTypeQualifiers
+
+        @since %SqlUtil 3.11.0
+    */
+    public const hash<string, bool> NativeTypeMultiWordTypes = {
+        "double precision": True,
+        "character varying": True,
+        "char varying": True,
+        "national character": True,
+        "national character varying": True,
+        "national char": True,
+        "national char varying": True,
+        "national varchar": True,
+        "bit varying": True,
+        "binary varying": True,
+        "timestamp with time zone": True,
+        "timestamp without time zone": True,
+        "timestamp with local time zone": True,
+        "time with time zone": True,
+        "time without time zone": True,
+        "interval year to month": True,
+        "interval day to second": True,
+        "long raw": True,
+        "long varchar": True,
+        "long varbinary": True,
+    };
+
+    #! The qualifiers that may follow a native type, by driver (for sqlutil_native_type_is_structured())
+    /** The key of a driver is the key of its options in a description (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDriverOptionKeys() "AbstractSqlUtilBase::getDriverOptionKeys()"); a
+        qualifier (in lower case, of one or two words) is @ref True "True" if it is followed by a name (an identifier
+        or a number), @ref False "False" if not.  A type checked for no driver accepts the qualifiers of every driver
+
+        @since %SqlUtil 3.11.0
+    */
+    public const hash<string, hash<string, bool>> NativeTypeQualifiers = {
+        "mysql": {
+            "unsigned": False,
+            "signed": False,
+            "zerofill": False,
+            "binary": False,
+            "character set": True,
+            "charset": True,
+        },
+        "firebird": {
+            "character set": True,
+            "sub_type": True,
+            "segment size": True,
+        },
+    };
+
+    #! The functions without arguments that a native default value may be, by driver (for sqlutil_native_default_is_structured())
+    /** The key of a driver is the key of its options in a description; each function (in lower case) gives the forms
+        that are accepted:
+        - \c "bare": the name alone (ex: \c "current_timestamp")
+        - \c "call": the name with empty parentheses (ex: \c "now()")
+        - \c "precision": the name with a fractional seconds precision of one or two digits in parentheses (ex:
+          \c "current_timestamp(3)")
+
+        A value checked for no driver accepts the functions of every driver
+
+        @since %SqlUtil 3.11.0
+    */
+    public const hash<string, hash<string, list<string>>> NativeDefaultFunctions = {
+        "pgsql": {
+            "current_timestamp": ("bare", "precision"),
+            "current_date": ("bare",),
+            "current_time": ("bare", "precision"),
+            "localtimestamp": ("bare", "precision"),
+            "localtime": ("bare", "precision"),
+            "now": ("call",),
+            "clock_timestamp": ("call",),
+            "statement_timestamp": ("call",),
+            "transaction_timestamp": ("call",),
+            "gen_random_uuid": ("call",),
+        },
+        "mysql": {
+            "current_timestamp": ("bare", "call", "precision"),
+            "now": ("call", "precision"),
+            "localtimestamp": ("bare", "call", "precision"),
+            "localtime": ("bare", "call", "precision"),
+            "current_date": ("bare", "call"),
+            "curdate": ("call",),
+            "current_time": ("bare", "call", "precision"),
+            "curtime": ("call", "precision"),
+            "utc_timestamp": ("call", "precision"),
+            "utc_date": ("call",),
+            "utc_time": ("call", "precision"),
+            "uuid": ("call",),
+        },
+        "oracle": {
+            "sysdate": ("bare",),
+            "systimestamp": ("bare", "precision"),
+            "current_timestamp": ("bare", "precision"),
+            "current_date": ("bare",),
+            "localtimestamp": ("bare", "precision"),
+            "sys_guid": ("call",),
+        },
+        "freetds": {
+            "current_timestamp": ("bare",),
+            "getdate": ("call",),
+            "getutcdate": ("call",),
+            "sysdatetime": ("call",),
+            "sysutcdatetime": ("call",),
+            "sysdatetimeoffset": ("call",),
+            "newid": ("call",),
+            "newsequentialid": ("call",),
+        },
+        "sybase": {
+            "current_timestamp": ("bare",),
+            "getdate": ("call",),
+            "getutcdate": ("call",),
+            "newid": ("call",),
+        },
+        "sqlite3": {
+            "current_timestamp": ("bare",),
+            "current_date": ("bare",),
+            "current_time": ("bare",),
+        },
+        "firebird": {
+            "current_timestamp": ("bare", "precision"),
+            "current_date": ("bare",),
+            "current_time": ("bare", "precision"),
+            "localtimestamp": ("bare", "precision"),
+            "localtime": ("bare", "precision"),
+        },
+    };
+
+    # the characters of a native type: ASCII letters, digits, "_", "$", ".", "*", "-", spaces, parentheses, commas and
+    # brackets; anything else (quotes, comments, statement separators, operators) is refused
+    const NativeTypeCharsRegex = "\\A[A-Za-z0-9_$.* (),\\[\\]-]+\\z";
+
+    # the size of a word of a native type, right after the word: digits, max or *, an optional scale and an optional
+    # char or byte unit (ex: "(10)", "(10,2)", "(*,2)", "(max)", "(10 char)", "(38,-2)")
+    const NativeTypeSizeRegex = "(?<=[A-Za-z0-9_$]) ?\\( ?(?:[0-9]+|(?i:max)|\\*) ?(?:, ?-?[0-9]+ ?)?(?: (?i:char|byte))? ?\\)";
+
+    # an identifier
+    const NativeTypeWordRegex = "\\A[A-Za-z_][A-Za-z0-9_$]*\\z";
+
+    # a type name with a schema
+    const NativeTypeQualifiedRegex = "\\A[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*\\z";
+
+    # the name after a qualifier: an identifier or a number
+    const NativeTypeQualifierArgRegex = "\\A[A-Za-z0-9_][A-Za-z0-9_$]*\\z";
+
+    # array brackets at the end of a type (PostgreSQL)
+    const NativeTypeArrayRegex = "(?: ?\\[[0-9]*\\])+\\z";
+
+    # a numeric literal
+    const NativeDefaultNumberRegex = "\\A[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\z";
+
+    # a string literal: any single quote in it doubled, no backslash (an escape in MySQL) and no NUL character
+    const NativeDefaultStringRegex = "\\A'(?:[^'\\\\\\x00]|'')*'\\z";
+
+    # a string or numeric literal with a cast (PostgreSQL)
+    const NativeDefaultCastRegex = "\\A('(?:[^'\\\\\\x00]|'')*'|[+-]?[0-9]+(?:\\.[0-9]+)?)::(.+)\\z";
+
+    # a function without arguments: the name alone, with empty parentheses or with a fractional seconds precision
+    const NativeDefaultFunctionRegex = "\\A([a-z_][a-z0-9_]*)(?:( ?\\( ?\\))|( ?\\( ?[0-9]{1,2} ?\\)))?\\z";
+
+    #! Returns @ref True if a native column type is only a type name (for the library)
+    /** The type is accepted if it is:
+        - one word (an identifier: an ASCII letter or \c "_", then ASCII letters, digits, \c "_" or \c "$") with an
+          optional schema (\c "schema.type"), or one of the types of more than one word of NativeTypeMultiWordTypes
+          (compared in lower case)
+        - with an optional size right after each word: digits, \c max or \c *, an optional scale and an optional
+          \c char or \c byte unit in parentheses (ex: \c "numeric(10,2)", \c "nvarchar(max)", \c "number(*,0)",
+          \c "timestamp(6) with time zone", \c "interval day(2) to second(6)", \c "varchar2(10 char)")
+        - followed by the qualifiers of the driver in NativeTypeQualifiers (ex: \c "int unsigned" and
+          \c "varchar(10) character set utf8mb4" for \c mysql, \c "blob sub_type text" for \c firebird)
+        - followed by array brackets (\c "int[]", \c "text[][]", \c "int[3]") for \c pgsql
+
+        with single spaces between the words and no space before or after the type.  Any other character (quotes, so quoted identifiers, comments,
+        statement separators, operators, non-ASCII characters, tabs and line breaks), another word, a size in another
+        place and nested parentheses are refused
+
+        @param type the native type
+        @param driver the key of the driver's options (see @ref SqlUtil::AbstractSqlUtilBase::getDriverOptionKeys()
+        "AbstractSqlUtilBase::getDriverOptionKeys()"), or @ref nothing for every driver
+
+        @return @ref True if \a type is only a type name
+
+        @see @ref sqlutil_sandbox_sql_fragments
+
+        @since %SqlUtil 3.11.0
+    */
+    public bool sub sqlutil_native_type_is_structured(auto type, *string driver) {
+        if (type.typeCode() != NT_STRING || type.size() > 256 || !type.isDataAscii()
+                || !regex(type, NativeTypeCharsRegex) || type[0] == " " || type[-1] == " ") {
+            return False;
+        }
+        string t = type;
+        # array brackets: PostgreSQL
+        if (regex(t, NativeTypeArrayRegex)) {
+            if (exists driver && driver != "pgsql") {
+                return False;
+            }
+            t = regex_subst(t, NativeTypeArrayRegex, "");
+        }
+        # the sizes of the words
+        t = regex_subst(t, NativeTypeSizeRegex, "", RE_Global);
+        # anything else in parentheses or brackets, a comma, "*" or "-" is not a type name
+        if (regex(t, "[(),\\[\\]*-]")) {
+            return False;
+        }
+        list<string> words = t.split(" ");
+        if (!words || inlist("", words)) {
+            return False;
+        }
+        # the type: the longest type of more than one word, or one word with an optional schema
+        int n = 0;
+        for (int i = words.size(); i > 1; --i) {
+            if (NativeTypeMultiWordTypes{words[0..i - 1].join(" ").lwr()}) {
+                n = i;
+                break;
+            }
+        }
+        if (!n) {
+            if (!regex(words[0], NativeTypeWordRegex) && !regex(words[0], NativeTypeQualifiedRegex)) {
+                return False;
+            }
+            n = 1;
+        }
+        # the qualifiers of the driver
+        hash<string, bool> quals;
+        if (exists driver) {
+            quals = NativeTypeQualifiers{driver} ?? {};
+        } else {
+            foreach string d in (keys NativeTypeQualifiers) {
+                quals += NativeTypeQualifiers{d};
+            }
+        }
+        while (n < words.size()) {
+            string w = words[n].lwr();
+            *bool arg;
+            if (n + 1 < words.size() && exists (arg = quals{w + " " + words[n + 1].lwr()})) {
+                n += 2;
+            } else if (exists (arg = quals{w})) {
+                ++n;
+            } else {
+                return False;
+            }
+            if (arg) {
+                if (n == words.size() || !regex(words[n], NativeTypeQualifierArgRegex)) {
+                    return False;
+                }
+                ++n;
+            }
+        }
+        return True;
+    }
+
+    #! Returns @ref True if a native column default value is only a literal or a function of the database without arguments (for the library)
+    /** A default value that is written into the SQL as it is (with \c default_value_native) is accepted if it is a
+        number, a boolean, @ref NULL or @ref nothing, or a string that is (without its leading and trailing spaces):
+        - a numeric literal (ex: \c "1", \c "-1.5", \c "1e10")
+        - a string literal in single quotes, with any single quote in it doubled and without a backslash or a NUL
+          character (ex: \c "'abc'", \c "'it''s'"); for \c pgsql (or no driver) also a string or numeric literal with
+          a cast to a type that sqlutil_native_type_is_structured() accepts for \c pgsql (ex:
+          \c "'abc'::character varying", \c "'{}'::text[]")
+        - \c NULL, \c TRUE or \c FALSE (in any case)
+        - a function without arguments of the driver in NativeDefaultFunctions (in any case, ex:
+          \c "current_timestamp", \c "now()", \c "getdate()", \c "sysdate", \c "current_timestamp(3)")
+
+        Anything else (another function, a function with arguments, a subquery, an operator, a comment, a quote that
+        ends the literal, non-ASCII characters outside a string literal) is refused
+
+        @param value the default value
+        @param driver the key of the driver's options, or @ref nothing for every driver
+
+        @return @ref True if \a value is only a literal or a function of the database without arguments
+
+        @see @ref sqlutil_sandbox_sql_fragments
+
+        @since %SqlUtil 3.11.0
+    */
+    public bool sub sqlutil_native_default_is_structured(auto value, *string driver) {
+        switch (value.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_BOOLEAN:
+            case NT_NOTHING:
+            case NT_NULL:
+                return True;
+            case NT_STRING:
+                break;
+            default:
+                return False;
+        }
+        if (value.size() > 4000) {
+            return False;
+        }
+        string v = value;
+        trim v;
+        string lv = v.lwr();
+        if (lv == "null" || lv == "true" || lv == "false" || regex(v, NativeDefaultNumberRegex)
+                || regex(v, NativeDefaultStringRegex)) {
+            return True;
+        }
+        if (!v.isDataAscii()) {
+            return False;
+        }
+        # a literal with a cast: PostgreSQL
+        if (!exists driver || driver == "pgsql") {
+            *list<*string> m = v.regexExtract(NativeDefaultCastRegex);
+            if (m && sqlutil_native_type_is_structured(m[1], "pgsql")) {
+                return True;
+            }
+        }
+        # a function of the database without arguments
+        *list<*string> m = lv.regexExtract(NativeDefaultFunctionRegex);
+        if (!m) {
+            return False;
+        }
+        string form = exists m[1] ? "call" : (exists m[2] ? "precision" : "bare");
+        foreach hash<auto> i in (NativeDefaultFunctions.pairIterator()) {
+            if ((!exists driver || i.key == driver) && inlist(form, i.value{m[0]})) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if an SQL fragment of a structured description has a structured form (for the library)
+    /** @param kind the kind of the fragment (see SqlFragmentKinds)
+        @param value the value of the fragment
+        @param driver the key of the driver's options, or @ref nothing for every driver
+
+        @return @ref True for a native type that sqlutil_native_type_is_structured() accepts and a native default
+        value that sqlutil_native_default_is_structured() accepts, @ref False for any other value and for the kinds
+        without a structured form
+
+        @throw SQL-FRAGMENT-ERROR \a kind is not a kind of SqlFragmentKinds
+
+        @see @ref sqlutil_sandbox_sql_fragments
+
+        @since %SqlUtil 3.11.0
+    */
+    public bool sub sqlutil_sql_fragment_is_structured(string kind, auto value, *string driver) {
+        switch (kind) {
+            case "native_type":
+                return sqlutil_native_type_is_structured(value, driver);
+            case "default_value_native":
+                return sqlutil_native_default_is_structured(value, driver);
+        }
+        if (!SqlFragmentKinds.hasKey(kind)) {
+            throw "SQL-FRAGMENT-ERROR", sprintf("unknown SQL fragment kind %y; expecting one of: %y", kind,
+                keys SqlFragmentKinds);
+        }
+        return False;
+    }
+
+    #! Throws \c DB-SANDBOX-ERROR if an SQL fragment of a structured description may not be taken from the calling code (for the library)
+    /** The library writes the SQL fragments of a structured description (see SqlFragmentKinds) into the DDL as they
+        are; where it takes a description from its caller (a column, an index or a partition, a partition strategy, a
+        temporary table), it calls this function for each fragment, with its immediate caller.  When the sandboxes of
+        the calling code refuse it SQL text (@ref Qore::SandboxManager::isCallerRawSqlAllowed()
+        "SandboxManager::isCallerRawSqlAllowed()"), a fragment that has no structured form
+        (sqlutil_sql_fragment_is_structured()) is decided as SQL text by sqlutil_check_caller_sql_text(): the code of
+        a library module gives it, any other code does not.  When they allow it, nothing is checked here.  The function
+        is for the classes of the library: an application does not call it
+
+        @param caller the immediate caller of the method (see
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), as the method got it
+        @param kind the kind of the fragment (see SqlFragmentKinds)
+        @param value the value of the fragment
+        @param driver the key of the driver's options, or @ref nothing for every driver
+        @param what the fragment, for the error message (ex: \c "the native type of column \"c\"")
+
+        @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text, the fragment has no structured form,
+        and the immediate caller is not library code
+        @throw SQL-FRAGMENT-ERROR \a kind is not a kind of SqlFragmentKinds
+
+        @see @ref sqlutil_sandbox_sql_fragments
+
+        @since %SqlUtil 3.11.0
+    */
+    public nothing sub sqlutil_check_caller_sql_fragment(*hash<ImmediateCallerInfo> caller, string kind, auto value,
+            *string driver, string what) {
+        # nothing changes for code whose sandboxes allow SQL text (qore#9135)
+        if (SandboxManager::isCallerRawSqlAllowed() || sqlutil_sql_fragment_is_structured(kind, value, driver)) {
+            return;
+        }
+        sqlutil_check_caller_sql_text(NOTHING, NOTHING, caller, sprintf("%s (SQL text that is written into the DDL "
+            "as it is)", what));
     }
 
     #! Returns @ref True if a method of the library that takes SQL text may take it from its caller (for the library)

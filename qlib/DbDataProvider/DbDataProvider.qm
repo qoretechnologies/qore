@@ -575,7 +575,9 @@ mv.doRequest({"concurrent": True});
       connection it may use (one that it created on a datasource that it was given or owns), not through one that the
       host only lent it; other code that a sandbox restricts gives none, and every such refusal raises
       \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; issue #6578,
-      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>); code whose sandbox refuses SQL
+      text gives neither the predicate (\c where) nor the driver block (\c driver) of an index of a table description
+      (see @ref sqlutil_sandbox_sql_fragments)
     - code that is restricted or that may not access a database (\c PO_NO_DATABASE) names
       no other table of the connection in a search, update or delete: a table name in an \c in_select sub-select
       (also in the expression form) or a

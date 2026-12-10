@@ -300,6 +300,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "subpartition": Type::Hash,
         };
 
+        #! the keys of a partition specification whose values are written into the DDL as they are (qore#9135)
+        /** The \c driver key of a specification is merged into it before they are read (its keys are those of the
+            specification), so it is checked with them
+
+            @since SqlUtil 3.11.0
+        */
+        const list<string> PartitionSqlFragmentKeys = ("bound_from_sql", "bound_to_sql", "bound_sql", "values_sql");
+
         #! partition specification options
         /** @since SqlUtil 3.0.0
         */
@@ -748,6 +756,10 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # object gets nothing more from it, as the exemption belongs to the code, not to the object.  A copy keeps it
         # (the members of the object are copied); an object that is deserialized is not such an object
         transient *int caller_datasource_pgm;
+
+        # True while the object takes a description that the library wrote itself (setupLibraryTableIntern()): its
+        # SQL fragments are not its caller's, so they are not checked as the caller's (qore#9135)
+        bool library_description = False;
     }
 
     #! creates the object; private constructor
@@ -1962,6 +1974,15 @@ list<auto> changes = source_table.getAlignSql(target);
                 sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(), what);
             }
         }
+        setupTableIntern(desc, opt);
+    }
+
+    #! setupTable() for a description that the library wrote itself, whose SQL fragments are not the caller's (qore#9135)
+    /** The object must be one that the library created for the call and that no other code holds yet
+    */
+    private setupLibraryTableIntern(hash<auto> desc, *hash<auto> opt) {
+        library_description = True;
+        on_exit library_description = False;
         setupTableIntern(desc, opt);
     }
 
@@ -3196,6 +3217,14 @@ printf("%s;\n", sql);
         if (!cols)
             throw "INDEX-ERROR", sprintf("%s: no column names passed to %s::addIndex()", getDesc(), self.className());
 
+        # an index expression and the predicate of a partial index are written into the DDL as they are, and have
+        # no structured form: code whose sandbox refuses SQL text gives neither (qore#9135)
+        *hash<ImmediateCallerInfo> caller;
+        bool check_sql = !SandboxManager::isCallerRawSqlAllowed();
+        if (check_sql) {
+            caller = SandboxManager::getImmediateCaller();
+        }
+
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
@@ -3203,6 +3232,10 @@ printf("%s;\n", sql);
                 throw "INDEX-ERROR", sprintf("%s: %y argument passed as column name to %s::addIndex(); expecting \"string\" (value: %y)", getDesc(), v.type(), self.className(), v);
             # only check for column if the index is not a function index
             if (!columns.hasKey(v)) {
+                if (check_sql) {
+                    sqlutil_check_caller_sql_fragment(caller, "index_expression", v, NOTHING,
+                        sprintf("the index expression %y of index %y", v, iname));
+                }
                 # actually the original check for /\(.*\)/ in the value is not correct.
                 # DBMS usually allow to specify special types of func. indexes. Like eg.
                 # Oracle's "foo desc", PGSQL "collate" etc. All these constructs are
@@ -3216,6 +3249,10 @@ printf("%s;\n", sql);
         # validate options
         hash<auto> ixopt = getIndexOptions();
         validateOptionsIntern("INDEX-ERROR", ixopt, \opt);
+        if (check_sql && exists opt.where) {
+            sqlutil_check_caller_sql_fragment(caller, "index_where", opt.where, NOTHING,
+                sprintf("the predicate %y of index %y", opt.where, iname));
+        }
 
         preparePartitionAlignedOptionsUnlocked("INDEX-OPTION-ERROR", "index", iname, unique, ch, \opt);
 
@@ -4359,6 +4396,21 @@ string sql = table.getDropTriggerSql("trig_mytable");
 
         # check valid options and option value types
         validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s", name, cname));
+
+        # the native type and the native default value are written into the DDL as they are: code whose sandbox
+        # refuses SQL text gives them only as a type name and a literal or a function without arguments (qore#9135)
+        if (!library_description && !SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            string drv = getDriverOptionKeys()[0];
+            if (exists opt.native_type) {
+                sqlutil_check_caller_sql_fragment(caller, "native_type", opt.native_type, drv,
+                    sprintf("the native type %y of column %y", opt.native_type, cname));
+            }
+            if (opt.default_value_native && exists opt.default_value) {
+                sqlutil_check_caller_sql_fragment(caller, "default_value_native", opt.default_value, drv,
+                    sprintf("the native default value %y of column %y", opt.default_value, cname));
+            }
+        }
 
         hash otm = getTypeMapImpl();
         # the description of the native type: none when the type is not in the map, which is checked below
@@ -8203,7 +8255,9 @@ string sql = table.getSelectSql(sh, \args);
         # datasource that it gave (qore#8947): it is created without the internal option "caller_datasource"
         Tables cte_cache();
         AbstractTable cte = AbstractTable::getTable(ds, name, {"template": cte_cache});
-        cte.setupTable({"columns": desc_columns}, {"table_cache": cte_cache});
+        # the description is the library's: its native types are the type names of casts, which
+        # sql_check_cast_type() checked (qore#9135)
+        cte.setupLibraryTableIntern({"columns": desc_columns}, {"table_cache": cte_cache});
         cte.setRecursiveCte();
 
         # the step references the CTE by a join
@@ -13192,6 +13246,19 @@ string sql = table.getCreateTableSql();
             throw err, sprintf("%s: partition strategy key %y must be a hash; got %y", getDesc(), "subpartition",
                 strategy.subpartition.type());
         }
+        # the driver block and the automatic partition policy are written into the DDL as they are, and have no
+        # structured form: code whose sandbox refuses SQL text gives neither (qore#9135)
+        if ((exists strategy.driver || exists strategy.auto) && !SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if (exists strategy.driver) {
+                sqlutil_check_caller_sql_fragment(caller, "partition_driver", strategy.driver, NOTHING,
+                    "the \"driver\" key of a partition strategy");
+            }
+            if (exists strategy.auto) {
+                sqlutil_check_caller_sql_fragment(caller, "partition_auto", strategy.auto, NOTHING,
+                    "the automatic partition policy (\"auto\") of a partition strategy");
+            }
+        }
         *hash<auto> driver = strategy.driver;
         *hash<auto> substrategy = strategy.subpartition;
         delete strategy.driver;
@@ -13341,6 +13408,20 @@ string sql = table.getCreateTableSql();
             hash<PartitionStrategy> strategy, string err) {
         hash<auto> ps = {} + spec;
         validateOptionsIntern(err, PartitionSpecOptions, \ps);
+
+        # the SQL bounds of a partition, also from its driver block, which validateOptionsIntern() merged, are
+        # written into the DDL as they are, and have no structured form (the typed bounds and values are): code whose
+        # sandbox refuses SQL text gives none (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller;
+            foreach string k in (PartitionSqlFragmentKeys) {
+                if (exists ps{k}) {
+                    caller = caller ?? SandboxManager::getImmediateCaller();
+                    sqlutil_check_caller_sql_fragment(caller, "partition_bound", ps{k}, NOTHING,
+                        sprintf("the %y key of partition %y", k, ps.name));
+                }
+            }
+        }
 
         if (!ps.method) {
             ps.method = strategy.method;

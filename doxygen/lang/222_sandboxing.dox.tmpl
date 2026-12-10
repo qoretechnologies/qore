@@ -1074,7 +1074,8 @@ authenticate();
       statement that was prepared before still runs
     - the SQL that the code of a library module runs is not refused: the library writes it itself, or decides itself
       what SQL text it takes from its caller (it refuses SQL text of such code with the same rule, see
-      @ref sqlutil_sandbox_raw_sql_policy).  A library module is a module of the trusted module path; a module that the
+      @ref sqlutil_sandbox_raw_sql_policy, and takes the SQL fragments of a table description, such as a native
+      column type or default value, only in a structured form, see @ref sqlutil_sandbox_sql_fragments).  A library module is a module of the trusted module path; a module that the
       code, or other restricted code, loaded from a path of its own is not, and its SQL text is refused as the code's
       own
     - the code is decided as for the isolation domain of the caller's %Program

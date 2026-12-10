@@ -283,6 +283,9 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         the caller may not give SQL text on the connection (see checkRawSqlAllowed(string, AbstractDatasource))
         @throw PERMISSION-DENIED an index column is not a field, and the calling code may not use the connection of the
         database object (see checkSqlOnConnection(); since DbDataProvider 2.5)
+        @throw DB-SANDBOX-ERROR an index has a predicate (\c where) or a driver block (\c driver), and the caller's
+        sandbox refuses it SQL text (see @ref SqlUtil::sqlutil_check_caller_sql_fragment()
+        "sqlutil_check_caller_sql_fragment()"; since DbDataProvider 2.5)
     */
     hash<auto> makeTableDesc(string name, hash<string, AbstractDataField> fields, *hash<auto> opts) {
         hash<string, hash<GenericColumnInfo>> cols = map {$1.key: getColumnDesc(db, $1.value, opts)},
@@ -313,11 +316,30 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         if (opts.indexes) {
             # an index column that is not a column is written into the SQL as an expression (qore#6578), which code
             # of a tenant gives only on the connection of a database object that it owns (qore#8977)
+            # the predicate (where) and the driver block of an index are written into the SQL as they are and have no
+            # structured form: code whose sandbox refuses SQL text gives neither (qore#9135); the table is set up by
+            # this module, which SqlUtil does not check as library code, so the check is made here, and with no
+            # caller: as for an index expression, no caller of this method is exempt (the immediate caller of a
+            # subclass's createChildProviderImpl() is the DataProvider module, which acts for the code of the subclass)
+            bool check_sql = !SandboxManager::isCallerRawSqlAllowed();
             foreach hash<auto> ix in (opts.indexes.pairIterator()) {
-                foreach auto col in (ix.value.typeCode() == NT_HASH ? ix.value.columns : ()) {
+                if (ix.value.typeCode() != NT_HASH) {
+                    continue;
+                }
+                foreach auto col in (ix.value.columns) {
                     if (col.typeCode() != NT_STRING || !fields{col}) {
                         checkSqlOnConnection(sprintf("the index expression %y of index %y (an index column must be a "
                             "field)", col, ix.key));
+                    }
+                }
+                if (check_sql) {
+                    if (exists ix.value.where) {
+                        sqlutil_check_caller_sql_fragment(NOTHING, "index_where", ix.value.where, NOTHING,
+                            sprintf("the predicate %y of index %y", ix.value.where, ix.key));
+                    }
+                    if (exists ix.value.driver) {
+                        sqlutil_check_caller_sql_fragment(NOTHING, "index_driver", ix.value.driver, NOTHING,
+                            sprintf("the \"driver\" key of index %y", ix.key));
                     }
                 }
             }

@@ -56,6 +56,13 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
             "native_case": Type::Boolean,
         );
 
+        #! the keys of a column of a temporary table that give a native column definition (qore#9135)
+        /** see @ref SqlUtil::AbstractDatabase::createTempTable() "createTempTable()"
+
+            @since %SqlUtil 3.11.0
+        */
+        const list<string> TempTableNativeColumnKeys = ("native_type", "default_value_native", "driver");
+
         #! generic cache options
         /** The following keys can be set for this option:
             - \c table_cache: (@ref SqlUtil::Tables "Tables") an optional table cache for maintaining cached tables and foreign key relationships between tables
@@ -1329,6 +1336,24 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
         }
         if (!columns) {
             throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y: no columns were provided", name);
+        }
+
+        # a native column definition of a temporary table (a native type, a native default value or a driver block)
+        # is written into the DDL as it is, and has no structured form here: code whose sandbox refuses SQL text gives
+        # the columns with their Qore types only (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            foreach hash<auto> i in (columns.pairIterator()) {
+                if (i.value.typeCode() != NT_HASH) {
+                    continue;
+                }
+                foreach string k in (TempTableNativeColumnKeys) {
+                    if (i.value{k}) {
+                        sqlutil_check_caller_sql_fragment(caller, "temp_table_native", i.value{k}, NOTHING,
+                            sprintf("the %y key of column %y of temporary table %y", k, i.key, name));
+                    }
+                }
+            }
         }
 
         string scope = opts.scope ?? TT_Transaction;
