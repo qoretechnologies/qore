@@ -500,6 +500,30 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         return data;
     }
 
+    #! The data with Pet mapping "cat" to the carried Cat, whose own mapping has two keys: \c "aaa", the first,
+    #! carried as the property purrs (which maps nothing), and \c "cat", carried as Pet
+    static hash<auto> carryTwoKeyCycle(hash<auto> data) {
+        string pet = SerializedReferenceTrustTest::objectKey(data, "#/components/schemas/Pet");
+        string cat = SerializedReferenceTrustTest::objectKey(data, "pets.json#/Cat");
+        string purrs = SerializedReferenceTrustTest::purrsKey(data);
+        hash<auto> pet_data = data._index{pet}._class_data{"OpenApi3::SchemaObject"};
+        # new entries of the index for the mapping of Cat and its carried branches, in the form of Pet's
+        string mapping_key = "srt-two-key-mapping";
+        string mapped_key = "srt-two-key-mapped";
+        data._index{mapping_key} = data._index{pet_data.discriminatorMapping._index};
+        data._index{mapping_key}._members = {"aaa": "pets.json#/Cat", "cat": "pets.json#/Cat"};
+        data._index{mapped_key} = data._index{pet_data.mappedSchemas._index};
+        data._index{mapped_key}._members = {"aaa": {"_index": purrs}, "cat": {"_index": pet}};
+        data._index{cat}._class_data{"RestSchemaValidator::AbstractSchemaObject"}.discriminator = "kind";
+        data._index{cat}._class_data{"OpenApi3::SchemaObject"}.discriminatorMapping = {"_index": mapping_key};
+        data._index{cat}._class_data{"OpenApi3::SchemaObject"}.mappedSchemas = {"_index": mapped_key};
+        # the premise: the cycle is the second key
+        if (keys data._index{mapped_key}._members != ("aaa", "cat")) {
+            throw "TEST-ERROR", "the keys of the carried mapping are not in order";
+        }
+        return data;
+    }
+
     #! The index key of the carried property \c purrs of the Cat of pets.json
     static string purrsKey(hash<auto> data) {
         foreach hash<auto> i in (data._index.pairIterator()) {
@@ -602,6 +626,11 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             assertThrows("INVALID-REFERENCE", "schema \"Pet\" maps .* lead back to \"Pet\"", \pet.check(),
                 (False, True, "/p", "POST", "body", \v), kind);
         }
+        # a cycle through the second key of a mapping: the first key of Cat leads to purrs, which maps nothing, and
+        # the second back to Pet; every key is followed
+        OpenApi3::SchemaObject second = restore(SerializedReferenceTrustTest::carryTwoKeyCycle(data));
+        assertThrows("INVALID-REFERENCE", "schema \"Pet\" maps .* lead back to \"Pet\"", \second.check(),
+            (False, True, "/p", "POST", "body", \v), "second key");
         # a mapping of a oneOf object leads back to Pet, but validation checks the alternatives of such an object
         # and follows none of its mappings: the carried Cat is used, and its alternative (the boolean purrs) does not
         # match the value
