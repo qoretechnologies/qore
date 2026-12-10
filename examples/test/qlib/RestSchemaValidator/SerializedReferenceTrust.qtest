@@ -55,6 +55,15 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         # a directory: reading it as the file of a reference raises an error of the read, so a PERMISSION-DENIED
         # error with the reason of the schema shows that no file was opened
         mkdir(dir + DirSep + "secret.json");
+        # the file of a discriminator mapping
+        f.open2(dir + DirSep + "pets.json", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(make_json({"Cat": {"type": "object", "properties": {"kind": {"type": "string"},
+            "purrs": {"type": "boolean"}}}}));
+        f.close();
+        # a directory that changed data names as the directory of the references: its ext.json is a directory too, so
+        # a read of it raises an error of the read and not PERMISSION-DENIED
+        mkdir(dir + DirSep + "planted");
+        mkdir(dir + DirSep + "planted" + DirSep + "ext.json");
 
         Slot::sm = new SandboxManager();
         Slot::sb = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
@@ -72,6 +81,13 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         addTestCase("the sealed references of one format of a source in the data of the other read no files",
             \otherFormatTest());
         addTestCase("data of another process reads no files", \otherProcessTest());
+        addTestCase("OpenAPI 3: changed directory of the references reads no files", \defPathTest(), "OpenApi3");
+        addTestCase("Swagger: changed directory of the references reads no files", \defPathTest(), "Swagger");
+        addTestCase("OpenAPI 3: a reference that changed document data names is not read", \contentTest());
+        addTestCase("OpenAPI 3: data of other content with the identity of a sealed document reads only its sealed "
+            "references", \identityTest(), "OpenApi3");
+        addTestCase("Swagger: data of other content with the identity of a sealed document reads only its sealed "
+            "references", \identityTest(), "Swagger");
         addTestCase("restricted code: its deserialization reads no files; its references are never sealed",
             \restrictedCodeTest());
         addTestCase("the key of the seals cannot be read by sandboxed or restricted code", \keySecrecyTest());
@@ -136,21 +152,27 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         assertEq(("purrs",), keys resolve(copy, "ext.json#/Cat").properties);
         # restricted code reads it too, with the access of the code that built the schema (qore#6980)
         assertEq("read", Slot::restricted.callFunction("resolve_err", copy, "ext.json#/Cat"));
-        # a reference that the document does not name is the input of the code that gives it
-        assertEq("PERMISSION-DENIED", Slot::restricted.callFunction("resolve_err", copy, "secret.json#/A"));
-        # the file of a reference that the trusted caller may read is opened: the directory gives an error of the
-        # read, which the cases of untrusted data would get if they opened it
+        # a reference that the document does not name is the input of the code that gives it: the schema that
+        # trusted code built opens its file for trusted code; the directory gives an error of the read, which the
+        # cases of restored data would get if they opened it
         *hash<ExceptionInfo> ex;
         try {
-            resolve(copy, "secret.json#/A");
+            resolve(schema, "secret.json#/A");
         } catch (hash<ExceptionInfo> ex1) {
             ex = ex1;
         }
         assertTrue(exists ex, "the premise: the directory cannot be read as a file");
         assertNeq("PERMISSION-DENIED", ex.err, "the premise: the file was opened");
-        # a copy that trusted code makes reads the references too
+        # a restored schema reads only the sealed references of its document: also trusted code that gives another
+        # reference is refused, before the file is opened
+        assertThrows("PERMISSION-DENIED", "sealed references of its document",
+            \SerializedReferenceTrustTest::resolve(), (copy, "secret.json#/A"));
+        assertEq("PERMISSION-DENIED", Slot::restricted.callFunction("resolve_err", copy, "secret.json#/A"));
+        # a copy that trusted code makes reads the references too, and only them
         object c2 = copy.copy();
         assertEq(("purrs",), keys resolve(c2, "ext.json#/Cat").properties);
+        assertThrows("PERMISSION-DENIED", "sealed references of its document",
+            \SerializedReferenceTrustTest::resolve(), (c2, "secret.json#/A"));
         # a copy that restricted code makes reads none
         object c3 = Slot::restricted.callFunction("copy", copy);
         assertThrows("PERMISSION-DENIED", "restricted from the FILESYSTEM", \SerializedReferenceTrustTest::resolve(),
@@ -191,11 +213,6 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         hash<auto> d6 = data;
         d6._index{rk}._class_data{RefsClass}.format = fmt == "OpenApi3" ? "Swagger" : "OpenApi3";
         checkNoFiles(restore(d6));
-
-        # the permission to read files changed
-        hash<auto> d7 = data;
-        d7._index{rk}._class_data{RefsClass}.files = False;
-        checkNoFiles(restore(d7));
 
         # a seal with its last byte changed
         hash<auto> d8 = data;
@@ -260,7 +277,8 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
     #! code, for restricted code and for sandboxed code before any file is opened
     private checkNoFiles(object schema) {
         foreach string ref in ("ext.json#/Cat", "secret.json#/A") {
-            assertThrows("PERMISSION-DENIED", "not trusted", \SerializedReferenceTrustTest::resolve(), (schema, ref));
+            assertThrows("PERMISSION-DENIED", "not trusted|sealed references of its document",
+                \SerializedReferenceTrustTest::resolve(), (schema, ref));
             assertEq("PERMISSION-DENIED", Slot::restricted.callFunction("resolve_err", schema, ref), ref);
             assertEq(True, inlist(Slot::sb.callFunction("resolve_err", schema, ref),
                 ("PERMISSION-DENIED", "FILESYSTEM-ACCESS-DENIED")), ref);
@@ -276,6 +294,155 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             object schema = restore(crafted);
             checkNoFiles(schema);
         }
+    }
+
+    #! Returns the class name of the schema of the given format
+    static string schemaClass(string fmt) {
+        return fmt == "OpenApi3" ? "OpenApi3::OpenApi3Schema" : "Swagger::SwaggerSchema";
+    }
+
+    #! Returns the index key of the serialized schema in serialized data
+    static string schemaKey(hash<auto> data, string fmt) {
+        string cls = SerializedReferenceTrustTest::schemaClass(fmt);
+        foreach hash<auto> i in (data._index.pairIterator()) {
+            if (i.value.hasKey("_class_data") && i.value._class_data.hasKey(cls)) {
+                return i.key;
+            }
+        }
+        throw "TEST-ERROR", "no serialized schema";
+    }
+
+    #! Data that changes only the directory of the references reads no files, before any file is opened
+    defPathTest(string fmt) {
+        hash<auto> data = Serializable::serializeToData(build(fmt));
+        string cls = schemaClass(fmt);
+        string sk = schemaKey(data, fmt);
+        hash<auto> e = refsEntry(data);
+        assertEq(dir, data._index{sk}._class_data{cls}.def_path, "the premise: the schema's directory");
+        assertEq(dir, e.members.def_path, "the premise: the sealed directory");
+        string planted = dir + DirSep + "planted";
+
+        # only the directory of the schema changed: its sealed references give another one
+        hash<auto> d1 = data;
+        d1._index{sk}._class_data{cls}.def_path = planted;
+        checkNoFiles(restore(d1));
+
+        # the directory of the schema removed
+        hash<auto> d2 = data;
+        remove d2._index{sk}._class_data{cls}.def_path;
+        checkNoFiles(restore(d2));
+
+        # the directory changed in the schema and in its sealed references: the seal does not match
+        hash<auto> d3 = data;
+        d3._index{sk}._class_data{cls}.def_path = planted;
+        d3._index{e.key}._class_data{RefsClass}.def_path = planted;
+        checkNoFiles(restore(d3));
+
+        # the directory removed from both
+        hash<auto> d4 = data;
+        remove d4._index{sk}._class_data{cls}.def_path;
+        remove d4._index{e.key}._class_data{RefsClass}.def_path;
+        checkNoFiles(restore(d4));
+
+        # a directory added to data of a schema that has none: its reference is absolute
+        string src = make_json(doc(fmt));
+        src = replace(src, "ext.json#/Cat", dir + DirSep + "ext.json#/Cat");
+        object nodir = fmt == "OpenApi3" ? OpenApi3Loader::fromString(src, True) : SwaggerLoader::fromString(src, True);
+        hash<auto> nd = Serializable::serializeToData(nodir);
+        string nsk = schemaKey(nd, fmt);
+        hash<auto> ne = refsEntry(nd);
+        assertEq(("purrs",), keys resolve(restore(nd), dir + DirSep + "ext.json#/Cat").properties,
+            "the premise: the data as it is reads its reference");
+        hash<auto> d5 = nd;
+        d5._index{nsk}._class_data{cls}.def_path = planted;
+        d5._index{ne.key}._class_data{RefsClass}.def_path = planted;
+        object r5 = restore(d5);
+        assertThrows("PERMISSION-DENIED", \SerializedReferenceTrustTest::resolve(), (r5, dir + DirSep + "ext.json#/Cat"));
+        assertThrows("PERMISSION-DENIED", \SerializedReferenceTrustTest::resolve(), (r5, "ext.json#/Cat"));
+
+        # the data as it is reads its reference from its own directory
+        assertEq(("purrs",), keys resolve(restore(data), "ext.json#/Cat").properties);
+    }
+
+    #! Replaces a string value of the serialized hashes of a schema (\c _members), in place
+    static hash<auto> replaceString(hash<auto> data, string from, string to) {
+        foreach string k in (keys data._index) {
+            if (data._index{k}.typeCode() != NT_HASH || !data._index{k}.hasKey("_members")
+                    || data._index{k}._members.typeCode() != NT_HASH) {
+                continue;
+            }
+            foreach string m in (keys data._index{k}._members) {
+                if (data._index{k}._members{m} === from) {
+                    data._index{k}._members{m} = to;
+                }
+            }
+        }
+        return data;
+    }
+
+    #! A reference that changed document data names, here a discriminator mapping that is resolved when a value is
+    #! validated, is not read, also with the seal of the data
+    contentTest() {
+        string src = make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "m", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {"Pet": {
+                "type": "object",
+                "required": ("kind",),
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {"propertyName": "kind", "mapping": {"cat": "pets.json#/Cat"}},
+            }}},
+        });
+        hash<auto> data = Serializable::serializeToData(OpenApi3Loader::fromString(src, True, {"def_path": dir}));
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        # the data as it is resolves its mapping when a value needs it
+        OpenApi3Schema s = restore(data);
+        s.getSchemaObjectAt("#/components/schemas/Pet").check(False, True, "/p", "POST", "body", \v);
+        # the mapping changed to name a file that the document does not name; the seal is unchanged
+        foreach string target in ("secret.json#/A", dir + DirSep + "secret.json#/A") {
+            hash<auto> changed = replaceString(data, "pets.json#/Cat", target);
+            assertNeq(data, changed, "the premise: the mapping changed");
+            assertEq(NT_BINARY, refsEntry(changed).members.seal.typeCode(), "the premise: the seal is kept");
+            OpenApi3Schema u = restore(changed);
+            assertThrows("PERMISSION-DENIED", "sealed references of its document",
+                \u.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
+        }
+    }
+
+    #! Data of other content that gives the identity of a sealed document and holds its sealed references reads the
+    #! files of those references, which the code that built that document chose, and no other file (the guarantee
+    #! of the seal: it does not bind the rest of the data)
+    identityTest(string fmt) {
+        hash<auto> x = Serializable::serializeToData(build(fmt, "x"));
+        string other_src = make_json(doc(fmt) + {"info": {"title": "y", "version": "1"}});
+        other_src = replace(other_src, "ext.json#/Cat", "secret.json#/A");
+        hash<auto> opts = {"def_path": dir};
+        # the other document's own reference is a directory, so it is not resolved when it is built
+        hash<auto> y;
+        try {
+            y = Serializable::serializeToData(fmt == "OpenApi3"
+                ? OpenApi3Loader::fromString(other_src, False, opts)
+                : SwaggerLoader::fromString(other_src, False, opts));
+        } catch (hash<ExceptionInfo> ex) {
+            # a loader that resolves references when it builds the schema
+            y = Serializable::serializeToData(build(fmt, "y"));
+        }
+        string cls = schemaClass(fmt);
+        string ysk = schemaKey(y, fmt);
+        hash<auto> xe = refsEntry(x);
+        assertNeq(xe.members.doc_hash, y._index{ysk}._class_data{cls}.hash_str, "the premise: other content");
+        # y with the sealed references of x and the identity of x
+        hash<auto> data = transplant(y, x, False);
+        data._index{ysk}._class_data{cls}.hash_str = xe.members.doc_hash;
+        object r = restore(data);
+        # the sealed reference of x is read
+        assertEq(("purrs",), keys resolve(r, "ext.json#/Cat").properties);
+        # any other reference is refused before its file is opened
+        assertThrows("PERMISSION-DENIED", "sealed references of its document",
+            \SerializedReferenceTrustTest::resolve(), (r, "secret.json#/A"));
+        assertThrows("PERMISSION-DENIED", "sealed references of its document",
+            \SerializedReferenceTrustTest::resolve(), (r, dir + DirSep + "secret.json#/A"));
     }
 
     otherProcessTest() {
@@ -342,7 +509,7 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
         foreach string code in ("class Evil inherits RestSchemaValidator::RestSchemaExternalReferences {}",
                 "binary sub k() { return RestSchemaValidator::RestSchemaExternalReferences::key; }",
                 "binary sub k() { return RestSchemaValidator::RestSchemaExternalReferences::getSeal(\"OpenApi3\", "
-                    + "\"h\", (\"secret.json#/A\",), True); }",
+                    + "\"h\", NOTHING, (\"secret.json#/A\",)); }",
                 "class D inherits DebugProgram {}") {
             foreach bool sandboxed in (True, False) {
                 Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | (sandboxed ? 0 : PO_NO_FILESYSTEM));
@@ -417,7 +584,7 @@ hash<string, string> sub read_key(object refs) {
         \"read key\": auto sub () { return Class::forName(C).getStaticMember(\"key\").getValue(); },
         \"write key\": auto sub () { return Class::forName(C).getStaticMember(\"key\").setValue(<00>); },
         \"seal\": auto sub () { return Class::forName(C).getStaticMethod(\"getSeal\").getVariants()[0].call(
-            \"OpenApi3\", \"h\", (\"secret.json#/A\",), True); },
+            \"OpenApi3\", \"h\", NOTHING, (\"secret.json#/A\",)); },
         \"compare\": auto sub () { return Class::forName(C).getStaticMethod(\"sameSeal\").getVariants()[0].call(
             <00>, <00>); },
         \"set trusted\": auto sub () { return Class::forName(C).getMember(\"trusted\").setValue(refs, True); },

@@ -145,7 +145,8 @@ RestHandler handler(NOTHING, swagger);
 
     @section swagger_2_7 Swagger v2.7
     - a deserialized schema reads the files of its external references only if trusted code of the same process
-      serialized and deserializes its data; other data reads none (see
+      serialized and deserializes its data, and only those of the references of its document, from its directory;
+      other data reads none (see
       @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences";
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
@@ -827,6 +828,10 @@ public class ParameterGroup inherits ObjectBase {
     serialized and deserializes its data; data persisted and deserialized in another process reads none, and such a
     schema must be built again from its document (see
     @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences")
+
+    @note A deserialized schema, and a copy of it, reads only the files of the references of its document, from the
+    directory that it was built with: another reference that it resolves raises \c PERMISSION-DENIED, also one that
+    the calling code gives; resolve such a reference with a schema built from its document
 */
 public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator {
     private:internal {
@@ -1079,11 +1084,6 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
         hash_str = schema_source.toSHA256();
-        {
-            hash<string, bool> refs = {};
-            SwaggerSchema::addExtRefs(oh, \refs);
-            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("Swagger", hash_str, refs);
-        }
 
         # process options
         compact_serialization = remove opts.compact_serialization ?? True;
@@ -1092,6 +1092,14 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         opt_flags = remove opts.parse_flags;
         utc_dates = remove opts.utc_dates;
         query_date_format = remove opts.query_date_format;
+
+        # the files of the document's references are read only through these, with the directory of the document
+        # (qore#9182)
+        {
+            hash<string, bool> refs = {};
+            SwaggerSchema::addExtRefs(oh, \refs);
+            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("Swagger", hash_str, refs, def_path);
+        }
         if (opts) {
             throw "SWAGGER-OPTION-ERROR", sprintf("unknown options in SwaggerSchema constructor: %y; known "
                 "options: %y", keys opts, keys SwaggerOptions);
@@ -1351,9 +1359,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # the transient member is initialized here, as this method is defined
         response_types = {};
         self += members;
-        # the references of the document and the permission to read their files are restored only from trusted data
-        # of this document; other data reads no files (qore#6980, qore#9182)
-        if (!ext_refs || !ext_refs.isForDocument("Swagger", hash_str)) {
+        # the references of the document, the directory that their files are read from and the permission to read
+        # them are restored only from trusted data of this document; other data reads no files (qore#6980,
+        # qore#9182)
+        if (!ext_refs || !ext_refs.isForDocument("Swagger", hash_str, def_path)) {
             ext_refs = RestSchemaValidator::RestSchemaExternalReferences::getUntrusted("Swagger", hash_str ?? "");
         }
         if (SandboxManager::createsSharedObjects()) {
@@ -2073,6 +2082,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # import callback, which reads it with the access of the code that gave the callback
         bool own_ref = ext_refs.isOwn(refstr);
         if (!own_ref) {
+            # a schema restored from serialized data reads only the sealed references of its document (qore#9182)
+            ext_refs.checkOtherReference(refstr);
             check_caller_file_access(sprintf("the external reference %y", refstr));
         }
 
@@ -2084,9 +2095,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # (an empty value for each variable, as in the caller's own environment)
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
             map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? ENV.$1 : ""), (ext_ref =~ x/\$(\w+)/g);
-            # derive target file name if def_path is set and the reference is not an absolute path
-            if (def_path && !absolute_path(ext_ref))
-                ext_ref = def_path + DirSep + ext_ref;
+            # the directory of the document's references, which serialized data restores only with them (qore#9182)
+            ext_ref = ext_refs.getFilePath(ext_ref);
             # the code that created the schema decides (qore#6980): its content may come from the calling code
             # through other library code, and a schema that the host created and lent reads its own references
             # serialized data restores the references and the permission only if it is trusted (qore#9182)

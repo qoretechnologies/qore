@@ -111,8 +111,8 @@ module RestSchemaValidator {
 
     @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
     - added @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences", which keeps the
-      external references of a schema document and restores them from serialized data only if trusted code of the
-      same process serialized and deserializes it (<a href="https://github.com/qoretechnologies/qore/issues/9182">issue
+      external references of a schema document and the directory that their files are read from, and restores them
+      from serialized data only if trusted code of the same process serialized and deserializes it (<a href="https://github.com/qoretechnologies/qore/issues/9182">issue
       9182</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
@@ -421,24 +421,34 @@ public namespace RestSchemaValidator {
         other code, such as the code that the host lends the schema to; a reference that other code gives to a method
         of the schema is read only if that code may read the file itself (qore#6980).
 
-        Serialized data of a schema holds the references of its document and whether its builder could read files.
-        Deserialized data is trusted only if trusted code (code that is not sandboxed, does not act for sandboxed code
-        and is not restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain) of the same process
-        serialized a schema that trusted code built, and trusted code deserializes it; the data then carries a seal
-        that only this module can make.  Other deserialized data restores no references and reads no files: every
-        external reference of the schema that is not already resolved raises \c PERMISSION-DENIED, whatever code
-        resolves it, so data that other code produced cannot name files for the deserializing code to read
-        (qore#9182).
+        The files of the references are read only through this object: it also holds the directory that relative
+        references are read from (the \c def_path option of the schema).
+
+        Serialized data of a schema holds the references of its document and that directory.  Deserialized data is
+        trusted only if trusted code (code that is not sandboxed, does not act for sandboxed code and is not
+        restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain) of the same process serialized
+        a schema that trusted code built, and trusted code deserializes it; the data then carries a seal that only
+        this module can make.  Other deserialized data restores no references and reads no files: every external
+        reference of the schema that is not already resolved raises \c PERMISSION-DENIED, whatever code resolves it,
+        so data that other code produced cannot name files for the deserializing code to read (qore#9182).
+
+        A schema restored from serialized data, trusted or not, reads only the files of the sealed references of its
+        document: the rest of its data is not sealed, so another reference that it resolves, also one that the code
+        that uses it gives, raises \c PERMISSION-DENIED.
 
         @note Serialized data is trusted only in the process that serialized it: data persisted and deserialized in
         another process reads no files of its external references; such a schema must be built again from its
         document
 
+        @note The seal binds the references to the identity that the data gives for its document, not to the rest
+        of the data: data of other content that gives the same identity can read the files of the sealed references
+        of that document, which the code that built it chose, and no other file
+
         @since RestSchemaValidator 2.6
     */
     public final class RestSchemaExternalReferences inherits Qore::Serializable {
         #! The version of the seal of serialized data
-        const SealVersion = "qore-rest-schema-ext-refs-1";
+        const SealVersion = "qore-rest-schema-ext-refs-2";
 
         private:internal {
             #! The schema format of the document, as given by the schema
@@ -450,6 +460,9 @@ public namespace RestSchemaValidator {
             #! The external references that the document names
             hash<string, bool> refs = {};
 
+            #! The directory that relative references are read from, if any
+            *string def_path;
+
             #! True if the code that built the schema, or deserialized trusted data of it, may read local files
             transient bool files_allowed = False;
 
@@ -457,8 +470,12 @@ public namespace RestSchemaValidator {
             #! trusted code serializes it
             transient bool trusted = False;
 
-            #! True if the references were restored from serialized data
+            #! True if the references were restored from serialized data, for the refusal reason
             transient bool restored = False;
+
+            #! True if the schema was restored from serialized data, also in a copy: it reads only the files of its
+            #! own references
+            transient bool from_data = False;
 
             #! The key of the seals of this process, which only this class reads; never serialized
             static binary key = get_random_bytes(32);
@@ -468,11 +485,13 @@ public namespace RestSchemaValidator {
         /** @param format the schema format of the document, which a seal covers (ex: \c "OpenApi3")
             @param doc_hash the identity of the document (the hash of its source), which a seal covers
             @param refs the external references that the document names
+            @param def_path the directory that relative references are read from, which a seal covers
         */
-        constructor(string format, string doc_hash, hash<string, bool> refs) {
+        constructor(string format, string doc_hash, hash<string, bool> refs, *string def_path) {
             self.format = format;
             self.doc_hash = doc_hash;
             self.refs = refs;
+            self.def_path = def_path;
             files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
             trusted = RestSchemaExternalReferences::callerTrusted();
             # shared like the other objects of a schema that trusted code creates (qore#6843)
@@ -490,6 +509,7 @@ public namespace RestSchemaValidator {
             rv.files_allowed = False;
             rv.trusted = False;
             rv.restored = True;
+            rv.from_data = True;
             return rv;
         }
 
@@ -500,6 +520,7 @@ public namespace RestSchemaValidator {
             trusted = old.trusted && RestSchemaExternalReferences::callerTrusted();
             # a copy that restricted code makes is refused for that code's restriction
             restored = old.restored && trusted;
+            # from_data is copied with the members: a copy of a restored schema reads only its own references
             AbstractObjectBase::markShared(self);
         }
 
@@ -514,6 +535,30 @@ public namespace RestSchemaValidator {
         addOwn(hash<string, bool> new_refs) {
             # one key at a time: a concurrent resolution adds its own
             map refs{$1} = True, keys new_refs;
+        }
+
+        #! Refuses a reference that is not one of the document's own if the schema was restored from serialized data
+        /** The data of a restored schema other than its sealed references is not sealed, so a reference that it
+            resolves can come from changed data; it is refused whatever code resolves it (qore#9182)
+
+            @param ref the external reference
+
+            @throw PERMISSION-DENIED the schema was restored from serialized data
+        */
+        checkOtherReference(string ref) {
+            if (from_data) {
+                throw "PERMISSION-DENIED", sprintf("the external reference %y cannot be read: it is not a reference "
+                    "of the document, and a schema restored from serialized data reads only the files of the sealed "
+                    "references of its document (qore#9182)", ref);
+            }
+        }
+
+        #! Returns the path of the file of an external reference: relative to the directory of the document's
+        #! references, if any
+        /** @param ext_ref the file name of the reference, after the substitution of environment variables
+        */
+        string getFilePath(string ext_ref) {
+            return (def_path && !absolute_path(ext_ref)) ? def_path + DirSep + ext_ref : ext_ref;
         }
 
         #! Returns @ref True if the files of the document's own references may be read
@@ -537,11 +582,12 @@ public namespace RestSchemaValidator {
                     "this process serialized and deserializes reads the files of its external references (qore#9182)";
         }
 
-        #! Returns @ref True if these are the references of the given document
-        /** A schema that restores references of another document from serialized data restores none
+        #! Returns @ref True if these are the references of the given document, read from the given directory
+        /** A schema that restores references of another document, or with another directory, from serialized data
+            restores none
         */
-        bool isForDocument(string format, string doc_hash) {
-            return self.format == format && self.doc_hash == doc_hash;
+        bool isForDocument(string format, string doc_hash, *string def_path) {
+            return self.format == format && self.doc_hash == doc_hash && self.def_path === def_path;
         }
 
         #! Serializes the references, with a seal if trusted code serializes trusted references
@@ -551,10 +597,11 @@ public namespace RestSchemaValidator {
                 "format": format,
                 "doc_hash": doc_hash,
                 "refs": ref_list,
-                "files": files_allowed,
+                "def_path": def_path,
             };
+            # trusted references always allow files: trusted code is not restricted from the file system
             if (trusted && RestSchemaExternalReferences::callerTrusted()) {
-                rv.seal = RestSchemaExternalReferences::getSeal(format, doc_hash, ref_list, files_allowed);
+                rv.seal = RestSchemaExternalReferences::getSeal(format, doc_hash, def_path, ref_list);
             }
             return rv;
         }
@@ -563,15 +610,18 @@ public namespace RestSchemaValidator {
         private:internal deserializeMembers(*hash<auto> members) {
             *string fmt = members.format.typeCode() == NT_STRING ? members.format : NOTHING;
             *string dh = members.doc_hash.typeCode() == NT_STRING ? members.doc_hash : NOTHING;
+            *string dp = members.def_path.typeCode() == NT_STRING ? members.def_path : NOTHING;
             format = fmt ?? "";
             doc_hash = dh ?? "";
+            def_path = dp;
             refs = {};
             files_allowed = False;
             trusted = False;
             restored = True;
+            from_data = True;
             AbstractObjectBase::markShared(self);
             if (!exists fmt || !exists dh || members.refs.typeCode() != NT_LIST
-                    || members.files.typeCode() != NT_BOOLEAN || members.seal.typeCode() != NT_BINARY
+                    || (exists members.def_path && !exists dp) || members.seal.typeCode() != NT_BINARY
                     || !RestSchemaExternalReferences::callerTrusted()) {
                 return;
             }
@@ -584,12 +634,12 @@ public namespace RestSchemaValidator {
             }
             # the seal covers the references in their order: a list in another order is not the list sealed
             if (!RestSchemaExternalReferences::sameSeal(members.seal,
-                    RestSchemaExternalReferences::getSeal(fmt, dh, ref_list, members.files))) {
+                    RestSchemaExternalReferences::getSeal(fmt, dh, dp, ref_list))) {
                 return;
             }
             map refs{$1} = True, ref_list;
             # the deserializing code is trusted, so it is not restricted from the file system
-            files_allowed = members.files;
+            files_allowed = True;
             trusted = True;
         }
 
@@ -600,10 +650,11 @@ public namespace RestSchemaValidator {
         }
 
         #! Returns the seal of the given references: an HMAC-SHA256 with the key of the process over an unambiguous
-        #! encoding (a JSON list) of the seal version, the format, the document identity, the file permission and
-        #! the sorted references
-        private:internal static binary getSeal(string format, string doc_hash, list<string> ref_list, bool files) {
-            string msg = make_json((SealVersion, format, doc_hash, files, ref_list));
+        #! encoding (a JSON list) of the seal version, the format, the document identity, the directory of the
+        #! references (null if none) and the sorted references
+        private:internal static binary getSeal(string format, string doc_hash, *string def_path,
+                list<string> ref_list) {
+            string msg = make_json((SealVersion, format, doc_hash, def_path, ref_list));
             return hmac(CRYPTO_DIGEST_SHA256, msg, key);
         }
 
