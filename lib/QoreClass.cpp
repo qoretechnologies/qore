@@ -954,6 +954,12 @@ const QoreProgram* qore_type_owner_program(const qore_class_private* owner) {
     return owner->getNamespaceProgram();
 }
 
+qore_program_id_t qore_type_owner_program_id(const qore_class_private* owner) {
+    QoreProgram* p;
+    qore_program_id_t id;
+    return owner->getNamespaceOwner(p, id) ? id : 0;
+}
+
 bool QoreSourceProgramHolder::setNamespaceProgramSlow(const qore_class_private* c, QoreProgram* p,
         qore_program_id_t id) {
     // the Program that the class holds a dependency reference to stays allocated while the class exists, as does a

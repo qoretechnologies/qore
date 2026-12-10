@@ -157,9 +157,12 @@ friend class TypedHashDecl;
 friend class QoreTombstoneBuilder;
 public:
     //! creates a hashdecl declared in the current Program, which is its source Program
+    /** A thread unknown to Qore, on which a binary module can make an instance of a generic hashdecl (which then sets
+        its source Program itself), has none (qore#8866)
+    */
     DLLLOCAL typed_hash_decl_private(const QoreProgramLocation* loc) : loc(loc), orig(this) {
         assignModule();
-        setSourceProgram(getProgram());
+        setSourceProgram(qore_thread_current_program_if_any());
     }
 
     DLLLOCAL typed_hash_decl_private(const QoreProgramLocation* loc, const char* n, const char* p,
@@ -866,6 +869,12 @@ public:
         return ns_cell->ns.load(std::memory_order_acquire);
     }
 
+    //! Returns the ID of the Program that owns the namespace of the hashdecl, read under the lock that
+    //! namespaceDeleted() takes, or 0 if it has none or one that no Program owns (qore#8866)
+    DLLLOCAL qore_program_id_t getNamespaceProgramId() const {
+        return qore_type_owner_program_id(this);
+    }
+
     //! Calls \a f with the namespace of the hashdecl, if any, under the lock that namespaceDeleted() takes before the
     //! namespace is destroyed; for code that needs only the namespace's path, its Program or its wrapper (qore#8591)
     /** \a f takes no lock
@@ -1442,5 +1451,18 @@ protected:
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
             bool values_prechecked) const;
 };
+
+#ifdef DEBUG
+//! The test hook called when a new instance \a inst of the generic hashdecl \a base has been made, with \a refs_taken
+//! true if it took its references because its base is mortal, before it is published (qore#8866)
+/** The base can be marked mortal (added to a Program at run time) while the hook runs: the instance then takes its
+    references after it is published (debug builds only)
+*/
+typedef void (*qore_dbg_hashdecl_instance_hook_t)(const typed_hash_decl_private* base,
+        const typed_hash_decl_private* inst, bool refs_taken);
+
+//! Sets the test hook called when a new instance of a generic hashdecl has been made, or none (qore#8866)
+DLLLOCAL void qore_dbg_set_hashdecl_instance_hook(qore_dbg_hashdecl_instance_hook_t hook);
+#endif
 
 #endif
