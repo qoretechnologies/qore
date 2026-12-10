@@ -276,6 +276,33 @@ AbstractRestClass sub post_rest_class() {
     return new TenantPostRestClass();
 }
 
+# a REST handler of the tenant whose handleRequest() changes the raw target in the context that it gives the
+# trusted code of its base class
+class TenantRawPathRestHandler inherits RestHandler {
+    private:internal {
+        *string raw_path;
+    }
+
+    constructor(*AbstractAuthenticator auth, *string raw_path) : RestHandler(auth) {
+        self.raw_path = raw_path;
+        addClass(new TenantRestClass());
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (exists raw_path) {
+            cx.raw_path = raw_path;
+        } else {
+            remove cx.raw_path;
+        }
+        return RestHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+AbstractHttpRequestHandler sub raw_path_rest_handler(*AbstractAuthenticator auth, *string raw_path) {
+    return new TenantRawPathRestHandler(auth, raw_path);
+}
+
 # a schema validator of the tenant: reports what it gets
 class TenantValidator inherits NullRestSchemaValidator {
     private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
@@ -333,6 +360,251 @@ AbstractAuthenticator sub recording_auth() {
 # the code of the tenant assigns the authenticator of a handler (the member is public)
 sub set_auth(AbstractHttpRequestHandler h, *AbstractAuthenticator auth) {
     h.auth = auth;
+}
+
+# returns the paths of the values of the server in a request context, which restricted code never gets: the keys of
+# the server's objects and of its mask of log messages, any code (a closure or call reference) at any depth, and any
+# object other than the handler's own (the objects of its own request in header-info, its user thread context)
+# (qore#9161)
+list<string> sub server_values(auto cx) {
+    list<string> rv = ();
+    if (cx.typeCode() != NT_HASH) {
+        return rv;
+    }
+    # the handler's own object of the listener of its connection (the handler view, qore#6921) is the handler's:
+    # never the listener itself
+    if (cx.listener instanceof HttpListenerInterface && !(cx.listener instanceof HttpListener)) {
+        remove cx.listener;
+    }
+    foreach string key in ('auth', 'client-cert', 'listener', 'logger', 'mask_data', 'peer-info-future',
+            'persistent_session_attempt') {
+        if (cx.hasKey(key)) {
+            rv += key;
+        }
+    }
+    return sort(uniq(rv + value_paths(cx, '')));
+}
+
+list<string> sub value_paths(auto v, string path, int depth = 0) {
+    if (depth > 16) {
+        return ();
+    }
+    if (v.callp()) {
+        return ('code ' + path,);
+    }
+    list<string> rv = ();
+    switch (v.typeCode()) {
+        case NT_OBJECT:
+            if (path !~ /^\.(header-info|uctx)\./) {
+                rv += 'object ' + path;
+            }
+            break;
+        case NT_HASH:
+            foreach hash<auto> i in (v.pairIterator()) {
+                rv += value_paths(i.value, path + '.' + i.key, depth + 1);
+            }
+            break;
+        case NT_LIST:
+            foreach auto e in (v) {
+                rv += value_paths(e, path + '[]', depth + 1);
+            }
+            break;
+    }
+    return rv;
+}
+
+# a handler of the tenant that reports the values of the server in the context of each of its methods
+class TenantServerValuesHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(Queue to_host, *AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+        self.to_host = to_host;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        to_host.push('preprocess ' + make_json(server_values(cx)));
+    }
+
+    hash<HttpResponseInfo> handleExpectHeader(hash<auto> cx, hash<auto> hdr) {
+        to_host.push('expect ' + make_json(server_values(cx)));
+        return AbstractHttpRequestHandler::handleExpectHeader(cx, hdr);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        to_host.push('handle ' + make_json(server_values(cx)));
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': make_json({'mask_data': cx.mask_data.callp() ? cx.mask_data('password=abc') : NOTHING}),
+        };
+    }
+}
+
+# an authenticator of the tenant that reports the values of the server in the context that it gets
+class TenantServerValuesAuth inherits AbstractAuthenticator {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(Queue to_host) {
+        self.to_host = to_host;
+    }
+
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        to_host.push('auth ' + make_json(server_values(cx)));
+    }
+}
+
+# a WebSocket handler of the tenant that reports the values of the server in the context of the upgrade request, of
+# its start (a startImpl() of its own that calls the one of its base class) and of the connection
+class TenantServerValuesWsHandler inherits WebSocketHandler {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(Queue to_host, *AbstractAuthenticator auth) : WebSocketHandler(auth) {
+        self.to_host = to_host;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        to_host.push('upgrade ' + make_json(server_values(cx)));
+        return WebSocketHandler::handleRequest(cx, hdr, b);
+    }
+
+    # a subclass can override start() too
+    bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        to_host.push('override ' + make_json(server_values(cx)));
+        return WebSocketHandler::start(lid, cx, hdr, s);
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket sock) {
+        to_host.push('start ' + make_json(server_values(cx)));
+        return WebSocketHandler::startImpl(lid, cx, hdr, sock);
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        to_host.push('connection ' + make_json(server_values(cx)));
+        return new TenantEchoConnection(self);
+    }
+}
+
+# a WebSocket connection of the tenant that echoes the messages that it gets
+class TenantEchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        send('echo ' + msg);
+    }
+}
+
+AbstractHttpRequestHandler sub server_values_handler(Queue to_host, *AbstractAuthenticator auth) {
+    return new TenantServerValuesHandler(to_host, auth);
+}
+
+AbstractAuthenticator sub server_values_auth(Queue to_host) {
+    return new TenantServerValuesAuth(to_host);
+}
+
+AbstractHttpRequestHandler sub server_values_ws_handler(Queue to_host, *AbstractAuthenticator auth) {
+    return new TenantServerValuesWsHandler(to_host, auth);
+}
+
+# a handler of the tenant whose preprocessRequest() changes the raw target and the ID of the request in its context
+class TenantTargetHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        *string raw_path;
+        bool change_id;
+        # changes the context in authenticateRequest(), else in preprocessRequest()
+        bool in_auth;
+    }
+
+    constructor(*AbstractAuthenticator auth, *string raw_path, bool change_id = False, bool in_auth = False)
+            : AbstractHttpRequestHandler(auth) {
+        self.raw_path = raw_path;
+        self.change_id = change_id;
+        self.in_auth = in_auth;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr, reference<hash> cx) {
+        if (in_auth) {
+            change(\\cx);
+        }
+        return AbstractHttpRequestHandler::authenticateRequest(listener, hdr, \\cx);
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (!in_auth) {
+            change(\\cx);
+        }
+    }
+
+    private change(reference<hash> cx) {
+        if (exists raw_path) {
+            cx.raw_path = raw_path;
+        } else {
+            remove cx.raw_path;
+        }
+        if (change_id) {
+            cx.id = -1;
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': report(cx, hdr),
+        };
+    }
+}
+
+AbstractHttpRequestHandler sub target_handler(*AbstractAuthenticator auth, *string raw_path, bool change_id,
+        bool in_auth = False) {
+    return new TenantTargetHandler(auth, raw_path, change_id, in_auth);
+}
+
+# a WebSocket connection of the tenant that reports the size of each message that it gets
+class TenantSizeConnection inherits WebSocketConnection {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(WebSocketHandler h, Queue to_host) : WebSocketConnection(h) {
+        self.to_host = to_host;
+    }
+
+    gotMessage(string msg) {
+        to_host.push(msg.size());
+    }
+}
+
+# a WebSocket handler of the tenant with a maximum message size
+class TenantLimitWsHandler inherits WebSocketHandler {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(Queue to_host, int limit) : WebSocketHandler(NOTHING, {'max_message_size': limit}) {
+        self.to_host = to_host;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new TenantSizeConnection(self, to_host);
+    }
+}
+
+AbstractHttpRequestHandler sub limit_ws_handler(Queue to_host, int limit) {
+    return new TenantLimitWsHandler(to_host, limit);
 }
 ";
 
@@ -559,6 +831,22 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a URI header field with a query that cannot be decoded", \undecodableUriFieldTest());
         addTestCase("the parameters of an RPC call in the message body", \rpcBodyTest(), "json");
         addTestCase("the parameters of a YAML-RPC call in the message body", \rpcBodyTest(), "yaml");
+        addTestCase("a handler of restricted code gets no value of the server", \serverValuesHandlerTest());
+        addTestCase("an authenticator of restricted code gets no value of the server", \serverValuesAuthTest());
+        addTestCase("the expectation of a body: no value of the server", \serverValuesExpectTest());
+        addTestCase("a WebSocket handler of restricted code gets no value of the server",
+            \serverValuesWebSocketTest());
+        addTestCase("a WebSocket handler of restricted code over HTTP/2 and HTTP/3: no value of the server",
+            \serverValuesMultiplexedWebSocketTest());
+        addTestCase("the values of the server that restricted code does not get", \withholdServerValuesTest());
+        addTestCase("setExternallyManaged() without a listener", \externallyManagedTest());
+        addTestCase("the maximum message size of a WebSocket handler of restricted code", \webSocketLimitTest());
+        addTestCase("the raw target of the request is the server's", \rawTargetTest());
+        addTestCase("a REST handler that filters the requests of all its classes", \restFilterRequestsTest());
+        addTestCase("a REST handler of restricted code that changes the raw target", \restRawTargetTest());
+        addTestCase("a REST call with the context of another request", \restExternalContextTest());
+        addTestCase("the masked path with the server's masking of a target", \maskedPathServerTest());
+        addTestCase("the masked path of a request of a persistent session", \persistentSessionMaskTest());
         set_return_value(main());
     }
 
@@ -1622,6 +1910,466 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(200, call(open, "h1", {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, "keep=1", NOTHING,
             "POST", body).code);
         assertEq(("SECRETBA", "SECRETBB"), parse_json(t.callFunction("take", HangGuard)).seen, "no declaration");
+    }
+
+    #! takes the reports of the tenant's code until it has one of each kind; returns them by kind
+    static hash<string, list<string>> takeReports(Queue q, list<string> kinds) {
+        hash<string, list<string>> rv = {};
+        while (True) {
+            string msg = q.get(HangGuard);
+            int sp = msg.find(" ");
+            rv{msg.substr(0, sp)} = parse_json(msg.substr(sp + 1));
+            if (!(select kinds, !rv.hasKey($1))) {
+                break;
+            }
+        }
+        return rv;
+    }
+
+    #! the code of a handler of restricted code gets no value of the server in any of its methods: not the server's
+    #! mask of log messages (mask_data), its objects or the code of its I/O (qore#9161)
+    serverValuesHandlerTest() {
+        serverValuesCheck(("none", "platform"));
+    }
+
+    #! the authenticator of restricted code of a handler of restricted code gets no value of the server (qore#9161)
+    serverValuesAuthTest() {
+        serverValuesCheck(("tenant",));
+    }
+
+    private serverValuesCheck(list<string> auth_kinds) {
+        Program t = tenantProgram();
+        foreach string proto in (Protocols) {
+            foreach string auth_kind in (auth_kinds) {
+                Queue q();
+                *AbstractAuthenticator auth;
+                switch (auth_kind) {
+                    case "platform": auth = platformAuth(); break;
+                    case "tenant": auth = t.callFunction("server_values_auth", q); break;
+                }
+                *hash<auto> rv = call(t.callFunction("server_values_handler", q, auth), proto);
+                if (!rv) {
+                    continue;
+                }
+                string label = sprintf("%s: %s", proto, auth_kind);
+                assertEq(200, rv.code, label);
+                list<string> kinds = ("preprocess", "handle");
+                if (auth_kind == "tenant") {
+                    kinds += "auth";
+                }
+                hash<string, list<string>> got = takeReports(q, kinds);
+                foreach string kind in (kinds) {
+                    assertEq((), got{kind}, label + ": " + kind);
+                }
+                assertEq({"mask_data": NOTHING}, rv.body, label + ": mask_data");
+            }
+        }
+    }
+
+    #! the expectation of a request body (HTTP/1.1): handleExpectHeader() of restricted code gets no value of the
+    #! server (qore#9161)
+    serverValuesExpectTest() {
+        Program t = tenantProgram();
+        Queue q();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("probe", "^probe", NOTHING, t.callFunction("server_values_handler", q, platformAuth()));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        s.send(sprintf("POST /probe?%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\nExpect: 100-continue\r\n"
+            "Content-Length: 2\r\n\r\n", Query));
+        assertEq(100, s.readHTTPHeader(HangGuard).status_code, "100-continue");
+        s.send("{}");
+        assertEq(200, s.readHTTPHeader(HangGuard).status_code, "expect: status");
+        hash<string, list<string>> got = takeReports(q, ("expect", "preprocess", "handle"));
+        foreach string kind in ("expect", "preprocess", "handle") {
+            assertEq((), got{kind}, kind);
+        }
+    }
+
+    #! a WebSocket handler of restricted code on HTTP/1.1: the upgrade request, the start of the connection (a
+    #! startImpl() of the tenant that calls the one of its base class, which gets the server's values itself) and the
+    #! connection get no value of the server (qore#9161)
+    serverValuesWebSocketTest() {
+        Program t = tenantProgram();
+        foreach *AbstractAuthenticator auth in (NOTHING, platformAuth()) {
+            Queue q();
+            assertEq(101, wsCall(t.callFunction("server_values_ws_handler", q, auth)), "upgrade");
+            hash<string, list<string>> got = takeReports(q, ("upgrade", "override", "start", "connection"));
+            foreach string kind in ("upgrade", "override", "start", "connection") {
+                assertEq((), got{kind}, sprintf("auth %y: %s", exists auth, kind));
+            }
+        }
+    }
+
+    #! a WebSocket handler of restricted code over HTTP/2 and HTTP/3 gets no value of the server (qore#9161)
+    serverValuesMultiplexedWebSocketTest() {
+        Program t = tenantProgram();
+        foreach string proto in ("h2", "h3") {
+            Queue q();
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+            on_exit server.stop();
+            server.setHandler("probe", "^probe", NOTHING, t.callFunction("server_values_ws_handler", q,
+                platformAuth()));
+            int port;
+            try {
+                port = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(CertPem),
+                    "key": new SSLPrivateKey(KeyPem),
+                    "http_version": "auto",
+                    "enable_h3": proto == "h3",
+                }).port;
+            } catch (hash<ExceptionInfo> ex) {
+                if (m_options.verbose) {
+                    printf("%s listener not available: %s: %s\n", proto, ex.err, ex.desc);
+                }
+                continue;
+            }
+            server.waitForAsyncIo();
+            Queue msgs();
+            WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
+                "url": sprintf("wss://127.0.0.1:%d/probe?%s", port, Query),
+                "http_version": proto == "h2" ? "2.0" : "3.0",
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+                "headers": Headers,
+            });
+            wsc.connect();
+            on_exit wsc.disconnect();
+            hash<string, list<string>> got = takeReports(q, ("override", "start", "connection"));
+            foreach string kind in (keys got) {
+                assertEq((), got{kind}, sprintf("%s: %s", proto, kind));
+            }
+            # the connection works: the trusted code of the handler's class has the server's values
+            wsc.send("x");
+            assertEq("echo x", msgs.get(HangGuard), proto + ": the connection works");
+        }
+    }
+
+    #! the one definition of the values of the server that the code of a restricted Program does not get (qore#9161)
+    withholdServerValuesTest() {
+        code c = sub () {};
+        hash<auto> cx = {
+            "id": 1,
+            "raw_path": "/p?a=1",
+            "method": "GET",
+            "listener": new Mutex(),
+            "mask_data": \http_mask_data(),
+            "logger": new Logger("x"),
+            "persistent_session_attempt": True,
+            "socket": "127.0.0.1:1",
+            "uctx": {"a": 1},
+            "tenant": "a",
+            "tenant_code": {"c": c},
+            "header-info": {
+                "http2": True,
+                "stream_id": 1,
+                "io_wake": c,
+                "ws_poll_op": new Mutex(),
+                "nested": {"x": c},
+            },
+            "peer-info": {"address": "127.0.0.1", "x": new Mutex()},
+        };
+        hash<auto> rv = AbstractStreamRequest::withholdServerValues(cx);
+        assertEq(("id", "raw_path", "method", "tenant", "header-info", "peer-info"), keys rv, "request");
+        assertEq({"http2": True, "stream_id": 1}, rv."header-info", "request: header-info");
+        assertEq({"address": "127.0.0.1"}, rv."peer-info", "request: peer-info");
+        rv = AbstractStreamRequest::withholdServerValues(cx, True);
+        assertEq(("id", "raw_path", "method", "socket", "uctx", "tenant", "header-info", "peer-info"), keys rv,
+            "the handler");
+        # the handler keeps the objects of its own request in header-info, never code
+        assertEq(("http2", "stream_id", "ws_poll_op"), keys rv."header-info", "the handler: header-info");
+        assertEq(("address", "x"), keys rv."peer-info", "the handler: peer-info");
+        foreach string key in (AbstractStreamRequest::ServerContextKeys) {
+            assertTrue(AbstractStreamRequest::isServerValue(key, 1), key);
+            assertEq(inlist(key, AbstractStreamRequest::HandlerStateKeys),
+                !AbstractStreamRequest::isServerValue(key, 1, True), key + ": the handler");
+        }
+        assertTrue(AbstractStreamRequest::isServerValue("x", (1, c)), "code in a list");
+        assertFalse(AbstractStreamRequest::isServerValue("x", (1, {"a": 2})), "plain data");
+    }
+
+    #! setExternallyManaged() takes the listener from the server's context of the connection (the context of a
+    #! handler of restricted code has none); without either, it raises an error (qore#9161); the restricted path is
+    #! tested in HttpServerExternalDedicatedMultiplexed
+    externallyManagedTest() {
+        WebSocketHandler h();
+        Socket s();
+        assertThrows("REQUEST-ERROR", "has no listener", \h.setExternallyManaged(), ("l", {"id": 1}, s));
+    }
+
+    #! the maximum message size of a WebSocket handler of restricted code applies on HTTP/2 and HTTP/3, whose context
+    #! has no code of the server to set it with: the server sets it (qore#9161)
+    webSocketLimitTest() {
+        Program t = tenantProgram();
+        foreach string proto in ("h2", "h3") {
+            Queue q();
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+            on_exit server.stop();
+            server.setHandler("probe", "^probe", NOTHING, t.callFunction("limit_ws_handler", q, 1000));
+            int port;
+            try {
+                port = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(CertPem),
+                    "key": new SSLPrivateKey(KeyPem),
+                    "http_version": "auto",
+                    "enable_h3": proto == "h3",
+                }).port;
+            } catch (hash<ExceptionInfo> ex) {
+                if (m_options.verbose) {
+                    printf("%s listener not available: %s: %s\n", proto, ex.err, ex.desc);
+                }
+                continue;
+            }
+            server.waitForAsyncIo();
+            # the client's messages: none is sent by the handler; no value when the connection is closed
+            Queue cq();
+            WebSocketClient wsc(sub (*data msg) { cq.push(msg); }, {
+                "url": sprintf("wss://127.0.0.1:%d/probe", port),
+                "http_version": proto == "h2" ? "2.0" : "3.0",
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+            });
+            wsc.connect();
+            on_exit wsc.disconnect();
+            wsc.send(strmul("a", 100));
+            assertEq(100, q.get(HangGuard), proto + ": within the limit");
+            # a message over the limit closes the connection, and the handler does not get it
+            wsc.send(strmul("b", 4000));
+            assertEq(NOTHING, cq.get(HangGuard), proto + ": the connection is closed");
+            assertEq(0, q.size(), proto + ": a message over the limit is not given");
+        }
+    }
+
+    #! the code of a handler of restricted code cannot change the raw target or the ID of the request in the
+    #! server's context: the filter finds the query of the paths with the target that the server received (qore#9161)
+    rawTargetTest() {
+        Program t = tenantProgram();
+        string query = "token=SECRETQA&keep=1&next=/a?b=1";
+        foreach *string raw_path in ("/probe", "/x?b=1", "/probe?keep=1&next=/a?b=1", NOTHING) {
+            foreach hash<auto> row in (({"change_id": False, "in_auth": False}, {"change_id": True, "in_auth": False},
+                    {"change_id": False, "in_auth": True}, {"change_id": True, "in_auth": True})) {
+                foreach string proto in (Protocols) {
+                    *hash<auto> rv = call(t.callFunction("target_handler", platformAuth(), raw_path, row.change_id,
+                        row.in_auth), proto, NOTHING, query);
+                    if (!rv) {
+                        continue;
+                    }
+                    string label = sprintf("%y: %y: %s", raw_path, row, proto);
+                    assertEq(200, rv.code, label);
+                    assertEq({"seen": (), "path": "probe?keep=1&next=/a?b=1"}, rv.body - "request-uri", label);
+                }
+            }
+        }
+    }
+
+    #! a REST handler of restricted code that changes the raw target in the context that it gives the trusted code of
+    #! its base class: the filter finds the query of the paths with the target that the server received (qore#9161)
+    restRawTargetTest() {
+        Program t = tenantProgram();
+        foreach *string raw_path in ("/probe", "/probe?keep=1&next=/a?b=1", "/probe?keep=1&next=/a",
+                "/probe?b=1", NOTHING) {
+            foreach string proto in (Protocols) {
+                *hash<auto> rv = call(t.callFunction("raw_path_rest_handler", platformAuth(), raw_path), proto,
+                    {"Accept": MimeTypeJson}, "token=SECRETQA&keep=1&next=/a?b=1");
+                if (!rv) {
+                    continue;
+                }
+                string label = sprintf("%y: %s", raw_path, proto);
+                assertEq(200, rv.code, label);
+                # the handler parses the arguments from the target that it gives its base class: they never have
+                # the parameter of the platform
+                hash<auto> got = parse_json(t.callFunction("take", HangGuard));
+                assertEq((), got.seen, label + ": seen");
+                assertFalse(inlist("token", got.args ?? ()), label + ": args");
+            }
+        }
+    }
+
+    #! a trusted REST handler that filters the requests of all its classes (setFilterRequests()): the arguments of a
+    #! declared query parameter are withheld from every class, also when the context that it dispatches is filtered
+    #! already (qore#9161)
+    restFilterRequestsTest() {
+        Program t = tenantProgram();
+        foreach bool filter in (True, False) {
+            foreach string proto in (Protocols) {
+                string label = sprintf("filter %y: %s", filter, proto);
+                # a REST class of the tenant: GET, POST with a body, POST without a body
+                RestHandler rh(platformAuth());
+                rh.setFilterRequests(filter);
+                rh.addClass(t.callFunction("rest_class"));
+                *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson}, "token=SECRETQA&keep=1");
+                if (!rv) {
+                    continue;
+                }
+                assertEq(200, rv.code, label);
+                assertEq({"seen": (), "args": ("keep",)}, parse_json(t.callFunction("take", HangGuard)),
+                    label + ": GET");
+                RestHandler ph(platformAuth());
+                ph.setFilterRequests(filter);
+                ph.addClass(t.callFunction("post_rest_class"));
+                assertEq(200, call(ph, proto, {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson},
+                    "token=SECRETQA&keep=1", NOTHING, "POST", make_json({"x": 1})).code, label);
+                assertEq({"seen": (), "args": ("keep", "x"), "body": ("x",), "arg_token": NOTHING,
+                    "body_token": NOTHING}, parse_json(t.callFunction("take", HangGuard)), label + ": POST");
+                assertEq(200, call(ph, proto, {"Accept": MimeTypeJson}, "token=SECRETQA&keep=1", NOTHING,
+                    "POST").code, label);
+                assertEq({"seen": (), "args": ("keep",), "body": ("keep",), "arg_token": NOTHING,
+                    "body_token": NOTHING}, parse_json(t.callFunction("take", HangGuard)), label + ": no body");
+                # a trusted REST class: filtered with the handler's filter only
+                Queue q();
+                RestHandler th(platformAuth());
+                th.setFilterRequests(filter);
+                th.addClass(new TrustedProbeRestClass(q));
+                assertEq(200, call(th, proto, {"Accept": MimeTypeJson}, "token=SECRETQA&keep=1").code, label);
+                hash<auto> got = q.get(HangGuard);
+                assertEq(filter ? ("keep",) : ("keep", "token"), got.args, label + ": trusted class: args");
+                assertEq(filter ? "/probe?keep=1" : "/probe?token=SECRETQA&keep=1", got.raw_path,
+                    label + ": trusted class: raw_path");
+            }
+        }
+    }
+
+    #! a REST call that trusted code makes with the context of another request (handleExternalRequest()): the
+    #! arguments of the query of its path are decided with that query, never with the raw target of the caller's
+    #! context (qore#9161)
+    restExternalContextTest() {
+        Program t = tenantProgram();
+        foreach *string raw_path in ("/other?x=1", "/probe?keep=1", "/probe?token=X", NOTHING) {
+            RestHandler rh(platformAuth());
+            rh.addClass(t.callFunction("rest_class"));
+            hash<auto> cx = exists raw_path ? {"raw_path": raw_path} : {};
+            rh.handleExternalRequest("GET", "probe?token=SECRETQA&keep=1", NOTHING, cx);
+            assertEq({"seen": (), "args": ("keep",)}, parse_json(t.callFunction("take", HangGuard)),
+                sprintf("caller's raw_path: %y", raw_path));
+        }
+        # a declared name that is not in the query of the path: given
+        {
+            RestHandler rh(platformAuth());
+            rh.addClass(t.callFunction("post_rest_class"));
+            rh.handleExternalRequest("POST", "probe?keep=1", {"token": "SECRETBA"}, {"raw_path": "/x?token=1"});
+            assertEq({"seen": ("SECRETBA",), "args": ("keep", "token"), "body": ("token",), "arg_token": "SECRETBA",
+                "body_token": "SECRETBA"}, parse_json(t.callFunction("take", HangGuard)), "body field");
+        }
+        # outside a dispatch of the handler, the origin of the arguments is not known: every declared name is
+        # withheld (fails closed)
+        {
+            RestHandler rh(platformAuth());
+            assertEq({"keep": 1}, rh.getRestClassArgs({}, {"keep": 1, "Token": 2}), "no dispatch");
+        }
+    }
+
+    #! the masked path that the filter makes again is made with the server's own masking of a request target, also
+    #! of an HttpServer subclass that overrides maskRequestTarget(), and the server's mask code runs once for it
+    #! (qore#9161)
+    maskedPathServerTest() {
+        Program t = tenantProgram();
+        code zq = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), ("token",)); };
+        Counter mask_calls();
+        MaskTargetServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setMaskCode(string sub (string msg) {
+            mask_calls.inc();
+            return replace(msg, "abc", "<custom>");
+        });
+        server.setHandler("plain", "^plain", NOTHING, t.callFunction("masked_path_handler", NOTHING));
+        server.setHandler("probe", "^probe", NOTHING, t.callFunction("masked_path_handler", zq()));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        hash<auto> plain = HttpServerPlatformQueryParamsTest::rawCall(port, "/probe?keep=x%20abc");
+        assertEq(200, plain.code);
+        int plain_calls = mask_calls.getCount();
+        hash<auto> filtered = HttpServerPlatformQueryParamsTest::rawCall(port, "/probe?keep=x%20abc&token=SECRETQA");
+        assertEq(200, filtered.code);
+        assertEq("/probe?KEEP=x <custom>", parse_json(plain.body).masked_path, "the server's masked path");
+        assertEq(parse_json(plain.body).masked_path, parse_json(filtered.body).masked_path, "the filter's");
+        # the server's masked path of the request, and once the masked path without the parameter
+        assertEq(plain_calls + 1, mask_calls.getCount() - plain_calls, "mask calls");
+        # a result of mask code that is not a string is not given
+        assertEq("<masked: request path of 6 bytes>", http_mask_request_path("/p?a=1", auto sub (string p) {
+            return 1;
+        }));
+    }
+
+    #! the masked path of a request that is queued for a persistent session is masked with the server's mask of log
+    #! messages, as that of the first request of the session (qore#9161)
+    persistentSessionMaskTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setMaskCode(string sub (string msg) { return replace(msg, "abc", "<custom>"); });
+        server.setHandler("session", "^session", NOTHING, new MaskedPathSessionHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        list<hash<auto>> got = ();
+        foreach string target in ("/session/start?keep=x%20abc&token=SECRETQA", "/session?keep=x%20abc&token=SECRETQA") {
+            s.send(sprintf("GET %s HTTP/1.1\r\nHost: x\r\n\r\n", target));
+            hash<auto> resp = s.readHTTPHeader(HangGuard);
+            assertEq(200, resp.status_code, target);
+            got += parse_json(s.recv(resp."content-length".toInt(), HangGuard));
+        }
+        assertEq(True, got[1].persistent, "the second request is served in the session");
+        assertEq("/session?keep=x <custom>&token=<masked>", got[1].masked_path, "queued: the server's");
+        assertEq("/session?keep=x <custom>", got[1].filtered, "queued: the filter's");
+        assertEq("/session/start?keep=x <custom>", got[0].filtered, "first: the filter's");
+    }
+}
+
+#! a trusted REST class that reports its arguments and the raw path of its context
+class TrustedProbeRestClass inherits AbstractRestClass {
+    private:internal {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    string name() {
+        return "probe";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        q.push({"args": sort(keys ah), "raw_path": cx.raw_path});
+        return RestHandler::makeResponse(200, "ok");
+    }
+}
+
+#! an HTTP server that masks the names of the parameters of a logged request target too
+class MaskTargetServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    string maskRequestTarget(string target) {
+        string rv = HttpServer::maskRequestTarget(target);
+        return regex_subst(rv, "([?&])keep=", "$1KEEP=", RE_Global);
+    }
+}
+
+#! a trusted handler that makes the connection a persistent session, and reports the masked path of the request
+#! as the server made it and as the filter makes it without a declared parameter
+class MaskedPathSessionHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        bool persistent = isPersistent();
+        if (hdr.path =~ /start/) {
+            setPersistent(True);
+        }
+        return makeResponse(200, make_json({
+            "persistent": persistent,
+            "masked_path": cx.masked_path,
+            "filtered": AbstractStreamRequest::filterRequest(cx, hdr,
+                <HttpRequestFilterOptions>{"platform_query_params": "token"}).cx.masked_path,
+        }), {"Content-Type": MimeTypeJson});
     }
 }
 
