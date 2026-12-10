@@ -1188,7 +1188,7 @@ map printf("unique constraint %s\n", $1.getName()), table.getUniqueConstraintIte
     }
 
     #! getUniqueConstraintIterator() without the check of the caller, for the library's own use (qore#8977)
-    private Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIteratorIntern() {
+    private:internal Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIteratorIntern() {
         bool lck = !l.lockOwner();
         if (lck)
             l.lock();
@@ -1990,7 +1990,7 @@ list<auto> changes = source_table.getAlignSql(target);
     }
 
     #! setupTable() without the check of the caller, for the library's own tables (qore#8977)
-    private setupTableIntern(hash<auto> desc, *hash<auto> opt) {
+    private:internal setupTableIntern(hash<auto> desc, *hash<auto> opt) {
         # check description
         validateOptionsIntern("DESCRIPTION-ERROR", getTableDescriptionHashOptions(), \desc);
 
@@ -7277,7 +7277,7 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     #! matchAnyUnique() without the check of the caller, for the library's own use of the description (qore#8977)
-    private *AbstractUniqueConstraint matchAnyUniqueIntern(softlist<auto> cols) {
+    private:internal *AbstractUniqueConstraint matchAnyUniqueIntern(softlist<auto> cols) {
         if (!manual) {
             getPrimaryKeyUnlocked();
         }
@@ -12829,8 +12829,26 @@ bool has_id = table.hasColumn("id");
         return describeIntern().hasKey(name);
     }
 
+    #! describe() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as describe() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.11.0
+    */
+    private final Columns describeForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return describeIntern();
+    }
+
     #! describe() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Columns describeIntern() {
+    private:internal Columns describeIntern() {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
@@ -12862,8 +12880,26 @@ bool has_id = table.hasColumn("id");
         return getPrimaryKeyIntern();
     }
 
+    #! getPrimaryKey() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getPrimaryKey() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.11.0
+    */
+    private final AbstractPrimaryKey getPrimaryKeyForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return getPrimaryKeyIntern();
+    }
+
     #! getPrimaryKey() without the check of the caller, for the library's own use of the description (qore#8977)
-    private AbstractPrimaryKey getPrimaryKeyIntern() {
+    private:internal AbstractPrimaryKey getPrimaryKeyIntern() {
         if (!primaryKey) {
             l.lock();
             on_exit l.unlock();
@@ -12897,7 +12933,7 @@ my *AbstractUniqueConstraint uk = table.findUniqueConstraint("uk_table2");
     }
 
     #! findUniqueConstraint() without the check of the caller, for the library's own use of the description (qore#8977)
-    private *AbstractUniqueConstraint findUniqueConstraintIntern(string name) {
+    private:internal *AbstractUniqueConstraint findUniqueConstraintIntern(string name) {
         if (!primaryKey) {
             getPrimaryKeyIntern();
         }
@@ -12961,8 +12997,26 @@ Indexes ix = table.getIndexes();
         return getIndexesIntern();
     }
 
+    #! getIndexes() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getIndexes() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.11.0
+    */
+    private final Indexes getIndexesForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return getIndexesIntern();
+    }
+
     #! getIndexes() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Indexes getIndexesIntern() {
+    private:internal Indexes getIndexesIntern() {
         if (!indexes) {
             l.lock();
             on_exit l.unlock();
@@ -12995,7 +13049,7 @@ Indexes ix = table.getIndexes();
     }
 
     #! getForeignConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
-    private ForeignConstraints getForeignConstraintsIntern(*hash<auto> opt) {
+    private:internal ForeignConstraints getForeignConstraintsIntern(*hash<auto> opt) {
         if (!foreignConstraints) {
             l.lock();
             on_exit l.unlock();
@@ -13020,7 +13074,7 @@ Indexes ix = table.getIndexes();
     }
 
     #! getConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Constraints getConstraintsIntern() {
+    private:internal Constraints getConstraintsIntern() {
         if (!constraints) {
             l.lock();
             on_exit l.unlock();
@@ -13053,8 +13107,26 @@ Triggers trig = table.getTriggers();
         return getTriggersIntern();
     }
 
+    #! getTriggers() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getTriggers() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.11.0
+    */
+    private final Triggers getTriggersForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return getTriggersIntern();
+    }
+
     #! getTriggers() without the check of the caller, for the library's own use of the description (qore#8977)
-    private Triggers getTriggersIntern() {
+    private:internal Triggers getTriggersIntern() {
         if (!triggers) {
             l.lock();
             on_exit l.unlock();

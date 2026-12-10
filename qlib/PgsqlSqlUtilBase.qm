@@ -5770,7 +5770,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (v.typeCode() != NT_LIST) {
             return False;
         }
-        Columns cols = describeIntern();
+        Columns cols = describeForLibrary();
         foreach hash<auto> i in (row.pairIterator()) {
             *AbstractColumn col = cols{i.key} ?? cols{i.key.lwr()};
             if (!col || col.native_type != "ARRAY") {
@@ -5798,7 +5798,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         }
         *hash<auto> bound;
         foreach hash<auto> i in (row.pairIterator()) {
-            if (i.value.typeCode() == NT_LIST && isArrayColumn(describeIntern(), i.key)) {
+            if (i.value.typeCode() == NT_LIST && isArrayColumn(describeForLibrary(), i.key)) {
                 if (!exists bound) {
                     # A caller's hash can have a narrower value type (for example, hash<string, list>).
                     bound = {};
@@ -5839,7 +5839,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! returns @ref True "True" if the row has a value of an array column (issue #6695)
     private bool hasArrayColumnValue(hash<auto> row) {
-        Columns cols = describeIntern();
+        Columns cols = describeForLibrary();
         foreach string k in (keys row) {
             if (isArrayColumn(cols, k)) {
                 return True;
@@ -5870,7 +5870,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 continue;
             }
             if (!cols) {
-                cols = describeIntern();
+                cols = describeForLibrary();
             }
             if (!isArrayColumn(cols, i.key) || (i.value && i.value[0].typeCode() == NT_LIST)) {
                 return True;
@@ -8600,7 +8600,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private softlist getDropSqlImpl(*hash<auto> opt) {
-        getTriggersIntern();
+        getTriggersForLibrary();
         list l = ();
         if (opt.cascade_constraints) {
             throw "OPTION-ERROR", sprintf("%s: table drop option %y is not supported by database driver %y",

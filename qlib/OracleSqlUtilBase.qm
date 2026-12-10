@@ -5499,7 +5499,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
     private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
         if (lockedPage(info.query_hash)) {
             sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias,
-                getColumnSqlName(describeIntern().keys()[0]));
+                getColumnSqlName(describeForLibrary().keys()[0]));
             return;
         }
         doForUpdate(\sql);
@@ -6097,7 +6097,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private OracleIndex getConstraintIndex(string cname, hash<auto> ch, string iname, *string requested_scope) {
-        Indexes all_indexes = getIndexesIntern();
+        Indexes all_indexes = getIndexesForLibrary();
         if (!all_indexes.hasKey(iname)) {
             throw "CONSTRAINT-OPTION-ERROR", sprintf("Oracle constraint %y references unknown index %y", cname,
                 iname);

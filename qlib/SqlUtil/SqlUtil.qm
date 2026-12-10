@@ -633,7 +633,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::Tables "Tables" that take a datasource, and the methods that give an object the owner of another
       object of the same connection
     - the methods and members whose SQL the library writes into the statements that it builds and runs as library
-      code are final or \c private:internal (qore#9135): \c getSqlName() of every driver table class, the custom
+      code are final or \c private:internal (qore#9135), and the description objects of a table, which its SQL is
+      written from, reach a subclass only through final methods that check its caller as
+      @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" does: \c getSqlName() of every driver table class, the custom
       column operators of a table (which only
       @ref SqlUtil::AbstractTable::addCustomCopOperator() "AbstractTable::addCustomCopOperator()" adds, after its
       check of SQL text), the statement, arguments, connection and \c initOptions() of
@@ -833,8 +835,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::NativeDefaultFunctions "NativeDefaultFunctions" (see @ref sqlutil_sandbox_sql_fragments;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - code whose sandbox refuses SQL text creates no object of a table or database class that sandboxed code declares,
-      and the methods and members whose SQL the library builds and runs are final or \c private:internal (such as
-      \c getSqlName() of the drivers' table classes; see
+      the methods and members whose SQL the library builds and runs are final or \c private:internal (such as
+      \c getSqlName() of the drivers' table classes), and the description objects of a table reach a subclass only as
+      @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" gives them (see
       @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType

@@ -212,6 +212,14 @@ class T inherits Sqlite3Table {
 }",
                 "setupLibraryTableIntern",
             ),
+            "describeIntern() call": (
+                "%requires Sqlite3SqlUtil
+class T inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {}
+    auto get() { return describeIntern(); }
+}",
+                "describeIntern",
+            ),
             "RawSqlStatementOutboundMapper initOptions() override": (
                 "%requires TableMapper
 class T inherits RawSqlStatementOutboundMapper {
@@ -263,6 +271,7 @@ class T inherits RawSqlStatementOutboundMapper {
         addTestCase("PgVectorRagProvider calls its own WHERE and identifier builders", \pgVectorTest());
         addTestCase("a tenant that refuses SQL text creates no table or database object of its own class",
             \ownClassTest());
+        addTestCase("a subclass gets the description objects only as describe() gives them", \descriptionTest());
         addTestCase("the static helpers check the SQL text of their caller", \staticHelperTest());
         addTestCase("PostgreSQL: the static helpers check the SQL text of their caller", \pgsqlStaticHelperTest());
         set_return_value(main());
@@ -342,6 +351,11 @@ class T inherits RawSqlStatementOutboundMapper {
             .getAccessModifierString());
         assertEq("private:internal", Class::forName("SqlUtil::AbstractTable").getMethod("setupLibraryTableIntern")
             .getVariants()[0].getAccessModifierString());
+        foreach string m in (("describe", "getIndexes", "getPrimaryKey", "getTriggers")) {
+            Class at = Class::forName("SqlUtil::AbstractTable");
+            assertEq("private:internal", at.getMethod(m + "Intern").getVariants()[0].getAccessModifierString(), m);
+            assertTrue(at.getMethod(m + "ForLibrary").getVariants()[0].isFinal(), m);
+        }
         Class raw = Class::forName("TableMapper::RawSqlStatementOutboundMapper");
         assertTrue(raw.getMethod("initOptions").getVariants()[0].isFinal());
         foreach string m in (("m_ds", "m_sql", "m_sqlargs")) {
@@ -489,6 +503,82 @@ string sub run(AbstractDatasource ds, string kind) {
                     assertEq((1, 2), map $1.id.toInt(), hds.selectRows("select id from t_data order by id"), label);
                 }
                 hds.close();
+            }
+        }
+    }
+
+    #! the description objects of a table, which its SQL is written from, reach a subclass of a tenant only as
+    #! describe() gives them: the accessors of the drivers check such a caller as describe() does, also for a table
+    #! that the host lends it; the host gets them
+    descriptionTest() {
+        if (!have_sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + "desc.db");
+        {
+            Datasource hds(cs);
+            hds.exec("create table t_data (id integer primary key)");
+            hds.commit();
+            hds.close();
+        }
+        string src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+class T inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {}
+    # \"ok\" or the code of the error of each way to the description objects of the given table
+    static hash<string, string> get(AbstractTable t) {
+        hash<string, string> rv;
+        map rv{$1.key} = T::call($1.value), {
+            \"describe\": sub () { t.describe(); },
+            \"describeForLibrary\": sub () { t.describeForLibrary(); },
+            \"getIndexesForLibrary\": sub () { t.getIndexesForLibrary(); },
+            \"getPrimaryKeyForLibrary\": sub () { t.getPrimaryKeyForLibrary(); },
+            \"getTriggersForLibrary\": sub () { t.getTriggersForLibrary(); },
+        }.pairIterator();
+        return rv;
+    }
+    private static string call(code c) {
+        try {
+            c();
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+hash<string, string> sub run(AbstractTable t) {
+    return T::get(t);
+}
+";
+        # the host; code restricted from database access, which describe() refuses a table that it did not create; a
+        # tenant, which the core refuses the private methods of an object of the host
+        foreach string kind in (("host", "no-database", "tenant")) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (kind == "no-database" ? PO_NO_DATABASE : 0), True);
+            map p.loadModule($1), (kind == "no-database" ? () : ("sqlite3",)) + ("Sqlite3SqlUtil",);
+            p.parse(src, "desc");
+            if (kind == "tenant") {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(False);
+                sm.setRawDatasourcePolicy(True);
+                sm.setFilesystemSandboxRoot(dir);
+                sm.setIsolationDomain(sprintf("sbd-%d", ++seq));
+                p.setSandboxManager(sm);
+            }
+            # a table of the host, which the host lends the code
+            AbstractTable host_table = (new Table(new Datasource(cs), "t_data")).getTable();
+            hash<string, string> res = p.callFunction("run", host_table);
+            if (kind == "host") {
+                assertEq((map {$1: "ok"}, keys res), res, kind);
+                continue;
+            }
+            assertEq("PERMISSION-DENIED", res.describe, kind);
+            foreach string k in (keys res) {
+                if (kind == "no-database") {
+                    # each accessor of the drivers refuses it as describe() does
+                    assertEq(res.describe, res{k}, kind + ": " + k);
+                } else {
+                    assertNeq("ok", res{k}, kind + ": " + k);
+                }
             }
         }
     }
