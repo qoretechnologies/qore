@@ -482,9 +482,9 @@ QoreHashNode* FtpControlPollOperationPriv::handleSslUpgrade(ExceptionSink* xsink
 
 // --- Phase dispatch ---
 
-// returns the text of the FTP server's reply for an error message, valid in the default encoding (qore#9064): the
+// returns the text of an FTP server's reply for an error message, valid in the default encoding (qore#9064): the
 // reply is the server's bytes, and a byte that is not valid in the default encoding is escaped as \xNN
-static std::string ftp_ctrl_reply_text(const QoreStringNode* reply) {
+std::string qore_ftp_reply_text(const QoreString* reply) {
     return reply ? qore_msg_text(*reply) : std::string("no response");
 }
 
@@ -494,7 +494,7 @@ QoreHashNode* FtpControlPollOperationPriv::dispatchResponse(ExceptionSink* xsink
             // Expect 2xx greeting
             if ((last_code / 100) != 2) {
                 xsink->raiseException("FTP-CONNECT-ERROR",
-                    "FTP server reported: %s", ftp_ctrl_reply_text(*last_response).c_str());
+                    "FTP server reported: %s", qore_ftp_reply_text(*last_response).c_str());
                 setClosed();
                 return nullptr;
             }
@@ -513,7 +513,7 @@ QoreHashNode* FtpControlPollOperationPriv::dispatchResponse(ExceptionSink* xsink
             }
             if (last_code != 234) {
                 xsink->raiseException("FTPS-AUTH-ERROR",
-                    "response from FTP server: %s", ftp_ctrl_reply_text(*last_response).c_str());
+                    "response from FTP server: %s", qore_ftp_reply_text(*last_response).c_str());
                 setClosed();
                 return nullptr;
             }
@@ -528,7 +528,7 @@ QoreHashNode* FtpControlPollOperationPriv::dispatchResponse(ExceptionSink* xsink
             if (last_code != 200) {
                 xsink->raiseException("FTPS-SECURE-DATA-ERROR",
                     "response from FTP server to PBSZ 0 command: %s",
-                    ftp_ctrl_reply_text(*last_response).c_str());
+                    qore_ftp_reply_text(*last_response).c_str());
                 setClosed();
                 return nullptr;
             }
@@ -544,7 +544,7 @@ QoreHashNode* FtpControlPollOperationPriv::dispatchResponse(ExceptionSink* xsink
             if (last_code != 200) {
                 xsink->raiseException("FTPS-SECURE-DATA-ERROR",
                     "response from FTP server to PROT P command: %s",
-                    ftp_ctrl_reply_text(*last_response).c_str());
+                    qore_ftp_reply_text(*last_response).c_str());
                 setClosed();
                 return nullptr;
             }
@@ -561,7 +561,7 @@ QoreHashNode* FtpControlPollOperationPriv::dispatchResponse(ExceptionSink* xsink
             }
             if (last_code != 331) {
                 xsink->raiseException("FTP-LOGIN-ERROR",
-                    "response from FTP server: %s", ftp_ctrl_reply_text(*last_response).c_str());
+                    "response from FTP server: %s", qore_ftp_reply_text(*last_response).c_str());
                 setClosed();
                 return nullptr;
             }
@@ -576,7 +576,7 @@ QoreHashNode* FtpControlPollOperationPriv::dispatchResponse(ExceptionSink* xsink
         case FtpCtrlPhase::PASS: {
             if ((last_code / 100) != 2) {
                 xsink->raiseException("FTP-LOGIN-ERROR",
-                    "response from FTP server: %s", ftp_ctrl_reply_text(*last_response).c_str());
+                    "response from FTP server: %s", qore_ftp_reply_text(*last_response).c_str());
                 setClosed();
                 return nullptr;
             }
