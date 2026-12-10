@@ -14,10 +14,11 @@
 # the reversed objects of SchemaReverse that the host created on such a datasource.  An object on another datasource
 # that it was only lent (the host's, one of a host Program, or another tenant's) gives it neither, and a table name
 # that it gives such a table gives no other table (qore#8947).  SQL text through the DbDataProvider classes follows the
-# connection alone: a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it only on a datasource
-# that it opened itself or that the host transferred or lent to it, not on one that the host only provided, and
-# restricted code that is not a tenant gives none (qore#6578, qore#9135).  Runs on SQLite, and on PostgreSQL when
-# QORE_DB_CONNSTR_PGSQL is set.
+# connection alone: a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it there only on a
+# datasource that it opened itself or that the host transferred or lent to it, not on one that the host only provided
+# (which still gives the tenant the connection itself: tryExecRaw() of its own objects on it works), code that mixes
+# the code of two tenants gives none, and restricted code that is not a tenant gives none (qore#6578, qore#9135).
+# Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -984,9 +985,9 @@ hash<string, string> sub use_name(string name) {
                 "restricted: own datasource");
         }
         # code that mixes the code of two tenants (an object of one calls a closure of the other) uses the connections
-        # of the code that runs, the closure's, as the closure's tenant would, but gives no SQL text on them: the
-        # datasource is the closure's tenant's, not the mixed code's (qore#9135); the closure's tenant gives SQL text
-        # on its own datasource, also when its sandbox does not allow uncontrolled APIs
+        # of the code that runs, the closure's, as the closure's tenant would, but gives no SQL text on them, also on a
+        # datasource that the host lent to the closure's tenant (qore#9135); the closure's tenant gives SQL text on its
+        # own and its lent datasource, also when its sandbox does not allow uncontrolled APIs
         foreach bool strict in (False, True) {
             string kind = strict ? "strict mixed" : "mixed";
             Program a = tenant(name, kind + "-a-" + name, strict);
@@ -1002,6 +1003,22 @@ hash<string, string> sub use_name(string name) {
                 assertEq("DB-SANDBOX-ERROR", a.callFunction("call", closure),
                     kind + ": " + c + ": the other tenant");
                 bds.rollback();
+            }
+            # a datasource that the host lent to the closure's tenant: the lend is for the code of its Program alone, not
+            # for mixed code that runs a closure of that Program
+            {
+                Datasource lds = hostDatasource(connstr(name), name == "sqlite");
+                on_exit lds.rollback();
+                sqlutil_lend_datasource(lds, b);
+                on_exit sqlutil_return_datasource(lds, b);
+                foreach string c in ("sql_closure", "search_closure") {
+                    code closure = b.callFunction(c, lds);
+                    assertEq("ok", b.callFunction("call", closure), kind + ": " + c + ": lent, its own tenant");
+                    lds.rollback();
+                    assertEq("DB-SANDBOX-ERROR", a.callFunction("call", closure),
+                        kind + ": " + c + ": lent, the other tenant");
+                    lds.rollback();
+                }
             }
             # a table of the host that the closure's tenant was lent gives mixed code no other table either, and a
             # table of the tenant's own gives it the tables of its connection
@@ -1122,7 +1139,7 @@ hash<string, string> sub use_name(string name) {
         on_exit ds.rollback();
         foreach bool strict in (False, True) {
             string kind = strict ? "strict tenant" : "tenant";
-            Program p = tenant(name, "transferred-" + kind + "-" + name, True);
+            Program p = tenant(name, "transferred-" + kind + "-" + name, strict);
             # host code that the tenant calls opens a datasource for it and transfers it to it
             string cs = connstr(name);
             code provision = Datasource sub () {
@@ -1153,7 +1170,7 @@ hash<string, string> sub use_name(string name) {
             assertEq(allowed(DsUses, True), p.callFunction("use_ds", tds), kind + ": the datasource");
 
             # another tenant that the host lends the same objects is refused
-            Program q = tenant(name, "transferred-other-" + kind + "-" + name, True);
+            Program q = tenant(name, "transferred-other-" + kind + "-" + name, strict);
             hash<string, string> refused = all(DbUses, "PERMISSION-DENIED")
                 + all(("exec-sql", "sql search", "bulk sql search"), "DB-SANDBOX-ERROR");
             assertEq(refused, q.callFunction("use_db", AbstractDatabase::getDatabase(tds)),

@@ -650,11 +650,11 @@
     created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
     another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
-    @par A Tenant Gives SQL Text Only on a Connection of Its Own
-    SQL text through DbDataProvider (\c exec-sql, the \c sql search option, index expressions) follows its
-    connection: a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it on a datasource that it
-    created or that the host transferred or lent to it, and on no other (\c DB-SANDBOX-ERROR; see
-    @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+    @par SQL Text of a Tenant Through DbDataProvider Follows the Connection
+    DbDataProvider takes SQL text from a tenant only on a datasource that it created or that the host transferred or
+    lent to it (\c DB-SANDBOX-ERROR); a passed datasource still gives the tenant the connection, so a host lends
+    objects instead (see @ref sqlutil_sandbox_sql_text;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a

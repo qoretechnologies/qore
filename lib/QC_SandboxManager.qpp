@@ -4183,6 +4183,9 @@ static nothing SandboxManager::transferObjectToCaller(object obj) {
     - \a obj was created while trusted code served the code of a sandbox at the enforcement level of tenant isolation
       that does not govern \a pgm (an object made for another tenant is never handed to this one)
     - no sandbox at the enforcement level of tenant isolation governs the code of \a pgm
+    - the sandboxes of several tenants govern the code of \a pgm (sandboxes at that level with different
+      @ref sandbox_isolation_domains "isolation domains", or several without one; such as a %Program that one tenant
+      created and the host put under the sandbox of another), as each of them would own \a obj
 
     @param obj the object to hand over
     @param pgm the %Program whose code is to own \a obj

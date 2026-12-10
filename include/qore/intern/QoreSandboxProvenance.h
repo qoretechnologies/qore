@@ -127,7 +127,6 @@ private:
 
 class QoreProgram;
 class QoreObject;
-class QoreProgram;
 class ExceptionSink;
 
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
@@ -366,6 +365,9 @@ enum class QoreSandboxProgramOwnerError {
     //! a sandbox at the enforcement level of tenant isolation that does not govern the Program governed the creation
     //! of the object
     OtherSandbox,
+    //! the sandboxes at the enforcement level of tenant isolation that govern the Program's code are not those of one
+    //! tenant: they have different isolation domains, or several of them have none
+    MixedTenants,
     //! the sandboxes could not be resolved or compared for lack of memory
     NoMemory,
 };
@@ -376,7 +378,9 @@ enum class QoreSandboxProgramOwnerError {
     every Program that the same sandbox governs).  Only if such a sandbox governs \a pgm, and only for an object whose
     creation (\a creation, its provenance; nullptr for an object that trusted code created while it served no
     sandboxed code) no other sandbox at that level governed: an object created for another tenant is never handed to
-    this one.  The context is referenced for the caller and keeps the functional-domain restrictions of \a creation.
+    this one; nor is an object handed to a %Program that the sandboxes of several tenants govern (sandboxes at that
+    level with different isolation domains, or several without one), as the owner rules would give it to each of
+    them.  The context is referenced for the caller and keeps the functional-domain restrictions of \a creation.
     Fails closed (nullptr, \a err set) if the sandboxes cannot be resolved
 */
 DLLLOCAL QoreSandboxContext* qore_sandbox_program_owner_context(QoreProgram& pgm, const QoreSandboxContext* creation,

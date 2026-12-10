@@ -16845,6 +16845,21 @@ QoreSandboxContext* qore_sandbox_program_owner_context(QoreProgram& pgm, const Q
             err = QoreSandboxProgramOwnerError::NoTenantSandbox;
             return nullptr;
         }
+        // the sandboxes of one tenant only: the owner rules give the object to the code of each sandbox that the
+        // context names, so a Program that the sandboxes of several tenants govern (a Program that one tenant
+        // created and the host put under the sandbox of another) is refused (qore#9135)
+        if (target.size() > 1) {
+            std::string domain;
+            for (const QoreSandboxManager* m : target) {
+                std::string d;
+                if (QoreSandboxComposition::foldIsolationDomain(m, d) != 1
+                        || (!domain.empty() && d != domain)) {
+                    err = QoreSandboxProgramOwnerError::MixedTenants;
+                    return nullptr;
+                }
+                domain = std::move(d);
+            }
+        }
         // an object created while trusted code served sandboxed code at that level is for that code: it is handed
         // only to a Program that the same sandboxes govern
         if (creation) {

@@ -2,15 +2,18 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# SQL text that a tenant gives (DbExecSqlDataProvider, the "sql" search option of DbDataProvider, DbSelectRecordIterator
-# and DbSelectBulkRecordInterface) follows the connection alone (qore#9135): a tenant, also one whose sandbox does not
-# allow uncontrolled APIs, gives it on a datasource of its own, one that the host transferred to its Program
-# (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created) or to
-# it while it served it (SandboxManager::transferObjectToCaller()), and one that the host lent to its Program
-# (sqlutil_lend_datasource(), until it is returned); on a datasource that the host only passed to it, another tenant's,
-# or the host's, it is refused with DB-SANDBOX-ERROR, also through the tenant's own objects, while the tenant's own
-# objects still select from it.  Host code that a tenant calls is the host's code, which gives SQL text as before.
-# Restricted code that is not a tenant gives no SQL text (qore#6578), and the host gives it anywhere.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# SQL text that a tenant gives through the library (DbExecSqlDataProvider, the "sql" search option of DbDataProvider,
+# DbSelectRecordIterator and DbSelectBulkRecordInterface) follows the connection alone (qore#9135): a tenant, also one
+# whose sandbox does not allow uncontrolled APIs, gives it there on a datasource of its own, one that the host
+# transferred to its Program (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program
+# of the host created) or to it while it served it (SandboxManager::transferObjectToCaller()), and one that the host
+# lent to its Program (sqlutil_lend_datasource(), until it is returned); on a datasource that the host only passed to
+# it, another tenant's, or the host's, these paths refuse it with DB-SANDBOX-ERROR, also through the tenant's own
+# objects, while the tenant's own objects still select from it (a passed datasource still gives the tenant the
+# connection itself).  Host code that a tenant calls is the host's code, which gives SQL text as before.  A Program
+# that the sandboxes of two tenants govern gives none, also on a datasource lent to one of them.  Restricted code that
+# is not a tenant gives no SQL text (qore#6578), and the host gives it anywhere.  Runs on SQLite, and on PostgreSQL
+# when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -70,6 +73,11 @@ DatasourcePool sub provision_pool(string connstr, Program p) {
 # creates an object that runs SQL text on the datasource
 DbExecSqlDataProvider sub exec_provider(AbstractDatasource ds) {
     return new DbExecSqlDataProvider(ds);
+}
+
+# a Program that the code creates
+Program sub new_program() {
+    return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
 }
 
 # calls the code (of the host), which serves this code then
@@ -136,6 +144,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             addTestCase(db_name + ": transferred and lent datasources", \transferLendTest(), name);
             addTestCase(db_name + ": datasources of others", \refusedTest(), name);
             addTestCase(db_name + ": the host and restricted code", \notTenantTest(), name);
+            addTestCase(db_name + ": a Program of several tenants", \mixedProgramTest(), name);
         }
         set_return_value(main());
     }
@@ -242,7 +251,11 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
     }
 
     private Program program(string name, *SandboxManager sm) {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        return setupProgram(new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True), name, sm);
+    }
+
+    #! loads the modules and the code into the Program, and sets its sandbox
+    private Program setupProgram(Program p, string name, *SandboxManager sm) {
         map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
         p.parse(Source, "code");
         if (sm) {
@@ -411,6 +424,29 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             };
             assertEq(strict ? "DB-SANDBOX-ERROR" : "PERMISSION-DENIED", p.callFunction("invoke", tenant_obj_sql),
                 kind + ": the tenant's object in host code that the tenant calls");
+        }
+    }
+
+    #! a Program that one tenant created and the host put under the sandbox of another: its code mixes the code of two
+    #! tenants and gives no SQL text, on the host's datasource nor on one that the host lent to either tenant
+    mixedProgramTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenants" : "tenants";
+            Program a = tenant(name, "mixed-a-" + kind + "-" + name, strict);
+            Program c = setupProgram(a.callFunction("new_program"), name,
+                tenantSandbox(name, "mixed-b-" + kind + "-" + name, strict));
+            hash<string, string> sql = map {$1: "DB-SANDBOX-ERROR"}, SqlUses;
+            sql."may give sql" = sql."database may give sql" = "no";
+            assertEq(sql, (c.callFunction("use_sql", ds) - "select"), kind + ": the host's datasource");
+            # a lend to the Program that created it is not a lend to it
+            sqlutil_lend_datasource(ds, a);
+            {
+                on_exit sqlutil_return_datasource(ds, a);
+                assertEq(sql, (c.callFunction("use_sql", ds) - "select"), kind + ": a datasource lent to A");
+                assertEq(results("ok"), a.callFunction("use_sql", ds), kind + ": A on the datasource lent to it");
+            }
         }
     }
 

@@ -4826,6 +4826,10 @@ int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, Exception
                 xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that was created for the code "
                     "of another sandbox cannot be transferred to the Program", obj.getClassName());
                 break;
+            case QoreSandboxProgramOwnerError::MixedTenants:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' cannot be transferred to a "
+                    "Program that the sandboxes of several tenants govern", obj.getClassName());
+                break;
             case QoreSandboxProgramOwnerError::NoMemory:
                 xsink->raiseException("SANDBOX-ACCESS-ERROR", "the sandboxes of an object of class '%s' and of the "
                     "Program could not be compared (out of memory); the object is not transferred",

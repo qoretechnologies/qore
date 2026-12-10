@@ -1373,7 +1373,8 @@ authenticate();
     @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()": the sandbox that
     governs that %Program's code (at the enforcement level of tenant isolation) then owns it, for every %Program that it
     governs; the transfer is one-way, and refused for a system or shared object, an object that a sandbox owns
-    already, and an object that trusted code created while it served another sandbox (qore#9135).  The bound of the rule: an object that the code of a trusted class creates directly in a
+    already, an object that trusted code created while it served another sandbox, and a %Program that the sandboxes of
+    several tenants govern (qore#9135).  The bound of the rule: an object that the code of a trusted class creates directly in a
     method of an object that a sandbox owns, while it serves that sandbox, is that sandbox's, also if the method stores
     it in a static member or a global variable, where other code can reach it.  A copy (\c copy()) keeps the
     provenance and the owner of the object that it copies, also when trusted code makes it for the sandboxed code that
