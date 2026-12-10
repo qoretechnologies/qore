@@ -28,6 +28,9 @@
 # requires the SqlUtil module
 %requires SqlUtil >= 1.5
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 # requires the Util module
 %requires Util >= 1.0
 
@@ -3838,8 +3841,8 @@ tc.constraint_name, c1.ordinal_position", schema, name);
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
         if (exists opt.method && (opt.method.typeCode() != NT_STRING || !MssqlIndexMethods{opt.method.lwr()})) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: %y is not an index method; expecting one of: %y", iname,
-                opt.method, keys MssqlIndexMethods);
+            throw "INDEX-OPTION-ERROR", sprintf("index %y: %s is not an index method; expecting one of: %y", iname,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method), keys MssqlIndexMethods);
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
             if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
@@ -3857,8 +3860,8 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                         break;
                     }
                 default:
-                    throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %y of the index option %y is not a "
-                        "number, a boolean, a keyword or a number of minutes", iname, i.value, i.key);
+                    throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %s of the index option %y is not a "
+                        "number, a boolean, a keyword or a number of minutes", iname, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key);
             }
         }
     }
