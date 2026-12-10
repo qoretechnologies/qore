@@ -11984,6 +11984,9 @@ static bool qoreAOTWriteDefaultArgValuePayloadImpl(QoreAOTBinaryWriter& writer, 
         const char* owner_kind, const char* owner_name, const char* param_name,
         std::string* error, const std::vector<AOTLocalSlotId>* parent_locals,
         const AOTConstantReverseMap* const_reverse_map = nullptr) {
+    // Use the caller's active constant reverse map (e.g. ctx.const_reverse_map in write_slot_CLOSURE_CREATE
+    // or const_reverse_map in classifyAndWriteExprIntern) and install it on writer.const_reverse_map so both
+    // writeNativeMemberDefaultExpr() and writer.writeValue() resolve class/namespace constants to FQNs (#9021).
     const AOTConstantReverseMap* active_crm = const_reverse_map ? const_reverse_map : writer.const_reverse_map;
     AOTWriterConstReverseMapScope crm_scope(writer, active_crm);
     if (v.hasNode() && v.needsEval()) {
@@ -15863,10 +15866,6 @@ bool serializeSlotMaps(QoreAOTBinaryWriter& writer, const std::vector<AOTCompile
                 func.const_reverse_map_exclude_fqns, func.const_reverse_map_exclude_direct_fqn);
             func_const_reverse_map = &filtered_crm;
         }
-        // Install func_const_reverse_map on writer so helpers called during slot serialization (such as
-        // closure parameter defaults via qoreAOTWriteDefaultArgValuePayload / writer.writeValue) resolve
-        // class and namespace constants to their qualified FQN instead of falling back to unqualified names (#9021).
-        AOTWriterConstReverseMapScope func_crm_scope(writer, func_const_reverse_map);
 
         // Save entry start position and write size placeholder
         uint32_t entry_size_pos = writer.position();
@@ -16203,7 +16202,6 @@ bool serializeSlotMaps(QoreAOTBinaryWriter& writer, const std::vector<AOTCompile
                     func.const_reverse_map_exclude_fqns, func.const_reverse_map_exclude_direct_fqn);
                 func_const_reverse_map = &filtered_crm;
             }
-            AOTWriterConstReverseMapScope func_crm_scope(writer, func_const_reverse_map);
 
             uint32_t payload_offset = writer.position() - debug_section_start;
             uint32_t payload_start = writer.position();

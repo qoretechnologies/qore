@@ -15,18 +15,29 @@
 
 %exec-class AOTClosureParamDefaultClassConstTest
 
-#! Regression test for qore#9021: closure parameter defaults reading class constants in AOT images
+#! Regression test for qore#9021: closure parameter defaults reading class, namespace, and external constants in AOT images
 class AOTClosureParamDefaultClassConstTest inherits QUnit::Test {
     public {
-        const ModuleSource = "%modern
-module AOTClosureParamDefaultClassConstMod {
+        const HelperModuleSource = "%modern
+module AOTClosureParamDefaultHelperMod {
     version = \"1.0\";
-    desc = \"Test closure parameter defaults reading class constants in AOT images (qore#9021)\";
+    desc = \"Helper module exporting constants for qore#9021\";
     author = \"Qore Technologies, s.r.o.\";
     url = \"http://qore.org\";
     license = \"MIT\";
 }
 
+public const ExtMap = {\"e\": string sub (auto v) { return \"e:\" + v; }};
+
+public class ExtHolder {
+    public {
+        const ExtClassMap = {\"ec\": string sub (auto v) { return \"ec:\" + v; }};
+    }
+}
+";
+
+        #! Shared declarations used by both the module tests and the standalone executable test (S5)
+        const SharedDecls = "
 public class Base {
     public {
         const Inherited = {\"b\": string sub (auto v) { return \"b:\" + v; }};
@@ -37,6 +48,10 @@ public class C inherits Base {
     public {
         const Serializers = {\"a\": string sub (auto v) { return \"a:\" + v; }};
         const Plain = {\"k\": \"v\"};
+        # Closure inside a class constant initializer (S4)
+        const ClassInitClosure = string sub (string ct, hash<string, code> h = Serializers) {
+            return h{ct}(12);
+        };
     }
     private {
         const PrivMap = {\"p\": string sub (auto v) { return \"p:\" + v; }};
@@ -101,9 +116,35 @@ public class C inherits Base {
             return h{k};
         };
     }
+
+    static code mkExtConst() {
+        return string sub (string ct, hash<string, code> h = ExtMap) {
+            return h{ct}(15);
+        };
+    }
+
+    static code mkExtClassConst() {
+        return string sub (string ct, hash<string, code> h = ExtHolder::ExtClassMap) {
+            return h{ct}(16);
+        };
+    }
 }
 
 public namespace Ns {
+    public const NsMap = {\"ns\": string sub (auto v) { return \"ns:\" + v; }};
+
+    public code sub mkNsConstUnqual() {
+        return string sub (string ct, hash<string, code> h = NsMap) {
+            return h{ct}(11);
+        };
+    }
+
+    public code sub mkNsConstQual() {
+        return string sub (string ct, hash<string, code> h = Ns::NsMap) {
+            return h{ct}(11);
+        };
+    }
+
     public class NC {
         public {
             const Map = {\"n\": string sub (auto v) { return \"n:\" + v; }};
@@ -122,13 +163,35 @@ public namespace Ns {
         }
     }
 }
+
+# Closure in a top-level constant initializer (S4)
+public const TopInitClosure = string sub (string ct, hash<string, code> h = C::Serializers) {
+    return h{ct}(13);
+};
+
+# Top-level function returning a closure with a class constant default (S4)
+public code sub mkTopLevelClosure() {
+    return string sub (string ct, hash<string, code> h = C::Serializers) {
+        return h{ct}(14);
+    };
+}
 ";
 
-        const DriverScript = "%modern
-%requires AOTClosureParamDefaultClassConstMod
+        const ModuleHeader = "%modern
+%requires AOTClosureParamDefaultHelperMod
+module AOTClosureParamDefaultClassConstMod {
+    version = \"1.0\";
+    desc = \"Test closure parameter defaults reading constants in AOT images (qore#9021)\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+";
+
+        const DriverBody = "
 C c();
 code custom = string sub (auto v) { return \"x:\" + v; };
-printf(\"mod=%s\\n\", get_module_hash().AOTClosureParamDefaultClassConstMod.filename);
+code top_inline = string sub (string ct, hash<string, code> h = Ns::NsMap) { return h{ct}(17); };
 printf(\"su=%s\\n\", C::mkStaticUnqual()(\"a\"));
 printf(\"sq=%s\\n\", C::mkStaticQual()(\"a\"));
 printf(\"iu=%s\\n\", c.mkInstUnqual()(\"a\"));
@@ -140,8 +203,21 @@ printf(\"in=%s\\n\", C::mkInherited()(\"b\"));
 printf(\"pl=%s\\n\", C::mkPlain()(\"k\"));
 printf(\"nsu=%s\\n\", Ns::NC::mkUnqual()(\"n\"));
 printf(\"nsq=%s\\n\", Ns::NC::mkQual()(\"n\"));
+printf(\"nscu=%s\\n\", Ns::mkNsConstUnqual()(\"ns\"));
+printf(\"nscq=%s\\n\", Ns::mkNsConstQual()(\"ns\"));
+printf(\"cic=%s\\n\", C::ClassInitClosure(\"a\"));
+printf(\"tic=%s\\n\", TopInitClosure(\"a\"));
+printf(\"tlc=%s\\n\", mkTopLevelClosure()(\"a\"));
+printf(\"ext=%s\\n\", C::mkExtConst()(\"e\"));
+printf(\"extc=%s\\n\", C::mkExtClassConst()(\"ec\"));
+printf(\"topi=%s\\n\", top_inline(\"ns\"));
 printf(\"ov=%s\\n\", C::mkStaticUnqual()(\"x\", {\"x\": custom}));
 ";
+
+        const DriverScript = "%modern
+%requires AOTClosureParamDefaultClassConstMod
+printf(\"mod=%s\\n\", get_module_hash().AOTClosureParamDefaultClassConstMod.filename);
+" + DriverBody;
 
         const ExpectedBody = "su=a:1
 sq=a:2
@@ -154,6 +230,14 @@ in=b:8
 pl=v
 nsu=n:9
 nsq=n:10
+nscu=ns:11
+nscq=ns:11
+cic=a:12
+tic=a:13
+tlc=a:14
+ext=e:15
+extc=ec:16
+topi=ns:17
 ov=x:1
 ";
     }
@@ -199,9 +283,9 @@ ov=x:1
 
     sourceModeTest(string mode) {
         TmpDir tmp("qore-aot-9021-src-");
-        string mod_path = tmp.path + DirSep + "AOTClosureParamDefaultClassConstMod.qm";
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultHelperMod.qm", HelperModuleSource);
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultClassConstMod.qm", ModuleHeader + SharedDecls);
         string drv_path = tmp.path + DirSep + "driver.qr";
-        writeFile(mod_path, ModuleSource);
         writeFile(drv_path, DriverScript);
 
         hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
@@ -217,11 +301,19 @@ ov=x:1
         string qmod_dir = tmp.path + DirSep + "qmod";
         mkdir(src_dir);
         mkdir(qmod_dir);
+        string helper_qm = src_dir + DirSep + "AOTClosureParamDefaultHelperMod.qm";
+        string helper_qmod = qmod_dir + DirSep + "AOTClosureParamDefaultHelperMod.qmod";
         string mod_path = src_dir + DirSep + "AOTClosureParamDefaultClassConstMod.qm";
         string qmod_path = qmod_dir + DirSep + "AOTClosureParamDefaultClassConstMod.qmod";
         string drv_path = tmp.path + DirSep + "driver.qr";
-        writeFile(mod_path, ModuleSource);
+        writeFile(helper_qm, HelperModuleSource);
+        writeFile(mod_path, ModuleHeader + SharedDecls);
         writeFile(drv_path, DriverScript);
+
+        hash<ExecModeHarness::ModeRunResult> hres = ExecModeHarness::run_command(
+            sprintf("%s %s --module --strip-source -O3 -o %s %s", envPrefix(src_dir), qcc_bin, helper_qmod, helper_qm));
+        assertEq(0, hres.rc, sprintf("qcc helper --module exit 0 (stderr=%y)", hres.stderr));
+        assertTrue(is_file(helper_qmod), "compiled helper .qmod exists");
 
         hash<ExecModeHarness::ModeRunResult> cres = ExecModeHarness::run_command(
             sprintf("%s %s --module --strip-source -O3 -o %s %s", envPrefix(src_dir), qcc_bin, qmod_path, mod_path));
@@ -237,84 +329,10 @@ ov=x:1
 
     aotExecutableTest() {
         TmpDir tmp("qore-aot-9021-exe-");
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultHelperMod.qm", HelperModuleSource);
         string script_path = tmp.path + DirSep + "standalone.qr";
         string exe_path = tmp.path + DirSep + "standalone";
-        string script = "%modern
-class Base {
-    public {
-        const Inherited = {\"b\": string sub (auto v) { return \"b:\" + v; }};
-    }
-}
-class C inherits Base {
-    public {
-        const Serializers = {\"a\": string sub (auto v) { return \"a:\" + v; }};
-        const Plain = {\"k\": \"v\"};
-    }
-    private {
-        const PrivMap = {\"p\": string sub (auto v) { return \"p:\" + v; }};
-    }
-    static code mkStaticUnqual() {
-        return string sub (string ct, hash<string, code> h = Serializers) { return h{ct}(1); };
-    }
-    static code mkStaticQual() {
-        return string sub (string ct, hash<string, code> h = C::Serializers) { return h{ct}(2); };
-    }
-    code mkInstUnqual() {
-        return string sub (string ct, hash<string, code> h = Serializers) { return h{ct}(3); };
-    }
-    code mkInstQual() {
-        return string sub (string ct, hash<string, code> h = C::Serializers) { return h{ct}(4); };
-    }
-    static code mkNestedUnqual() {
-        code outer = code sub () {
-            return string sub (string ct, hash<string, code> h = Serializers) { return h{ct}(5); };
-        };
-        return outer();
-    }
-    static code mkNestedQual() {
-        code outer = code sub () {
-            return string sub (string ct, hash<string, code> h = C::Serializers) { return h{ct}(6); };
-        };
-        return outer();
-    }
-    static code mkPrivate() {
-        return string sub (string ct, hash<string, code> h = PrivMap) { return h{ct}(7); };
-    }
-    static code mkInherited() {
-        return string sub (string ct, hash<string, code> h = Inherited) { return h{ct}(8); };
-    }
-    static code mkPlain() {
-        return string sub (string k, hash<string, string> h = Plain) { return h{k}; };
-    }
-}
-namespace Ns {
-    class NC {
-        public {
-            const Map = {\"n\": string sub (auto v) { return \"n:\" + v; }};
-        }
-        static code mkUnqual() {
-            return string sub (string ct, hash<string, code> h = Map) { return h{ct}(9); };
-        }
-        static code mkQual() {
-            return string sub (string ct, hash<string, code> h = Ns::NC::Map) { return h{ct}(10); };
-        }
-    }
-}
-C c();
-code custom = string sub (auto v) { return \"x:\" + v; };
-printf(\"su=%s\\n\", C::mkStaticUnqual()(\"a\"));
-printf(\"sq=%s\\n\", C::mkStaticQual()(\"a\"));
-printf(\"iu=%s\\n\", c.mkInstUnqual()(\"a\"));
-printf(\"iq=%s\\n\", c.mkInstQual()(\"a\"));
-printf(\"nu=%s\\n\", C::mkNestedUnqual()(\"a\"));
-printf(\"nq=%s\\n\", C::mkNestedQual()(\"a\"));
-printf(\"pr=%s\\n\", C::mkPrivate()(\"p\"));
-printf(\"in=%s\\n\", C::mkInherited()(\"b\"));
-printf(\"pl=%s\\n\", C::mkPlain()(\"k\"));
-printf(\"nsu=%s\\n\", Ns::NC::mkUnqual()(\"n\"));
-printf(\"nsq=%s\\n\", Ns::NC::mkQual()(\"n\"));
-printf(\"ov=%s\\n\", C::mkStaticUnqual()(\"x\", {\"x\": custom}));
-";
+        string script = "%modern\n%requires AOTClosureParamDefaultHelperMod\n" + SharedDecls + DriverBody;
         writeFile(script_path, script);
 
         hash<ExecModeHarness::ModeRunResult> cres = ExecModeHarness::run_command(
