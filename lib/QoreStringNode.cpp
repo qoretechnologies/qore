@@ -294,7 +294,8 @@ QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, Except
         targ->deref();
         return 0;
     }
-    if (nccs != QCS_UTF8 && targ->size()) {
+    // tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE (only a generic target can have one)
+    if (nccs != QCS_UTF8 && targ->size() && qore_encoding_private::get(*nccs)->isGenericUnicode()) {
         qore_string_private::get(*targ)->encoding = qore_encoding_private::get(*nccs)->getPartEncoding(
             nccs, nullptr, 0, targ->c_str(), targ->size(), false);
     }
@@ -306,7 +307,7 @@ QoreStringNode::QoreStringNode(const char* str, const QoreEncoding* from, const 
         ExceptionSink* xsink) : SimpleValueQoreNode(NT_STRING), QoreString(to) {
     qore_string_private::get(*this)->owning_node = this;
     if (!qore_string_private::convert_encoding_intern(str, ::strlen(str), from, *this, to, xsink)
-            && to != QCS_UTF8 && priv->len) {
+            && to != QCS_UTF8 && priv->len && qore_encoding_private::get(*to)->isGenericUnicode()) {
         priv->encoding = qore_encoding_private::get(*to)->getPartEncoding(
             to, nullptr, 0, c_str(), priv->len, false);
     }
