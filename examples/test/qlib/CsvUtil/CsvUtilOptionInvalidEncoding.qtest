@@ -25,6 +25,8 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
     constructor() : QUnit::Test("CsvUtilOptionInvalidEncoding", "1.0") {
         addTestCase("option names", \optionNames());
         addTestCase("option values", \optionValues());
+        addTestCase("time zones and number formats", \timeZonesAndFormats());
+        addTestCase("field descriptions", \fieldDescriptions());
         set_return_value(main());
     }
 
@@ -66,6 +68,73 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
         checkException("CSVFILEWRITER-ERROR", "writer quote_types valid", getError(sub () {
             new CsvFileWriter("/dev/null", {"quote_types": ("zz",)});
         }), "^unknown type \"zz\" in option \"quote_types\" \\(known types: ");
+    }
+
+    #! the time zone and the number format options of the writers and the iterators: the time zone was written with
+    #! "%y", and taking the length of a number format that is not valid in its encoding raised INVALID-ENCODING
+    timeZonesAndFormats() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("CSVFILEWRITER-ERROR", "writer timezone not a string " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"timezone": (str,)});
+            }), "^expecting a string value to option \"timezone\"; got a list that holds " + Value
+                + " \\(type list\\) instead$");
+            checkException("CSVFILEWRITER-ERROR", "writer timezone " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"timezone": str});
+            }), "^invalid time zone " + Value + " given for option \"timezone\": ");
+            checkException("CSVFILEWRITER-ERROR", "writer number_format " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"number_format": str});
+            }), "^invalid number format " + Value + " in option \"number_format\": it is not valid in its encoding; ");
+            checkException("ABSTRACTCSVITERATOR-ERROR", "iterator number_format " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"number_format": str});
+            }), "^invalid number format " + Value + " in option \"number_format\": it is not valid in its encoding; ");
+        }
+        # valid values are given and accepted as before
+        checkException("CSVFILEWRITER-ERROR", "writer timezone valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"timezone": "Zz/Zz"});
+        }), "^invalid time zone \"Zz/Zz\" given for option \"timezone\": ");
+        checkException("CSVFILEWRITER-ERROR", "writer number_format valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"number_format": ".."});
+        }), "^invalid number format \"..\" in option \"number_format\": the thousands and decimal separators are ");
+        assertEq("CsvFileWriter", new CsvFileWriter("/dev/null", {"timezone": "Europe/Prague",
+            "number_format": ".,2"}).className());
+    }
+
+    #! the field descriptions of the writers and the iterators: a field type that is not valid in its encoding raised
+    #! when it was looked up, and the names and the values were written with "%y"
+    fieldDescriptions() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("CSV-TYPE-ERROR", "field type " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": str}});
+            }), "unknown field type " + Value + " for field \"a\" \\(supported types: ");
+            checkException("CSV-TYPE-ERROR", "field type attribute " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"fields": {"a": {"type": str}}});
+            }), "unknown field type " + Value + " for field \"a\" \\(supported types: ");
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field number format " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": {"type": "int", "format": str}}});
+            }), "invalid number format " + Value + " in .*the \"format\" attribute of field \"a\": it is not valid "
+                "in its encoding; ");
+        }
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field attribute name", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": {key: 1}}});
+        }), "unknown field attribute value " + Name + " given for field \"a\" \\(supported attribute values: ");
+        checkException("CSV-TYPE-ERROR", "field name", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {key: "zz"}});
+        }), "unknown field type \"zz\" for field " + Name + " \\(supported types: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field name of an attribute", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {key: {"zz": 1}}});
+        }), "unknown field attribute value \"zz\" given for field " + Name + " \\(supported attribute values: ");
+        # valid values are given and accepted as before
+        checkException("CSV-TYPE-ERROR", "field type valid", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": "zz"}});
+        }), "unknown field type \"zz\" for field \"a\" \\(supported types: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field attribute valid", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": {"zz": 1}}});
+        }), "unknown field attribute value \"zz\" given for field \"a\" \\(supported attribute values: ");
+        assertEq("CsvDataIterator", new CsvDataIterator("1,2", {"fields": {"a": {"type": "int", "format": ".,2"},
+            "b": "string"}}).className());
     }
 
     #! checks an error: its code and its message, which is valid in its encoding

@@ -412,14 +412,14 @@ public namespace CsvUtil {
                     }
                     case "timezone": {
                         if (i.value.typeCode() != NT_STRING) {
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead",
-                                i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %y; got %s (type %s) instead",
+                                i.key, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         }
                         try {
                             timezone = new TimeZone(i.value);
                         } catch (hash<ExceptionInfo> ex) {
-                            throw errname, sprintf("invalid time zone %y given for option %y: %s: %s", i.value, i.key,
-                                ex.err, ex.desc);
+                            throw errname, sprintf("invalid time zone %s given for option %y: %s: %s",
+                                DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key, ex.err, ex.desc);
                         }
                         break;
                     }

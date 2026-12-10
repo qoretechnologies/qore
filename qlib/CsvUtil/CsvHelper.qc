@@ -103,7 +103,10 @@ class CsvHelper {
     */
     private checkNumberFormat(string fmt, string what) {
         string err;
-        if (!fmt.length()) {
+        # a string that is not valid in its encoding is refused before its length is taken, which would raise
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(fmt)) {
+            err = "it is not valid in its encoding";
+        } else if (!fmt.length()) {
             err = "it is empty";
         } else if (fmt[0] =~ /^[0-9+-]$/ || (fmt.length() > 1 && fmt[1] =~ /^[0-9+-]$/)) {
             err = "a separator cannot be a digit or a sign";
@@ -113,8 +116,9 @@ class CsvHelper {
             err = "the number of decimals after the separators must be digits";
         }
         if (err) {
-            throw errname, sprintf("invalid number format %y in %s: %s; expecting the thousands separator, optionally "
-                "followed by the decimal separator and the number of decimals (ex: \".,2\")", fmt, what, err);
+            throw errname, sprintf("invalid number format %s in %s: %s; expecting the thousands separator, optionally "
+                "followed by the decimal separator and the number of decimals (ex: \".,2\")",
+                DataProvider::AbstractDataProvider::getErrorValue(fmt), what, err);
         }
     }
 
@@ -156,8 +160,11 @@ class CsvHelper {
 
     #! validate field type
     private checkType(string fld_errs, string key, string value) {
-        if (!Types{value})
-            throw "CSV-TYPE-ERROR", sprintf("%s: unknown field type %y for field %y (supported types: %y)", fld_errs, value, key, Types.keys());
+        # a type that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(value) || !Types{value})
+            throw "CSV-TYPE-ERROR", sprintf("%s: unknown field type %s for field %s (supported types: %y)", fld_errs,
+                DataProvider::AbstractDataProvider::getErrorValue(value),
+                DataProvider::AbstractDataProvider::getErrorName(key), Types.keys());
     }
 
     # get spec from options.fields for old Csv. Check spec param for new Csv
@@ -247,7 +254,10 @@ class CsvHelper {
                                 }
                             }
                             if (!found) {
-                                throw errname, sprintf("%s: unknown field attribute value %y given for field %y (supported attribute values: %y)", fld_errs, fh.key, hi.key, FieldAttrs);
+                                throw errname, sprintf("%s: unknown field attribute value %s given for field %s "
+                                    "(supported attribute values: %y)", fld_errs,
+                                    DataProvider::AbstractDataProvider::getErrorName(fh.key),
+                                    DataProvider::AbstractDataProvider::getErrorName(hi.key), FieldAttrs);
 
                             }
                         }
@@ -266,8 +276,8 @@ class CsvHelper {
                         # "format" is a date mask for dates and a number format for numbers
                         if (exists h.format) {
                             if (NumberFormatTypes{base_type}) {
-                                checkNumberFormat(h.format, sprintf("%s: the \"format\" attribute of field %y",
-                                    fld_errs, hi.key));
+                                checkNumberFormat(h.format, sprintf("%s: the \"format\" attribute of field %s",
+                                    fld_errs, DataProvider::AbstractDataProvider::getErrorName(hi.key)));
                             } else if (base_type != "date") {
                                 throw errname, sprintf("%s: field %y is type %y, but the \"format\" attribute was "
                                     "also given, which is only valid for \"date\", \"int\", \"float\", and "
