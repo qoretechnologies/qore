@@ -31,7 +31,7 @@
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
-%requires Util
+%requires Util >= 3.0
 %requires json
 %requires HttpServerUtil >= 1.6
 
@@ -605,7 +605,7 @@ printf("%y\n", result.extracted_data[0].data);
                     r = extractRequest("GET", target, NOTHING, NOTHING, left, job_info);
                 } catch (hash<ExceptionInfo> ex) {
                     # ex.arg is read as a hash: it is of any type for an exception of another origin (qore#9047)
-                    hash<auto> poll_arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                    hash<auto> poll_arg = get_exception_arg_hash(ex.arg);
                     if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !poll_arg."transient") {
                         rethrow;
                     }
@@ -660,7 +660,7 @@ printf("%y\n", result.extracted_data[0].data);
                     "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
                     job_info + {
-                        "last_status": (ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {}).last_status.status,
+                        "last_status": get_exception_arg_hash(ex.arg).last_status.status,
                         "last_error": last_error,
                     };
             }
@@ -754,7 +754,7 @@ printf("%y\n", result.extracted_data[0].data);
     */
     static throwExtractError(hash<ExceptionInfo> ex, *hash<auto> job_info) {
         # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash (qore#9047)
-        hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> exarg = get_exception_arg_hash(ex.arg);
         int status_code = exarg.status_code.typeCode() == NT_INT ? exarg.status_code : 0;
         auto body = exarg.body;
         *string code = body.typeCode() == NT_HASH && body.code.typeCode() == NT_STRING ? body.code : NOTHING;

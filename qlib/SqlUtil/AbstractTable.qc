@@ -6055,6 +6055,7 @@ AbstractSQLStatement i = table.getRowIterator(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
     */
@@ -6106,6 +6107,7 @@ AbstractSQLStatement i = table.getRowIterator();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
     */
@@ -6131,6 +6133,7 @@ AbstractSQLStatement i = table.getStatement(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
@@ -6157,6 +6160,7 @@ AbstractSQLStatement i = table.getStatement();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
@@ -6193,6 +6197,9 @@ hash<SqlResultInfo> info = table.getStatementWithInfo(sh);
           object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or
           @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any
           database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread
+          is not already in a transaction, a transaction is started implicitly and rolled back automatically if
+          preparing or executing the statement fails
 
         @see getStatementNoExecWithInfo()
 

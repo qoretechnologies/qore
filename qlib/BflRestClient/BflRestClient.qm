@@ -25,6 +25,7 @@
 %requires qore >= 2.0
 %modern
 
+%requires Util >= 3.0
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo

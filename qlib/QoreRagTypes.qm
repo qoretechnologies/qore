@@ -25,6 +25,7 @@
 %requires qore >= 2.0
 %modern
 
+%requires Util >= 3.0
 %requires reflection
 %requires RestClientIo
 
@@ -772,7 +773,7 @@ hash<auto> resp = limiter.call(<RateLimitedCallInfo>{
             } catch (hash<ExceptionInfo> ex) {
                 settle(ticket);
                 # ex.arg is of any type: only a hash is read (qore#9047)
-                hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                hash<auto> exarg = get_exception_arg_hash(ex.arg);
                 if (ex.err != "REST-RESPONSE-ERROR" || exarg.status_code != 429) {
                     rethrow;
                 }

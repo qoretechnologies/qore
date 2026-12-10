@@ -188,6 +188,7 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
         addTestCase("requests without trailers", \testNoTrailers());
         addTestCase("setTrailers() errors", \testErrors());
         addTestCase("refused trailer fields", \testRefused());
+        addTestCase("gRPC and non-ASCII trailer fields are sent", \testSent());
         set_return_value(main());
     }
 
@@ -231,6 +232,21 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
     globalTearDown() {
         if (server) {
             server.stop();
+        }
+    }
+
+    testSent() {
+        # the fields of gRPC (a status, a message and a binary status in base64) and a non-ASCII UTF-8 value are
+        # end-to-end trailer fields, and arrive on every protocol
+        hash<string, string> trailers = {
+            "grpc-status": "0",
+            "grpc-message": "deadline exceeded",
+            "grpc-status-details-bin": "CAASAm9r",
+            "x-u": "caf\u00e9 \u65e5\u672c",
+        };
+        foreach hash<auto> i in (urls.pairIterator()) {
+            assertEq("part1-part2|grpc-message=deadline exceeded,grpc-status=0,grpc-status-details-bin=CAASAm9r,"
+                "x-u=caf\u00e9 \u65e5\u672c", send(i.key, i.value, "/buffered", trailers), i.key);
         }
     }
 
@@ -300,16 +316,41 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
             ({"X-T": "zqv\rx"}, "control character"),
             ({"X-T": "zqv" + (<00>).toString() + "x"}, "nul|control character"),
             ({"X-T": "zqv" + chr(1)}, "control character"),
+            # a NEL character, which some parsers read as a line end, as by the text rule of header values (qore#9022)
+            ({"X-T": "zqv" + binary_to_string(<c285>, "UTF-8")}, "nel"),
             ({"X-T\r\nX-Zqv": "1"}, "not an HTTP token"),
             ({"zqv: x": "1"}, "not an HTTP token"),
             ({":path": "/zqv"}, "not an HTTP token"),
-            ({"": "zqv"}, "not an HTTP token"),
+            # an empty name is refused as empty, with no offset, by the stream handle and by each C++ writer
+            ({"": "zqv"}, "^an HTTP trailer field name is empty \\(0 bytes\\); a name is an HTTP token$"),
             # fields that frame or route the message or are specific to the connection
             ({"Content-Length": "zqv"}, "content-length"),
             ({"transfer-encoding": "zqv"}, "transfer-encoding"),
             ({"HOST": "zqv"}, "host"),
             ({"Trailer": "zqv"}, "trailer"),
             ({"Connection": "zqv"}, "connection"),
+            ({"TE": "zqv"}, "['\"]te['\"]"),
+            ({"Upgrade": "zqv"}, "['\"]upgrade['\"]"),
+            ({"Keep-Alive": "zqv"}, "['\"]keep-alive['\"]"),
+            ({"proxy-connection": "zqv"}, "['\"]proxy-connection['\"]"),
+            # a variant that a server mapping "_" (or other characters) to "-" reads as the field
+            ({"Content_Length": "zqv"}, "['\"]content-length['\"]"),
+            ({"Transfer_Encoding": "zqv"}, "['\"]transfer-encoding['\"]"),
+            ({"content.length": "zqv"}, "['\"]content-length['\"]"),
+            ({"Proxy_Connection": "zqv"}, "['\"]proxy-connection['\"]"),
+            # fields that are processed before the content: authentication, request modifiers and content metadata
+            # (RFC 9110 section 6.5.1)
+            ({"Authorization": "zqv"}, "['\"]authorization['\"]"),
+            ({"Proxy-Authorization": "zqv"}, "['\"]proxy-authorization['\"]"),
+            ({"Cookie": "zqv"}, "['\"]cookie['\"]"),
+            ({"Expect": "zqv"}, "['\"]expect['\"]"),
+            ({"Max-Forwards": "zqv"}, "['\"]max-forwards['\"]"),
+            ({"Range": "zqv"}, "['\"]range['\"]"),
+            ({"If-None-Match": "zqv"}, "['\"]if-none-match['\"]"),
+            ({"Cache-Control": "zqv"}, "['\"]cache-control['\"]"),
+            ({"Content-Type": "zqv"}, "['\"]content-type['\"]"),
+            ({"Content-Encoding": "zqv"}, "['\"]content-encoding['\"]"),
+            ({"Content_Encoding": "zqv"}, "['\"]content-encoding['\"]"),
         );
     }
 

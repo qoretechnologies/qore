@@ -1194,6 +1194,12 @@
     character other than horizontal tab, and FTP commands, remote paths, user names and passwords cannot contain CR
     or LF; such a string raises the API's error before anything is sent; see @ref string_line_characters.
 
+    @par HTTP/1.1 Trailer Sections Sent With a Socket Are Checked as Over HTTP/2 and HTTP/3
+    A trailer field sent with @ref Qore::Socket::sendHTTPChunkedBodyTrailer() "Socket::sendHTTPChunkedBodyTrailer()"
+    or a trailer callback whose name is not an HTTP token, or that frames or routes the message, is specific to the
+    connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
+    \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
@@ -1845,6 +1851,12 @@
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Notification of Abandoned Protocol Upgrades
+    @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
+    called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
+    was never started, so that the handler can release what it reserved for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
@@ -3196,6 +3208,9 @@
       - see @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
+      - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
+        handler whose protocol upgrade or extended \c CONNECT stream it did not start
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - a streamed HTTP/2 or HTTP/3 response to a client that takes nothing for the stall time fails with
         \c STREAM-SEND-TIMEOUT; the new listener option
         @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate" sets a minimum rate (see
@@ -3236,6 +3251,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+        "AbstractHttpRequestHandler::upgradeAbandoned()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - see @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -3500,6 +3518,10 @@
       - the @ref select_option_forshare "forshare" select option acquires shared row locks on PostgreSQL, MySQL and
         MariaDB, and raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax
         (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+      - @ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+        @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
+        @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
+        on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
       - see @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
@@ -3510,6 +3532,12 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
+        exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
+      - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
+        \c INVALID-MEMBER, for an exception, a source exception or a chained exception that is a hashdecl instance
+        without the members of an exception, and a chained exception that is not a hash ends the chain instead of
+        raising \c RUNTIME-TYPE-ERROR (see @ref util_3_0)
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
       - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that

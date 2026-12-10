@@ -233,8 +233,7 @@ public class ClickFunnelsDataProviderBase inherits DataProvider::AbstractDataPro
 
     #! Returns an enriched error description that includes the API error message if available
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
-        # ex.arg is of any type (a hashdecl instance or an object has no such members): read a hash copy (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         if (arg.body.error.val()) {
             return sprintf("%s: %s", ex.desc, arg.body.error);
         }

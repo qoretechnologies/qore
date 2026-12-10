@@ -2841,25 +2841,84 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
-    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the exception, as a header can carry credentials
-    (ex: \c Authorization or \c Cookie)
+    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the
+    exception, as a header can carry credentials (ex: \c Authorization or \c Cookie), and the error of a value names
+    the field only if its name is an ASCII HTTP token, as a name given as <tt>"name: value"</tt> can
+    carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
+    allowed; the error of a name that has a control or NEL character gives only its length and the offset of that
+    character, as over HTTP/2 and HTTP/3
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
 
+//! checks the name and value of an HTTP/2 or HTTP/3 header field to be sent, which are UTF-8 text
+/** The name is checked by q_check_http_field_name(), with pseudo-header fields allowed for a \a request; the value
+    cannot contain NUL, NEL or other control characters than horizontal tab, by the text rule of
+    q_check_http_string() for a string in UTF-8; neither is shown in the exception, as a header can carry credentials
+    (ex: \c Authorization or \c Cookie), and so can a name given as <tt>"name: value"</tt>: the error of a value
+    names the field only if its name is an ASCII HTTP token (or ":" and a token), and otherwise gives only the length
+    of the name and the offset of its first byte that is not allowed
+
+    @return 0 if the field can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_field(const char* name, size_t name_len, const char* value, size_t value_len,
+        bool request, const char* err, ExceptionSink* xsink);
+
+//! sets \a desc to the error of an HTTP header value that cannot be converted from its encoding to UTF-8
+/** The field is named only if its name is an ASCII HTTP token (the error can be made before the name is checked);
+    the value is not given
+*/
+DLLLOCAL void q_http_header_text_error(std::string& desc, const char* name, size_t name_len, const QoreEncoding* enc);
+
+//! checks the name of an HTTP header field to be sent
+/** The name must be an ASCII HTTP token (RFC 9110 section 5.6.2; RFC 9113 section 8.2.1 and RFC 9114 section 4.2
+    for HTTP/2 and HTTP/3, whose sessions send it in lower case), on every protocol.  A pseudo-header field name
+    (\c ":authority", \c ":method", \c ":path", \c ":protocol" or \c ":scheme") is allowed only if \a pseudo_ok
+    (the fields of an HTTP/2 or HTTP/3 request).  No character of the name is given in the exception, only its length
+    and the offset of its first byte that is not allowed.
+
+    @return 0 if the name can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
+        ExceptionSink* xsink);
+
+//! checks the fields of an HTTP/2 or HTTP/3 header block to be submitted, with q_check_http_field()
+/** Every request, response and push promise that Http2Session and QuicSession submit is checked here, whichever API
+    gives it (the Socket class, the poll operations and the client connections), so that a CR or LF in a field cannot
+    reach an intermediary that writes the message to HTTP/1.1, where it would end the field and start another one
+
+    @param headers a range of name and value pairs of std::string, pseudo-header fields included
+    @param request true for the fields of a request, which can have the pseudo-header fields of a request (see
+    q_check_http_field_name()); false for a response or push promise, which can have none
+
+    @return 0 if the fields can be sent, -1 if not and an exception was raised
+*/
+template<typename HeaderRange>
+DLLLOCAL int q_check_http_fields(const HeaderRange& headers, bool request, ExceptionSink* xsink) {
+    for (const auto& h : headers) {
+        if (q_check_http_field(h.first.data(), h.first.size(), h.second.data(), h.second.size(), request,
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 //! checks a field of an HTTP trailer section to be sent
-/** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message or is
-    specific to the connection (RFC 9110 section 6.5.1); the value cannot contain NUL or other control characters
-    than horizontal tab (see q_check_http_text()).  Neither a name that is not a token nor a value is given in the
-    exception.
+/** The name must be an HTTP token (RFC 9110 section 5.6.2) and not a field that frames or routes the message, is
+    specific to the connection, or carries authentication, a request modifier or content metadata (RFC 9110 section
+    6.5.1), or a variant of one of their names in other characters than letters and digits (ex: \c Content_Length);
+    the value, which is UTF-8 text, cannot contain NUL, NEL or other control characters than horizontal tab (the
+    text rule of q_check_http_string()).  Neither a name that is not a token nor a value is given in the exception.
 
     @return 0 if the field can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_trailer_field(const char* name, size_t name_len, const char* value, size_t value_len,
         const char* err, ExceptionSink* xsink);
 
-//! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written
+//! checks the fields of an HTTP trailer section to be sent, with their values converted to strings as written and
+//! checked as text in their encoding (q_check_http_string())
 /** @see q_check_http_trailer_field()
 */
 DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err, ExceptionSink* xsink);

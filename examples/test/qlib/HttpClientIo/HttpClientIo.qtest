@@ -1184,8 +1184,9 @@ class HttpClientIoTest inherits QUnit::Test {
             },
             NOTHING, "submitHttp2Request with empty :method should throw");
 
-        # A control with an empty C-string prefix is empty at the submission boundary.
-        assertThrows("HTTP2-ERROR", ":method.*missing",
+        # a control is kept whole, so that a NUL character in it is refused, not cut, when the session submits the
+        # request (qore#9020)
+        assertThrows("HTTP-HEADER-ERROR", "':method' value contains a NUL character",
             sub () {
                 sock.submitHttp2Request({":method": binary_to_string(<00474554>, "UTF-8"), ":path": "/test"});
             });

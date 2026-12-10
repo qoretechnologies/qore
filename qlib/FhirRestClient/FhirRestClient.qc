@@ -1099,7 +1099,7 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
 
         # the argument may be a typed hash (ex: RestClient::RestResponseInfo), which cannot be accessed with keys
         # that it does not declare
-        hash<auto> arg = {} + ex.arg;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         # RestClientIo raises the decoded body; RestClient raises it in "deserialized_body"
         foreach auto body in ((arg.body, arg.deserialized_body)) {
             if (body.typeCode() == NT_HASH && body.resourceType == "OperationOutcome") {

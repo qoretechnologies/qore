@@ -33,7 +33,7 @@
 # enable all warnings
 
 %requires(reexport) reflection
-%requires(reexport) Util
+%requires(reexport) Util >= 3.0
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
 %requires(reexport) Logger

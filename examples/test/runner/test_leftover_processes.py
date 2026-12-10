@@ -204,19 +204,34 @@ class LeftoverProcessesTest(unittest.TestCase):
             self.assertIn("sleep 304", result.output)
 
 
-def write_fake_podman(tree, log):
+def write_fake_podman(tree, log, rm_rc=0, inspect_rc=0):
     """A podman that records its arguments in the log and runs nothing
 
-    Its "run" succeeds and prints a container ID, as "podman run -d" does, but starts no server.
+    Its "run" succeeds and prints a container ID, as "podman run -d" does, but starts no server; "port" gives port 1
+    of the loopback address, where nothing listens, so that a connection to it is refused at once; and "inspect"
+    gives the state of a container that has exited, so that the readiness probe of the test stops after its first
+    attempt instead of waiting for its time limit.  "rm" exits with rm_rc, and "inspect" fails with inspect_rc
+    unless it is 0.
     """
+    inspect = "echo exited; exit 0" if not inspect_rc else f"echo 'Error: no container' >&2; exit {inspect_rc}"
     tree.write_script("podman", f"""\
         #!/bin/sh
         echo "$*" >> '{log}'
         case "$1" in
             run) echo 0123456789abcdef; exit 0 ;;
+            port) echo 127.0.0.1:1; exit 0 ;;
+            inspect) {inspect} ;;
+            rm) echo "fake removal failure" >&2; exit {rm_rc} ;;
         esac
         exit 1
         """)
+
+
+def nginx_image_store(home):
+    """Writes a local image store that has the nginx:alpine image of RestClientPoolPerf.qtest"""
+    store = home / ".local/share/containers/storage/vfs-images"
+    store.mkdir(parents=True)
+    (store / "images.json").write_text('[{"id":"abc","names":["docker.io/library/nginx:alpine"]}]')
 
 
 @unittest.skipUnless(HAVE_QORE, f"no qore build in {BUILD_DIR} (QORE_TEST_BUILD_DIR)")
@@ -228,11 +243,11 @@ class PodmanTestWithoutImageTest(unittest.TestCase):
     so the result does not depend on the qore or the modules that the host has installed or on the environment.
     """
 
-    def run_qtest(self, home_setup=None):
+    def run_qtest(self, home_setup=None, rm_rc=0, inspect_rc=0):
         with tempfile.TemporaryDirectory(prefix="qore-runner-podman-") as directory:
             tree = RunnerTree(directory, qore=True)
             log = tree.root / "podman.log"
-            write_fake_podman(tree, log)
+            write_fake_podman(tree, log, rm_rc, inspect_rc)
             home = tree.root / "home"
             home.mkdir()
             if home_setup:
@@ -264,19 +279,45 @@ class PodmanTestWithoutImageTest(unittest.TestCase):
     def test_store_with_the_image_runs_podman(self):
         # the other side of the check: the image is there, so the test does start its container (here, a fake one that
         # starts nothing), and removes it again at the end; as the container runtime and the image are there, a server
-        # that never answers the readiness probe fails the test instead of skipping it (qore#9103)
-        def nginx(home):
-            store = home / ".local/share/containers/storage/vfs-images"
-            store.mkdir(parents=True)
-            (store / "images.json").write_text('[{"id":"abc","names":["docker.io/library/nginx:alpine"]}]')
-        result, output, calls = self.run_qtest(nginx)
+        # that does not answer the readiness probe fails the test instead of skipping it, and a container that is not
+        # running fails it at once, without waiting for the time limit of the probe (qore#9103)
+        result, output, calls = self.run_qtest(nginx_image_store)
         self.assertNotEqual(0, result.returncode, output)
         self.assertIn("NGINX-SETUP-ERROR", output)
-        self.assertIn("did not answer GET /health", output)
+        self.assertIn("is not running (state: exited) and did not answer GET /health", output)
         self.assertNotIn("globalSetUp skipped the test", output)
-        self.assertTrue(any(c.startswith("run -d") for c in calls), calls)
+        run_calls = [c.split() for c in calls if c.startswith("run -d")]
+        self.assertEqual(1, len(run_calls), calls)
+        # podman ends and removes the container by itself after its time limit, also when the test is interrupted or
+        # killed before its teardown removes it
+        self.assertIn("--rm", run_calls[0])
+        self.assertIn("--timeout", run_calls[0])
+        self.assertEqual("600", run_calls[0][run_calls[0].index("--timeout") + 1])
+        # the probe made one attempt: the state of the container was read once
+        self.assertEqual(1, sum(1 for c in calls if c.startswith("inspect")), calls)
         self.assertTrue(any(c.startswith("rm -f") for c in calls), calls)
         self.assertFalse(any(c.startswith("image exists") for c in calls), calls)
+
+    def test_failed_removal_is_reported(self):
+        # a container that podman cannot remove at the end would be left running: the test reports it as a failure
+        result, output, calls = self.run_qtest(nginx_image_store, rm_rc=2)
+        self.assertNotEqual(0, result.returncode, output)
+        self.assertIn("NGINX-TEARDOWN-ERROR", output)
+        self.assertIn("could not remove the nginx container", output)
+        self.assertIn("(exit code 2): fake removal failure", output)
+        self.assertTrue(any(c.startswith("rm -f") for c in calls), calls)
+
+    def test_state_errors_fail_after_retries(self):
+        # a state that podman cannot give is read again at the next probe; the setup fails only after three probes in
+        # a row without one (here: every inspect fails, and the server never answers)
+        result, output, calls = self.run_qtest(nginx_image_store, inspect_rc=125)
+        self.assertNotEqual(0, result.returncode, output)
+        self.assertIn("NGINX-SETUP-ERROR", output)
+        self.assertIn("could not give the state of the nginx container", output)
+        self.assertIn("3 times in a row", output)
+        self.assertIn("exit code 125: Error: no container", output)
+        self.assertEqual(3, sum(1 for c in calls if c.startswith("inspect")), calls)
+        self.assertTrue(any(c.startswith("rm -f") for c in calls), calls)
 
 
 if __name__ == "__main__":

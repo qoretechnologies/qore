@@ -447,7 +447,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
         string desc = ex.desc;
         # ex.arg is of any type: only a hash is read (qore#9047)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         auto body = arg.body;
         if (body.typeCode() == NT_HASH && body.error.typeCode() == NT_HASH) {
             auto err = body.error;
@@ -518,7 +518,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
             return True;
         }
         # retry on rate limit (429)
-        hash<auto> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         if (ex.err == "REST-RESPONSE-ERROR" && arg.status_code == 429) {
             if (++retries == MaxIoRetries) {
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
