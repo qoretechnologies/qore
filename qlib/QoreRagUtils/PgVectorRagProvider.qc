@@ -401,11 +401,6 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         return "[" + (foldl $1 + "," + $2, parts) + "]";
     }
 
-    #! Builds the WHERE clause (with its leading space) for a filter, appending its binds
-    /** \c where_sql is bound first, then \c payload_eq, so the placeholders keep stable positions
-
-        @return the clause, or an empty string if the filter has no criteria
-    */
     #! Refuses the \c where_sql filter of code whose sandbox refuses SQL text (qore#9135)
     /** The filter is SQL text that the database runs as it is; the code of a library module that gives it decides
         itself (as in @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()", which this module
@@ -423,6 +418,11 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
             "text, which the database runs as it is (SandboxManager::setRawSqlAllowed())";
     }
 
+    #! Builds the WHERE clause (with its leading space) for a filter, appending its binds
+    /** \c where_sql is bound first, then \c payload_eq, so the placeholders keep stable positions
+
+        @return the clause, or an empty string if the filter has no criteria
+    */
     private string buildWhere(hash<auto> filter, reference<list<auto>> bind_args) {
         list<string> where_clauses = ();
         if (filter.where_sql.typeCode() == NT_STRING && filter.where_sql.val()) {

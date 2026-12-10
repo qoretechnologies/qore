@@ -294,19 +294,6 @@ public namespace Schema {
             return alignIntern(force, verbose, do_msgs, False).getInfo();
         }
 
-        #! executes a schema alignment action on the database with the current schema template
-        /** this causes the database to be aligned with the schema template, which will result in:
-            - the schema being created in an empty schema
-            - the schema being upgraded if an older version of the schema exists in the database
-            - the schema being downgraded if a newer version of the schema exists in the database
-
-            @return the SchemaCallbackHelper with information on the changes made
-
-            @note if other database objects not belonging to the schema already exist in the given database, they are
-            not touched unless explicitly dropped by upgrade or downgrade code in the schema class; note that any
-            undefined attributes of tables defined in the schema (columns, indexes, constraints, etc) will be dropped,
-            however
-        */
         #! Refuses the SQL source of the schema to code whose sandbox refuses SQL text (qore#9135)
         /** Called by the public alignment methods with their immediate caller, which they read themselves: the source
             of database objects (views, functions, procedures, packages, types, materialized views, triggers and check
@@ -332,6 +319,19 @@ public namespace Schema {
             return "a schema";
         }
 
+        #! executes a schema alignment action on the database with the current schema template
+        /** this causes the database to be aligned with the schema template, which will result in:
+            - the schema being created in an empty schema
+            - the schema being upgraded if an older version of the schema exists in the database
+            - the schema being downgraded if a newer version of the schema exists in the database
+
+            @return the SchemaCallbackHelper with information on the changes made
+
+            @note if other database objects not belonging to the schema already exist in the given database, they are
+            not touched unless explicitly dropped by upgrade or downgrade code in the schema class; note that any
+            undefined attributes of tables defined in the schema (columns, indexes, constraints, etc) will be dropped,
+            however
+        */
         private SchemaCallbackHelper alignIntern(bool force = False, int verbose = 0, bool do_msgs = True,
                 bool manage_transaction = True) {
             bool old_silent = silent;
