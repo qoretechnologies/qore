@@ -606,6 +606,206 @@ class TenantLimitWsHandler inherits WebSocketHandler {
 AbstractHttpRequestHandler sub limit_ws_handler(Queue to_host, int limit) {
     return new TenantLimitWsHandler(to_host, limit);
 }
+
+# the masked path that the public request filter gives code of the tenant for a context of its own with the ID of its
+# request and options of its own (qore#9161): the filter works on that context alone, never on the server's target
+hash<auto> sub oracle_static(hash<auto> cx) {
+    hash<auto> fake = {'id': cx.id, 'masked_path': 'x'};
+    return {
+        'static keep': AbstractStreamRequest::filterRequest(fake, {},
+            <HttpRequestFilterOptions>{'platform_query_params': ('keep',)}).cx.masked_path,
+        'static nosuch': AbstractStreamRequest::filterRequest(fake, {},
+            <HttpRequestFilterOptions>{'platform_query_params': ('nosuch',)}).cx.masked_path,
+        'static none': AbstractStreamRequest::filterRequest(fake, {}).cx.masked_path,
+        'static context': AbstractStreamRequest::filterContext(fake).masked_path,
+    };
+}
+
+# a handler of the tenant that calls the request filter with a context of its own that has the ID of its request:
+# the public filter, and the public method of its base class that filters a request with the handler's own options
+# or with options that it gives (the private ones cannot be called by a class of sandboxed code) (qore#9161)
+class TenantOracleHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        # another handler of the tenant, with no authenticator: it has no request of its own on the thread
+        *AbstractHttpRequestHandler other;
+    }
+
+    constructor(*AbstractAuthenticator auth, bool with_other = True) : AbstractHttpRequestHandler(auth) {
+        if (with_other) {
+            other = new TenantOracleHandler(NOTHING, False);
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> fake = {'id': cx.id, 'masked_path': 'x'};
+        hash<auto> oracle = oracle_static(cx) + {
+            'dispatch keep': withholdCredentialsForDispatch(fake, {}, {'filter_options':
+                <HttpRequestFilterOptions>{'platform_query_params': ('keep',)}}).cx.masked_path,
+            'dispatch nosuch': withholdCredentialsForDispatch(fake, {}, {'filter_options':
+                <HttpRequestFilterOptions>{'platform_query_params': ('nosuch',)}}).cx.masked_path,
+            'dispatch': withholdCredentialsForDispatch(fake, {}).cx.masked_path,
+            # the server's target is only the handler's own: another handler filters the context alone
+            'other keep': other.withholdCredentialsForDispatch(fake, {}, {'filter_options':
+                <HttpRequestFilterOptions>{'platform_query_params': ('keep',)}}).cx.masked_path,
+        };
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': make_json({'own': cx.masked_path, 'oracle': oracle}),
+        };
+    }
+}
+
+# a stream request of the tenant that calls the public request filter with a context of its own
+class TenantOracleRequest inherits AbstractStreamRequest {
+    private:internal {
+        string report_body;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        report_body = make_json({'own': cx.masked_path, 'oracle': oracle_static(cx)});
+    }
+
+    private hash<HttpResponseInfo> getResponseHeaderMessageImpl() {
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': report_body,
+        };
+    }
+}
+
+class TenantOracleStreamHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth, True) {
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return new TenantOracleRequest(listener, self, s, cx, hdr, body);
+    }
+}
+
+# a REST class of the tenant that calls the public request filter with a context of its own
+class TenantOracleRestClass inherits AbstractRestClass {
+    string name() {
+        return 'probe';
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        Calls::q.push(make_json({'own': cx.masked_path, 'oracle': oracle_static(cx)}));
+        return RestHandler::makeResponse(200, 'ok');
+    }
+}
+
+AbstractHttpRequestHandler sub oracle_handler(*AbstractAuthenticator auth) {
+    return new TenantOracleHandler(auth);
+}
+
+AbstractHttpRequestHandler sub oracle_stream_handler(*AbstractAuthenticator auth) {
+    return new TenantOracleStreamHandler(auth);
+}
+
+AbstractRestClass sub oracle_rest_class() {
+    return new TenantOracleRestClass();
+}
+
+# the tenant claims the access to the server's values of requests (qore#9161)
+HttpServerValueAccess sub claim_access() {
+    return HttpServerValueAccess::claim();
+}
+
+# a handler of the tenant that claims the access to the server's values in the dispatch of its request, and calls
+# the code of the host with its context (qore#9161)
+class TenantClaimHandler inherits AbstractHttpRequestHandler {
+    private:internal {
+        code probe;
+    }
+
+    constructor(code probe) {
+        self.probe = probe;
+    }
+
+    # the tenant's copy of the context gets code of its own for the server's I/O, which the server never takes over
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        code c = sub (...) { Calls::calls.inc(); };
+        cx.'header-info'.tenant = 1;
+        foreach string key in ('io_wake', 'send_stream_data', 'register_stream_listener') {
+            cx.'header-info'{key} = c;
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string claim;
+        try {
+            HttpServerValueAccess::claim();
+            claim = 'claimed';
+        } catch (hash<ExceptionInfo> ex) {
+            claim = ex.err;
+        }
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': make_json({'claim': claim, 'probe': probe(self, cx)}),
+        };
+    }
+}
+
+AbstractHttpRequestHandler sub claim_handler(code probe) {
+    return new TenantClaimHandler(probe);
+}
+
+# a WebSocket handler of the tenant with a maximum message size whose preprocessRequest() changes the header
+# information of its copy of the context: it adds a key, and gives the code of the server's I/O code of its own,
+# which the server never calls (qore#9161)
+class TenantInfoWsHandler inherits WebSocketHandler {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(Queue to_host) : WebSocketHandler(NOTHING, {'max_message_size': 1000}) {
+        self.to_host = to_host;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        cx.'header-info'.tenant = 1;
+        code c = sub () { to_host.push('called'); };
+        foreach string key in ('io_wake', 'send_stream_data', 'register_stream_listener', 'ws_register',
+                'ws_end_hold') {
+            cx.'header-info'{key} = c;
+        }
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new TenantEchoConnection(self);
+    }
+}
+
+AbstractHttpRequestHandler sub info_ws_handler(Queue to_host) {
+    return new TenantInfoWsHandler(to_host);
+}
+
+# a socket handler of the tenant whose startImpl() reports the values of the server in its context (qore#9161)
+class TenantStartHandler inherits AbstractHttpSocketHandler {
+    private:internal {
+        Queue to_host;
+    }
+
+    constructor(Queue to_host) {
+        self.to_host = to_host;
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        to_host.push(server_values(cx));
+        return False;
+    }
+}
+
+AbstractHttpSocketHandler sub start_handler(Queue to_host) {
+    return new TenantStartHandler(to_host);
+}
 ";
 
 #! the trusted authenticator of the platform, which declares the header field and the query parameter that it reads
@@ -847,6 +1047,14 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a REST call with the context of another request", \restExternalContextTest());
         addTestCase("the masked path with the server's masking of a target", \maskedPathServerTest());
         addTestCase("the masked path of a request of a persistent session", \persistentSessionMaskTest());
+        addTestCase("the request filter that restricted code calls with the ID of its request", \filterOracleTest());
+        addTestCase("restricted code cannot claim the access to the server's values", \claimAccessTest());
+        addTestCase("the server's values of the request of a handler: matched by handler and request",
+            \valueAccessTest());
+        addTestCase("the header information that restricted code changes keeps the server's values",
+            \headerInfoMergeTest());
+        addTestCase("a host that starts a socket handler of restricted code itself", \hostStartTest());
+        addTestCase("a raw target without a query in a context that other code made", \rawBoundaryTest());
         set_return_value(main());
     }
 
@@ -2321,6 +2529,211 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq("/session?keep=x <custom>&token=<masked>", got[1].masked_path, "queued: the server's");
         assertEq("/session?keep=x <custom>", got[1].filtered, "queued: the filter's");
         assertEq("/session/start?keep=x <custom>", got[0].filtered, "first: the filter's");
+    }
+
+    #! restricted code that calls the public request filter, or a method of its handler's base class that filters a
+    #! request, with a context of its own that has the ID of its request and options of its own gets nothing of the
+    #! target that the server received: the public filter works on the context that it is given alone, and the
+    #! handler's own filter of the target always removes the declared parameters (qore#9161)
+    filterOracleTest() {
+        Program t = tenantProgram();
+        foreach string declared in ("acc", "token") {
+            code auth = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), (declared,)); };
+            string query = declared + "=SECRETQA&keep=1";
+            foreach hash<auto> opts in ({}, {"request_query_log_masking": "full"},
+                    {"request_query_log_masking": "mask-all"}) {
+                foreach string proto in (Protocols) {
+                    string label = sprintf("%s: %y: %s", declared, opts, proto);
+                    # a handler of the tenant
+                    *hash<auto> rv = call(t.callFunction("oracle_handler", auth()), proto, NOTHING, query, NOTHING,
+                        "GET", NOTHING, False, opts);
+                    if (!rv) {
+                        continue;
+                    }
+                    assertEq(200, rv.code, label + ": handler");
+                    checkOracle(label + ": handler", rv.body, declared, opts);
+                    # a stream request of the tenant
+                    rv = call(t.callFunction("oracle_stream_handler", auth()), proto, NOTHING, query, NOTHING, "GET",
+                        NOTHING, False, opts);
+                    assertEq(200, rv.code, label + ": stream request");
+                    checkOracle(label + ": stream request", rv.body, declared, opts);
+                    # a REST class of the tenant behind a trusted REST handler
+                    RestHandler rh(auth());
+                    rh.addClass(t.callFunction("oracle_rest_class"));
+                    rv = call(rh, proto, {"Accept": MimeTypeJson}, query, NOTHING, "GET", NOTHING, False, opts);
+                    assertEq(200, rv.code, label + ": REST class");
+                    checkOracle(label + ": REST class", parse_json(t.callFunction("take", HangGuard)), declared,
+                        opts);
+                }
+            }
+        }
+    }
+
+    #! checks what the request filter gave the tenant's code for a context of its own (filterOracleTest())
+    private checkOracle(string label, hash<auto> got, string declared, hash<auto> opts) {
+        # what the server gives the tenant's code: the masked path of the request without the declared parameter
+        string own = opts.request_query_log_masking == "mask-all" ? "/probe?keep=<masked>" : "/probe?keep=1";
+        if (exists got.own) {
+            assertEq(own, got.own, label + ": the tenant's own masked path");
+        }
+        assertTrue(got.oracle.size() > 0, label + ": the tenant's calls");
+        foreach hash<auto> i in (got.oracle.pairIterator()) {
+            string l = label + ": " + i.key;
+            # never the declared parameter, by value or by name
+            assertEq((), (i.value =~ x/(SECRET[A-Z]+)/g) ?? (), l + ": value");
+            assertFalse(inlist(declared, (i.value.lwr() =~ x/[?&]([^=&]+)=/g) ?? ()), l + ": name");
+            if (i.key =~ /^(static|other) /) {
+                # the public filter, and another handler's filter: the tenant's own context alone
+                assertEq("x", i.value, l);
+            } else if (i.key == "dispatch keep") {
+                # the handler's own filter of the target: the declared parameter is removed with those given
+                assertEq("/probe", i.value, l);
+            } else {
+                # the handler's own filter of the target: what the server gives the handler's code
+                assertEq(own, i.value, l);
+            }
+        }
+    }
+
+    #! the code of a restricted Program cannot claim the access to the server's values of requests, also not in the
+    #! dispatch of a request of its handler (qore#9161)
+    claimAccessTest() {
+        Program t = tenantProgram();
+        assertThrows("HTTP-SERVER-ERROR", "cannot be claimed by sandboxed code", \t.callFunction(), ("claim_access",));
+        *hash<auto> rv = call(t.callFunction("claim_handler", auto sub (AbstractHttpRequestHandler h, hash<auto> cx) {
+        }), "h1");
+        assertEq(200, rv.code, "dispatch");
+        assertEq("HTTP-SERVER-ERROR", rv.body.claim, "dispatch");
+        # trusted code claims it
+        assertEq("HttpServerValueAccess", HttpServerValueAccess::claim().className(), "trusted code");
+    }
+
+    #! the access to the server's values gives the server's context of the request of a handler of restricted code,
+    #! while the server dispatches it, for that handler and that request only: matched by handler identity and
+    #! request ID (qore#9161)
+    valueAccessTest() {
+        Program t = tenantProgram();
+        HttpServerValueAccess access = HttpServerValueAccess::claim();
+        # another handler of restricted code
+        AbstractHttpRequestHandler other = t.callFunction("handler");
+        code probe = hash<auto> sub (AbstractHttpRequestHandler h, hash<auto> cx) {
+            # the server's I/O code of the request is the server's, also after the handler's preprocessRequest() put
+            # code of its own in its copy of the context: calling it never calls the tenant's code
+            hash<auto> info = access.getContext(h, cx)."header-info";
+            int before = t.callFunction("calls");
+            foreach string key in ("io_wake",) {
+                if (info{key}) {
+                    info{key}();
+                }
+            }
+            return {
+                "tenant code": t.callFunction("calls") - before,
+                # the context that the handler's code got has none of the server's values
+                "given": exists cx.mask_data,
+                "own": exists access.getContext(h, cx).mask_data,
+                "other handler": exists access.getContext(other, cx).mask_data,
+                "other request": exists access.getContext(h, cx + {"id": -1}).mask_data,
+                "no id": exists access.getContext(h, cx - "id").mask_data,
+            };
+        };
+        foreach string proto in (Protocols) {
+            *hash<auto> rv = call(t.callFunction("claim_handler", probe), proto);
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, proto);
+            assertEq({"tenant code": 0, "given": False, "own": True, "other handler": False,
+                "other request": False, "no id": False}, rv.body.probe, proto);
+        }
+        # outside a dispatch: the context as given
+        assertEq({"id": 1}, access.getContext(other, {"id": 1}), "no dispatch");
+    }
+
+    #! the header information that the preprocessRequest() of a handler of restricted code changes keeps the server's
+    #! values, which its copy did not have: the code of the server's I/O is the server's, never the tenant's, the
+    #! connection works, and the server sets the message limit of an HTTP/2 or HTTP/3 stream with its own code
+    #! (qore#9161)
+    headerInfoMergeTest() {
+        Program t = tenantProgram();
+        foreach string proto in (Protocols) {
+            Queue q();
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+            on_exit server.stop();
+            server.setHandler("probe", "^probe", NOTHING, t.callFunction("info_ws_handler", q));
+            int port;
+            try {
+                port = server.addListener(cast<hash<HttpListenerOptionInfo>>({
+                    "node": "127.0.0.1",
+                    "service": 0,
+                } + (proto == "h1" ? {} : {
+                    "cert": new SSLCertificate(CertPem),
+                    "key": new SSLPrivateKey(KeyPem),
+                    "http_version": "auto",
+                    "enable_h3": proto == "h3",
+                }))).port;
+            } catch (hash<ExceptionInfo> ex) {
+                if (m_options.verbose) {
+                    printf("%s listener not available: %s: %s\n", proto, ex.err, ex.desc);
+                }
+                continue;
+            }
+            server.waitForAsyncIo();
+            Queue msgs();
+            WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
+                "url": sprintf("%s://127.0.0.1:%d/probe", proto == "h1" ? "ws" : "wss", port),
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+            } + (proto == "h1" ? {} : {"http_version": proto == "h2" ? "2.0" : "3.0"}));
+            wsc.connect();
+            on_exit wsc.disconnect();
+            wsc.send("x");
+            assertEq("echo x", msgs.get(HangGuard), proto + ": the connection works");
+            wsc.send("y");
+            assertEq("echo y", msgs.get(HangGuard), proto + ": the connection works");
+            assertEq(0, q.size(), proto + ": the server never calls the tenant's code");
+            if (proto != "h1") {
+                # the server sets the message limit of the stream with its own code of the stream, which the merge
+                # of the handler's changes keeps: a message over the limit closes the connection
+                wsc.send(strmul("b", 4000));
+                assertEq(NOTHING, msgs.get(HangGuard), proto + ": the connection is closed");
+            }
+        }
+    }
+
+    #! a host that calls start() of a socket handler of restricted code itself: the handler's startImpl() gets no
+    #! value of the server (qore#9161)
+    hostStartTest() {
+        Program t = tenantProgram();
+        Queue q();
+        AbstractHttpSocketHandler h = t.callFunction("start_handler", q);
+        code c = sub () {};
+        hash<auto> cx = {
+            "id": 1,
+            "mask_data": \http_mask_data(),
+            "logger": new Logger("x"),
+            "header-info": {"io_wake": c, "ws_register": c, "stream_id": 1},
+            "tenant": "a",
+        };
+        assertFalse(h.start("l1", cx, {}, new Socket()), "start");
+        assertEq((), q.get(HangGuard), "startImpl");
+    }
+
+    #! the public request filter with a context that other code made, whose raw target has no query: a "?" of the
+    #! paths is the query's, so that the declared parameters of a query there are removed (fails closed; qore#9161)
+    rawBoundaryTest() {
+        hash<auto> cx = {
+            "raw_path": "/probe",
+            "orig_path": "/probe?token=SECRETQA&keep=1",
+            "masked_path": "/probe?token=SECRETQA&keep=1",
+            "url": {"path": "/probe?token=SECRETQA&keep=1"},
+        };
+        hash<HttpFilteredRequestInfo> rv = AbstractStreamRequest::filterRequest(cx, {"path": "probe?token=SECRETQA&keep=1"},
+            <HttpRequestFilterOptions>{"platform_query_params": "token"});
+        assertEq("/probe", rv.cx.raw_path, "raw_path");
+        assertEq("/probe?keep=1", rv.cx.orig_path, "orig_path");
+        assertEq("/probe?keep=1", rv.cx.masked_path, "masked_path");
+        assertEq("/probe?keep=1", rv.cx.url.path, "url.path");
+        assertEq("probe?keep=1", rv.hdr.path, "hdr.path");
     }
 }
 
