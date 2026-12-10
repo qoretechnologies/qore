@@ -255,7 +255,8 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
             }
         }
 
-        QoreStringNode* desc = new QoreStringNode;
+        // the description is held until it is raised, as building its text can throw std::bad_alloc
+        SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
         if (expected_status_lo == expected_status_hi) {
             desc->sprintf("expected status %d, got %d %s",
                 expected_status_lo, status_code, status_message.c_str());
@@ -263,8 +264,10 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
             desc->sprintf("expected status %d-%d, got %d %s",
                 expected_status_lo, expected_status_hi, status_code, status_message.c_str());
         }
-        xsink->raiseException(err_code.c_str(), desc);
-        setError(desc->c_str(), xsink);
+        // the exception takes the description
+        QoreStringNode* d = desc.release();
+        xsink->raiseException(err_code.c_str(), d);
+        setError(d->c_str(), xsink);
         return;
     }
 

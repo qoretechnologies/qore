@@ -3,10 +3,10 @@
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
-# the text of an FTP server's reply, a fact name of its listing and a remote path that the caller gave are given valid
-# in the description of an error: a byte that is not valid in the default encoding (a reply in ISO-8859-1 or
-# Shift_JIS, a path in ISO-8859-1) is escaped as \xNN, so that the description can be used (qore#9064); a local FTP
-# server replies to each command as the test case scripts it
+# the text of an FTP server's reply, a fact name of its listing, and a remote path and a URL without a host that the
+# caller gave are given valid in the description of an error: a byte that is not valid in the default encoding (a
+# reply in ISO-8859-1 or Shift_JIS, a path in ISO-8859-1, a URL in UTF-8 with an invalid byte) is escaped as \xNN, so
+# that the description can be used (qore#9064); a local FTP server replies to each command as the test case scripts it
 
 %modern
 
@@ -201,6 +201,7 @@ class FtpClientReplyTextTest inherits QUnit::Test {
         addTestCase("RETR, STOR and LIST replies", \transferTest());
         addTestCase("transfer completion replies", \completionTest());
         addTestCase("FEAT and MLST replies and MLST fact names", \factsTest());
+        addTestCase("a URL without a host from the caller", \urlTest());
         set_return_value(main());
     }
 
@@ -234,6 +235,51 @@ class FtpClientReplyTextTest inherits QUnit::Test {
             return ex;
         }
         fail(label + ": no exception was raised");
+    }
+
+    #! the URL of the caller without a host is given with its password masked, converted to the default encoding
+    #! and with a byte that is not valid in its encoding escaped; there is no server for these
+    urlTest() {
+        # the URL, the text that the description gives for it
+        list<list<string>> cases = (
+            (convert_encoding("ftp://u:secret@/café", "ISO-8859-1"), "ftp://u:<masked>@/café"),
+            (convert_encoding("ftp:///café", "ISO-8859-1"), "ftp:///café"),
+            (bad("ftp:///caf"), "ftp:///caf\\xe9"),
+            (bad("ftp://:21/caf"), "ftp://:21/caf\\xe9"),
+            (bad("ftp://user@/x"), "ftp://user@/x\\xe9"),
+            (bad("ftp://?"), "ftp://?\\xe9"),
+            (bad("ftp://u:secret@/caf"), "ftp://u:<masked>@/caf\\xe9"),
+            # a byte that is not valid in the password is masked with it
+            (bad("ftp://u:s", "cret@/x"), "ftp://u:<masked>@/x"),
+            (convert_encoding("ftp:///café", "UTF-16LE"), "ftp:///café"),
+        );
+        foreach list<string> c in (cases) {
+            string label = sprintf("URL %d", $#);
+            hash<ExceptionInfo> ex = checkUrl(c[0], sub (string url) { FtpClient ftp(url); }, label + ": constructor");
+            assertEq(sprintf("no hostname given in URL '%s'", c[1]), ex.desc, label + ": constructor");
+            ex = checkUrl(c[0], sub (string url) { FtpClient ftp(); ftp.setURL(url); }, label + ": setURL()");
+            assertEq(sprintf("no hostname given in URL '%s'", c[1]), ex.desc, label + ": setURL()");
+        }
+    }
+
+    #! returns the error of a URL without a host, after checking that its description is valid and has no password
+    private hash<ExceptionInfo> checkUrl(string url, code c, string label) {
+        try {
+            c(url);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FTP-URL-ERROR", ex.err, label + ": error code");
+            assertTrue(ex.desc.isEncodingValid(), sprintf("%s: the description %y is valid", label, binary(ex.desc)));
+            assertEq(-1, binary(ex.desc).find(binary("secret")), label + ": the password is not given");
+            assertEq(-1, binary(ex.desc).find(binary("s") + <e9> + binary("cret")),
+                label + ": the password is not given");
+            return ex;
+        }
+        fail(label + ": no exception was raised");
+    }
+
+    #! returns a UTF-8 string with the byte 0xe9, which is not valid UTF-8, between the given parts
+    private static string bad(string a, string b = "") {
+        return binary_to_string(binary(a) + <e9> + binary(b), "UTF-8");
     }
 
     loginTest() {
