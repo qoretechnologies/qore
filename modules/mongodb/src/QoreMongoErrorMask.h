@@ -57,7 +57,9 @@ constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
     so that a text that ends with a guess cannot be used to check it.  The values of the \c authMechanismProperties
     properties that never carry secrets (\c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
     \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE) are not credentials; the values of all other
-    properties are.  User names are not credentials.
+    properties are, and so are the names of the properties that the driver does not know (a driver before 2.0.0
+    reads a token with a \c "," as two properties, the second named with a part of the token).  User names are not
+    credentials.
 
     An error of the parsing of the URI is masked further, as a URI that the driver cannot parse can have a
     credential anywhere: the URI's other values (its scheme, its user information and the values of all its options)
@@ -82,7 +84,8 @@ public:
         option, except those of the properties that never carry secrets, are replaced where they are in the URI, by
         its structure (not by searching the text for their values, which could also replace other parts of the URI
         that contain a short credential); option names are compared percent-decoded and in any letter case, and a
-        property whose name and value cannot be told apart is replaced whole.  An empty value is kept.
+        property whose name and value cannot be told apart, or whose name the driver does not know, is replaced
+        whole.  An empty value is kept.
 
         @param uri the URI as given
 

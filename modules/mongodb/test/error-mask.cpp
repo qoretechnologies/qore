@@ -208,17 +208,28 @@ void parseErrorsKeepNames() {
     require(!uri2.uri, "conflicting key passwords are accepted");
     QoreMongoErrorMask mask2(str.c_str(), nullptr);
     desc = describe(mask2, "parse", uri2.error, true);
+#if MONGOC_CHECK_VERSION(2, 5, 9) || (MONGOC_MAJOR_VERSION == 1 && MONGOC_CHECK_VERSION(1, 30, 16))
+    // libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options
+    require(desc.find("canonical name 'tlscertificatekeyfilepassword'") != std::string::npos,
+        "the canonical option's name is masked: " + desc);
+#else
     require(desc.find("sslclientcertificatekeypassword=" QORE_MONGO_MASK) != std::string::npos,
         "the deprecated option's name is masked: " + desc);
     require(desc.find("tlscertificatekeyfilepassword=" QORE_MONGO_MASK) != std::string::npos,
         "the canonical option's name or value is not masked: " + desc);
+#endif
 
     str = withSentinel("<S>://host/");
     Uri uri3(str);
     require(!uri3.uri, "an invalid scheme is accepted");
     QoreMongoErrorMask mask3(str.c_str(), nullptr);
     desc = describe(mask3, "parse", uri3.error, true);
+#if MONGOC_CHECK_VERSION(2, 1, 0)
     require(desc.find("\"mongodb://\"") != std::string::npos, "the expected scheme is masked: " + desc);
+#else
+    // libmongoc before 2.1.0 quotes the expected scheme with single quotes
+    require(desc.find("'mongodb://'") != std::string::npos, "the expected scheme is masked: " + desc);
+#endif
 }
 
 // the credentials of a parsed URI are masked in any error text of the client, as given and percent-decoded and in
@@ -502,7 +513,11 @@ void maskedUris() {
         {"mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:tok,service_name:s",
             "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***,service_name:s"},
         {"mongodb://host/?authMechanismProperties=secret,ENVIRONMENT:azure,X:",
-            "mongodb://host/?authMechanismProperties=***,ENVIRONMENT:azure,X:"},
+            "mongodb://host/?authMechanismProperties=***,ENVIRONMENT:azure,***"},
+        // a property that the driver does not know is replaced with its name: a driver before 2.0.0 reads a token
+        // with a ',' as two properties, the second named with a part of the token
+        {"mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:to~k1,en~k2:x",
+            "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***,***"},
         {"mongodb://host/?authMechanismProperties=SERVICE%5FNAME:svc,TOKEN%3Avalue",
             "mongodb://host/?authMechanismProperties=SERVICE%5FNAME:svc,***"},
         // the driver separates the properties after decoding them: an encoded ',' in a public value can start a
@@ -513,7 +528,7 @@ void maskedUris() {
         {"mongodb://u:pw@h/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN%3Asecret:x",
             "mongodb://u:***@h/?authMechanism=MONGODB-AWS&authMechanismProperties=***"},
         {"mongodb://h/?authMechanismProperties=FOO:a,SERVICE_REALM%2CAWS_SESSION_TOKEN%3Atok:z",
-            "mongodb://h/?authMechanismProperties=FOO:***,***"},
+            "mongodb://h/?authMechanismProperties=***,***"},
         // an empty query
         {"mongodb://user:pw@host/?", "mongodb://user:***@host/?"},
         // a text without a scheme is replaced whole
@@ -535,6 +550,8 @@ void unparsedCredentials() {
         {"mongodb://u:p/w~xy@host/", "p/w~xy"},
         {"mongodb://host/?tlsCertificateKeyFilePassword=abc;defgh&appName=a", "abc;defgh"},
         {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:tok;tail", "tok;tail"},
+        // the name of a property that the driver does not know: a part of a token with a ','
+        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:to~k1,en~k2:va~l3", "en~k2"},
         // the options start after the user information, which can have a '?'
         {"mongodb://u:p?w@h/?tlsCertificateKeyFilePassword=s2~xyz", "s2~xyz"},
     };
