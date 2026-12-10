@@ -6,7 +6,7 @@
 %modern
 %enable-all-warnings
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
 %requires FsUtil

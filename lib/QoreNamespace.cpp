@@ -1499,7 +1499,7 @@ void qore_root_ns_private::clearClassNamespaces() {
 }
 
 qore_ns_private* QoreNamespaceEntry::enterDeclNamespace(std::mutex& m,
-        const std::atomic<qore_ns_private*>& decl_ns) {
+        const std::atomic<qore_ns_private*>& decl_ns, [[maybe_unused]] const char* name) {
     // the entry holds nothing yet (it is released before a retry)
     assert(!state);
     while (true) {
@@ -1533,10 +1533,18 @@ qore_ns_private* QoreNamespaceEntry::enterDeclNamespace(std::mutex& m,
         }
         // released by the entry, also if this fails
         state = reinterpret_cast<uintptr_t>(l) | REFERENCED;
+#ifdef DEBUG
+        // the lock is referenced and its read lock is taken next (qore#8591)
+        qore_decl_path_test_hook(name, 15);
+#endif
         // the read lock, which waits for a writer of the runtime namespace, as for a reader in the Program; the root
         // namespace waits for it before it is destroyed
         if (qore_root_ns_private::runtimeNamespaceReadLock(l)) {
             state |= LOCKED;
+#ifdef DEBUG
+            // the read lock is held (qore#8591)
+            qore_decl_path_test_hook(name, 16);
+#endif
         }
         if (l->dead) {
             // the root namespace has been destroyed: its namespaces with it

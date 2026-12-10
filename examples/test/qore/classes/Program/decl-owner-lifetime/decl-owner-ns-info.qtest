@@ -6,7 +6,7 @@
 %modern
 %enable-all-warnings
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
 %requires reflection
@@ -51,6 +51,11 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
 
         #! the namespace info of a declaration in DbgNsS (dbg_decl_ns_info())
         const NsS = {"path": "DbgNsS", "visible": True};
+
+        #! the names of the declarations whose path readers heldReaderTest() holds, by kind
+        const PathReaderNames = {"hashdecl": "H", "enum": "E", "rtenum": "DbgRtHoldE"};
+        #! the paths that the declarations of heldReaderTest() have once their namespace is cleared, by kind
+        const PathsAfter = {"hashdecl": "H", "enum": "DbgNsS::E", "rtenum": "DbgRtDeclared::DbgRtHoldE", "class": ""};
     }
 
     constructor() : QUnit::Test("declaration namespace info", "1.0") {
@@ -71,6 +76,13 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         addTestCase("a typed hash cast whose declaring Program is deleted in another thread", \heldTypedHashCastTest());
         addTestCase("a typed hash cast whose declaring module Program is deleted in another thread",
             \heldModuleTypedHashCastTest());
+        addTestCase("the serialization of a value of an instance of a generic hashdecl of a deleted Program",
+            \genericInstanceSerializationTest());
+        addTestCase("a reflection namespace lookup in another Program held between its reference and its read lock "
+            "while the Program is deleted", \heldEntryLockTest());
+        addTestCase("a hashdecl import held before it reads the namespace of a parent of another Program while that "
+            "Program is deleted", \heldExternalParentTest());
+        addTestCase("the namespace info of declarations whose namespace is merged at parse time", \parseMergeTest());
         set_return_value(main());
     }
 
@@ -80,12 +92,12 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         }
     }
 
-    #! returns a Program with Source and the namespace \a name of dbg_add_runtime_namespace() variant 6 (the class
-    #! DbgRtM, whose objects arm the hold point for the Program)
-    private static Program getProgram(string name) {
+    #! returns a Program with Source, \a extra and the namespace \a name of dbg_add_runtime_namespace() variant 6 (the
+    #! class DbgRtM, whose objects arm the hold point for the Program, and the enum DbgRtHoldE)
+    private static Program getProgram(string name, string extra = "") {
         Program p(PO_NEW_STYLE);
         call_function("dbg_add_runtime_namespace", name, 6, p);
-        p.parse(Source, "ns-info");
+        p.parse(Source + extra, "ns-info");
         return p;
     }
 
@@ -171,12 +183,16 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     heldReaderTest() {
         skipIfNoDebugging();
         foreach int mode in (0, 1) {
-            foreach string kind in ("hashdecl", "enum", "class") {
+            foreach string kind in ("hashdecl", "enum", "rtenum", "class") {
                 string name = sprintf("DbgNsInfoH%d%s", mode, kind);
-                Program p = getProgram(name);
+                # the enum of the namespace of dbg_add_runtime_namespace() variant 6, which was declared with a path
+                # that is not the path of its namespace
+                Program p = getProgram(name, sprintf(" auto sub get_rte() { return %s::DbgRtHoldE::A; }", name));
                 object o = p.callFunction("make", name + "::DbgRtM");
                 hash<auto> h = p.callFunction("get_h");
                 auto e = p.callFunction("get_e");
+                auto rte = p.callFunction("get_rte");
+                assertEq(name + "::DbgRtHoldE", Serializable::serializeToData(rte)._data._enum, kind);
                 object c = p.callFunction("make", "DbgNsS::C");
                 code reader;
                 switch (kind) {
@@ -184,14 +200,20 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
                         break;
                     case "enum": reader = string sub () { return Serializable::serializeToData(e)._data._enum; };
                         break;
+                    case "rtenum":
+                        reader = string sub () { return Serializable::serializeToData(rte)._data._enum; };
+                        break;
                     default: reader = string sub () { return call_function("dbg_class_namespace_path", c); };
                         break;
                 }
-                hash<auto> rv = runHeld(\p, o, mode, reader, kind == "hashdecl" ? 9 : (kind == "enum" ? 10 : 3),
-                    kind == "hashdecl" ? "H" : (kind == "enum" ? "E" : NOTHING));
+                hash<auto> rv = runHeld(\p, o, mode, reader, kind == "hashdecl" ? 9 : (kind =~ /enum$/ ? 10 : 3),
+                    PathReaderNames{kind});
                 string label = sprintf("%s mode %d", kind, mode);
                 assertNothing(rv.ex, label);
-                assertEq(kind == "hashdecl" ? "H" : (kind == "enum" ? "DbgNsS::E" : ""), rv.value, label);
+                # the enum of the runtime namespace has the path that it was declared with, which is not the path of
+                # its namespace: the root namespace has cleared its namespace before the reader is released in mode 1,
+                # before the namespace tree is destroyed
+                assertEq(PathsAfter{kind}, rv.value, label);
                 assertEq(mode ? "purge" : "test", rv.released_by, label);
                 # read again after the teardown
                 assertEq(rv.value, reader(), label);
@@ -410,6 +432,50 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq("", call_function("dbg_class_namespace_path", o));
     }
 
+    #! the namespace info of declarations whose namespace is merged at parse time into a namespace of the Program
+    #! (qore_ns_private::parseAssimilate()): a namespace declared twice in one parse, a namespace of a later parse
+    #! merged into the committed one, and a subnamespace merged into a committed subnamespace; each declaration is
+    #! moved to the namespace that it is merged into, whose path it reports after the parsed namespace that held it is
+    #! deleted, and a declaration of the deleted Program reports none (qore#8565)
+    parseMergeTest() {
+        skipIfNoDebugging();
+        # a Program that can be parsed again, so that a later parse is merged into the committed namespaces
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE, True);
+        p.parse("namespace DbgPm { class A {} namespace Sub { class S1 {} } }", "merge-1");
+        p.parse("namespace DbgPm { class B {} hashdecl H { int x; } enum E { V = 1 } namespace Sub { class S2 {} "
+            "hashdecl SH { int y; } } } "
+            "namespace DbgPq { class C {} } "
+            "namespace DbgPq { class D {} hashdecl QH { int z; } enum QE { W = 1 } } "
+            "object sub make(string cls) { return create_object(cls); }", "merge-2");
+        foreach list<string> decl in ((
+                ("class", "DbgPm::A", "DbgPm"),
+                ("class", "DbgPm::B", "DbgPm"),
+                ("hashdecl", "DbgPm::H", "DbgPm"),
+                ("enum", "DbgPm::E", "DbgPm"),
+                ("class", "DbgPm::Sub::S1", "DbgPm::Sub"),
+                ("class", "DbgPm::Sub::S2", "DbgPm::Sub"),
+                ("hashdecl", "DbgPm::Sub::SH", "DbgPm::Sub"),
+                ("class", "DbgPq::C", "DbgPq"),
+                ("class", "DbgPq::D", "DbgPq"),
+                ("hashdecl", "DbgPq::QH", "DbgPq"),
+                ("enum", "DbgPq::QE", "DbgPq"),
+            )) {
+            hash<auto> info = call_function("dbg_decl_ns_info", decl[0], p, decl[1]);
+            assertEq(decl[2], info.path, decl[1]);
+        }
+        object b = p.callFunction("make", "DbgPm::B");
+        object s2 = p.callFunction("make", "DbgPm::Sub::S2");
+        object d = p.callFunction("make", "DbgPq::D");
+        assertEq("DbgPm::B", call_function("dbg_class_namespace_path", b));
+        assertEq("DbgPm::Sub::S2", call_function("dbg_class_namespace_path", s2));
+        assertEq("DbgPq::D", call_function("dbg_class_namespace_path", d));
+        delete p;
+        foreach hash<auto> i in ({"label": "B", "obj": b}, {"label": "S2", "obj": s2}, {"label": "D", "obj": d}) {
+            assertNothing(call_function("dbg_decl_ns_info", "object", i.obj, ""), i.label);
+            assertEq("", call_function("dbg_class_namespace_path", i.obj), i.label);
+        }
+    }
+
     #! the visibility of the namespace of a declaration: True for a public namespace and for one that a module exports
     #! when it is imported, False for a namespace that is not public and for a public namespace in one that is not
     visibilityTest() {
@@ -558,5 +624,89 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertNothing(rv.value);
         # once the Program is deleted, the hashdecl has no Program, and the cast fails without a hold
         assertThrows("REFLECTION-ACCESS-ERROR", "typed hash 'DbgRtHash' is not visible", reader);
+    }
+
+    #! a value of an instance of a generic hashdecl of a Program (the generic DbgRtGen of dbg_add_runtime_namespace()
+    #! variant 1, in a namespace of the Program) is serialized with the path of the instance while the Program is
+    #! alive, and with its name once it is deleted: the instance shares the namespace record of its generic, which the
+    #! root namespace clears (qore#8591)
+    genericInstanceSerializationTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        call_function("dbg_add_runtime_namespace", "DbgNsGenRt", 1, p);
+        p.parse("hash<auto> sub get_g() { return cast<hash<DbgNsGenRt::DbgRtGen<int>>>({\"a\": 1}); }", "gen");
+        hash<auto> g = p.callFunction("get_g");
+        assertEq("DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)));
+        delete p;
+        assertEq("DbgRtGen<int>", hashPath(Serializable::serializeToData(g)), "after");
+        assertEq(1, g.a, "after");
+    }
+
+    #! the reflection object of a typed hash of a Program S made in another Program Q looks up the namespace of its
+    #! declaration in Q; held after it has referenced the runtime namespace lock of S and before it takes its read
+    #! lock (QoreNamespaceEntry::enterDeclNamespace()) while S is deleted, it never uses the namespace (qore#8591)
+    /** Mode 2: the reader is released when the root namespace of S has cleared the namespaces of its declarations, and
+        the root namespace waits until the reader holds the read lock before it takes the write lock: the reader finds
+        that the namespace is no longer that of the declaration.  Mode 0: the reader is released after the teardown,
+        and finds that the lock is dead.
+    */
+    heldEntryLockTest() {
+        skipIfNoDebugging();
+        foreach int mode in (2, 0) {
+            Program s(PO_NEW_STYLE);
+            Program q(PO_NEW_STYLE);
+            call_function("dbg_add_runtime_namespace", "DbgRtNs", 1, s);
+            s.parse("class DbgXObj {} object sub make() { return new DbgXObj(); }", "s");
+            q.parse("public namespace DbgRtNs { public class DbgRtNsQ {} }", "q");
+            call_function("dbg_add_runtime_naming", s, 1, q);
+            TypedHash th = TypedHash::forName(q, "DbgRtQ::DbgRtQHash").getMember("h").getType().getTypedHash();
+            code reader = Namespace sub () { return th.getNamespace(); };
+            string label = sprintf("mode %d", mode);
+            assertEq("DbgRtNs", reader().getPathName(), label);
+            object o = s.callFunction("make");
+            # point 15: the reader has referenced the runtime namespace lock of S and takes its read lock next
+            hash<auto> rv = runHeld(\s, o, mode, reader, 15, "DbgRtHash");
+            assertEq("UNKNOWN-NAMESPACE", rv.ex.err, label);
+            assertEq("the symbol has no namespace", rv.ex.desc, label);
+            assertNothing(rv.value, label);
+            assertEq(mode ? "purge" : "test", rv.released_by, label);
+            # in mode 2, the root namespace waited until the reader held the read lock
+            assertEq(mode == 2, call_function("dbg_decl_ns_loaded_info").after_lock, label);
+            assertThrows("UNKNOWN-NAMESPACE", "the symbol has no namespace", reader, NOTHING, label);
+        }
+    }
+
+    #! a hashdecl imported into a Program A whose parent is a hashdecl of another Program X keeps the parent; a later
+    #! import into the same namespace of A reads the namespace of the parent to find out whether it is in A's tree;
+    #! held before it reads it while X is deleted, it reads it under the lock that the root namespace of X takes to
+    #! clear it, and finds none (qore#8591)
+    /** Mode 1: the reader is released when the root namespace of X has cleared the namespaces of its declarations;
+        mode 0: after the teardown, once the namespace tree of X has been destroyed
+    */
+    heldExternalParentTest() {
+        skipIfNoDebugging();
+        foreach int mode in (0, 1) {
+            string label = sprintf("mode %d", mode);
+            Program a(PO_NEW_STYLE);
+            Program x(PO_NEW_STYLE);
+            x.parse("public namespace DbgXP { public hashdecl DbgXParent { int a = 1; } "
+                "public hashdecl DbgXChild inherits DbgXParent { int b = 2; } } "
+                "class DbgXObj {} object sub make() { return new DbgXObj(); } "
+                "sub export(Program a) { a.importHashDecl(\"DbgXP::DbgXChild\"); }", "x");
+            # A's copy of DbgXChild keeps the parent of X, which A does not have
+            x.callFunction("export", a);
+            # the Program whose hashdecl is imported into the namespace of the copy in A
+            Program y(PO_NEW_STYLE);
+            y.parse("public namespace DbgXP { public hashdecl DbgXH2 { int c = 3; } } "
+                "sub export(Program a) { a.importHashDecl(\"DbgXP::DbgXH2\"); }", "y");
+            object o = x.callFunction("make");
+            # point 17: the import has read the parent of A's DbgXChild and reads its namespace next
+            hash<auto> rv = runHeld(\x, o, mode, sub () { y.callFunction("export", a); }, 17, "DbgXChild");
+            assertNothing(rv.ex, label);
+            assertEq(mode ? "purge" : "test", rv.released_by, label);
+            assertEq("DbgXP::DbgXH2", TypedHash::forName(a, "DbgXP::DbgXH2").getPathName(), label);
+            # A's copy is intact
+            assertEq(("b",), (map $1.getName(), TypedHash::forName(a, "DbgXP::DbgXChild").getMembers()), label);
+        }
     }
 }

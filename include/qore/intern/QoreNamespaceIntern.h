@@ -124,9 +124,9 @@ DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
 //! lock \a rwl of its runtime namespace, which the root namespace waits for (qore#8591); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& rwl);
-//! calls the test hook of the readers of the path of a hashdecl (point 9) or an enum (point 10) after they have read
-//! its namespace and before they use it (qore#8592), or of the walk of a namespace of a declaration in a Program
-//! (point 12, qore_program_find_namespace(), qore#8591); see qore_dbg_set_decl_path_hook()
+//! calls the test hook of the readers of the namespace of a hashdecl or an enum (points 9 to 11 and 13 to 17, with the
+//! name of the declaration) or of the walk of a namespace of a declaration in a Program (point 12, with the name of
+//! the namespace; qore#8591, qore#8592); see qore_dbg_set_decl_path_hook() for the points
 DLLLOCAL void qore_decl_path_test_hook(const char* name, int point);
 #endif
 
@@ -4665,7 +4665,8 @@ public:
         @param m the lock of the declaration's namespace, which namespaceDeleted() takes
         @param decl_ns the namespace of the declaration
     */
-    DLLLOCAL qore_ns_private* enterDeclNamespace(std::mutex& m, const std::atomic<qore_ns_private*>& decl_ns);
+    DLLLOCAL qore_ns_private* enterDeclNamespace(std::mutex& m, const std::atomic<qore_ns_private*>& decl_ns,
+            const char* name);
 
 private:
     //! the runtime namespace lock that the entry holds, in one word, so that an unused entry costs one store and one

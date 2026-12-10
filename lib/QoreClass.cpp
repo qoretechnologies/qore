@@ -10104,8 +10104,11 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
 //! hashdecl or enum reached in a Program, with the name of the namespace, and 13 in TypedHashDecl::getProgram() and
 //! getProgramDepRef() after they have read the Program that owns the namespace of the hashdecl, with the name of the
 //! hashdecl, and 14 when a new instance of a generic hashdecl added at run time has entered the generic's namespace
-//! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591);
-//! debug builds only
+//! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591),
+//! 15 in QoreNamespaceEntry::enterDeclNamespace() after it has referenced the runtime namespace lock of the root of
+//! the namespace of a hashdecl or an enum of another Program and before it takes its read lock, 16 once it holds the
+//! read lock, with the name of the declaration, and 17 in HashDeclList::resolveExternalParentHashDecls() before it
+//! reads the namespace of the parent of a hashdecl, with the name of the hashdecl (qore#8591); debug builds only
 /** At points 9 to 11 and 13 the hook is called with no lock held: it can wait for another thread that destroys the
     namespace (at 13 the Program is retained if it was read by getProgramDepRef(), and not if by getProgram()).
     At point 14 the thread holds the read lock of the runtime namespace of the root namespace of the generic's
@@ -10115,7 +10118,12 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
     Constant classes; for a namespace of a class, hashdecl or enum (qore_program_find_decl_namespace()),
     the hook is called with the read lock of the runtime namespace of the namespace's root namespace held if the
     namespace is attached to a root namespace, unless the thread holds its write lock; the lock keeps a thread that
-    deletes the Program that owns it from destroying it (the hook can therefore not wait for that thread to finish)
+    deletes the Program that owns it from destroying it (the hook can therefore not wait for that thread to finish).
+    At point 15 the thread holds a reference to the runtime namespace lock and no lock: it can wait for a thread that
+    deletes the Program that owns the namespace.  At point 16 it holds the read lock of the runtime namespace of that
+    Program, which keeps the deleting thread from destroying the namespace: the hook must not wait for that thread.
+    At point 17 the thread holds the parse context and the runtime namespace write lock of the Program that it
+    imports into, and no lock of the Program of the parent: it can wait for a thread that deletes that Program
 */
 extern "C" DLLLOCAL void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
     decl_path_hook.store(hook, std::memory_order_release);

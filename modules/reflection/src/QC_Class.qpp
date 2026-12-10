@@ -2148,7 +2148,9 @@ list<ClassConstant> Class::getConstants() [flags=RET_VALUE_ONLY] {
 Namespace ns = cls.getNamespace();
     @endcode
 
-    @return the namespace for the class
+    @return the namespace for the class; for the class of an object that no @ref Qore::Program "Program" created (a
+    builtin object such as the @ref Qore::TimeZone "TimeZone" that @ref Qore::TimeZone::get() returns), the namespace
+    in the Program of the calling code
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
@@ -2166,15 +2168,22 @@ Namespace Class::getNamespace() [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
+    // the class of an object that no Program created (a system object) has no Program: its namespace is looked up
+    // in the Program that resolves the lookups of the calling code, which the thread is in (qore#8591)
+    QoreProgram* pgm = c->pgm ? c->pgm : get_reflection_lookup_program(runtime_cfg);
+    if (!pgm) {
+        return xsink->raiseException("UNKNOWN-NAMESPACE", "the symbol has no namespace");
+    }
+
     // the class ptr must be valid; a class inherited from or imported into another Program refers to the namespace
     // it was declared in, which belongs to the declaring Program, which can destroy it in another thread: it is looked
     // up in the Program of the reflection object while it cannot be destroyed, and navigation stays in the Program of
     // the reflection object (qore#8591)
-    const QoreNamespace* ns = reflection_decl_namespace(c->pgm, *c->cls, xsink);
+    const QoreNamespace* ns = reflection_decl_namespace(pgm, *c->cls, xsink);
     if (!ns) {
         return QoreValue();
     }
-    return new QoreObject(QC_NAMESPACE, c->pgm, new QoreReflectionNamespace(c->pgm, ns));
+    return new QoreObject(QC_NAMESPACE, pgm, new QoreReflectionNamespace(pgm, ns));
 }
 
 //! Returns the accessibility of the current class in the given object as an @ref access_constants "access value" or \c 0 if the object does not inherit the class at all

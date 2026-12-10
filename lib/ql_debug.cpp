@@ -535,8 +535,9 @@ static QoreValue f_dbg_rt_m(const QoreMethod& method, const void* ptr, QoreObjec
     return static_cast<int64>(1);
 }
 
-//! adds the namespace \a name with the class DbgRtM, with the normal method m() and the static method sm(), to the
-//! root namespace of \a pgm at run time (dbg_add_runtime_namespace() variant 6, qore#8592)
+//! adds the namespace \a name with the class DbgRtM, with the normal method m() and the static method sm(), and the
+//! enum DbgRtHoldE, declared with the path DbgRtDeclared::DbgRtHoldE, to the root namespace of \a pgm at run time
+//! (dbg_add_runtime_namespace() variant 6, qore#8592)
 static void dbg_add_runtime_namespace_variant6(QoreProgram* pgm, const char* name) {
     std::unique_ptr<QoreNamespace> ns(new QoreNamespace(name));
     QoreClass* qc = new QoreClass("DbgRtM", (std::string("::") + name + "::DbgRtM").c_str());
@@ -544,6 +545,11 @@ static void dbg_add_runtime_namespace_variant6(QoreProgram* pgm, const char* nam
     qc->addMethod(nullptr, "m", f_dbg_rt_m, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     qc->addStaticMethod("sm", f_dbg_rt_func, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ns->addSystemClass(qc);
+    // an enum declared with a path that is not the path of its namespace: the path of a value of the enum shows
+    // whether it was read from the namespace or, once the namespace is cleared, from the declaration (qore#8591)
+    QoreEnumDecl* en = new QoreEnumDecl("DbgRtHoldE", "::DbgRtDeclared::DbgRtHoldE", bigIntTypeInfo);
+    en->addMember("A", static_cast<int64>(1));
+    ns->addSystemEnum(en);
     pgm->getRootNS()->addNamespace(ns.release());
 }
 
@@ -43835,14 +43841,24 @@ struct DeclNsLoadedHold {
     const QoreProgram* pgm = nullptr;
     //! the point of the reader to hold: a point of qore_dbg_set_class_ns_hook() (1-5, 7), or 9 (hashdecl path), 10
     //! (enum path), 12 (the walk of the namespace of a declaration in a Program), 13 (the Program of a hashdecl has
-    //! been read, and retained by TypedHashDecl::getProgramDepRef(); qore#8591) or 14 (a new instance of a generic
-    //! hashdecl has entered the generic's namespace; qore#8591) of qore_dbg_set_decl_path_hook()
+    //! been read, and retained by TypedHashDecl::getProgramDepRef(); qore#8591), 14 (a new instance of a generic
+    //! hashdecl has entered the generic's namespace; qore#8591), 15 (QoreNamespaceEntry::enterDeclNamespace() has
+    //! referenced the runtime namespace lock of another Program and takes its read lock next; qore#8591) or 17 (the
+    //! namespace of the parent of a hashdecl is read in HashDeclList::resolveExternalParentHashDecls(); qore#8591) of
+    //! qore_dbg_set_decl_path_hook()
     int phase = 0;
     //! the name of the hashdecl or enum whose path reader is held (points 9 and 10), of the namespace (point 12), of
-    //! the hashdecl whose Program reader is held (point 13), or of the generic hashdecl (point 14)
+    //! the hashdecl whose Program reader is held (point 13), of the generic hashdecl (point 14), of the declaration
+    //! whose namespace is entered (point 15), or of the hashdecl whose parent is read (point 17)
     std::string name;
-    //! 1: released when the namespace of a class of the Program is destroyed
+    //! 1: released when the namespace of a class of the Program is destroyed; 2 (point 15): released then as well,
+    //! and the root namespace waits until the reader holds the read lock of the runtime namespace (point 16) before it
+    //! takes the write lock
     int mode = 0;
+    //! mode 2: the root namespace waits for the reader to take the read lock (point 16): the hooks stay installed
+    bool lock_pending = false;
+    //! mode 2: the reader has taken the read lock (point 16)
+    bool after_lock = false;
     //! a reader has reached the hold
     bool held = false;
     //! the reader may continue
@@ -43920,6 +43936,18 @@ void dbg_class_ns_point(const QoreClass* cls, int point) {
 
 //! the hook of qore_dbg_set_decl_path_hook()
 void dbg_decl_path_point(const char* name, int point) {
+    if (point == 16) {
+        // the reader released from point 15 in mode 2 holds the read lock: the root namespace waits for it at point 6
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::lock_guard<std::mutex> l(h.m);
+        if (h.lock_pending && h.released && h.name == name) {
+            h.lock_pending = false;
+            h.after_lock = true;
+            h.cond.notify_all();
+            dbg_uninstall_unused_hooks_locked(h);
+        }
+        return;
+    }
     dbg_decl_ns_loaded(nullptr, point, name);
 }
 
@@ -43931,7 +43959,7 @@ void dbg_root_ns_point(const QoreProgram* pgm, int point) {
         return;
     }
     DeclNsLoadedHold& h = decl_ns_loaded_hold();
-    std::lock_guard<std::mutex> l(h.m);
+    std::unique_lock<std::mutex> l(h.m);
     if (!h.pgm || pgm != h.pgm) {
         return;
     }
@@ -43947,6 +43975,12 @@ void dbg_root_ns_point(const QoreProgram* pgm, int point) {
     }
     if (h.mode == 1) {
         decl_ns_loaded_release(h, "purge");
+    } else if (h.mode == 2) {
+        // the reader takes the read lock of the runtime namespace, which the root namespace waits for once it holds it
+        // (QoreNamespaceEntry::enterDeclNamespace() case (c), qore#8591); the time limit is never reached unless the
+        // reader fails to take the read lock
+        decl_ns_loaded_release(h, "purge");
+        h.cond.wait_for(l, std::chrono::seconds(60), [&h]() { return h.after_lock; });
     } else if (h.phase == 4) {
         // a reader that holds the read lock of the runtime namespace is waited for by the root namespace, as the
         // teardown waits for a reader that entered the Program ("thread-wait")
@@ -43979,9 +44013,9 @@ void decl_ns_teardown_point(QoreProgram* pgm, qore_program_private::DbgTeardownP
     if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
         DeclNsLoadedHold& h = decl_ns_loaded_hold();
         std::lock_guard<std::mutex> l(h.m);
-        // a reader at point 12 or 14 is in another Program, which the teardown does not wait for (see
+        // a reader at point 12, 14, 15 or 17 is in another Program, which the teardown does not wait for (see
         // dbg_root_ns_point())
-        if (h.pgm && pgm == h.pgm && h.phase != 12 && h.phase != 14) {
+        if (h.pgm && pgm == h.pgm && h.phase != 12 && h.phase != 14 && h.phase != 15 && h.phase != 17) {
             decl_ns_loaded_release(h, "thread-wait");
         }
     } else if (point == qore_program_private::DbgTeardownPoint::BeforeCleanupCallback) {
@@ -44998,7 +45032,7 @@ static void dbg_uninstall_unused_hooks_locked(DeclNsLoadedHold& h) {
     DetachedProgram& d = detached_program();
     std::lock_guard<std::mutex> l2(th.m);
     std::lock_guard<std::mutex> l3(d.m);
-    if (h.pgm || h.waiting) {
+    if (h.pgm || h.waiting || h.lock_pending) {
         return;
     }
     qore_dbg_set_class_ns_hook(nullptr);
@@ -45025,10 +45059,17 @@ static void dbg_uninstall_unused_hooks() {
     (QoreEnumDecl::getNamespacePath()), 12 (qore_program_find_namespace() before it walks the namespace of a
     declaration of the Program reached in another one: released when the root namespace of the Program finds that a
     reader holds the read lock of its runtime namespace), 13 (TypedHashDecl::getProgram() or getProgramDepRef()
-    after the Program has been read) or 14 (a new instance of a generic hashdecl has entered the generic's namespace
-    and reads its root next: released as at 12) of qore_dbg_set_decl_path_hook(), with \a name
-    @param mode 1: the reader is released when the root namespace of the Program waits for the readers of its classes
-    @param name the name of the hashdecl or enum for points 9, 10, 13 and 14, or of the namespace for point 12
+    after the Program has been read), 14 (a new instance of a generic hashdecl has entered the generic's namespace
+    and reads its root next: released as at 12) or 17 (HashDeclList::resolveExternalParentHashDecls() reads the
+    namespace of the parent of a hashdecl of another Program next: the reader is in another Program, and the
+    teardown does not wait for it) or 15 (QoreNamespaceEntry::enterDeclNamespace() has referenced the runtime
+    namespace lock of the root of the namespace of a declaration of the Program and takes its read lock next: the
+    reader is in another Program) of qore_dbg_set_decl_path_hook(), with \a name
+    @param mode 1: the reader is released when the root namespace of the Program waits for the readers of its classes;
+    2 (point 15 only): released then as well, and the root namespace waits until the reader holds the read lock of its
+    runtime namespace before it takes the write lock (\c after_lock of dbg_decl_ns_loaded_info())
+    @param name the name of the hashdecl or enum for points 9, 10, 13, 14 and 15, of the namespace for point 12, or of
+    the hashdecl whose parent is read for point 17
     @param skip the number of readers that are let pass before one is held (dbg_decl_ns_loaded_info() counts the
     readers that reached the point in \c reached)
 
@@ -45048,6 +45089,12 @@ static QoreValue f_dbg_hold_decl_ns_loaded(const QoreListNode* params, RuntimeCo
     h.pgm = pgm;
     h.phase = static_cast<int>(get_param_value(params, 1).getAsBigInt());
     h.mode = static_cast<int>(get_param_value(params, 2).getAsBigInt());
+    if (h.mode == 2 && h.phase != 15) {
+        h.pgm = nullptr;
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "mode 2 is for point 15 only");
+    }
+    h.lock_pending = h.mode == 2;
+    h.after_lock = false;
     h.held = false;
     h.released = false;
     h.released_by = "";
@@ -45088,6 +45135,7 @@ static QoreValue f_dbg_release_decl_ns_loaded(const QoreListNode* params, Runtim
         std::lock_guard<std::mutex> l(h.m);
         if (!h.held) {
             h.pgm = nullptr;
+            h.lock_pending = false;
             rv = false;
         } else {
             rv = !h.released;
@@ -45108,6 +45156,7 @@ static QoreValue f_dbg_decl_ns_loaded_info(const QoreListNode* params, RuntimeCo
     std::lock_guard<std::mutex> l(h.m);
     rv->setKeyValue("held", h.held, xsink);
     rv->setKeyValue("released_by", new QoreStringNode(h.released_by), xsink);
+    rv->setKeyValue("after_lock", h.after_lock, xsink);
     rv->setKeyValue("waiting", h.waiting, xsink);
     rv->setKeyValue("reached", h.reached, xsink);
     return rv.release();
