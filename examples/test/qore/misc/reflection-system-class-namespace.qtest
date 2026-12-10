@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ReflectionSystemClassNamespaceTest
+
+#! Class::getNamespace() of the class of an object that has no Program (qore#8591)
+/** Class::getClass() of an object that no Program created (a system object, such as the TimeZone that
+    TimeZone::get() returns or the iterator of xrange()) makes a reflection object with no Program.  Its
+    getNamespace() looked up the namespace of the class in that Program and dereferenced a null pointer (the process
+    crashed); it is now looked up in the Program of the calling code, where reflection resolves lookups, as for any
+    builtin declaration.
+*/
+public class ReflectionSystemClassNamespaceTest inherits QUnit::Test {
+    constructor() : QUnit::Test("reflection Class::getNamespace() of a system object's class", "1.0") {
+        addTestCase("the namespace of the class of a system object", \systemObjectTest());
+        addTestCase("the namespace of the class of a system object in another Program", \otherProgramTest());
+        set_return_value(main());
+    }
+
+    #! the class of a system object has the namespace of its declaration in the calling code's Program
+    systemObjectTest() {
+        foreach object obj in (TimeZone::get(), xrange(2)) {
+            Class c = Class::getClass(obj);
+            string label = c.getPathName();
+            Namespace ns = c.getNamespace();
+            assertEq("Qore", ns.getPathName(), label);
+            # the namespace is navigable: it has the class
+            assertEq(c.getPathName(), ns.getClass(c.getName()).getPathName(), label);
+            # repeated: no state is kept from the first call
+            assertEq("Qore", c.getNamespace().getPathName(), label);
+        }
+    }
+
+    #! code of another Program gets the namespace in its own Program
+    otherProgramTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("reflection");
+        p.parse("string sub get() { Class c = Class::getClass(TimeZone::get()); Namespace ns = c.getNamespace(); "
+            "return ns.getPathName() + \":\" + ns.getClass(\"TimeZone\").getPathName(); }", "other");
+        assertEq("Qore:Qore::TimeZone", p.callFunction("get"));
+    }
+}

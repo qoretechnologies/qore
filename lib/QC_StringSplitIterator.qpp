@@ -186,12 +186,13 @@ int StringSplitIterator::checkSource(ExceptionSink* xsink) {
         }
         utf8_sep.assign(u->c_str(), u->size());
     }
+    const bool src_swapped = qore_string_private::get(*src)->hasSwappedBom();
     if (qore_string_private::replaceWithUtf8(src, xsink)) {
         return -1;
     }
     sep = std::move(utf8_sep);
     sep_encoding = QCS_UTF8;
-    value_encoding = enc;
+    value_encoding = src_swapped ? qore_encoding_private::get(*enc)->swapped_enc : enc;
     src_buf = src->c_str();
     src_size = src->size();
     ascii_compat = true;
@@ -220,12 +221,7 @@ QoreValue StringSplitIterator::getValue(ExceptionSink* xsink) {
         if (!rv) {
             return QoreValue();
         }
-        if (value_encoding != QCS_UTF8 && rv->size()) {
-            const qore_encoding_private* ep = qore_encoding_private::get(*value_encoding);
-            if (ep->isGenericUnicode() && ep->startsWithBom(rv->c_str(), rv->size())) {
-                qore_string_private::get(*rv)->encoding = ep->getFragmentEncoding(value_encoding);
-            }
-        }
+        // QoreStringNode::convertEncoding() already applies getPartEncoding() for generic Unicode encodings
         return rv.release();
     }
     return QoreValue(QoreStringNode::makeView(src, piece_off, eff_len));

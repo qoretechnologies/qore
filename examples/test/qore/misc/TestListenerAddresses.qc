@@ -485,6 +485,24 @@ class ListenerScanner {
             return checkOptions(code, bare, hash_range);
         }
         string arg = text(code, range);
+        # a cast (cast<hash<HttpListenerOptionInfo>>(x)): what is cast is checked
+        if (arg =~ /^cast\s*</) {
+            int i = skipSpace(bare, skipSpace(bare, range[0]) + 4);
+            for (int depth = 0; i < range[1]; ++i) {
+                if (bare[i] == "<") {
+                    ++depth;
+                } else if (bare[i] == ">" && !--depth) {
+                    break;
+                }
+            }
+            int open = skipSpace(bare, i + 1);
+            if (open < range[1] && bare[open] == "(") {
+                int close = matching(bare, open);
+                if (close < range[1] && skipSpace(bare, close + 1) >= range[1]) {
+                    return checkOptionsArg(code, bare, code_text, (open + 1, close), call_pos, \options);
+                }
+            }
+        }
         if (arg !~ /^[A-Za-z_][A-Za-z0-9_]*$/) {
             options = False;
             return;
@@ -599,6 +617,7 @@ public class TestListenerAddressesBase inherits QUnit::Test {
         addPartCase(1, "Every way a test can listen on all interfaces is reported with its line", \wildcards());
         addPartCase(1, "A listener that names its host, and code that is not a listener, is not reported", \named());
         addPartCase(1, "A call that listens on all interfaces on purpose says why", \marked());
+        addPartCase(1, "A listener option hash in a cast is checked through the cast", \cast());
         addPartCase(1, "Core and binary module test listeners", \tests());
         addPartCase(2, "Standard library test listeners A through G", \tests());
         addPartCase(3, "Standard library test listeners H", \tests());
@@ -720,6 +739,27 @@ public class TestListenerAddressesBase inherits QUnit::Test {
             "sample:4: addListener(): the all-interfaces comment gives no reason",
             "sample:7: addListener(): " + why("the argument \"0\" is not a listener option hash with a \"node\"; a "
                 "port number listens on all interfaces"),
+        ), describe(result.findings));
+    }
+
+    cast() {
+        hash<ListenerScan> result = scan((
+            "hash<auto> opts = {\"node\": \"127.0.0.1\", \"service\": 0};",
+            "server.addListener(cast<hash<HttpListenerOptionInfo>>(opts));",
+            "server.addListener(cast<hash<HttpListenerOptionInfo>>({\"node\": \"::1\", \"service\": 0}));",
+            "hash<auto> other = {\"service\": 0};",
+            "server.addListener(cast<hash<HttpListenerOptionInfo>>(other));",
+            "server.addListener(cast<hash<HttpListenerOptionInfo>>({\"service\": 0}));",
+            "server.addListener(cast<hash<HttpListenerOptionInfo>>(opts) + extra);",
+        ));
+        assertEq(5, result.calls, "every call that listens is examined");
+        assertEq((
+            "sample:5: addListener(): " + why("the listener options have no \"node\", so it listens on all "
+                "interfaces (in the value of \"other\")"),
+            "sample:6: addListener(): " + why("the listener options have no \"node\", so it listens on all "
+                "interfaces"),
+            "sample:7: addListener(): " + why("the argument \"cast<hash<HttpListenerOptionInfo>>(opts) + extra\" is "
+                "not a listener option hash with a \"node\"; a port number listens on all interfaces"),
         ), describe(result.findings));
     }
 

@@ -548,7 +548,8 @@ public class CohereDataProviderTest inherits QUnit::Test {
         client.restPost("chat", Requests.chat);
         assertEq("v2/chat", handler.getRequest().path);
         root.getChildProvider("get-dataset").doRequest({"id": "invoice/a b?"});
-        assertEq("v1/datasets/invoice/a b?", handler.getRequest().path);
+        # the server keeps a percent-encoded "?" of the path as "%3F" (qore#9161)
+        assertEq("v1/datasets/invoice/a b%3F", handler.getRequest().path);
         root.getChildProvider("transcribe").doRequest(Requests.transcribe);
         assertRegex("multipart/form-data;", handler.getRequest()."content-type");
         assertRegex("RIFFcohere-audio", handler.getBody().toString());

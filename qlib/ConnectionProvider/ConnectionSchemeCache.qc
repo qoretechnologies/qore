@@ -453,13 +453,59 @@ public class ConnectionSchemeCache {
         #! Monotonically increasing revision of pending and registered scheme state
         static int registry_revision = 0;
 
+        #! The serial of each scheme's registration by registerScheme(), which its rollback removes
+        /** A rollback (see deregisterSchemeIntern()) removes the scheme only while the registration that created it is
+            the scheme's registration: a deregistration or another registration of the scheme, by any thread and at
+            any time before the rollback runs, stands (qore#9062)
+        */
+        static hash<string, int> reg_serial = {};
+
+        #! The last serial given to a registration (see @ref reg_serial)
+        static int reg_seq = 0;
+
         #! Load all flag
         static bool load_all;
+
+        #! The pending schemes whose initialization runs: scheme -> the running thread's TID (\c tid), the
+        #! identifier of the run (\c id), its current token (\c token) and the lock of the run (\c lock)
+        /** A pending scheme stays in @ref initmap while its initialization runs, without the lock of the registry
+            (see initPending()); a change of the scheme by another thread, and a new pending initialization that the
+            initialization's own thread registers, remove its entry (registerScheme(), registerPendingScheme(),
+            deregisterScheme() and the other registrations), so that the end of the initialization changes nothing
+            for a scheme that was changed while it ran, and the registrations and deregistrations of the scheme that
+            the initialization makes after another thread's change are ignored (see endedRun(); qore#9062); the
+            rollback of a registration that a module made in the run removes nothing once the scheme was changed
+            after that registration, also when it runs after the run has ended (see @ref reg_serial).  A registration
+            or deregistration of the scheme that the initialization makes itself does not end the run: it gives the
+            run a new token (see changeEndsRun()), so that a change that another thread makes later still ends it.
+
+            The lock of the run is a Mutex that the running thread holds until the run has ended, also after a change
+            of the scheme removed the entry: a lookup that waits for the run locks it, so that Qore's deadlock
+            detection sees the wait (see initPending()).  An entry whose lock is not held by the thread of the run
+            was left by a run that could not take the lock of the registry again at its end (see runInit()): the next
+            thread that finds it removes it (see liveRun())
+        */
+        static hash<string, hash<auto>> running = {};
+
+        #! The last token of @ref running
+        static int run_seq = 0;
+
+        #! The threads that wait for the initialization of a pending scheme that another thread runs: TID -> the
+        #! lock of the run (\c lock, see @ref running) and a Counter that is 1 while the thread waits (\c active)
+        /** The waiting thread clears \c active before it takes the lock of the registry again, so that an entry that
+            it cannot remove (when taking the lock again raises an exception) is ignored and removed by waitCycle()
+        */
+        static hash<string, hash<auto>> init_waits = {};
     }
 
     #! Registers a scheme for deferred initialization / initialization on demand
     /** @param scheme the scheme to register
         @param init the initialization code that will register the scheme
+
+        @note a registration of the scheme by the initialization of a pending scheme whose run a change of the scheme
+        by another thread ended (a deregistration, a registration or a new pending initialization while it ran) does
+        nothing
+        (qore#9062)
     */
     static registerPendingScheme(string scheme, code init) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
@@ -475,14 +521,20 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
 
+        # an initialization of the scheme whose run a change of the scheme ended registers nothing for it (qore#9062)
+        if (ConnectionSchemeCache::endedRun(scheme)) {
+            return;
+        }
         if (cache{scheme}) {
             throw "SCHEMA-ERROR", sprintf("Scheme %y is already registered", scheme);
         }
-        if (initmap{scheme}) {
+        *hash<auto> run = ConnectionSchemeCache::liveRun(scheme);
+        # a scheme whose initialization runs can be registered as pending again: the new initialization replaces it
+        if (initmap{scheme} && !run) {
             throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
         }
 
@@ -494,6 +546,12 @@ public class ConnectionSchemeCache {
         initmap{scheme} = is_module_init_closure(init)
             ? auto sub () { return call_module_init_closure(init); }
             : init;
+        # an initialization of the scheme that runs now changes nothing when it ends: this one replaces it; one that
+        # this thread runs leaves it to the next lookup (see initPending())
+        if (run.tid === gettid().toString()) {
+            Priv::_scheme_self_replaced{scheme} = True;
+        }
+        ConnectionSchemeCache::changeEndsRun(scheme, True);
         load_all = False;
         ++registry_revision;
     }
@@ -503,7 +561,9 @@ public class ConnectionSchemeCache {
         @param entry the new connection provider entry
 
         @return True if the connection was reigstered, False if there is already a registered connection with this
-        scheme
+        scheme, or if it is registered by the initialization of a pending scheme whose run a change of the scheme by
+        another thread ended (a deregistration, a registration or a new pending initialization while it ran;
+        qore#9062)
     */
     static bool registerScheme(string scheme, hash<ConnectionSchemeInfo> entry) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
@@ -520,14 +580,17 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
 
-        if (cache{scheme}) {
+        # an initialization of the scheme whose run a change of the scheme ended registers nothing for it: a host that
+        # changed the scheme while it ran keeps its change (qore#9062)
+        if (cache{scheme} || ConnectionSchemeCache::endedRun(scheme)) {
             return False;
         }
         remove initmap{scheme};
+        ConnectionSchemeCache::changeEndsRun(scheme);
 
         # set sensitive option map
         entry.sensitive_options = map {$1.key: True}, entry.options.pairIterator(), $1.value.sensitive;
@@ -539,8 +602,11 @@ public class ConnectionSchemeCache {
         }
         ++registry_revision;
 
-        # deregister the scheme automatically if module initialization fails
-        ImplicitModuleTransaction::add(sub () { ConnectionSchemeCache::deregisterSchemeIntern(scheme); });
+        # deregister the scheme automatically if module initialization fails; the rollback removes this registration
+        # only, not one that replaced it meanwhile (qore#9062)
+        int serial = ++reg_seq;
+        reg_serial{scheme} = serial;
+        ImplicitModuleTransaction::add(sub () { ConnectionSchemeCache::deregisterSchemeIntern(scheme, serial); });
 
         return True;
     }
@@ -613,10 +679,299 @@ public class ConnectionSchemeCache {
         init();
     }
 
+    #! Runs the initialization of a pending scheme, if it is pending and no other thread runs it (qore#9062)
+    /** The scheme stays pending in @ref initmap while its initialization runs, marked in @ref running; the lock of the
+        registry is released for it when \a may_unlock is @ref True, so that an initialization that loads a module
+        cannot deadlock with a thread that is loading a module that registers a scheme (which holds the lock of the
+        module loader and waits for the lock of the registry).  When the initialization ends, and nothing changed the
+        scheme while it ran (see @ref running), which is the case when it did not register the scheme:
+        - for a caller that a sandbox governs, the scheme stays pending, unchanged, and the revision of the registry
+          (getRegistryRevision()) is left as it was, whether the initialization raised an exception or returned: a
+          pending scheme belongs to the trusted code that registered it, and a sandbox's lookup does not change it for
+          the host and the other callers, nor make the snapshots of the registry stale (see
+          publishStableRegistrySnapshot()); the sandbox's policies can make the host's initialization fail, or return
+          early, as one that gives up on a module that it cannot load does
+        - for any other caller (also code that is restricted by its parse options only), the pending initialization is
+          consumed, as before: it is removed from @ref initmap, and the revision of the registry is advanced once
+
+        When a change of the scheme that another thread made ended the run, the change stands: what the initialization
+        registers or deregisters for the scheme after it is ignored (see endedRun()); a registration or deregistration
+        of the scheme that the initialization makes itself does not end the run (see changeEndsRun()).  If the
+        initialization returned and another thread replaced it with a new pending initialization, the scheme is
+        looked up again, once, so that the new initialization is run (or waited for) in its place; a further
+        replacement is left pending for the next lookup.  A new pending initialization that the initialization's own
+        thread registered (an initialization that registers itself again to retry later, for example) is not run by the
+        same lookup: the lookup returns unresolved, and the next lookup runs it.  So a lookup runs at most two
+        initializations of the scheme, and an initialization that always registers itself again cannot keep a lookup
+        running.
+
+        A lookup of a scheme whose initialization another thread runs waits for it to end, unless it cannot wait
+        without the risk of a deadlock: when the lock of the registry is held by its caller (\a may_unlock is
+        @ref False), when the thread is loading a module (the initialization can need the lock of the module loader,
+        which it holds), or when the thread that runs the initialization waits, directly or through others, for an
+        initialization that this thread runs.  Then, and for a lookup of the scheme from its own initialization, the
+        initialization is not run, and the scheme is not resolved by it.
+
+        The wait locks the lock of the run, a Mutex that the thread of the run holds until the run has ended (see
+        @ref running), so Qore's deadlock detection sees it: when the initialization waits for a lock that the waiting
+        thread holds (a Mutex, an RWLock or another lock that the detection sees), \c THREAD-DEADLOCK is raised in the
+        thread whose lock call closes the cycle, which can be the initialization's or the waiting thread.  The
+        detection sees only a cycle of two threads: a longer cycle, including one through the lock of the registry
+        (the waiting thread holds a lock, a third thread holds the lock of the registry and waits for that lock, and
+        the initialization ends and takes the lock of the registry again), blocks for good; before qore#9062, when the
+        initialization ran with the lock of the registry held, the third thread could not take it, and such a cycle
+        was one of two threads.  A wait that the detection does not see (a Counter, a Queue, a Condition or the lock
+        of the module loader: a module initialization that starts a thread and waits for it, while the initialization
+        needs the module loader) can block for good, as it could before qore#9062.
+
+        Taking the lock of the registry again, after the initialization or after the wait, can raise an exception
+        (\c THREAD-DEADLOCK, when it closes a cycle of two threads with another lock): the exception is raised to the
+        caller, the registry is not changed without the lock, and the run of the initialization is ended by the next
+        thread that finds it (see liveRun()); the pending initialization is not consumed, as after a run for a
+        sandboxed caller, so a scheme that the initialization did not register stays pending, and one that it
+        registered stays registered.
+
+        The initializations that fail for a sandbox are not bounded: each lookup of the sandbox runs the host's
+        initialization again, under the sandbox's own limits and policies.  A bound would let a sandbox use it up and
+        take the scheme away from the host and the other callers (qore#9062).
+
+        @param scheme the scheme
+        @param may_unlock @ref True if the caller took the lock of the registry and the lock can be released while the
+        initialization runs; @ref False if a caller further up holds it, which then is held while it runs, as before
+
+        @throw any exception that the initialization raises
+
+        @note the lock of the registry must be held by the current thread
+    */
+    private:internal static initPending(string scheme, bool may_unlock) {
+        string tid = gettid().toString();
+        # True after the lookup followed a replacement of the scheme by another thread
+        bool followed = False;
+        while (True) {
+            if (!initmap{scheme}) {
+                return;
+            }
+            *hash<auto> r = ConnectionSchemeCache::liveRun(scheme);
+            if (r) {
+                # a lookup of the scheme from its own initialization, or one that cannot wait
+                if (r.tid == tid || !may_unlock || get_module_context_path()
+                        || ConnectionSchemeCache::waitCycle(r.lock, tid)) {
+                    return;
+                }
+                # the wait locks the lock of the run, which its thread holds until the run has ended, so that Qore's
+                # deadlock detection sees it: a wait that closes a cycle with other locks raises THREAD-DEADLOCK
+                Mutex run_lock = r.lock;
+                Counter active(1);
+                init_waits{tid} = {"lock": run_lock, "active": active};
+                # runs last, after the lock of the registry has been taken again; when taking it raised an exception,
+                # the entry, which is inactive then, is left for waitCycle() to remove; cannot fail
+                on_exit if (lck.lockOwner()) {
+                    remove init_waits{tid};
+                }
+                lck.unlock();
+                # the lock is taken again on every path, also when the wait raises an exception or the thread is
+                # cancelled or its program interrupted while it waits: the caller releases it
+                on_exit defer_thread_cancel(sub () { lck.lock(); });
+                # runs first: the thread no longer waits for the run; cannot fail
+                on_exit active.dec();
+                run_lock.lock();
+                # cannot fail
+                run_lock.unlock();
+                continue;
+            }
+            # after a run that another thread's new pending initialization replaced, that initialization is looked up
+            # again, once: a lookup runs at most two initializations of the scheme
+            if (!ConnectionSchemeCache::runInit(scheme, tid, may_unlock) || followed) {
+                return;
+            }
+            followed = True;
+        }
+    }
+
+    #! Runs the pending initialization of a scheme that no thread runs (see initPending())
+    /** While it runs, a registration of the scheme that its thread makes after a change of the scheme (a
+        deregistration, a registration or a new pending initialization) ended the run is ignored (see endedRun();
+        qore#9062)
+
+        @return @ref True if the initialization returned after a change of the scheme that its own thread did not make
+        with a new pending initialization ended the run (see initPending())
+
+        @throw any exception that the initialization raises
+
+        @note the lock of the registry must be held by the current thread
+    */
+    private:internal static bool runInit(string scheme, string tid, bool may_unlock) {
+        bool ended = False;
+        {
+            code init = initmap{scheme};
+            bool sandboxed = SandboxManager::isSandboxed();
+            # the lock of the run (see @ref running): no other thread can hold it yet, so this does not block
+            Mutex run_lock();
+            defer_thread_cancel(sub () { run_lock.lock(); });
+            int id = ++run_seq;
+            running{scheme} = {"tid": tid, "id": id, "token": id, "lock": run_lock};
+            # the token of an outer run of the scheme on this thread, restored at the end; the tokens of the other
+            # schemes, which the initialization can renew (see changeEndsRun()), are left as they are
+            *int outer_token = Priv::_scheme_runs{scheme};
+            Priv::_scheme_runs{scheme} = id;
+            # runs with the lock held, unless taking it again raised an exception
+            on_exit {
+                if (exists outer_token) {
+                    Priv::_scheme_runs{scheme} = outer_token;
+                } else {
+                    remove Priv::_scheme_runs{scheme};
+                }
+                bool self_replaced = boolean(remove Priv::_scheme_self_replaced{scheme});
+                # without the lock of the registry, which could not be taken again (THREAD-DEADLOCK, when taking it
+                # closes a cycle with another lock), the registry is not changed: the entry of the run is removed by
+                # the next thread that finds it (see liveRun()), and the scheme stays pending
+                if (lck.lockOwner()) {
+                    if (running{scheme}.id === id) {
+                        ConnectionSchemeCache::endRun(scheme);
+                        # a run for a sandboxed caller that ends without registering the scheme, by returning or with
+                        # an exception, leaves it pending (qore#9062): the sandbox can make the host's initialization
+                        # return early (by refusing a module load that the initialization gives up on, for example),
+                        # and a pending scheme belongs to the trusted code that registered it; a registration or
+                        # deregistration of the scheme by the initialization itself, which does not end the run,
+                        # removed the pending initialization
+                        if (!sandboxed && exists initmap{scheme}) {
+                            # the pending initialization is consumed
+                            remove initmap{scheme};
+                            ++registry_revision;
+                        }
+                    } else {
+                        # a new pending initialization that this thread registered is run by the next lookup
+                        ended = !self_replaced;
+                    }
+                }
+                # the threads that wait for the run go on; cannot fail
+                run_lock.unlock();
+            }
+            if (may_unlock) {
+                lck.unlock();
+                # the lock is taken again on every path, also when the thread is cancelled or its program interrupted
+                # while the initialization runs: the cleanup above and the caller need it
+                on_exit defer_thread_cancel(sub () { lck.lock(); });
+                ConnectionSchemeCache::runPendingInit(init);
+            } else {
+                ConnectionSchemeCache::runPendingInit(init);
+            }
+        }
+        return ended;
+    }
+
+    #! Returns @ref True if the current thread runs the initialization of the scheme and a change of the scheme ended
+    #! the run (qore#9062)
+    /** A registration or deregistration of the scheme that the initialization makes after that is ignored, and the
+        rollback of a registration that a module made in the run removes nothing after a change of the scheme (see
+        @ref reg_serial): a host that deregistered the scheme, registered it or registered a new pending initialization
+        for it while the initialization ran keeps its change, in every order of the threads
+
+        @note the lock of the registry must be held by the current thread
+    */
+    private:internal static bool endedRun(string scheme) {
+        *int token = Priv::_scheme_runs{scheme};
+        return exists token && running{scheme}.token !== token;
+    }
+
+    #! Ends the run of the initialization of a pending scheme (see @ref running)
+    /** The threads that wait for the run go on when its thread releases the lock of the run, at the end of the run
+
+        The lock of the registry must be held by the current thread; cannot fail
+    */
+    private:internal static endRun(string scheme) {
+        remove running{scheme};
+    }
+
+    #! Ends the run of the initialization of a pending scheme for a change of the scheme (see @ref running)
+    /** A registration or deregistration of the scheme that the initialization makes itself, on the thread of the run,
+        does not end the run: it gives the run a new token, so that the initialization's later registrations of the
+        scheme are made as any thread's (an initialization that registers, deregisters and registers its scheme again
+        leaves it registered), while a change that another thread makes later still ends the run (qore#9062).  A
+        change that another thread makes ends the run: the initialization's later registrations of the scheme are
+        ignored (see endedRun()).  A new pending initialization that the thread of the run registers (\a ends_own)
+        ends the run too, so that its end changes nothing and the new initialization is run by the next lookup; the
+        thread holds no token of the run after that, so the initialization's later registrations of the scheme are
+        made as any thread's
+
+        @param scheme the scheme
+        @param ends_own @ref True if a change that the thread of the run makes ends the run too
+
+        The lock of the registry must be held by the current thread; cannot fail
+    */
+    private:internal static changeEndsRun(string scheme, *bool ends_own) {
+        *hash<auto> r = running{scheme};
+        if (!r) {
+            return;
+        }
+        bool own = Priv::_scheme_runs{scheme} === r.token;
+        if (own && !ends_own) {
+            int token = ++run_seq;
+            running{scheme}.token = token;
+            Priv::_scheme_runs{scheme} = token;
+            return;
+        }
+        if (own) {
+            remove Priv::_scheme_runs{scheme};
+        }
+        remove running{scheme};
+    }
+
+    #! Returns the entry of the run of the initialization of a scheme (see @ref running), if one runs
+    /** An entry whose lock is not held by the thread of the run was left by a run that could not take the lock of the
+        registry again at its end (see runInit()): it is removed, and the scheme stays pending, as after a run for a
+        sandboxed caller
+
+        The lock of the registry must be held by the current thread; cannot fail
+    */
+    private:internal static *hash<auto> liveRun(string scheme) {
+        *hash<auto> r = running{scheme};
+        if (r && r.lock.lockTID() != r.tid.toInt()) {
+            remove running{scheme};
+            return;
+        }
+        return r;
+    }
+
+    #! Returns @ref True if the thread that holds the lock of a run waits, directly or through others, for a run whose
+    #! lock the given thread holds
+    /** A thread that waits for a run waits until the thread of the run releases its lock (see @ref init_waits); a lock
+        that is no longer held ends the chain
+
+        The lock of the registry must be held by the current thread
+    */
+    private:internal static bool waitCycle(Mutex run_lock, string tid) {
+        hash<string, bool> seen = {};
+        int owner = run_lock.lockTID();
+        while (owner > 0) {
+            string owner_tid = owner.toString();
+            if (owner_tid == tid) {
+                return True;
+            }
+            if (seen{owner_tid}) {
+                return False;
+            }
+            seen{owner_tid} = True;
+            *hash<auto> w = init_waits{owner_tid};
+            if (!w) {
+                return False;
+            }
+            # left by a thread that could not take the lock of the registry again after its wait (see initPending())
+            if (!w.active.getCount()) {
+                remove init_waits{owner_tid};
+                return False;
+            }
+            owner = w.lock.lockTID();
+        }
+        return False;
+    }
+
     #! Removes a scheme
     /** @param scheme the scheme name
 
-        @return the scheme definition, if it was deregistered
+        @return the scheme definition, if it was deregistered; nothing is deregistered and nothing is returned when the
+        initialization of a pending scheme whose run a change of the scheme by another thread ended calls it (a
+        deregistration, a registration or a new pending initialization while it ran; qore#9062)
 
         The caller must not be restricted with @ref Qore::PO_NO_PROCESS_CONTROL
 
@@ -636,13 +991,21 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
 
+        # an initialization of the scheme whose run a change of the scheme ended removes nothing for it: a host that
+        # changed the scheme while it ran keeps its change (qore#9062)
+        if (ConnectionSchemeCache::endedRun(scheme)) {
+            return;
+        }
         bool had_pending = exists initmap{scheme};
         remove initmap{scheme};
+        # an initialization of the scheme that runs now changes nothing when it ends: the scheme is removed
+        ConnectionSchemeCache::changeEndsRun(scheme);
         *hash<ConnectionSchemeInfo> removed = remove cache{scheme};
+        remove reg_serial{scheme};
         if (had_pending || removed) {
             ++registry_revision;
         }
@@ -659,7 +1022,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
         return registry_revision;
@@ -684,7 +1047,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
         if (revision != registry_revision) {
@@ -703,62 +1066,95 @@ public class ConnectionSchemeCache {
     /** @return all registered schemes; for trusted code, after the modules of all schemes in @ref SchemeMap have
         been loaded
 
-        @note For code that a sandbox governs, no module is loaded (qore#9062): the pending schemes that trusted code
-        registered are initialized as for any caller, but the modules of @ref SchemeMap are not loaded, and the
-        schemes registered in the process are returned; the next call of trusted code loads them.  The host loads the
-        modules of the schemes that its sandboxes use; @ref listAllSchemeNames() returns the names of all known
-        schemes without loading any module
+        Each pending scheme is initialized as by a lookup with getScheme(): its initialization, which only trusted code
+        registers, runs as the deferred initialization of trusted code, or detached from a trusted (governed) sandbox,
+        so that the scheme is registered for every caller also when a sandboxed caller makes the call; it runs without
+        the lock of the registry, and the scheme stays pending while it runs.  The initializations run one after the
+        other: when one raises an exception, the others still run, and then the first exception is raised again; one
+        that fails or returns without registering its scheme for trusted code is not kept, one that does so for a
+        sandboxed caller stays pending for the next caller, unless the scheme was changed while it ran, and leaves the
+        revision of the registry (getRegistryRevision()) as it was.
+
+        @note For code that a sandbox governs, the modules of @ref SchemeMap are not loaded (qore#9062), and the
+        schemes registered in the process are returned; the next call of trusted code loads them.  The pending
+        initializations still run, and may load the modules that trusted code wrote into them, as far as the policies
+        of the sandbox allow; the lookups made in them load no module.  The host loads the modules of the schemes that
+        its sandboxes use;
+        @ref listAllSchemeNames() returns the names of all known schemes without loading any module
     */
     static hash<string, hash<ConnectionSchemeInfo>> getLoadAll() {
-        # sandboxed code loads no module (qore#9062): the pass over SchemeMap is skipped, and the cache is not
-        # certified as fully loaded for later callers
+        # sandboxed code loads no module of SchemeMap (qore#9062): the pass over SchemeMap is skipped, and the cache is
+        # not certified as fully loaded for later callers
         bool sandboxed = SandboxManager::isSandboxed();
-        # Drain pending initializers outside the lock. A pending registration resets load_all, and the final locked
-        # check refuses to certify the cache while another initializer is pending. This closes the race where a
-        # registration arriving during an earlier drain could otherwise be skipped forever.
+        # each pending scheme is initialized once per call, also the ones that initializations and module loads add,
+        # without the lock of the registry (see initPending()); a pending registration resets load_all, and the cache
+        # is certified only when nothing is pending
+        hash<string, bool> tried = {};
         bool checked_known_schemes = False;
         while (True) {
-            *list<code> init_list;
+            list<string> schemes = ();
             {
                 bool needs_lock = !lck.lockOwner();
                 if (needs_lock) {
                     lck.lock();
                 }
-                on_exit if (needs_lock) {
+                on_exit if (needs_lock && lck.lockOwner()) {
                     lck.unlock();
                 }
-                # check again in the lock
                 if (load_all) {
                     return cache;
                 }
-                if (initmap) {
-                    # Snapshot and clear pending init closures atomically. Removing pending registry entries is itself
-                    # a visible state transition, even if an initializer fails to register a replacement.
-                    init_list = initmap.values();
-                    initmap = {};
-                    ++registry_revision;
-                } else if (checked_known_schemes) {
-                    if (!sandboxed) {
+                foreach string scheme in (keys initmap) {
+                    if (!tried{scheme}) {
+                        schemes += scheme;
+                        tried{scheme} = True;
+                    }
+                }
+                if (!schemes && (checked_known_schemes || sandboxed)) {
+                    # an initialization that another thread runs keeps its scheme pending
+                    if (!sandboxed && !initmap) {
                         load_all = True;
                     }
                     return cache;
                 }
             }
 
-            if (init_list) {
-                # Invoke callbacks without the lock. They can register schemes and can add more pending callbacks,
-                # which the next iteration observes.
-                map $1(), init_list;
+            if (schemes) {
+                # each runs on its own, so that a failed one does not drop the others (qore#9062): after a failure,
+                # the others run, and the first exception is raised again
+                for (int n = 0; n < schemes.size(); ++n) {
+                    try {
+                        ConnectionSchemeCache::initPendingScheme(schemes[n]);
+                    } catch (hash<ExceptionInfo> ex) {
+                        for (int j = n + 1; j < schemes.size(); ++j) {
+                            try {
+                                ConnectionSchemeCache::initPendingScheme(schemes[j]);
+                            } catch (hash<ExceptionInfo> ex1) {
+                                # only the first exception is raised
+                            }
+                        }
+                        rethrow;
+                    }
+                }
             } else {
                 # Check the immutable built-in scheme map once. Module initialization can add pending callbacks, so
                 # loop once more before marking the registry fully loaded.
-                if (!sandboxed) {
-                    map ConnectionSchemeCache::getSchemeImpl($1, False),
-                        keys SchemeMap;
-                }
+                map ConnectionSchemeCache::getSchemeImpl($1, False), keys SchemeMap;
                 checked_known_schemes = True;
             }
         }
+    }
+
+    #! Runs the initialization of a pending scheme (see initPending()), taking the lock of the registry if needed
+    private:internal static initPendingScheme(string scheme) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock && lck.lockOwner()) {
+            lck.unlock();
+        }
+        ConnectionSchemeCache::initPending(scheme, needs_lock);
     }
 
     # process-wide registry getter (qore#8245)
@@ -768,7 +1164,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
         return cache;
@@ -780,7 +1176,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
         return cache.size();
@@ -792,7 +1188,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
         return cache.empty();
@@ -806,7 +1202,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
         return keys cache;
@@ -820,7 +1216,7 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
 
@@ -837,8 +1233,9 @@ public class ConnectionSchemeCache {
         @return info for the given connection scheme; @ref NOTHING is returned if the scheme is not
         registered
 
-        @note For code that a sandbox governs, no module is loaded (qore#9062): a scheme whose module is not loaded
-        is not resolved, and @ref NOTHING is returned
+        @note For code that a sandbox governs, no module of a scheme is loaded (qore#9062): a scheme whose module is
+        not loaded is not resolved, and @ref NOTHING is returned; the initialization of a pending scheme that trusted
+        code registered still runs (see getSchemeImpl())
     */
     static *hash<ConnectionSchemeInfo> getScheme(string scheme) {
         return getSchemeImpl(scheme, False);
@@ -871,9 +1268,12 @@ public class ConnectionSchemeCache {
         @throw SCHEME-ERROR the scheme is unknown, or the caller is governed by a sandbox and the module of the
         scheme in @ref SchemeMap is not loaded; only thrown if the \a throw_exception argument is @ref True
 
-        @note code that a sandbox governs loads no module (qore#9062): neither the module of the scheme in
+        @note code that a sandbox governs loads no module of a scheme (qore#9062): neither the module of the scheme in
         @ref SchemeMap nor the modules that the data provider index names for it are loaded, so only schemes that are
-        registered (or pending) in the process are resolved, apart from what \a scheme_loader returns
+        registered (or pending) in the process are resolved, apart from what \a scheme_loader returns; the
+        initialization of a pending scheme, which only trusted code registers, runs as for any caller (see
+        initPending()) and may load the modules that trusted code wrote into it, as far as the policies of the sandbox
+        allow; one that fails or returns without registering the scheme for a sandboxed caller stays pending
 
         @note for code that is sandboxed or acts for sandboxed code, which cannot register schemes in the
         process-wide registry, \a scheme_loader is called without the lock of the registry held, so that it cannot
@@ -885,13 +1285,10 @@ public class ConnectionSchemeCache {
         if (needs_lock) {
             lck.lock();
         }
-        on_exit if (needs_lock) {
+        on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
-        if (*code init = remove initmap{scheme}) {
-            ++registry_revision;
-            ConnectionSchemeCache::runPendingInit(init);
-        }
+        ConnectionSchemeCache::initPending(scheme, needs_lock);
 
         *hash<ConnectionSchemeInfo> rv = cache{scheme};
         if (rv) {
@@ -912,24 +1309,28 @@ public class ConnectionSchemeCache {
         bool sandboxed = SandboxManager::isSandboxed();
         bool loaded;
         if (!sandboxed) {
-            if (needs_lock) {
-                lck.unlock();
-            }
-            loaded = ProviderIndexUtil::checkSchemeModule(scheme);
-            if (needs_lock) {
-                lck.lock();
+            # the lock is taken again on every path, also when the call raises an exception or the thread is cancelled
+            # or its program interrupted while it runs: the caller releases it
+            {
+                if (needs_lock) {
+                    lck.unlock();
+                }
+                on_exit if (needs_lock) {
+                    defer_thread_cancel(sub () { lck.lock(); });
+                }
+                loaded = ProviderIndexUtil::checkSchemeModule(scheme);
             }
             if ((rv = cache{scheme})) {
                 return rv;
             }
-            if (needs_lock) {
-                lck.unlock();
-            }
             if (mod) {
+                if (needs_lock) {
+                    lck.unlock();
+                }
+                on_exit if (needs_lock) {
+                    defer_thread_cancel(sub () { lck.lock(); });
+                }
                 loaded = ConnectionSchemeCache::tryLoadModule(mod, throw_exception) || loaded;
-            }
-            if (needs_lock) {
-                lck.lock();
             }
         }
         if (loaded) {
@@ -938,10 +1339,7 @@ public class ConnectionSchemeCache {
             # registers each "tsrest-<app>" application connection scheme as pending when its module
             # is loaded. Run any pending init that appeared during the load so the scheme is
             # resolved within this same call instead of being reported as an unknown scheme.
-            if (*code init = remove initmap{scheme}) {
-                ++registry_revision;
-                ConnectionSchemeCache::runPendingInit(init);
-            }
+            ConnectionSchemeCache::initPending(scheme, needs_lock);
             if (rv = cache{scheme}) {
                 return rv;
             }
@@ -952,7 +1350,15 @@ public class ConnectionSchemeCache {
             # (qore#7838)
             if (Priv::_trusted_scheme_init || DataProvider::mayRegisterShared()) {
                 if (rv = scheme_loader(scheme)) {
+                    # an initialization of the scheme whose run a change of the scheme ended registers nothing for it
+                    # (qore#9062)
+                    if (ConnectionSchemeCache::endedRun(scheme)) {
+                        return rv;
+                    }
                     cache{scheme} = rv;
+                    remove reg_serial{scheme};
+                    remove initmap{scheme};
+                    ConnectionSchemeCache::changeEndsRun(scheme);
                     ++registry_revision;
                     return rv;
                 }
@@ -960,15 +1366,15 @@ public class ConnectionSchemeCache {
                 # the loader of a caller that cannot register schemes runs without the lock, so that it cannot block
                 # the other callers of the registry (issue #7679); the registry is checked again afterwards, as it
                 # can have changed while the loader ran
-                lck.unlock();
-                on_exit lck.lock();
-                rv = scheme_loader(scheme);
                 {
-                    lck.lock();
-                    on_exit lck.unlock();
-                    if (*hash<ConnectionSchemeInfo> registered = cache{scheme}) {
-                        return registered;
-                    }
+                    lck.unlock();
+                    # the lock is taken again on every path, also when the loader raises an exception or the thread
+                    # is cancelled or its program interrupted while it runs: the caller releases it
+                    on_exit defer_thread_cancel(sub () { lck.lock(); });
+                    rv = scheme_loader(scheme);
+                }
+                if (*hash<ConnectionSchemeInfo> registered = cache{scheme}) {
+                    return registered;
                 }
                 if (rv) {
                     return rv;
@@ -1052,14 +1458,19 @@ public class ConnectionSchemeCache {
             hash<auto> options, bool check_required = True) {
         hash<auto> orig_options = options;
         options = ConnectionSchemeCache::getDefaultOptionValues(scheme_info) + options;
+        # the names in the errors are written with getErrorName(), which does not write a name that is not valid in its
+        # encoding (qore#9006); the keys of the options provided in the errors of the required options are all known
+        # options here, the unknown ones were refused first
         if (options) {
             # check for unknown options
             *hash<auto> unknown_opts = options - (keys scheme_info.options);
             if (unknown_opts) {
                 # only the names of the options: their values can be credentials
-                throw "CONNECTION-OPTION-ERROR", sprintf("Connection %y (type %y) has unknown option%s %y (known "
-                    "options: %y)", conn_name, scheme_info.display_name, unknown_opts.size() == 1 ? "" : "s",
-                    keys unknown_opts, keys scheme_info.options);
+                throw "CONNECTION-OPTION-ERROR", sprintf("Connection %s (type %y) has unknown option%s %s (known "
+                    "options: %y)", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                    scheme_info.display_name, unknown_opts.size() == 1 ? "" : "s",
+                    DataProvider::AbstractDataProvider::getErrorNames(keys unknown_opts),
+                    keys scheme_info.options);
             }
             foreach hash<auto> i in (options.pairIterator()) {
                 hash<ConnectionOptionInfo> info = scheme_info.options{i.key};
@@ -1097,9 +1508,10 @@ public class ConnectionSchemeCache {
                             # the value of a sensitive option is never given, nor that of a string that is not valid
                             # in its encoding, which cannot be written as text (qore#8875)
                             throw "CONNECTION-OPTION-ERROR",
-                                sprintf("Connection %y (type %y) option %y was passed with %s, which is not a "
+                                sprintf("Connection %s (type %y) option %y was passed with %s, which is not a "
                                     "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" "
-                                    "or \"0\"", conn_name, scheme_info.display_name, i.key,
+                                    "or \"0\"", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                    scheme_info.display_name, i.key,
                                     info.sensitive || !i.value.isEncodingValid()
                                         ? "a string"
                                         : sprintf("string %y", i.value));
@@ -1114,8 +1526,9 @@ public class ConnectionSchemeCache {
                             # the value of a sensitive option is never given, nor that of a string that is not valid
                             # in its encoding, which cannot be written as text (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
-                                sprintf("Connection %y (type %y) option %y was passed with %s, which is not a date",
-                                    conn_name, scheme_info.display_name, i.key,
+                                sprintf("Connection %s (type %y) option %y was passed with %s, which is not a date",
+                                    DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                    scheme_info.display_name, i.key,
                                     info.sensitive
                                         ? "a string"
                                         : DataProvider::AbstractDataProvider::getErrorValueDesc("string", i.value));
@@ -1138,8 +1551,9 @@ public class ConnectionSchemeCache {
                         }
                         # The value and the underlying assignment diagnostic can contain credentials.
                         throw "CONNECTION-OPTION-ERROR",
-                            sprintf("Connection %y (type %y) option %y was passed with type %s; expecting %y",
-                                conn_name, scheme_info.display_name, i.key, i.value.fullType(), type);
+                            sprintf("Connection %s (type %y) option %y was passed with type %s; expecting %y",
+                                DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                scheme_info.display_name, i.key, i.value.fullType(), type);
                     }
                 }
                 if (info.subst_env_vars) {
@@ -1148,11 +1562,11 @@ public class ConnectionSchemeCache {
                 # verify against allowed values
                 if (info.allowed_values && !info.allowed_values_creatable) {
                     bool ok;
-                    # a string that is not valid in its encoding is no allowed value; comparing it would raise
-                    # ENCODING-CONVERSION-ERROR (qore#9006)
-                    foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
-                            ? () : info.allowed_values) {
-                        if (v.value == i.value) {
+                    # a value that cannot be compared with an allowed value is none of them (qore#9006), and the
+                    # error describes it without its value, which can be a credential; AbstractDataProvider::
+                    # checkOptions() compares and describes the same way with the same helpers
+                    foreach hash<AllowedValueInfo> v in (info.allowed_values) {
+                        if (DataProvider::AbstractDataProvider::isAllowedValue(i.value, v.value)) {
                             ok = True;
                             break;
                         }
@@ -1161,8 +1575,9 @@ public class ConnectionSchemeCache {
                         # the value of a sensitive option is never given, nor a string that is not valid in its
                         # encoding (qore#9006)
                         throw "CONNECTION-OPTION-ERROR",
-                            sprintf("Connection %y (type %y) option %y was passed with %s, but allowed values are: "
-                                "%y", conn_name, scheme_info.display_name, i.key,
+                            sprintf("Connection %s (type %y) option %y was passed with %s, but allowed values are: "
+                                "%y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                scheme_info.display_name, i.key,
                                 info.sensitive
                                     ? "a value that is not allowed"
                                     : DataProvider::AbstractDataProvider::getErrorValueDesc("value", i.value),
@@ -1173,9 +1588,8 @@ public class ConnectionSchemeCache {
                 if (info.element_allowed_values && !info.element_allowed_values_creatable) {
                     foreach auto val in (i.value) {
                         bool ok;
-                        foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(val)
-                                ? () : info.element_allowed_values) {
-                            if (v.value == val) {
+                        foreach hash<AllowedValueInfo> v in (info.element_allowed_values) {
+                            if (DataProvider::AbstractDataProvider::isAllowedValue(val, v.value)) {
                                 ok = True;
                                 break;
                             }
@@ -1184,8 +1598,9 @@ public class ConnectionSchemeCache {
                             # the value of a sensitive option is never given, nor a string that is not valid in its
                             # encoding (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
-                                sprintf("Connection %y (type %y) option %y was passed with %s, but allowed element "
-                                    "values are: %y", conn_name, scheme_info.display_name, i.key,
+                                sprintf("Connection %s (type %y) option %y was passed with %s, but allowed element "
+                                    "values are: %y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                    scheme_info.display_name, i.key,
                                     info.sensitive ? "an element value that is not allowed"
                                         : DataProvider::AbstractDataProvider::getErrorValueDesc("element value", val),
                                     (map $1.value, info.element_allowed_values));
@@ -1221,11 +1636,13 @@ public class ConnectionSchemeCache {
             if (!ok) {
                 # only the names of the options provided: their values can be credentials
                 if (missing) {
-                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %y (type %y) missing required options %y; "
-                        "options provided: %y", conn_name, scheme_info.display_name, missing, keys orig_options);
+                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %s (type %y) missing required options %y; "
+                        "options provided: %y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                        scheme_info.display_name, missing, keys orig_options);
                 } else {
-                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %y (type %y) missing required options %s; "
-                        "options provided: %y", conn_name, scheme_info.display_name,
+                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %s (type %y) missing required options %s; "
+                        "options provided: %y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                        scheme_info.display_name,
                         (foldl $1 + " OR " + $2, (map sprintf("%y", $1), req_list)), keys orig_options);
                 }
             }
@@ -1246,15 +1663,29 @@ public class ConnectionSchemeCache {
         return False;
     }
 
-    #! Deregisters a scheme in case module intiialization fails for the module that registered it
-    /** @param scheme the scheme for the connection provider
-    */
-    private:internal static deregisterSchemeIntern(string scheme) {
-        lck.lock();
-        on_exit lck.unlock();
+    #! Deregisters a scheme in case module initialization fails for the module that registered it
+    /** It removes the registration that the rollback was created for only: when the scheme was deregistered or
+        registered again after that registration, by any thread and also after the initialization of a pending scheme
+        whose run made the registration has ended, it removes nothing, and the later change stands (see
+        @ref reg_serial; qore#9062)
 
-        if (exists cache{scheme}) {
+        @param scheme the scheme for the connection provider
+        @param serial the serial of the registration that the rollback removes
+    */
+    private:internal static deregisterSchemeIntern(string scheme, int serial) {
+        # the rollback can run on a thread that holds the lock
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock && lck.lockOwner()) {
+            lck.unlock();
+        }
+
+        if (reg_serial{scheme} === serial) {
             remove cache{scheme};
+            remove reg_serial{scheme};
+            ConnectionSchemeCache::changeEndsRun(scheme);
             ++registry_revision;
         }
     }
@@ -1268,4 +1699,12 @@ thread_local *bool _trusted_scheme_init;
 #! True while the current thread runs a registration of code that a trusted (governed) sandbox governs detached from
 #! the sandbox (see ConnectionSchemeCache::runDetached())
 thread_local *bool _detached_scheme_registration;
+
+#! The runs of the initializations of pending schemes on the current thread: scheme -> token (see
+#! ConnectionSchemeCache::endedRun())
+thread_local *hash<string, int> _scheme_runs;
+
+#! The schemes whose run on the current thread a new pending initialization that the thread registered replaced (see
+#! ConnectionSchemeCache::initPending())
+thread_local *hash<string, bool> _scheme_self_replaced;
 }

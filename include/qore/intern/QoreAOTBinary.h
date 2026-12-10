@@ -6209,12 +6209,14 @@ void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner);
     @param param_name parameter name for diagnostics
     @param error receives a detailed failure reason when serialization fails
     @param parent_locals optional parent local-slot metadata for closure defaults
+    @param const_reverse_map optional constant reverse map override (defaults to writer.const_reverse_map)
     @return true if the payload was serialized without fallback, false otherwise
 */
 bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreValue& v,
         const char* owner_kind, const char* owner_name, const char* param_name,
         std::string* error = nullptr,
-        const std::vector<AOTLocalSlotId>* parent_locals = nullptr);
+        const std::vector<AOTLocalSlotId>* parent_locals = nullptr,
+        const AOTConstantReverseMap* const_reverse_map = nullptr);
 
 //! Read one expression from inline closure/handler IR binary data
 //! @param rdr binary reader for reading data

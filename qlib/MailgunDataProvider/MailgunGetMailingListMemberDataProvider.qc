@@ -112,7 +112,7 @@ public class MailgunGetMailingListMemberDataProvider inherits MailgunDataProvide
         string path = sprintf("%s/lists/%s/members/%s", ApiV3, list_address, member_address);
         hash<auto> response = doGet(path);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", http_mask_value(response)));
 
         # Return the member data from response
         return response.member ?? response;

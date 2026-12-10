@@ -294,6 +294,11 @@ QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, Except
         targ->deref();
         return 0;
     }
+    // tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE (only a generic target can have one)
+    if (nccs != QCS_UTF8 && targ->size() && qore_encoding_private::get(*nccs)->isGenericUnicode()) {
+        qore_string_private::get(*targ)->encoding = qore_encoding_private::get(*nccs)->getPartEncoding(
+            nccs, nullptr, 0, targ->c_str(), targ->size(), false);
+    }
     return targ;
 }
 
@@ -301,7 +306,11 @@ QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, Except
 QoreStringNode::QoreStringNode(const char* str, const QoreEncoding* from, const QoreEncoding* to,
         ExceptionSink* xsink) : SimpleValueQoreNode(NT_STRING), QoreString(to) {
     qore_string_private::get(*this)->owning_node = this;
-    qore_string_private::convert_encoding_intern(str, ::strlen(str), from, *this, to, xsink);
+    if (!qore_string_private::convert_encoding_intern(str, ::strlen(str), from, *this, to, xsink)
+            && to != QCS_UTF8 && priv->len && qore_encoding_private::get(*to)->isGenericUnicode()) {
+        priv->encoding = qore_encoding_private::get(*to)->getPartEncoding(
+            to, nullptr, 0, c_str(), priv->len, false);
+    }
 }
 
 // static function
@@ -438,7 +447,8 @@ QoreStringNode* QoreStringNode::substr(qore_offset_t offset, qore_offset_t lengt
 
 QoreStringNode* QoreStringNode::reverse() const {
     QoreStringNode* str = new QoreStringNode(priv->encoding);
-    priv->concat_reverse(*str->priv);
+    // the reversed text starts with the last character of the text (qore#8762)
+    str->priv->encoding = priv->concat_reverse_part(*str->priv);
     return str;
 }
 

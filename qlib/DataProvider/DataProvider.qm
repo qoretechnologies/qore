@@ -52,7 +52,7 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "3.14";
+    version = "3.15";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1870,6 +1870,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_15 DataProvider v3.15
+    - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
+      host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
+      (@ref DataProvider::DataProvider::registerKnownFactories() "registerKnownFactories()" and the others) raise
+      \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
+      raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
       denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and
@@ -1899,7 +1907,30 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - fixed the option errors of a data provider that give the refused value, such as the constructor errors of
       \c HttpClientDataProvider, to raise their own error for a string that is not valid in its encoding, which they
       describe without its value (see
-      @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()")
+      @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()"); an
+      option value that holds such a string in a list or a hash is none of the allowed values (see
+      @ref DataProvider::AbstractDataProvider::isAllowedValue() "AbstractDataProvider::isAllowedValue()") and
+      raises the option error, where the comparison with an allowed list or hash raised
+      \c ENCODING-CONVERSION-ERROR for UTF-16
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of the option check name an option key that is not valid in its encoding as
+      @ref DataProvider::AbstractDataProvider::getErrorNames() "AbstractDataProvider::getErrorNames()" writes it, where
+      they gave its invalid bytes, and the errors of an expression argument no longer fail on a string that is not
+      valid in its encoding: an invalid UTF-16 string as an argument of an expression, as the field of a field
+      reference, or in a template reference, raised \c ENCODING-CONVERSION-ERROR from
+      @ref DataProvider::AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()" whatever
+      the outcome of the verification, and now verifies as any other; an invalid UTF-8 argument value is no longer
+      written as its raw bytes in the "Value N of ..." errors
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - added @ref DataProvider::AbstractDataProvider::getErrorValue() "AbstractDataProvider::getErrorValue()", which
+      gives a value as \c "%y" writes it or, for a string that is not valid in its encoding (or a list or hash that
+      holds one), describes it without its bytes; the "too many values" error of an expression, the
+      "no operation" and "expression is unknown" errors for an expression name, and the option errors of
+      @ref DataProvider::AbstractDataProviderType::setOption() "AbstractDataProviderType::setOption()" (the option
+      key and the value of a type mismatch, which is never given for a list, a hash or an object, as it may be a
+      credential) use it, where they gave the invalid bytes of UTF-8, or raised \c ENCODING-CONVERSION-ERROR for UTF-16
+      \c HashDataType and the file type name an unsupported field of a value that is not valid in its encoding the same
+      way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13

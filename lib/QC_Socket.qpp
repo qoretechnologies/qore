@@ -3877,7 +3877,8 @@ AbstractPollOperation<auto> Socket::startPollSendTo(
         decode if necessary
     - info: a hash of other information:
       - \c headers-raw: the raw headers read without any case conversions or other processing
-      - \c request-uri: (only set when parsing a request header) gives the request URI in an HTTP request
+      - \c request-uri: (only set when parsing a request header) gives the request line of an HTTP request (ex:
+        \c "GET /path?a=1 HTTP/1.1")
       - \c response-uri: (only set when parsing a response header) gives the response URI in an HTTP response
       - \c body-content-type: this is the  \c "Content-Type" header without any charset declaration
       - \c charset: if there is a charset declaration in the \c "Content-Type" header, the value is returned in this
@@ -5561,7 +5562,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5608,7 +5609,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5645,7 +5646,7 @@ sock.sendHTTPMessageWithCallback(send_callback, "POST", "/RPC2", "1.1", ("Conten
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -6162,7 +6163,8 @@ hash<auto> ans = sock.readHTTPHeader(10s);
     @param timeout_ms The timeout in milliseconds (1/1000 second). If no timeout or if a negative timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection.  If a timeout occurs, a \c "SOCKET-TIMEOUT" exception is raised. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
     @param info An optional reference to an lvalue that can accept a hash that will be used as an output variable with one of the following two keys:
     - \c headers-raw: the raw headers read without any case conversions or other processing
-    - \c request-uri: (only set when parsing a request header) gives the request URI in an HTTP request
+    - \c request-uri: (only set when parsing a request header) gives the request line of an HTTP request (ex:
+      \c "GET /path?a=1 HTTP/1.1")
     - \c response-uri: (only set when parsing a response header) gives the response URI in an HTTP response
     - \c body-content-type: this is the  \c "Content-Type" header without any charset declaration
     - \c charset: if there is a charset declaration in the \c "Content-Type" header, the value is returned in this key; a quoted-string value is unquoted
@@ -8609,8 +8611,8 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
     @return the promised stream ID on success (positive integer), or -1 on error
 
     @throw SOCKET-NOT-OPEN The socket is not connected
-    @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP2-ERROR HTTP/2 push promise submission failed or not in server mode, or the path contains a NUL, a NEL or another control character than horizontal tab in any encoding, or a space or a horizontal tab (since %Qore 3.0)
 
     @note Server Push can be disabled by clients; check if the push was successful by verifying
     the return value is positive.
@@ -9216,6 +9218,13 @@ AbstractPollOperation<auto> Socket::startPollHttp2ClientMultiplex() {
 
     @throw HTTP2-ERROR if no HTTP/2 session is active or an error occurs
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and nothing is sent; or a header name is not an HTTP token or is a pseudo-header field that cannot be given here, or a string value cannot be converted to UTF-8 (since %Qore 3.0); see @ref socket_http_fields
+    @throw HTTP2-REQUEST-ERROR the \c ":method" or \c ":path" pseudo-header is missing, empty or not a string, the \c ":method"
+    pseudo-header is not an HTTP token, or the \c ":path" pseudo-header contains a space or a horizontal tab (a NUL, a
+    NEL, a DEL or another control character in either raises \c HTTP-HEADER-ERROR); the request was not sent (since
+    %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the \c ":method" pseudo-header is \c CONNECT without a \c ":protocol"
+    pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore
+    3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
 
     @note This method requires an active HTTP/2 client session, typically established via
     @ref startPollHttp2ClientMultiplex()
@@ -9523,7 +9532,8 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
 
     @return the stream ID assigned to this request
 
-    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8; see @ref socket_http_fields
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
@@ -9579,7 +9589,8 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
 
     @return the stream ID assigned to this request
 
-    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
+    @throw HTTP3-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/3 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value (or a value in a list) contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is given, and the request is not sent; or a header name is not an HTTP token or is a pseudo-header field that a request cannot have, or a string value cannot be converted to UTF-8; see @ref socket_http_fields
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent

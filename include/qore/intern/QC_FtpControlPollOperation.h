@@ -218,6 +218,15 @@ DLLLOCAL extern qore_classid_t CID_FTPCONTROLPOLLOPERATION;
 DLLLOCAL extern QoreClass* QC_FTPCONTROLPOLLOPERATION;
 DLLLOCAL QoreClass* initFtpControlPollOperationClass(QoreNamespace& ns);
 
+//! returns the text of an FTP server's reply for an error message, valid in the default encoding (qore#9064)
+/** The reply is the server's bytes: a byte that is not valid in the default encoding is escaped as \c \\xNN
+
+    @param reply the reply, or nullptr if there is none
+
+    @return the text of the reply, or \c "no response" if there is none
+*/
+DLLLOCAL std::string qore_ftp_reply_text(const QoreString* reply);
+
 //! Composite poll operation for FTP PORT mode: accept + optional SSL upgrade
 /** State machine: ACCEPTING → [SSL_UPGRADE →] COMPLETE
     Follows the same pattern as HttpAcceptPollOperationPriv.

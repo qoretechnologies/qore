@@ -82,6 +82,15 @@ DLLLOCAL const char* qore_mongo_gssapi_reason(const mongoc_uri_t* uri, QoreSandb
 //! Configure libmongoc logging for the Qore MongoDB module
 DLLLOCAL void qore_mongo_set_log_handler();
 
+//! Gives the client the module's handler of the driver's structured log, which masks the credentials of every client
+/** libmongoc's structured log (turned on with the \c MONGODB_LOG_* environment variables) does not go through the
+    handler of qore_mongo_set_log_handler(); the module's handler masks each text of an entry and writes the entry
+    where libmongoc's default handler would (qoretechnologies/qore#8944).
+
+    @return true if the handler was set, false if not (the client must not be used then)
+*/
+DLLLOCAL bool qore_mongo_set_structured_log_handler(mongoc_client_t* client);
+
 //! Set up interruptible streams for a MongoDB client
 /** This function configures the given MongoDB client to use interruptible
     streams for all I/O operations.

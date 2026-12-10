@@ -456,6 +456,9 @@ public:
         std::string owner;                   //!< Owner identifier for per-owner flush (empty if untracked)
         //! the application that the item's operation (or timer) is for: its code runs for it (qore#7010)
         qore_program_id_t app_pgm_id = 0;
+        //! For DT_CALLBACK timer items: the timer ID to claim from AsyncIoControllerPriv::dispatched_timers before
+        //! invoking the callback; 0 for non-timer callbacks (qore#8925)
+        int64_t timer_id = 0;
         AsyncIoDeferredRelease* release = nullptr; //!< For DT_RELEASE: owned references to release (or nullptr)
         AsyncIoNativeTask* native_task = nullptr; //!< For DT_NATIVE_TASK: owned task (or nullptr)
         bool sent = false;                   //!< For DT_STREAM_SEND_RESULT_NOTIFY: the transmission result
@@ -554,7 +557,7 @@ public:
     DLLLOCAL void dispatchAsync(ResolvedCallReferenceNode* callback, QoreListNode* args,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
         AsyncIoRuntimeOptions runtime_po = AsyncIoRuntimeOptions(), qore_program_id_t app_pgm_id = 0,
-        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext());
+        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext(), int64_t timer_id = 0);
 
     //! Dispatch continuePoll() asynchronously with result delivery back to I/O thread
     /** @param spop_obj the AbstractPollOperation object (referenced — ownership transferred)
@@ -1016,7 +1019,8 @@ private:
         the I/O thread drops its cache entry, mirroring what workerLoop() does when it
         pops an item whose owner or program is shutting down
     */
-    DLLLOCAL static void releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink);
+    DLLLOCAL static void releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink,
+        AsyncIoControllerPriv* ctrl = nullptr);
 
     //! Tells the I/O thread that a discarded step has ended; out of memory ends the process, as on a callback worker
     /** A caller of cancelByProgram() can be waiting for this result
@@ -1634,9 +1638,18 @@ public:
     //! Cancels a timer
     /** @param id the timer ID returned by addTimer()
         @param xsink for exception handling
-        @return true if the timer was found and canceled
+        @return true if the timer was found and canceled (including a timer that already fired on the I/O thread
+        but whose callback has not yet started executing on a worker)
     */
     DLLLOCAL bool cancelTimer(int64_t id, ExceptionSink* xsink);
+
+    //! Claims a fired-and-dispatched timer before its callback runs (or when its work item is discarded) (qore#8925)
+    /** Atomically removes @p id from @ref dispatched_timers under @ref m.
+        @param id the timer ID
+        @return true if the entry was present and claimed (callback may run); false if cancelTimer() already
+        canceled it
+    */
+    DLLLOCAL bool claimDispatchedTimer(int64_t id);
 
     //! Sets the timer callback
     /** @param cb the callback to call when a timer fires (or nullptr to clear)
@@ -2496,6 +2509,18 @@ private:
         qore_program_id_t app_pgm_id = 0;
     };
 
+    //! Authorization metadata for a timer that has fired on the I/O thread and been dispatched to a callback worker
+    //! (qore#8925)
+    /** Moved out of @ref timer_info_map under @ref m when the timer fires, and removed when either cancelTimer()
+        cancels it before execution starts or the callback worker claims (or discards) the work item.
+    */
+    struct DispatchedTimerInfo {
+        qore_program_id_t cb_app_id = 0;
+        bool for_app = false;
+        uint64_t adder_gen = 0;
+        qore_program_id_t app_pgm_id = 0;
+    };
+
     //! Per-I/O-thread context — each thread owns its own event loop, cache, and socket state
     /** Multiple IoThreadContext instances enable nginx-style per-thread isolation with
         zero lock contention during normal I/O processing.
@@ -3196,6 +3221,11 @@ private:
         added (TimerInfo::adder_gen).  Trusted code cancels any timer
     */
     DLLLOCAL static bool timerCancelAllowed(const AioTimerRestriction& restrict_app, const TimerInfo& tinfo);
+    DLLLOCAL static bool timerCancelAllowed(const AioTimerRestriction& restrict_app, qore_program_id_t cb_app_id,
+        uint64_t adder_gen);
+    DLLLOCAL static bool timerCancelPermitted(bool for_app, qore_program_id_t app_pgm_id,
+        const AioTimerRestriction& restrict_app, bool timer_for_app, qore_program_id_t timer_app_pgm_id,
+        qore_program_id_t cb_app_id, uint64_t adder_gen);
 
     //! Returns true if a submission takes the key of an operation that the submitting code may not replace
     /** Sandboxed code replaces only an operation of its own application, or its own operation object; if it runs for
@@ -3269,6 +3299,8 @@ private:
 #endif
     QoreLoggerBridge* logger;              //!< Referenced or nullptr
     std::unordered_map<int64_t, TimerInfo> timer_info_map; //!< Timer ID -> user data
+    //! Fired timer ID -> cancel metadata until claimed by a callback worker or canceled by cancelTimer() (qore#8925)
+    std::unordered_map<int64_t, DispatchedTimerInfo> dispatched_timers;
     ResolvedCallReferenceNode* timer_callback; //!< Timer callback (referenced, or nullptr)
     //! the run-time parse options of the code that set timer_callback, which it runs with (qore#6208); guarded by m
     AsyncIoRuntimeOptions timer_callback_po;
@@ -3536,6 +3568,15 @@ public:
     */
     DLLLOCAL static void dbgFailNextTimerHold();
 
+    //! Debug-only: makes the next off-I/O-thread timer dispatch in QoreCallDispatcher::dispatchAsync() throw
+    //! std::bad_alloc
+    /** Called by the dbg_async_io_fail_next_timer_dispatch() test hook (qore#8925): with @a fail = true, arms a
+        one-shot throw inside dispatchAsync()'s try block when called off the I/O thread (!on_async_io_thread, i.e.,
+        via dbgReleaseHeldTimerCallbacks()) so tests can verify the catch claims the dispatched timer without aborting
+        an I/O thread that dispatches another timer; with @a fail = false, disarms any pending injection.
+    */
+    DLLLOCAL static void dbgFailNextTimerDispatch(bool fail = true);
+
     //! Debug-only: waits until at least @p count timer callbacks are held; returns false if the wait timed out
     DLLLOCAL static bool dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms);
 
@@ -3591,7 +3632,8 @@ private:
     /** The reference of @p code is taken over when it is held
     */
     DLLLOCAL bool dbgHoldTimerCallback(ResolvedCallReferenceNode* code, const std::string& owner,
-            AsyncIoSandboxContext& sandbox_ctx, AsyncIoRuntimeOptions& runtime_po);
+            AsyncIoSandboxContext& sandbox_ctx, AsyncIoRuntimeOptions& runtime_po,
+            qore_program_id_t cb_app_id, int64_t timer_id);
 
     //! Debug-only: holds a step result if step results are held; returns true if it was held
     /** The references of @p new_poll_info and @p ex_hash are taken over when it is held

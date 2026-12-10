@@ -1,0 +1,173 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ../../BoolOptionTestValues.qm
+
+%exec-class DataProviderErrorInvalidEncodingTest
+
+#! The errors of the expression checks and of the type options that write an untrusted string (qore#9006)
+/** An expression name, a value of an expression argument, a type option key or value written with \c "%y" made a
+    UTF-16 string with a lone surrogate raise \c ENCODING-CONVERSION-ERROR instead of the error, and put the bytes of
+    invalid UTF-8 in the message; a name that is not valid in its encoding is also no key to look up
+*/
+class DataProviderErrorInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const InvalidDesc = "a string that is not valid in its encoding";
+        const InvalidName = "a name that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("DataProviderErrorInvalidEncoding", "1.0") {
+        addTestCase("too many values of an expression", \tooManyValues());
+        addTestCase("expression names", \expressionNames());
+        addTestCase("type options", \typeOptions());
+        addTestCase("getErrorValue()", \errorValue());
+        addTestCase("unsupported fields of a value", \valueFields());
+        set_return_value(main());
+    }
+
+    #! the arguments of an expression that has too many are written in the error
+    tooManyValues() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkError("DATA-PROVIDER-EXPRESSION-ERROR", "^Value provided for expression \"!\" has too many values "
+                "\\(3\\); "
+                "only max 1 are accepted \\(a list that holds " + InvalidDesc + "\\)$", expr("not", (True, str, 3)),
+                label);
+        }
+        # valid arguments are written as before
+        checkError("DATA-PROVIDER-EXPRESSION-ERROR", "only max 1 are accepted \\(\\[True, \"x\", 3\\]\\)$",
+            expr("not", (True, "x", 3)), "valid");
+    }
+
+    #! the name of an expression is looked up and written in errors
+    expressionNames() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkError("DATA-PROVIDER-EXPRESSION-ERROR", "^There is no operation " + InvalidName + "$", expr(str, (1,)),
+                label);
+            checkError("DATA-PROVIDER-EXPRESSION-ERROR", "^expression " + InvalidName + " is unknown \\(in an argument "
+                "of expression \"eq\"\\)$", expr("eq", (expr(str, (1,)), 1)), label + ": nested");
+            # the expression for generic evaluation, without an expression map
+            *hash<ExceptionInfo> ex = getError(sub () {
+                AbstractDataProvider::verifyGenericExpression(expr(str, (1,)));
+            });
+            checkException("DATA-PROVIDER-EXPRESSION-ERROR", "^expression " + InvalidName + " is unknown$", ex,
+                label + ": generic");
+        }
+        checkError("DATA-PROVIDER-EXPRESSION-ERROR", "^There is no operation \"nonexistent\"$",
+            expr("nonexistent", (1,)), "valid name");
+    }
+
+    #! the key and the value of a type option are written in errors
+    typeOptions() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            QoreDataType t(StringType);
+            *hash<ExceptionInfo> ex = getError(sub () { t.setOption(str, True); });
+            checkException("TYPE-OPTION-ERROR", "^option " + InvalidName + " is not supported by type \"string\"; "
+                "supported options: ", ex, label + ": key");
+            ex = getError(sub () { t.setOption("qore.no_null", str); });
+            checkException("TYPE-OPTION-ERROR", "^type \"string\" expects type \"bool\" for option "
+                "\"qore.no_null\"; got type \"string\" instead \\(value: " + InvalidDesc + "\\)$", ex,
+                label + ": value");
+        }
+        QoreDataType t(StringType);
+        # a valid scalar value is given, a value that can hold credentials is not
+        *hash<ExceptionInfo> ex = getError(sub () { t.setOption("qore.no_null", BoolOptionSentinel); });
+        checkException("TYPE-OPTION-ERROR", "instead \\(value: \"" + BoolOptionSentinel + "\"\\)$", ex,
+            "valid value", True);
+        foreach auto v in ({"k": BoolOptionSentinel}, (BoolOptionSentinel,)) {
+            ex = getError(sub () { t.setOption("qore.no_null", v); });
+            checkException("TYPE-OPTION-ERROR", "instead \\(the value is not given\\)$", ex, "container " + v.type());
+        }
+        # a valid key is given as before
+        ex = getError(sub () { t.setOption("no.such.option", True); });
+        checkException("TYPE-OPTION-ERROR", "^option \"no.such.option\" is not supported by type ", ex, "valid key");
+    }
+
+    #! the keys of a value that a hash type or the file type does not support
+    valueFields() {
+        HashDataType h("h");
+        h.addField(new QoreDataField("a", "a field", AbstractDataProviderTypeMap."string"));
+        string key = binary_to_string(<61ff>, "UTF-8");
+        *hash<ExceptionInfo> ex = getError(sub () { h.acceptsValue({"a": "x", key: 1}); });
+        checkException("TYPE-VALUE-ERROR", "^Error in type \"h\": unsupported fields in value: \\[" + InvalidName
+            + "\\]; known fields: \\[\"a\"\\]$", ex, "hash type");
+        ex = getError(sub () { h.acceptsValue({"a": "x", "zz": 1}); });
+        checkException("TYPE-VALUE-ERROR", "unsupported fields in value: \\[\"zz\"\\]; known", ex, "hash type valid");
+        ex = getError(sub () { FileDataType.acceptsValue({"content": "abc", "name": "n", key: 1}); });
+        checkException("TYPE-VALUE-ERROR", "^Data provider type file input has unknown fields: \\[" + InvalidName
+            + "\\]$", ex, "file type");
+        ex = getError(sub () { FileDataType.acceptsValue({"content": "abc", "name": "n", "zz": 1}); });
+        checkException("TYPE-VALUE-ERROR", "unknown fields: \\[\"zz\"\\]$", ex, "file type valid");
+    }
+
+    #! the description of a value in a message that has its own word for it
+    errorValue() {
+        assertEq("\"x\"", AbstractDataProvider::getErrorValue("x"));
+        assertEq("1", AbstractDataProvider::getErrorValue(1));
+        assertEq("[\"x\"]", AbstractDataProvider::getErrorValue(("x",)));
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            assertEq(InvalidDesc, AbstractDataProvider::getErrorValue(str), label);
+            assertEq("a list that holds " + InvalidDesc, AbstractDataProvider::getErrorValue(("x", str)), label);
+            assertEq("a hash that holds " + InvalidDesc, AbstractDataProvider::getErrorValue({"x": str}), label);
+        }
+        # a bare invalid string compared with a string in another encoding is not equal, and does not raise; inside a
+        # list the comparison raises, which makes it not allowed
+        string bad8 = binary_to_string(<61ff>, "UTF-8");
+        string utf16 = convert_encoding("a", "UTF-16LE");
+        assertFalse(AbstractDataProvider::isAllowedValue(bad8, utf16));
+        assertFalse(AbstractDataProvider::isAllowedValue((bad8,), (utf16,)));
+    }
+
+    #! returns an expression
+    private hash<DataProviderExpression> expr(string name, list<auto> args) {
+        return <DataProviderExpression>{"exp": name, "args": args};
+    }
+
+    #! checks the error of the verification of an expression, with the generic expressions
+    private checkError(string err, string regex, hash<DataProviderExpression> exp, string label, *bool valid) {
+        *hash<ExceptionInfo> ex = getError(sub () {
+            AbstractDataProvider::verifyExpression(ER_Field, DataProviderGenericExpressions, LC_All,
+                AbstractDataProviderTypeMap."any", exp, {
+                    "n": new QoreDataField("n", "n", AbstractDataProviderType::get("float")),
+                });
+        });
+        checkException(err, regex, ex, label, valid);
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding and has no invalid value
+    private checkException(string err, string regex, *hash<ExceptionInfo> ex, string label, *bool valid) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (!ex.desc.isEncodingValid()) {
+            return;
+        }
+        assertRegex(regex, ex.desc, label);
+        if (!valid) {
+            assertFalse(ex.desc =~ /SENTINEL/, label + ": no value");
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

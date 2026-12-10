@@ -1374,9 +1374,43 @@ authenticate();
       @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" and the methods that use it throw
       \c SCHEME-ERROR (\c "... is not loaded and cannot be loaded from a sandbox" for a scheme of \c SchemeMap), and
       @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "getLoadAll()" returns the schemes that are
-      registered without loading the modules of \c SchemeMap; so a scheme lookup cannot load a provider module that
-      these registries refuse.  The host loads the modules of the factories, apps, types, schemes and providers that
-      its sandboxes use; a sandbox gets the ones that are loaded in the process
+      registered without loading the modules of \c SchemeMap; so a scheme lookup loads no module of \c SchemeMap or
+      of the provider index (except in the initialization of a pending scheme of the host: see the next item)
+    - the host loads what its sandboxes use: a sandbox gets the factories, apps, types, schemes and providers whose
+      modules are loaded in the process, so the host loads those modules with
+      @ref Qore::load_module() "load_module()" before it runs the sandboxed code.  Some errors name the module:
+      \c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR, the \c PROVIDER-ERROR of an action whose module is not loaded, and
+      the \c SCHEME-ERROR of a scheme of
+      @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap "SchemeMap"; the others name only the factory, type,
+      app or scheme (the \c PROVIDER-ERROR of a factory, a type or an app, and the \c SCHEME-ERROR
+      \c "... is not registered" of a scheme that only the provider index knows), whose module
+      @ref DataProvider::DataProvider::FactoryMap "FactoryMap", @ref DataProvider::DataProvider::TypeMap "TypeMap",
+      \c SchemeMap or the provider index names.  For the connection schemes of \c SchemeMap, a call of
+      @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "ConnectionSchemeCache::getLoadAll()" from the
+      host's own code loads all of their modules that can be loaded (one that fails to load is left out).  The one
+      exception is a scheme that the host registered as pending with
+      @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "ConnectionSchemeCache::registerPendingScheme()":
+      a sandboxed lookup of it (\c getScheme(), \c getSchemeEx() and the methods that use it, and \c getLoadAll())
+      runs the host's initialization, and it may load the module that the host wrote into it, as far as the policies
+      of the sandbox allow; the lookups made in that initialization still load nothing, as they are made for the
+      sandbox, so an initialization that looks up a scheme whose module is not loaded gets it only when trusted code
+      runs it.  The initialization runs without the lock of the scheme registry, and the scheme stays pending while
+      it runs: a lookup of the scheme by another thread waits for it to end, unless that thread is loading a module
+      or the initialization waits for one that the waiting thread runs, and then does not resolve the scheme by it;
+      Qore's deadlock detection sees the wait, so when the initialization waits for a lock that the waiting thread
+      holds, \c THREAD-DEADLOCK is raised in the thread whose lock call closes the cycle (the initialization's or
+      the waiting thread).  The detection sees only a cycle of two threads: a longer one, including one through the
+      lock of the registry, which a third thread can take while the initialization runs, blocks for good, as does a
+      wait that the detection does not see (a Counter or a Queue, for example).  A change of the scheme that
+      the host makes on another thread while the initialization runs (a deregistration, a registration or a new
+      pending initialization) stands: what the initialization registers or deregisters for the scheme afterwards is
+      ignored, also when the initialization changed the scheme itself before, and the rollback of a registration
+      that a module made while it ran removes nothing, also when the rollback runs after the initialization has
+      returned.  An initialization that fails, or returns without registering its scheme,
+      for a sandboxed caller stays pending for the host and the other callers, unless the scheme was changed while
+      it ran, and leaves the revision of the registry unchanged; so each lookup of the sandbox runs it again.  Code
+      that is restricted only by its parse options, with no sandbox manager, is not a sandbox: the initializations
+      that fail for it are not kept, as for any trusted code
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a

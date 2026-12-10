@@ -1,0 +1,908 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) extended CONNECT streams, TLS and the server's socket handoff
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    AbstractHttpRequestHandler::upgradeAbandoned() is called exactly once for every handoff of a connection to a
+    socket handler (a 101 response, or a streaming response to an HTTP/2 or HTTP/3 extended CONNECT request) that
+    ended before the handler was started, and never for a handler that was started (qore#9111).  Each case serves
+    its requests and then stops its server, which waits for every request: the calls counted then are all there are.
+
+    The cases of the failures that no request can cause (the listener stopping between the server's checks, an error
+    in a step of the handoff) use the QORE_HTTP_HANDOFF_TEST_FAIL hook of the server, which is compiled with
+    debugging only; they are skipped without it.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerUpgradeAbandonedTest
+
+#! the timeout of the clients: a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! Records the calls of upgradeAbandoned() and of the handlers' starts
+class Recorder {
+    private {
+        Mutex m();
+        #! reasons by connection ID (a stream: "<cid>:<stream id>")
+        hash<string, list<string>> abandoned = {};
+        #! the IDs of the dedicated connections whose handler was started
+        list<string> started = ();
+        #! the requests and calls in their order
+        list<string> events = ();
+        #! the contexts given to upgradeAbandoned()
+        list<hash<auto>> contexts = ();
+    }
+
+    abandon(hash<auto> cx, string reason) {
+        string id = exists cx."header-info".stream_id
+            ? sprintf("%s:%d", cx.id, cx."header-info".stream_id)
+            : cx.id.toString();
+        AutoLock al(m);
+        abandoned{id} += (reason,);
+        contexts += cx;
+        events += "abandoned";
+    }
+
+    list<hash<auto>> getContexts() {
+        AutoLock al(m);
+        return contexts;
+    }
+
+    #! Records an event in the order of the events of the case
+    event(string e) {
+        AutoLock al(m);
+        events += e;
+    }
+
+    list<string> getEvents() {
+        AutoLock al(m);
+        return events;
+    }
+
+    start(softstring id) {
+        AutoLock al(m);
+        started += id;
+    }
+
+    #! Returns the number of calls by connection
+    hash<string, int> getCounts() {
+        AutoLock al(m);
+        return map {$1.key: $1.value.size()}, abandoned.pairIterator();
+    }
+
+    #! Returns all reasons, flattened
+    list<string> getAllReasons() {
+        AutoLock al(m);
+        list<string> rv = ();
+        map rv += $1, abandoned.iterator();
+        return rv;
+    }
+
+    list<string> getStarted() {
+        AutoLock al(m);
+        return started;
+    }
+}
+
+#! Keeps the messages logged by a server
+class Capture inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            msgs += params;
+        }
+    }
+
+    #! Returns the messages that match the pattern
+    list<string> get(string pattern) {
+        AutoLock al(m);
+        return (select msgs, regex($1, pattern)) ?? ();
+    }
+}
+
+#! The configuration of the handlers of a case
+hashdecl HandlerConfig {
+    #! the response's close flag
+    bool close = False;
+    #! upgradeAbandoned() raises an error
+    bool throw_cb = False;
+    #! startImpl() raises an error
+    bool throw_start = False;
+    #! the server to stop without waiting in handleRequest(), so that the response is refused
+    *object stop_server;
+}
+
+#! A socket handler that answers an HTTP/1.1 upgrade with 101 and an extended CONNECT with a streaming 200
+class RecordingSocketHandler inherits AbstractHttpSocketHandler {
+    public {
+        Recorder rec;
+        hash<HandlerConfig> conf;
+    }
+
+    constructor(Recorder rec, hash<HandlerConfig> conf = <HandlerConfig>{}) {
+        self.rec = rec;
+        self.conf = conf;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (conf.stop_server) {
+            conf.stop_server.stopNoWait();
+        }
+        rec.event("request");
+        return HttpServerUpgradeAbandonedTest::handoffResponse(cx, hdr, conf.close);
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        rec.abandon(cx, reason);
+        if (conf.throw_cb) {
+            throw "TEST-CALLBACK-ERROR", "the callback fails";
+        }
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        rec.start(cx.id);
+        if (conf.throw_start) {
+            throw "TEST-START-ERROR", "start fails";
+        }
+        return False;
+    }
+}
+
+#! A handler that is not a socket handler but answers with a handoff response
+class RecordingPlainHandler inherits AbstractHttpRequestHandler {
+    public {
+        Recorder rec;
+    }
+
+    constructor(Recorder rec) {
+        self.rec = rec;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return HttpServerUpgradeAbandonedTest::handoffResponse(cx, hdr, False);
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        rec.abandon(cx, reason);
+    }
+}
+
+#! A WebSocket handler whose connections echo, for the cases of started handlers
+class RecordingWsHandler inherits WebSocketHandler {
+    public {
+        Recorder rec;
+        #! True if the context of the started connection has a handle of the server's poll operation
+        bool poll_op_in_cx;
+    }
+
+    constructor(Recorder rec) {
+        self.rec = rec;
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        rec.abandon(cx, reason);
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        poll_op_in_cx = exists cx."header-info".ws_poll_op;
+        rec.start(cid);
+        return new WebSocketConnection(self);
+    }
+}
+
+#! A WebSocket handler that negotiates permessage-deflate
+class ExtWsHandler inherits WebSocketHandler {
+    public {
+        Recorder rec;
+        int reserved = 0;
+    }
+
+    constructor(Recorder rec) : WebSocketHandler(NOTHING, {"extensions": ("permessage-deflate",)}) {
+        self.rec = rec;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<auto> rv = WebSocketHandler::handleRequest(cx, hdr, b);
+        reserved = pending_extensions.size();
+        return rv;
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        WebSocketHandler::upgradeAbandoned(cx, reason);
+        rec.abandon(cx, reason);
+    }
+
+    int pendingCount() {
+        return pending_extensions.size();
+    }
+}
+
+#! A WebSocket handler whose start() starts the setup of the same connection again (the second setup is abandoned)
+class ReentrantWsHandler inherits WebSocketHandler {
+    public {
+        Recorder rec;
+        HttpWebSocketPollOperationHandle handle2;
+        *hash<auto> second_error;
+        bool reenter = True;
+    }
+
+    constructor(Recorder rec, HttpWebSocketPollOperationHandle handle2) {
+        self.rec = rec;
+        self.handle2 = handle2;
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        rec.abandon(cx, reason);
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        rec.start(cx.id);
+        if (reenter) {
+            reenter = False;
+            try {
+                startAsyncWebSocketForRequest(lid, cx, hdr, sock, handle2);
+            } catch (hash<ExceptionInfo> ex) {
+                second_error = ex;
+            }
+        }
+        return False;
+    }
+}
+
+class HttpServerUpgradeAbandonedTest inherits QUnit::Test {
+    public {
+        #! a sandboxed tenant's WebSocketHandler, which gets the socket of its request: the server starts it with
+        #! startAsyncWebSocketForRequest()
+        const TenantWsSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+%requires WebSocketHandler
+
+class TenantWs inherits WebSocketHandler {
+    private { code rec; code started; }
+    public { int reserved = 0; }
+    constructor(code rec, code started) : WebSocketHandler(NOTHING, {\"extensions\": (\"permessage-deflate\",)}) {
+        self.rec = rec;
+        self.started = started;
+    }
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        WebSocketHandler::upgradeAbandoned(cx, reason);
+        rec(cx, reason);
+    }
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<auto> rv = WebSocketHandler::handleRequest(cx, hdr, b);
+        reserved = pending_extensions.size();
+        return rv;
+    }
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        # startAsyncWebSocketForRequest() is given the poll operation; the context has no handle of it
+        started(cid + (exists cx.\"header-info\".ws_poll_op ? \":poll-op\" : \"\"));
+        return new WebSocketConnection(self);
+    }
+    int pendingCount() { return pending_extensions.size(); }
+}
+
+WebSocketHandler sub get_ws(code rec, code started) {
+    return new TenantWs(rec, started);
+}
+";
+
+        #! a sandboxed tenant's socket handler that gets the socket of its request and is not a WebSocketHandler
+        const TenantSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+
+class UpgradeHandler inherits AbstractHttpSocketHandler {
+    private { code rec; }
+    constructor(code rec) { self.rec = rec; }
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return <HttpResponseInfo>{\"code\": 101, \"hdr\": {\"Upgrade\": \"websocket\", \"Connection\": \"Upgrade\"}};
+    }
+    upgradeAbandoned(hash<auto> cx, string reason) { rec(cx, reason); }
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) { return False; }
+}
+
+AbstractHttpSocketHandler sub get_handler(code rec) {
+    return new UpgradeHandler(rec);
+}
+";
+    }
+
+    private {
+        #! True if the server's test hook is compiled (debugging)
+        bool have_hook;
+        #! the messages of the servers of the current case (see serverOptions())
+        Capture cap();
+    }
+
+    constructor() : QUnit::Test("upgradeAbandoned()", "1.0", \ARGV) {
+        have_hook = HttpServerUpgradeAbandonedTest::probeHook();
+
+        # rows of the exit table of qore#9111
+        addTestCase("1: a refused handoff of a stopping server (h1)", \stoppingTest(), "h1");
+        addTestCase("1: a refused handoff of a stopping server (h2)", \stoppingTest(), "h2");
+        addTestCase("2: 101 on HTTP/2", \multiplexed101Test(), "h2");
+        addTestCase("2: 101 on HTTP/3", \multiplexed101Test(), "h3");
+        addTestCase("3: 101 for a request that is not an upgrade", \notUpgradeTest());
+        addTestCase("4: an error after the response (h1)", \hookTest(), ("h1", "reply"));
+        addTestCase("4: an error after the response (h2)", \hookTest(), ("h2", "reply"));
+        addTestCase("4: an error after the response (h3)", \hookTest(), ("h3", "reply"));
+        addTestCase("5: extended CONNECT with the close flag (h2)", \closeFlagTest(), "h2");
+        addTestCase("5: extended CONNECT with the close flag (h3)", \closeFlagTest(), "h3");
+        addTestCase("6: extended CONNECT of a handler that is not a socket handler (h2)", \plainHandlerTest(), "h2");
+        addTestCase("6: extended CONNECT of a handler that is not a socket handler (h3)", \plainHandlerTest(), "h3");
+        addTestCase("7: extended CONNECT not registered (h2)", \hookTest(), ("h2", "register"));
+        addTestCase("7: extended CONNECT not registered (h3)", \hookTest(), ("h3", "register"));
+        addTestCase("8: an error before the extended CONNECT handler starts (h2)", \hookTest(), ("h2", "start"));
+        addTestCase("8: an error before the extended CONNECT handler starts (h3)", \hookTest(), ("h3", "start"));
+        addTestCase("9, 15: a started handler (h1, h2, h3)", \startedTest());
+        addTestCase("9, 15: a started handler whose start raises an error", \startThrowsTest());
+        addTestCase("10: 101 with the close flag", \closeFlagTest(), "h1");
+        addTestCase("11: 101 of a handler that is not a socket handler", \plainHandlerTest(), "h1");
+        addTestCase("12: 101 of a sandboxed handler that cannot set up the connection", \socketViewTest());
+        addTestCase("the context of a handler of restricted code has no credentials", \credentialsTest());
+        addTestCase("13: 101 not registered", \hookTest(), ("h1", "register"));
+        addTestCase("14: an error before the 101 handler starts", \hookTest(), ("h1", "start"));
+        addTestCase("14: an error before startAsyncWebSocketForRequest() is called", \tenantWsTest(), True);
+        addTestCase("15: a sandboxed WebSocketHandler started with startAsyncWebSocketForRequest()",
+            \tenantWsTest(), False);
+        addTestCase("WebSocketHandler releases the extensions of an abandoned handoff", \wsExtensionsTest());
+        addTestCase("16: startAsyncWebSocketForRequest() finds the connection being set up", \reentrantTest());
+        addTestCase("a callback that raises an error", \throwingCallbackTest());
+        addTestCase("two handoffs on one connection (h1)", \sequenceTest(), "h1");
+        addTestCase("two handoffs on one connection (h2)", \sequenceTest(), "h2");
+        set_return_value(main());
+    }
+
+    #! The handoff response of the test handlers for a request
+    static hash<HttpResponseInfo> handoffResponse(hash<auto> cx, hash<auto> hdr, bool close) {
+        if (cx."header-info".http2 || cx."header-info".http3) {
+            if (hdr.method == "CONNECT") {
+                return <HttpResponseInfo>{"code": 200, "streaming": True, "close": close};
+            }
+        }
+        return <HttpResponseInfo>{
+            "code": 101,
+            "hdr": {"Upgrade": "websocket", "Connection": "Upgrade"},
+            "close": close,
+        };
+    }
+
+    #! Returns True if the server's test hook is compiled
+    /** Decided by whether the hook keeps a handler from being started, which does not depend on upgradeAbandoned()
+    */
+    static bool probeHook() {
+        Recorder rec();
+        setenv("QORE_HTTP_HANDOFF_TEST_FAIL", "register");
+        on_exit unsetenv("QORE_HTTP_HANDOFF_TEST_FAIL");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec));
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        HttpServerUpgradeAbandonedTest::rawUpgrade(port);
+        server.stop();
+        # the request reached the handler, which was not started
+        return rec.getEvents().contains("request") && !rec.getStarted();
+    }
+
+    stoppingTest(string proto) {
+        Recorder rec();
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec, <HandlerConfig>{"stop_server": server}));
+        int port = addListener(server, proto);
+        *int code = request(proto, port);
+        server.stop();
+        if (proto == "h1") {
+            assertEq(503, code, "the handoff is refused");
+        }
+        checkOnce(rec, "stopping");
+    }
+
+    multiplexed101Test(string proto) {
+        Recorder rec();
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec));
+        int port = addListener(server, proto);
+        # an ordinary request, which the handler answers with 101
+        HTTPClient hc = getClient(proto, port);
+        on_exit hc.disconnect();
+        *int code;
+        try {
+            hc.get("/x");
+        } catch (hash<ExceptionInfo> ex) {
+            code = ex.arg.status_code;
+        }
+        server.stop();
+        assertEq(500, code, "the 101 response is refused");
+        checkOnce(rec, "HTTP/1.x only");
+    }
+
+    notUpgradeTest() {
+        Recorder rec();
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec));
+        int port = addListener(server, "h1");
+        HTTPClient hc = getClient("h1", port);
+        on_exit hc.disconnect();
+        *int code;
+        try {
+            hc.get("/x");
+        } catch (hash<ExceptionInfo> ex) {
+            code = ex.arg.status_code;
+        }
+        server.stop();
+        assertEq(500, code, "the 101 response is refused");
+        checkOnce(rec, "does not ask for a protocol upgrade");
+    }
+
+    hookTest(string proto, string step) {
+        if (!have_hook) {
+            testSkip("the server's test hook is compiled with debugging only");
+        }
+        Recorder rec();
+        setenv("QORE_HTTP_HANDOFF_TEST_FAIL", step);
+        on_exit unsetenv("QORE_HTTP_HANDOFF_TEST_FAIL");
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec));
+        int port = addListener(server, proto);
+        request(proto, port);
+        server.stop();
+        checkOnce(rec, step == "register" ? "shutting down" : "HTTP-HANDOFF-TEST-ERROR");
+        assertEq((), rec.getStarted(), "the handler is not started");
+    }
+
+    closeFlagTest(string proto) {
+        Recorder rec();
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec, <HandlerConfig>{"close": True}));
+        int port = addListener(server, proto);
+        request(proto, port);
+        server.stop();
+        checkOnce(rec, proto == "h1" ? "close flag" : "close flag of the response");
+        assertEq((), rec.getStarted(), "the handler is not started");
+    }
+
+    plainHandlerTest(string proto) {
+        Recorder rec();
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingPlainHandler(rec));
+        int port = addListener(server, proto);
+        *int code = request(proto, port);
+        server.stop();
+        if (proto != "h1") {
+            # refused with an error status (501 over HTTP/3; 500 over HTTP/2, as before qore#9111)
+            assertTrue((code ?? 0) >= 500, sprintf("the extended CONNECT is refused (%y)", code));
+        }
+        checkOnce(rec, "AbstractHttpSocketHandler|not a socket handler");
+    }
+
+    socketViewTest() {
+        Recorder rec();
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantSource, "tenant");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        AbstractHttpSocketHandler handler = tenant.callFunction("get_handler", \rec.abandon());
+
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("up", handler);
+        int port = addListener(server, "h1");
+        rawUpgrade(port);
+        server.stop();
+        checkOnce(rec, "startAsyncWebSocketForRequest");
+    }
+
+    #! The context given to a handler of restricted code is the one that its handleRequest() got: without the
+    #! credentials of the request; a trusted handler gets the raw request (the control)
+    credentialsTest() {
+        string token = "s3cret-token-9111";
+        string cookie = "c00kie-9111";
+        string extra = sprintf("Authorization: Bearer %s\r\nCookie: sid=%s\r\n", token, cookie);
+
+        Recorder rec();
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantSource, "tenant");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        AbstractHttpSocketHandler handler = tenant.callFunction("get_handler", \rec.abandon());
+        {
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            server.setDefaultHandler("up", handler);
+            int port = addListener(server, "h1");
+            rawUpgrade(port, extra);
+            server.stop();
+        }
+        assertEq(1, rec.getContexts().size(), "the restricted handler's handoff is reported");
+        string restricted = sprintf("%y", rec.getContexts()[0]);
+        assertFalse(restricted =~ /s3cret-token-9111/, "the restricted handler's context has no Authorization value");
+        assertFalse(restricted =~ /c00kie-9111/, "the restricted handler's context has no cookie");
+
+        # the control: a trusted handler's context has the request's header fields
+        Recorder trusted_rec();
+        {
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            server.setDefaultHandler("rec", new RecordingSocketHandler(trusted_rec, <HandlerConfig>{"close": True}));
+            int port = addListener(server, "h1");
+            rawUpgrade(port, extra);
+            server.stop();
+        }
+        assertEq(1, trusted_rec.getContexts().size(), "the trusted handler's handoff is reported");
+        string trusted = sprintf("%y", trusted_rec.getContexts()[0]);
+        assertTrue(trusted =~ /s3cret-token-9111/, "the trusted handler's context has the Authorization value");
+    }
+
+    #! A sandboxed WebSocketHandler is started through startAsyncWebSocketForRequest(): its handoff is not reported;
+    #! with an error in the last argument of the call, the handoff is reported once, and its extensions are released
+    tenantWsTest(bool fail) {
+        if (fail && !have_hook) {
+            testSkip("the server's test hook is compiled with debugging only");
+        }
+        Recorder rec();
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantWsSource, "tenant-ws");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        object handler = tenant.callFunction("get_ws", \rec.abandon(), \rec.start());
+        if (fail) {
+            setenv("QORE_HTTP_HANDOFF_TEST_FAIL", "start");
+        }
+        on_exit if (fail) {
+            unsetenv("QORE_HTTP_HANDOFF_TEST_FAIL");
+        }
+        {
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            server.setDefaultHandler("ws", handler);
+            int port = addListener(server, "h1");
+            *int code = rawUpgrade(port, "Sec-WebSocket-Extensions: permessage-deflate\r\n");
+            server.stop();
+            assertEq(101, code, "the 101 response is sent before the handler is started");
+        }
+        if (fail) {
+            checkOnce(rec, "HTTP-HANDOFF-TEST-ERROR");
+            assertEq((), rec.getStarted(), "the handler is not started");
+        } else {
+            list<string> started = rec.getStarted();
+            assertEq(1, started.size(), "the handler is started");
+            # the server started it with startAsyncWebSocketForRequest(), which keeps the poll operation out of the
+            # context, and not with start(), whose context has a handle of it
+            assertFalse(started[0] =~ /:poll-op$/, "the handler is started by startAsyncWebSocketForRequest()");
+            assertEq({}, rec.getCounts(), "no upgradeAbandoned() call");
+        }
+        assertEq(1, handler.reserved, "the handler reserved extensions for the connection");
+        assertEq(0, handler.pendingCount(), "no extensions are kept");
+    }
+
+    #! A trusted WebSocketHandler whose handoff is abandoned releases the extensions that it negotiated
+    wsExtensionsTest() {
+        if (!have_hook) {
+            testSkip("the server's test hook is compiled with debugging only");
+        }
+        setenv("QORE_HTTP_HANDOFF_TEST_FAIL", "register");
+        on_exit unsetenv("QORE_HTTP_HANDOFF_TEST_FAIL");
+        foreach string proto in ("h1", "h2") {
+            Recorder rec();
+            ExtWsHandler handler(rec);
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            server.setDefaultHandler("ws", handler);
+            int port = addListener(server, proto);
+            if (proto == "h1") {
+                rawUpgrade(port, "Sec-WebSocket-Extensions: permessage-deflate\r\n");
+            } else {
+                WebSocketClient wsc(sub (*data msg) {}, getWsOptions(proto, port)
+                    + {"extensions": (new PerMessageDeflateExtension(),)});
+                try {
+                    wsc.connect();
+                } catch () {
+                }
+            }
+            server.stop();
+            checkOnce(rec, "shutting down");
+            assertEq(1, handler.reserved, proto + ": the handler reserved extensions for the connection");
+            assertEq(0, handler.pendingCount(), proto + ": they are released");
+        }
+    }
+
+    startedTest() {
+        list<string> none = ();
+        on_exit if (none) {
+            testSkip(sprintf("no listener for %y", none));
+        }
+        foreach string proto in ("h1", "h2", "h3") {
+            Recorder rec();
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            RecordingWsHandler handler(rec);
+            server.setDefaultHandler("ws", handler);
+            *int port = addListener(server, proto, True);
+            if (!port) {
+                none += proto;
+                continue;
+            }
+            WebSocketClient wsc(sub (*data msg) {}, getWsOptions(proto, port));
+            wsc.connect();
+            wsc.disconnect();
+            server.stop();
+            assertEq(1, rec.getStarted().size(), proto + ": the handler is started");
+            assertEq({}, rec.getCounts(), proto + ": no upgradeAbandoned() call");
+            if (proto == "h1") {
+                # start() gives a trusted handler the poll operation in the context (see tenantWsTest())
+                assertTrue(handler.poll_op_in_cx, "h1: the context has a handle of the poll operation");
+            }
+        }
+    }
+
+    startThrowsTest() {
+        list<string> none = ();
+        on_exit if (none) {
+            testSkip(sprintf("no listener for %y", none));
+        }
+        foreach string proto in ("h1", "h2", "h3") {
+            Recorder rec();
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            server.setDefaultHandler("rec", new RecordingSocketHandler(rec, <HandlerConfig>{"throw_start": True}));
+            *int port = addListener(server, proto, True);
+            if (!port) {
+                none += proto;
+                continue;
+            }
+            request(proto, port);
+            server.stop();
+            assertEq(1, rec.getStarted().size(), proto + ": the handler is started");
+            assertEq({}, rec.getCounts(), proto + ": no upgradeAbandoned() call");
+        }
+    }
+
+    reentrantTest() {
+        Recorder rec();
+        Socket sock();
+        ReentrantWsHandler handler(rec, new HttpWebSocketPollOperationHandle(new HttpWebSocketPollOperation(sock)));
+        hash<auto> cx = {"id": 77, "handler_name": "reentrant"};
+        handler.startAsyncWebSocketForRequest("lid", cx, {}, sock,
+            new HttpWebSocketPollOperationHandle(new HttpWebSocketPollOperation(sock)));
+        assertEq(("77",), rec.getStarted(), "the first setup starts the handler");
+        assertEq("WEBSOCKET-HANDLER-ERROR", handler.second_error.err, "the second setup is refused");
+        assertEq({"77": 1}, rec.getCounts(), "the second setup is reported once");
+        assertRegex("already being set up", rec.getAllReasons()[0]);
+    }
+
+    throwingCallbackTest() {
+        foreach string proto in ("h1", "h2") {
+            Recorder rec();
+            Capture cap();
+            Logger logger("test", LoggerLevel::getLevelInfo());
+            logger.addAppender(cap);
+            HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+            on_exit delete server;
+            server.setDefaultHandler("rec", new RecordingSocketHandler(rec, <HandlerConfig>{"throw_cb": True}));
+            int port = addListener(server, proto);
+            # a 101 for a request that is not an upgrade (h1), or on HTTP/2: refused with 500
+            HTTPClient hc = getClient(proto, port);
+            on_exit hc.disconnect();
+            *int code;
+            try {
+                hc.get("/x");
+            } catch (hash<ExceptionInfo> ex) {
+                code = ex.arg.status_code;
+            }
+            assertEq(500, code, proto + ": the response is unchanged");
+            # the connection and the listener go on
+            HTTPClient other = getClient(proto, port);
+            on_exit other.disconnect();
+            remove code;
+            try {
+                other.get("/y");
+            } catch (hash<ExceptionInfo> ex) {
+                code = ex.arg.status_code;
+            }
+            assertEq(500, code, proto + ": the listener goes on");
+            server.stop();
+            assertEq(2, rec.getCounts().size(), proto + ": one call for each request");
+            assertEq((1, 1), rec.getCounts().values(), proto + ": once each");
+            # the error is logged and ignored: the server's handling of the request does not see it
+            assertEq(2, cap.get("upgradeAbandoned\\(\\) of handler .* raised an error, which is ignored: .*"
+                "TEST-CALLBACK-ERROR").size(), proto + ": the errors are logged");
+            assertEq((), cap.get("handler: .*TEST-CALLBACK-ERROR"), proto + ": the request does not fail with it");
+        }
+    }
+
+    #! Two handoffs on one connection are each reported once
+    sequenceTest(string proto) {
+        Recorder rec();
+        HttpServer server(serverOptions());
+        on_exit delete server;
+        server.setDefaultHandler("rec", new RecordingSocketHandler(rec));
+        int port = addListener(server, proto);
+        # a 101 for a request that is not an upgrade (h1), or on HTTP/2: refused with 500; the connection goes on
+        if (proto == "h1") {
+            Socket sock();
+            sock.connect("127.0.0.1:" + port, HangGuard);
+            on_exit sock.close();
+            for (int i = 0; i < 2; ++i) {
+                sock.send("GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                hash<auto> resp = sock.readHTTPHeader(HangGuard);
+                assertEq(500, resp.status_code, sprintf("request %d is refused", i));
+                sock.recv(resp."content-length".toInt(), HangGuard);
+            }
+        } else {
+            HTTPClient hc = getClient(proto, port);
+            on_exit hc.disconnect();
+            for (int i = 0; i < 2; ++i) {
+                *int code;
+                try {
+                    hc.get("/x");
+                } catch (hash<ExceptionInfo> ex) {
+                    code = ex.arg.status_code;
+                }
+                assertEq(500, code, sprintf("request %d is refused", i));
+            }
+        }
+        server.stop();
+        # each request has an ID of its own (on HTTP/2, that of its stream)
+        assertEq((1, 1), rec.getCounts().values(), "each handoff is reported once");
+        assertEq(2, (select rec.getEvents(), $1 == "request").size(), "two requests were served");
+    }
+
+    #! Returns the options of a server of the case, whose messages are kept in cap
+    private hash<HttpServerOptionInfo> serverOptions() {
+        cap = new Capture();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        logger.addAppender(cap);
+        return <HttpServerOptionInfo>{"logger": logger};
+    }
+
+    #! Checks that the case's handoff was reported once, with a reason that matches the pattern
+    private checkOnce(Recorder rec, string pattern) {
+        # settled by an exit of the server, not by the backstop of the request's destructor
+        assertEq(1, cap.get("was abandoned").size(), "the server logs the abandoned handoff");
+        assertEq((), cap.get("settled late"), "the handoff is settled by the server's exit");
+        hash<string, int> counts = rec.getCounts();
+        assertEq(1, counts.size(), "one handoff is reported");
+        assertEq((1,), counts.values(), "it is reported once");
+        list<string> reasons = rec.getAllReasons();
+        assertTrue(regex(reasons[0] ?? "", pattern), sprintf("the reason %y matches %y", reasons[0], pattern));
+    }
+
+    #! Sends the case's request: an HTTP/1.1 upgrade request, or an extended CONNECT of a WebSocket client
+    /** @return the status code of a refused request, if known
+    */
+    private *int request(string proto, int port) {
+        if (proto == "h1") {
+            return rawUpgrade(port);
+        }
+        WebSocketClient wsc(sub (*data msg) {}, getWsOptions(proto, port));
+        try {
+            wsc.connect();
+        } catch (hash<ExceptionInfo> ex) {
+            # the client reports the status code of a refusal in the description of its error
+            *list<*string> m = (ex.desc =~ x/status code '([0-9]+)'/);
+            return m ? m[0].toInt() : NOTHING;
+        }
+        try {
+            wsc.disconnect();
+        } catch () {
+        }
+    }
+
+    #! Sends an HTTP/1.1 upgrade request on a plain socket and returns the status code of the response, if any
+    static *int rawUpgrade(int port, string extra = "") {
+        Socket s();
+        s.connect("127.0.0.1:" + port, HangGuard);
+        on_exit s.close();
+        s.send("GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" + extra + "\r\n");
+        try {
+            hash<auto> h = s.readHTTPHeader(HangGuard);
+            return h.status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            # the server closed the connection without a response
+        }
+    }
+
+    #! Adds a listener of the protocol and returns its port; skips the case (or returns nothing) if there is none
+    private *int addListener(HttpServer server, string proto, bool soft = False) {
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (proto != "h1") {
+            opts += <HttpListenerOptionInfo>{
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+                "enable_h3": proto == "h3",
+            };
+        }
+        int port;
+        try {
+            port = server.addListener(opts).port;
+        } catch (hash<ExceptionInfo> ex) {
+            if (soft) {
+                return;
+            }
+            testSkip(sprintf("no %s listener: %s: %s", proto, ex.err, ex.desc));
+        }
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    private static HTTPClient getClient(string proto, int port) {
+        return new HTTPClient({
+            "url": (proto == "h1" ? "http" : "https") + "://127.0.0.1:" + port,
+            "http_version": proto == "h1" ? "1.1" : (proto == "h2" ? "2.0" : "3.0"),
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        });
+    }
+
+    private static hash<auto> getWsOptions(string proto, int port) {
+        if (proto == "h1") {
+            return {"url": sprintf("ws://127.0.0.1:%d/ws", port), "http_version": "1.1", "timeout": HangGuard};
+        }
+        return {
+            "url": sprintf("wss://127.0.0.1:%d/ws", port),
+            "http_version": proto == "h2" ? "2.0" : "3.0",
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        };
+    }
+}

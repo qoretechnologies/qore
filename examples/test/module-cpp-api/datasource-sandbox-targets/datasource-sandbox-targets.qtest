@@ -93,6 +93,7 @@ auto sub open_pool(string host) {
         addTestCase("a driver checks an address that its connection reached", \testConnectAddress());
         addTestCase("a driver opens a local path pinned against a concurrent change", \testPinnedPath());
         addTestCase("the rules of the DBI form of a pinned path", \testPinnedPathDbiRules());
+        addTestCase("a pin whose sink holds an exception already", \testPinnedPathPriorError());
         set_return_value(main());
     }
 
@@ -276,6 +277,53 @@ auto sub open_pool(string host) {
         SandboxManager fs_only = allowAll();
         fs_only.addFilesystemDeniedPath("/qore-test-denied");
         assertEq("NETWORK-ACCESS-DENIED", call(sandboxed(fs_only), "open_select", "dbinotargetprobe", "127.0.0.1"));
+    }
+
+    #! returns the errors of the exception chain that a call in the Program raises
+    static list<string> callErrors(Program p, string func, ...) {
+        list<string> errs = ();
+        try {
+            p.callFunctionArgs(func, argv);
+        } catch (hash<ExceptionInfo> ex) {
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                errs += e.err;
+            }
+        }
+        return errs;
+    }
+
+    #! a path pinned with qore_dbi_pin_connect_path() with a sink that holds an exception already (qore#8669)
+    /** The "dbipinpriorprobe" driver pins with a sink that holds DBIPINPROBE-PRIOR-ERROR: an allowed path is pinned,
+        and a denied one raises its denial after that exception
+    */
+    testPinnedPathPriorError() {
+        TmpDir dir("dbi-sandbox-pin-prior");
+        string allowed = dir.path + "/allowed";
+        string real = allowed + "/r";
+        string link = allowed + "/l";
+        string outside = dir.path + "/outside";
+        mkdir(allowed);
+        mkdir(real);
+        mkdir(outside);
+        writeFile(real + "/test.db", "inside\n");
+        writeFile(outside + "/test.db", "outside\n");
+        symlink(real, link);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ);
+        Program p = sandboxed(sm);
+        assertEq("inside\n", call(p, "open_select", "dbipinpriorprobe", "", 0, "content", real + "/test.db"),
+            "an allowed path is pinned");
+        assertEq("inside\n", call(p, "open_select", "dbipinpriorprobe", "", 0, "content", link + "/test.db"),
+            "an allowed path through a link is pinned");
+        assertEq(("DBIPINPROBE-PRIOR-ERROR", "FILESYSTEM-ACCESS-DENIED"), callErrors(p, "open_select",
+            "dbipinpriorprobe", "", 0, "content", outside + "/test.db"), "a denied path raises its denial after it");
+        # without a sandbox, the path is opened as given
+        Datasource ds({"type": "dbipinpriorprobe", "db": outside + "/test.db"});
+        ds.open();
+        on_exit ds.close();
+        assertEq("outside\n", ds.select("content"));
     }
 
     testPinnedPath() {

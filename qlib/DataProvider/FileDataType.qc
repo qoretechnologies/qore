@@ -383,8 +383,8 @@ public class FileDataType inherits AbstractDataProviderType {
             }
         }
         if (value_copy) {
-            throw "TYPE-VALUE-ERROR", sprintf("Data provider type %s input has unknown fields: %y", type.getName(),
-                keys value_copy);
+            throw "TYPE-VALUE-ERROR", sprintf("Data provider type %s input has unknown fields: %s", type.getName(),
+                AbstractDataProvider::getErrorNames(keys value_copy));
         }
         if ((!value.mime_type.val() || value.mime_type == "auto") && value.name.val()) {
             value.mime_type = get_mime_type_from_ext(value.name);
