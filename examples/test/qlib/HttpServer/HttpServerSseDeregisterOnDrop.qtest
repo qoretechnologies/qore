@@ -1358,23 +1358,13 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
 
         mgr.closeAll();
         hs.stop();
-        if (proto == "h3") {
-            # the HTTP/3 requests are served by the QUIC listener that the server creates for the TCP listener,
-            # which does not take its logger: the QUIC listener's lines go to the server's logger, with the name of
-            # the QUIC listener and the cid
-            assertSseHandlerErrorLine(server_appender, port, cid.split(":")[0], "sse",
-                "simulated post-error multiplexed SSE failure", label);
-            assertEq(1, server_appender.countMessages("simulated post-error multiplexed SSE failure"),
-                label + ": SSE refusal logged once by the QUIC listener");
-            assertEq(0, listener_appender.countMessages("SSE-HANDLER-ERROR"),
-                label + ": SSE refusal not logged by the TCP listener");
-        } else {
-            assertSseHandlerErrorLine(listener_appender, port, cid.split(":")[0], "sse",
-                "simulated post-error multiplexed SSE failure", label);
-            assertEq(1, listener_appender.countMessages("simulated post-error multiplexed SSE failure"),
-                label + ": SSE refusal logged once to listener logger");
-            assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
-                label + ": SSE refusal not duplicated to server logger when listener has its own logger");
-        }
+        # over HTTP/3 the requests are served by the QUIC listener that the server creates for the TCP listener, which
+        # takes the TCP listener's logger: over both protocols the line goes to the listener's logger, with the cid
+        assertSseHandlerErrorLine(listener_appender, port, cid.split(":")[0], "sse",
+            "simulated post-error multiplexed SSE failure", label);
+        assertEq(1, listener_appender.countMessages("simulated post-error multiplexed SSE failure"),
+            label + ": SSE refusal logged once to listener logger");
+        assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
+            label + ": SSE refusal not duplicated to server logger when listener has its own logger");
     }
 }
