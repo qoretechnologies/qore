@@ -172,6 +172,14 @@ class HttpClientHeaderNamesTest inherits QUnit::Test {
                 }, name, c[1], desc + " send after a token name");
         }
         assertEmpty("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"": "v"}); }, "empty name get");
+        # the name is checked whatever the type of its value
+        foreach auto v in (1, True, 2026-01-01Z, <0102>, (1, "a"), 1.5, 1n, {"a": 1}) {
+            string desc = sprintf("value of type %s", v.type());
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X SECRET": v}); }, "X SECRET", 1,
+                desc + " get");
+            assertNotToken("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X SECRET": v}); }, "X SECRET",
+                1, desc + " addDefaultHeaders");
+        }
         # the extended CONNECT methods check the names the same way, before they connect
         foreach list<auto> c in (NotTokens) {
             string name = c[0];
