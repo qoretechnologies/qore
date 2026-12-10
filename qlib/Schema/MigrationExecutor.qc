@@ -802,8 +802,7 @@ public class MigrationExecutor {
         Program pgm(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         pgm.loadModule("SqlUtil");
         pgm.loadModule("Util");
-        pgm.parsePending(ReadOnlyFile::readTextFile(file_path), file_path);
-        pgm.parse("", "migration-runner");
+        pgm.parse(ReadOnlyFile::readTextFile(file_path), file_path);
 
         # Call the migration entry point: migrate(ds, table_cache, schema_info, verbose)
         pgm.callFunction("migrate", ds, table_cache, schema_info, verbose);
