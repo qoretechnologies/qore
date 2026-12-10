@@ -85,6 +85,19 @@ class AllOptionsDbDataProvider inherits DbDataProvider {
     }
 }
 
+# adds a field to a table through its data provider, which sets up a template of the table from the description that
+# it reads from the database (with the native types, defaults and index expressions of the database)
+string sub add_field(AbstractDatasource ds, string table, string field) {
+    on_exit ds.rollback();
+    try {
+        (new DbDataProvider(ds)).getChildProvider(table).addField(new QoreDataField(field, NOTHING, IntType));
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) ? \"DB-SANDBOX-ERROR\"
+            : sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
 *string sub call(AbstractDatasource ds, string entry, auto value, string drv, string suffix) {
     AbstractDatabase db = AbstractDatabase::getDatabase(ds);
     switch (entry) {
@@ -298,7 +311,7 @@ class AllOptionsDbDataProvider inherits DbDataProvider {
                 "TRUE", "false", "current_timestamp", "CURRENT_DATE", "current_time"),
             "pgsql": ("1", "-1.5", "'abc'", "'it''s'", "NULL", "true", "now()", "NOW( )", "current_timestamp",
                 "current_timestamp(3)", "localtimestamp", "clock_timestamp()", "gen_random_uuid()",
-                "'abc'::character varying", "'{}'::text[]", "0::numeric", "'é'"),
+                "'abc'::character varying", "'{}'::text[]", "0::numeric", "'é'", "'é'::text"),
         };
 
         #! native default values that are not strings: a number, a boolean or NULL
@@ -381,6 +394,7 @@ class AllOptionsDbDataProvider inherits DbDataProvider {
             addTestCase(db_name + ": temporary tables", \tempTableTest(), name);
             addTestCase(db_name + ": data provider indexes", \dataProviderTest(), name);
             addTestCase(db_name + ": the library's own description", \libraryDescriptionTest(), name);
+            addTestCase(db_name + ": library code that sets up a table from the database", \libraryCallerTest(), name);
         }
         addTestCase("PostgreSQL: partial indexes", \partialIndexTest(), "pgsql");
         addTestCase("PostgreSQL: partitions", \partitionTest(), "pgsql");
@@ -452,7 +466,8 @@ class AllOptionsDbDataProvider inherits DbDataProvider {
             "varchar(10) charset latin1", "varchar(10) binary", "tinyint(1)");
         map assertFalse(sqlutil_native_type_is_structured($1, "mysql"), $1), ("int[]", "varchar(10) character set",
             "varchar(10) charset", "varchar(10) character set utf8;", "int unsigned unsigned x", "int zerofill(1)(2)",
-            "enum('a','b')", "set('a')", "int unsigned comment 'x'", "varchar(10) character set 'x'");
+            "enum('a','b')", "set('a')", "int unsigned comment 'x'", "varchar(10) character set 'x'",
+            "varchar(10) character set a.b", "varchar(10) charset utf8 x");
         map assertTrue(sqlutil_native_type_is_structured($1, "firebird"), $1), ("blob sub_type text",
             "blob sub_type 1 segment size 80", "varchar(10) character set utf8", "double precision");
         map assertFalse(sqlutil_native_type_is_structured($1, "firebird"), $1), ("blob sub_type",
@@ -678,6 +693,48 @@ class AllOptionsDbDataProvider inherits DbDataProvider {
             {"entry": "recursive cast", "value": "big integer", "ok": True},
             {"entry": "recursive cast", "value": "integer", "ok": True},
         ));
+    }
+
+    #! the code of a library module that sets up a table from a description that it read from the database (a data
+    #! provider that adds a field) is not refused the fragments of the description: an index expression, the
+    #! predicate of a partial index and the native types of the database
+    libraryCallerTest(string name) {
+        checkDb(name);
+        foreach bool strict in ((False, True)) {
+            foreach bool raw_sql in ((False, True)) {
+                string label = sprintf("%s, SQL text %s", strict ? "strict tenant" : "tenant",
+                    raw_sql ? "allowed" : "refused");
+                Program p = tenant(name, sprintf("frl-%s-%d-%d-%d", name, strict, raw_sql, ++seq), strict, raw_sql);
+                string cs = connstr(name);
+                string table = sprintf("t_cat_%d", ++seq);
+                {
+                    # the host creates the table
+                    Datasource hds(cs);
+                    on_exit hds.close();
+                    if (name == "sqlite") {
+                        # SQLite reads an expression index from the database without its columns
+                        hds.exec(sprintf("create table %s (id integer primary key autoincrement, "
+                            "c varchar(10), d timestamp)", table));
+                        hds.exec(sprintf("create index %s_ixc on %s (c)", table, table));
+                    } else {
+                        hds.exec(sprintf("create table %s (id serial primary key, c character varying(10), "
+                            "d timestamp(3) with time zone, e numeric(10,2), f int[])", table));
+                        hds.exec(sprintf("create index %s_ixw on %s (c) where c is not null", table, table));
+                        hds.exec(sprintf("create index %s_ixe on %s (lower(c))", table, table));
+                    }
+                    hds.commit();
+                }
+                Datasource ds(cs);
+                on_exit ds.rollback();
+                SandboxManager::transferObjectToProgram(ds, p);
+                assertEq("ok", p.callFunction("add_field", ds, table, "n"), sprintf("%s: %s", name, label));
+                # the field was added
+                Datasource hds(cs);
+                on_exit hds.close();
+                assertTrue(AbstractTable::getTable(hds, table).describe().hasKey("n"), sprintf("%s: %s: the field",
+                    name, label));
+            }
+        }
     }
 
     #! skips the test if the database is not available

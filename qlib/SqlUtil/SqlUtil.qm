@@ -10358,17 +10358,14 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
                 || regex(v, NativeDefaultStringRegex)) {
             return True;
         }
-        if (!v.isDataAscii()) {
-            return False;
-        }
-        # a literal with a cast: PostgreSQL
+        # a literal with a cast: PostgreSQL (the type is checked as ASCII)
         if (!exists driver || driver == "pgsql") {
             *list<*string> m = v.regexExtract(NativeDefaultCastRegex);
             if (m && sqlutil_native_type_is_structured(m[1], "pgsql")) {
                 return True;
             }
         }
-        # a function of the database without arguments
+        # a function of the database without arguments (an ASCII name)
         *list<*string> m = lv.regexExtract(NativeDefaultFunctionRegex);
         if (!m) {
             return False;
