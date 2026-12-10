@@ -1466,7 +1466,8 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     parse are initialized, and a redeclaration with another value is a parse error that names both modules.  The
     values are compared as the \c === operator compares them (the same type and value: the keys of a hash in any
     order, a date the same instant in any time zone, a string the same characters in any encoding, \c 0.0 and
-    \c -0.0 the same), except that <tt>\@nan\@</tt> is the same as <tt>\@nan\@</tt>, also in a list or a hash.  The
+    \c -0.0 the same), except that <tt>\@nan\@</tt> is the same as <tt>\@nan\@</tt>, also in a list or a hash; lists and hashes nested
+    more than 256 levels deep are not compared, and such a redeclaration cannot be compared at parse time.  The
     value of the redeclaration must be known at parse time: an expression of literals, other constants, operators and
     builtin pseudo-methods that have no side effects (such as \c val()) on such values is evaluated for the
     comparison (only the redeclaration, which is not used afterwards; no other constant is evaluated earlier than

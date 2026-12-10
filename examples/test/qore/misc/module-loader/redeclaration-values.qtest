@@ -110,6 +110,11 @@ class RedeclarationValuesTest inherits QUnit::Test {
             \failedParseReleased());
         addTestCase("a refused redeclaration with a side-effecting initializer does not run it",
             \sideEffectNotRun());
+        addTestCase("a side-effecting builtin initializer of a redeclaration does not run when the parse fails",
+            sub () { failedParseSideEffect(False); });
+        addTestCase("a side-effecting user function initializer of a redeclaration does not run when the parse fails",
+            sub () { failedParseSideEffect(True); });
+        addTestCase("a constant whose containers are nested too deeply cannot be compared", \tooDeep());
         addTestCase("a module reinjected with other values is not compared", \reinjectedNotCompared());
         set_return_value(main());
     }
@@ -384,6 +389,61 @@ class RedeclarationValuesTest inherits QUnit::Test {
             + sprintf("public namespace %s {\n    public const X = mkdir(%y);\n}\n", ns, marker));
         assertThrows("PARSE-EXCEPTION", "cannot be compared at parse time", \load_module(), mod_path);
         assertFalse(is_dir(marker));
+    }
+
+    #! A module declares a constant again with a side-effecting initializer and has an unrelated error in a body
+    /** The parse fails; its redeclarations are released without a comparison, and their initializers do not run
+        (fail closed, qore#9159)
+
+        @param user_function true for an initializer that calls a user function of the module, false for a builtin
+    */
+    private failedParseSideEffect(bool user_function) {
+        string prefix = "FailedParseSideEffect" + (user_function ? "User" : "Builtin");
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = 0;");
+        string marker = tmp.path + DirSep + prefix + ".marker";
+        string mod = prefix + "Mod";
+        string init = user_function ? "one()" : sprintf("mkdir(%y)", marker);
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("int sub one() {\n    return mkdir(%y);\n}\n"
+                "public namespace %s {\n    public const X = %s;\n}\n"
+                "sub bad() {\n    return redeclaration_values_no_such_bareword;\n}\n", marker, ns, init));
+        try {
+            load_module(mod_path);
+            fail("the module with an error loaded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err);
+            # the parse errors: the error of the body, not one of a comparison of the redeclaration, which the failed
+            # parse does not make
+            string descs;
+            for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                descs += e.desc + "\n";
+            }
+            assertRegex("redeclaration_values_no_such_bareword", descs);
+            assertNRegex("cannot declare it again", descs);
+        }
+        assertNothing(get_module_hash(){mod});
+        assertFalse(is_dir(marker));
+    }
+
+    #! A module declares a constant again whose lists are nested more deeply than the comparison goes
+    /** The values are not compared: the redeclaration cannot be compared at parse time, also when it is the same
+    */
+    private tooDeep() {
+        string prefix = "TooDeep";
+        string ns = prefix + "Ns";
+        string value = "1";
+        for (int i = 0; i < 300; ++i) {
+            value = "(" + value + ",)";
+        }
+        string base_path = writeBase(prefix, ns, sprintf("public const X = %s;", value));
+        string mod = prefix + "Mod";
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("public namespace %s {\n    public const X = %s;\n}\n", ns, value));
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in namespace "
+            "\"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with a value that cannot be "
+            "compared at parse time", ns, prefix, mod)), \load_module(), mod_path);
+        assertNothing(get_module_hash(){mod});
     }
 
     #! A module reinjected into a Program that inherited its declarations declares them with other values

@@ -5169,10 +5169,14 @@ int qore_ns_private::parseInitConstants() {
 /** @param ce the constant, initialized
     @param val the value, which the caller must release with \a xsink
     @param xsink for the release of the value; an exception that evaluating the constant raises is not left in it
+    @param kept true for the constant that the namespace keeps (of a committed Program, or of an AOT module), whose
+    value can be read by evaluating its reference; false for the redeclaration, whose value is accepted only if it
+    needs no evaluation: its initializer is never run here, as it can have side effects
 
     @return true if \a val is the value of the constant
 */
-static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& val, ExceptionSink* xsink) {
+static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& val, ExceptionSink* xsink,
+        bool kept) {
     // a constant whose initializer runs when the parse is committed has no value yet; its initializer must not run
     // here, as it can have side effects (it is not run at all if the redeclaration is refused)
     if (ce.delayed_eval) {
@@ -5185,6 +5189,11 @@ static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& 
         }
         val = ce.val.refSelf();
         return true;
+    }
+    // the value of a redeclaration that is still an expression (ex: when the parse has failed, its initializer is
+    // not prepared for a delayed evaluation) is never evaluated here (qore#9159)
+    if (!kept) {
+        return false;
     }
     // a constant of a committed Program refers to its value; reading it does not run any initializer of the parse.
     // Reading the kept constant of an AOT module whose initializer has not run yet runs it, as any reference to the
@@ -5205,25 +5214,36 @@ static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& 
     return true;
 }
 
-//! Returns true if the values of a constant and of its redeclaration are the same
+//! How the values of a constant and of its redeclaration compare
+enum class QoreConstantComparison {
+    SAME,           //!< the same value
+    OTHER,          //!< another value
+    TOO_DEEP,       //!< the containers are nested too deeply to be compared
+};
+
+//! Maximum nesting of the containers of the values of a constant and of its redeclaration that are compared
+static constexpr unsigned QORE_CONSTANT_COMPARISON_MAX_DEPTH = 256;
+
+//! Compares the values of a constant and of its redeclaration
 /** As the \c === operator compares them (the same type and value: the keys of a hash in any order, a date the same
     instant in any time zone, a string the same characters in any encoding, 0.0 and -0.0 the same), except that a
     float or a number that is not a number (\@nan\@) is the same as another one, also in a list or a hash, as the same
     declaration gives the same value (qore#9159)
 
-    @param depth the nesting of the containers compared, which is bounded: deeper values are not the same
+    @param depth the nesting of the containers compared, which is bounded (QORE_CONSTANT_COMPARISON_MAX_DEPTH): deeper
+    containers are not compared (QoreConstantComparison::TOO_DEEP)
 */
-static bool q_same_constant_value(const QoreValue& l, const QoreValue& r, unsigned depth = 0) {
+static QoreConstantComparison q_compare_constant_value(const QoreValue& l, const QoreValue& r, unsigned depth = 0) {
     qore_type_t t = l.getType();
     if (t != r.getType()) {
-        return false;
+        return QoreConstantComparison::OTHER;
     }
     switch (t) {
         case NT_FLOAT: {
             double ld = l.getAsFloat();
             double rd = r.getAsFloat();
             if (std::isnan(ld) || std::isnan(rd)) {
-                return std::isnan(ld) && std::isnan(rd);
+                return std::isnan(ld) && std::isnan(rd) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
             }
             break;
         }
@@ -5231,49 +5251,55 @@ static bool q_same_constant_value(const QoreValue& l, const QoreValue& r, unsign
             bool ln = l.get<const QoreNumberNode>()->nan();
             bool rn = r.get<const QoreNumberNode>()->nan();
             if (ln || rn) {
-                return ln && rn;
+                return ln && rn ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
             }
             break;
         }
         case NT_LIST: {
-            if (depth >= 256) {
-                return false;
+            if (depth >= QORE_CONSTANT_COMPARISON_MAX_DEPTH) {
+                return QoreConstantComparison::TOO_DEEP;
             }
             const QoreListNode* ll = l.get<const QoreListNode>();
             const QoreListNode* rl = r.get<const QoreListNode>();
             if (ll->size() != rl->size()) {
-                return false;
+                return QoreConstantComparison::OTHER;
             }
             for (size_t i = 0, e = ll->size(); i < e; ++i) {
-                if (!q_same_constant_value(ll->retrieveEntry(i), rl->retrieveEntry(i), depth + 1)) {
-                    return false;
+                QoreConstantComparison rc = q_compare_constant_value(ll->retrieveEntry(i), rl->retrieveEntry(i),
+                    depth + 1);
+                if (rc != QoreConstantComparison::SAME) {
+                    return rc;
                 }
             }
-            return true;
+            return QoreConstantComparison::SAME;
         }
         case NT_HASH: {
-            if (depth >= 256) {
-                return false;
+            if (depth >= QORE_CONSTANT_COMPARISON_MAX_DEPTH) {
+                return QoreConstantComparison::TOO_DEEP;
             }
             const QoreHashNode* lh = l.get<const QoreHashNode>();
             const QoreHashNode* rh = r.get<const QoreHashNode>();
             if (lh->size() != rh->size()) {
-                return false;
+                return QoreConstantComparison::OTHER;
             }
             ConstHashIterator i(lh);
             while (i.next()) {
                 bool exists;
                 QoreValue rv = rh->getKeyValueExistence(i.getKey(), exists);
-                if (!exists || !q_same_constant_value(i.get(), rv, depth + 1)) {
-                    return false;
+                if (!exists) {
+                    return QoreConstantComparison::OTHER;
+                }
+                QoreConstantComparison rc = q_compare_constant_value(i.get(), rv, depth + 1);
+                if (rc != QoreConstantComparison::SAME) {
+                    return rc;
                 }
             }
-            return true;
+            return QoreConstantComparison::SAME;
         }
         default:
             break;
     }
-    return l.isEqualHard(r);
+    return l.isEqualHard(r) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
 }
 
 static thread_local unsigned qore_redeclaration_fold_depth = 0;
@@ -5306,7 +5332,13 @@ int qore_ns_private::parseCheckConstantRedeclarationTree() {
 
 int qore_ns_private::parseCheckConstantRedeclarations() {
     int err = 0;
+    QoreProgram* pgm = getProgram();
     for (ConstantEntry* redecl : pending_const_redecls) {
+        // a parse that has failed is not committed: its redeclarations are only released, as the initializers of a
+        // failed parse are not prepared for a delayed evaluation and must not be evaluated (fail closed; qore#9159)
+        if (qore_program_ops(pgm).parseExceptionRaised()) {
+            break;
+        }
         assert(redecl);
         const char* cname = redecl->getName();
         ConstantEntry* existing = constant.findEntry(cname);
@@ -5324,20 +5356,26 @@ int qore_ns_private::parseCheckConstantRedeclarations() {
             QoreRedeclarationFoldHelper fold_helper;
             init_err = redecl->parseInit(ClassNs(this));
         }
-        if (init_err) {
-            // the error has been raised
+        if (init_err || qore_program_ops(pgm).parseExceptionRaised()) {
+            // the error has been raised; the parse is not committed
             err = -1;
-            continue;
+            break;
         }
         ExceptionSink xsink;
         QoreValue existing_val, redecl_val;
-        bool comparable = q_get_comparable_constant_value(*existing, existing_val, &xsink)
-            && q_get_comparable_constant_value(*redecl, redecl_val, &xsink);
-        bool equal = comparable && q_same_constant_value(existing_val, redecl_val);
+        bool comparable = q_get_comparable_constant_value(*existing, existing_val, &xsink, true)
+            && q_get_comparable_constant_value(*redecl, redecl_val, &xsink, false);
+        QoreConstantComparison cmp = comparable ? q_compare_constant_value(existing_val, redecl_val)
+            : QoreConstantComparison::OTHER;
+        if (cmp == QoreConstantComparison::TOO_DEEP) {
+            // containers nested too deeply are not compared
+            comparable = false;
+        }
+        bool equal = comparable && cmp == QoreConstantComparison::SAME;
         existing_val.discard(&xsink);
         redecl_val.discard(&xsink);
         if (xsink) {
-            qore_program_private::addParseException(getProgram(), xsink);
+            qore_program_private::addParseException(pgm, xsink);
             err = -1;
         }
         if (equal) {
