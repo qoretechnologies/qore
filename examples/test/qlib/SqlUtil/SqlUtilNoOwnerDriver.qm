@@ -1,0 +1,69 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file SqlUtilNoOwnerDriver.qm database classes of a driver whose tables are created without an owner
+
+/*  SqlUtilNoOwnerDriver.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+
+module SqlUtilNoOwnerDriver {
+    version = "1.0";
+    desc = "database classes of a driver whose tables are created without an owner";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+/** @mainpage SqlUtilNoOwnerDriver Module
+
+    Database classes of the SQLite and PostgreSQL drivers whose getTableImpl() creates the table without the
+    \c "datasource_of" option, as a driver of another module may: the table is created by module code, for the code
+    that the module serves, so AbstractDatabase::getTable() must give it the owner of the database object
+    (qore#8977); a test module, as such a driver is module code
+*/
+
+#! the namespace of the module
+public namespace SqlUtilNoOwnerDriver {
+#! an SQLite database whose tables are created without an owner
+public class NoOwnerSqliteDatabase inherits Sqlite3SqlUtil::Sqlite3Database {
+    constructor(AbstractDatasource ds, *hash<auto> opts) : Sqlite3Database(ds, opts) {
+    }
+
+    # the table without "datasource_of": it belongs to the code that the module serves when it is created
+    private AbstractTable getTableImpl(string name) {
+        return new Sqlite3Table(ds, name);
+    }
+}
+
+#! a PostgreSQL database whose tables are created without an owner
+public class NoOwnerPgsqlDatabase inherits PgsqlSqlUtilBase::PgsqlDatabase {
+    constructor(AbstractDatasource ds, *hash<auto> opts) : PgsqlDatabase(ds, opts) {
+    }
+
+    # the table without "datasource_of": it belongs to the code that the module serves when it is created
+    private AbstractTable getTableImpl(string name) {
+        return new PgsqlTable(ds, name);
+    }
+}
+}

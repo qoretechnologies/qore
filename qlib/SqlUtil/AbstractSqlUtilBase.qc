@@ -715,20 +715,10 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         @since %SqlUtil 3.11.0
     */
     final bool callerMayUseConnection() {
-        # the owner of this object or of its connection (qore#8977)
-        if (sqlutil_caller_owns_object_connection(ds_owner, ds)) {
-            return True;
-        }
-        if (sqlutil_caller_lacks_host_data_access()) {
-            return False;
-        }
-        # a tenant: the code of a sandbox with an isolation domain; getCallerIsolationDomain() raises
-        # SANDBOX-ISOLATION-ERROR when the calling code mixes the code of several tenants, which may not use it either
-        try {
-            return !exists SandboxManager::getCallerIsolationDomain();
-        } catch (hash<ExceptionInfo> ex) {
-            return False;
-        }
+        # the owner of this object or of its connection (qore#8977), or code with access of its own to the
+        # application's data: sqlutil_caller_lacks_host_data_access() is True for restricted code, code that may not
+        # access a database and the code of a tenant (code that mixes the code of several tenants included)
+        return sqlutil_caller_owns_object_connection(ds_owner, ds) || !sqlutil_caller_lacks_host_data_access();
     }
 
     #! Gives this object, which the calling code owns, another owner (for the library)
