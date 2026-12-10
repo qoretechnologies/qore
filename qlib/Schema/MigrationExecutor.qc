@@ -324,10 +324,14 @@ public class MigrationExecutor {
             *SqlUtil::Tables table_cache) {
         string action = step.action;
 
-        # Access level check
-        if (RestrictedActions{action} && access_level == AL_UNTRUSTED) {
-            throw "MIGRATION-ACCESS-ERROR", sprintf("action %y requires 'trusted' or 'admin' access level; "
-                "current level is %y", action, access_level);
+        # Access level check: parse-option-restricted callers (e.g. PO_NO_FILESYSTEM) are treated as untrusted for
+        # "sql" and "script" steps so they cannot use script loading as a file-existence oracle or run raw SQL (qore#9216)
+        if (RestrictedActions{action}
+            && (access_level == AL_UNTRUSTED
+                || SandboxManager::isCallerRestricted(
+                    DOM_FILESYSTEM | DOM_DATABASE | DOM_EXTERNAL_PROCESS | DOM_NETWORK))) {
+            throw "MIGRATION-ACCESS-ERROR", sprintf("action %y requires 'trusted' or 'admin' access level "
+                "from an unrestricted caller; current level is %y", action, access_level);
         }
         # a step that gives SQL text in another way (qore#6578)
         if (access_level == AL_UNTRUSTED) {
@@ -786,11 +790,16 @@ public class MigrationExecutor {
     }
 
     #! Executes a migration script
-    /** The script must define a \c migrate(AbstractDatasource, *Tables, *hash, int) entry point.
+    /** The script must define a \c migrate(AbstractDatasource, *Tables, *hash, int) entry point.  Relative paths are
+        resolved against the process current working directory (not the schema file's directory).  The script runs in
+        a child @ref Qore::Program "Program" that inherits the caller's parse-option restrictions and
+        @ref Qore::SandboxManager "SandboxManager".  Any exception thrown by \c migrate() propagates unchanged after
+        the transaction is rolled back.
 
-        @throw FILE-READ-ERROR script file cannot be read
-        @throw PARSE-EXCEPTION script has syntax errors
-        @throw RUNTIME-ERROR script execution failure
+        @throw FILE-OPEN2-ERROR script file does not exist or cannot be opened
+        @throw FILE-READ-ERROR script file cannot be read (for example, the path is a directory)
+        @throw PARSE-EXCEPTION script has syntax errors or top-level statements
+        @throw NO-FUNCTION script does not define a \c migrate() entry point
     */
     private executeScript(hash<auto> step, *SqlUtil::Tables table_cache) {
         validateStepField(step, "file");

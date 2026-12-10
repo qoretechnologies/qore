@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -13,7 +14,7 @@
 %exec-class MigrationScriptTest
 
 #! Minimal AbstractDatasource recording SQL statements, commits, and rollbacks without external DB drivers
-class ScriptTestDatasource inherits AbstractDatasource {
+public class ScriptTestDatasource inherits AbstractDatasource {
     public {
         list<string> executed = ();
         int commits = 0;
@@ -59,9 +60,14 @@ class MigrationScriptTest inherits QUnit::Test {
         addTestCase("script migration runs end to end via MigrationExecutor", \scriptEndToEndTest());
         addTestCase("script migration via execute_migration_action()", \executeMigrationActionTest());
         addTestCase("script migration runtime error rolls back transaction", \scriptRuntimeErrorRollbackTest());
-        addTestCase("script migration syntax error throws PARSE-EXCEPTION and rolls back", \scriptSyntaxErrorTest());
+        addTestCase("script migration syntax error throws PARSE-EXCEPTION naming script file and rolls back",
+            \scriptSyntaxErrorTest());
         addTestCase("script migration missing migrate() throws NO-FUNCTION and rolls back", \scriptMissingEntryPointTest());
         addTestCase("script migration denied at AL_UNTRUSTED access level", \scriptAccessDeniedTest());
+        addTestCase("parse-option-restricted caller is treated as untrusted for script and sql steps",
+            \poRestrictedCallerUntrustedTest());
+        addTestCase("sandboxed caller limits apply to migration script with unrestricted positive control",
+            \sandboxedCallerLimitsTest());
         set_return_value(main());
     }
 
@@ -81,7 +87,8 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
 }
 ");
         ScriptTestDatasource ds();
-        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 2);
+        list<string> logs = ();
+        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 2, sub (string msg) { logs += msg; });
         list<auto> migrations = ({
             "version": "2.0",
             "post_align": ({
@@ -96,6 +103,7 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
             "migration script received ds, schema_info, and verbose");
         assertEq(1, ds.commits, "successful script migration commits");
         assertEq(0, ds.rollbacks, "successful script migration does not roll back");
+        assertTrue(logs.size() >= 1, "verbose log callback received executor messages");
     }
 
     executeMigrationActionTest() {
@@ -149,10 +157,18 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
         writeScript(script_path, "%modern\nsub migrate( { broken syntax\n");
         ScriptTestDatasource ds();
         Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED, 0);
-        assertThrows("PARSE-EXCEPTION", \exec.executeMigrations(), (({
-            "version": "2.0",
-            "post_align": ({"id": "syn_step", "action": "script", "file": script_path},),
-        },), "1.0", "2.0", "post_align"));
+        *hash<ExceptionInfo> caught;
+        try {
+            exec.executeMigrations(({
+                "version": "2.0",
+                "post_align": ({"id": "syn_step", "action": "script", "file": script_path},),
+            },), "1.0", "2.0", "post_align");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "syntax error must throw");
+        assertEq("PARSE-EXCEPTION", caught.err, "syntax error code");
+        assertEq(script_path, caught.file, "PARSE-EXCEPTION file label names the script file");
         assertEq(0, ds.commits);
         assertEq(1, ds.rollbacks);
     }
@@ -182,5 +198,128 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
             "post_align": ({"id": "deny_step", "action": "script", "file": script_path},),
         },), "1.0", "2.0", "post_align"));
         assertEq(0, ds.executed.size());
+    }
+
+    poRestrictedCallerUntrustedTest() {
+        # A caller restricted by parse options (e.g. PO_NO_FILESYSTEM, no SandboxManager) is treated as untrusted for
+        # "script" and "sql" steps even at the default AL_TRUSTED level, closing the file-existence oracle (qore#9216).
+        TmpDir td("qore-9216-po-");
+        string existing_path = td.path + "/existing.q";
+        string missing_path = td.path + "/does_not_exist.q";
+        writeScript(existing_path, "%modern\nsub migrate(AbstractDatasource ds, *SqlUtil::Tables t, *hash<auto> s, int v) { ds.execRaw(\"RAN\"); }\n");
+
+        string helper_src = "%modern
+            hash<auto> sub tryStep(AbstractDatasource ds, hash<auto> step) {
+                try {
+                    Schema::execute_migration_action(ds, step, Schema::AL_TRUSTED, 0);
+                    return {\"ok\": True};
+                } catch (hash<ExceptionInfo> ex) {
+                    return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+                }
+            }
+        ";
+
+        # 1. PO_NO_FILESYSTEM caller gets identical MIGRATION-ACCESS-ERROR for existing and missing paths, and for sql
+        Program p_fs(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p_fs.loadModule("Schema");
+        p_fs.parse(helper_src, "po-fs-caller");
+
+        ScriptTestDatasource ds1();
+        hash<auto> r_exist = p_fs.callFunction("tryStep", ds1, {"id": "s1", "action": "script", "file": existing_path});
+        assertFalse(r_exist.ok, "PO_NO_FILESYSTEM refused script on existing path");
+        assertEq("MIGRATION-ACCESS-ERROR", r_exist.err, "PO_NO_FILESYSTEM existing path error code");
+
+        hash<auto> r_miss = p_fs.callFunction("tryStep", ds1, {"id": "s2", "action": "script", "file": missing_path});
+        assertFalse(r_miss.ok, "PO_NO_FILESYSTEM refused script on missing path");
+        assertEq("MIGRATION-ACCESS-ERROR", r_miss.err, "PO_NO_FILESYSTEM missing path error code (no file-existence oracle)");
+
+        hash<auto> r_sql = p_fs.callFunction("tryStep", ds1, {"id": "s3", "action": "sql", "statements": ("SELECT 1",)});
+        assertFalse(r_sql.ok, "PO_NO_FILESYSTEM refused sql step at AL_TRUSTED");
+        assertEq("MIGRATION-ACCESS-ERROR", r_sql.err, "PO_NO_FILESYSTEM sql step error code");
+        assertEq(0, ds1.executed.size(), "no SQL executed for refused PO_NO_FILESYSTEM caller");
+
+        # 2. Positive control: unrestricted caller runs both script and sql at AL_TRUSTED
+        Program p_ok(PO_NEW_STYLE);
+        p_ok.loadModule("Schema");
+        p_ok.parse(helper_src, "unrestricted-caller");
+
+        ScriptTestDatasource ds2();
+        assertTrue(p_ok.callFunction("tryStep", ds2, {"id": "s1", "action": "script", "file": existing_path}).ok,
+            "unrestricted control runs script step");
+        assertTrue(p_ok.callFunction("tryStep", ds2, {"id": "s3", "action": "sql", "statements": ("SELECT 1",)}).ok,
+            "unrestricted control runs sql step");
+        assertEq(("RAN", "SELECT 1"), ds2.executed);
+    }
+
+    sandboxedCallerLimitsTest() {
+        # Verify that a SandboxManager-governed caller's filesystem policy applies both to reading the script file
+        # and to the child script Program itself, with an unrestricted positive control (qore#9216).
+        TmpDir td("qore-9216-sbx-");
+        string secret_path = td.path + "/secret.txt";
+        string marker_path = td.path + "/marker.txt";
+        string allowed_script = td.path + "/allowed_script.q";
+        string denied_script = td.path + "/denied_script.q";
+        writeScript(secret_path, "TOP-SECRET");
+        writeScript(allowed_script, sprintf("
+%%modern
+sub migrate(AbstractDatasource ds, *SqlUtil::Tables t, *hash<auto> s, int v) {
+    string data = ReadOnlyFile::readTextFile(%y);
+    File f();
+    f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);
+    f.write(data);
+    ds.execRaw(\"WROTE:\" + data);
+}
+", secret_path, marker_path));
+        writeScript(denied_script, "%modern\nsub migrate(AbstractDatasource ds, *SqlUtil::Tables t, *hash<auto> s, int v) { ds.execRaw(\"DENIED-RAN\"); }\n");
+
+        string caller_src = "%modern
+            hash<auto> sub runScript(AbstractDatasource ds, string path) {
+                try {
+                    Schema::execute_migration_action(ds, {\"id\": \"sbx\", \"action\": \"script\", \"file\": path},
+                        Schema::AL_TRUSTED, 0);
+                    return {\"ok\": True};
+                } catch (hash<ExceptionInfo> ex) {
+                    return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+                }
+            }
+        ";
+
+        # 1. Sandboxed caller: allow td.path generally, deny secret_path, marker_path, and denied_script
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.addFilesystemDeniedPath(secret_path);
+        sm.addFilesystemDeniedPath(marker_path);
+        sm.addFilesystemDeniedPath(denied_script);
+
+        Program p_sbx(PO_NEW_STYLE);
+        p_sbx.setSandboxManager(sm);
+        p_sbx.loadModule("Schema");
+        p_sbx.parse(caller_src, "sbx-caller");
+
+        ScriptTestDatasource ds_sbx();
+        hash<auto> r_inner = p_sbx.callFunction("runScript", ds_sbx, allowed_script);
+        assertFalse(r_inner.ok, "sandboxed script cannot read denied secret path");
+        assertEq("FILESYSTEM-ACCESS-DENIED", r_inner.err, "sandboxed script inner read error code");
+        assertFalse(is_file(marker_path), "marker file must not be written by sandboxed script");
+        assertEq(0, ds_sbx.commits);
+        assertEq(1, ds_sbx.rollbacks);
+
+        hash<auto> r_outer = p_sbx.callFunction("runScript", ds_sbx, denied_script);
+        assertFalse(r_outer.ok, "sandboxed caller cannot read denied script file");
+        assertEq("FILESYSTEM-ACCESS-DENIED", r_outer.err, "denied script file error code");
+        assertEq(0, ds_sbx.executed.size());
+
+        # 2. Unrestricted positive control: same allowed_script reads secret_path and writes marker_path
+        Program p_ctrl(PO_NEW_STYLE);
+        p_ctrl.loadModule("Schema");
+        p_ctrl.parse(caller_src, "unrestricted-ctrl");
+
+        ScriptTestDatasource ds_ctrl();
+        hash<auto> r_ctrl = p_ctrl.callFunction("runScript", ds_ctrl, allowed_script);
+        assertTrue(r_ctrl.ok, "unrestricted positive control succeeds: " + (r_ctrl.desc ?? ""));
+        assertTrue(is_file(marker_path), "unrestricted control wrote marker file");
+        assertEq("TOP-SECRET", ReadOnlyFile::readTextFile(marker_path));
+        assertEq(("WROTE:TOP-SECRET",), ds_ctrl.executed);
+        assertEq(1, ds_ctrl.commits);
     }
 }

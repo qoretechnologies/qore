@@ -663,7 +663,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @section schema_upgrade_scripts Script-Based Migrations
 
     For complex migrations requiring procedural logic, use the \c script action to run a
-    Qore script file. This requires \c trusted or \c admin access level.
+    Qore script file. This requires \c trusted or \c admin access level from a caller without parse-option restrictions
+    (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or \c PO_NO_NETWORK); parse-option-restricted
+    callers are treated as \c untrusted for \c sql and \c script steps.  Relative \c file paths are resolved against
+    the process current working directory, not the schema file's directory.
 
     @code{.yaml}
     post_align:
