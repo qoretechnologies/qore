@@ -534,6 +534,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       not valid in its encoding without its bytes (they gave the invalid bytes of UTF-8, and a UTF-16 connection name
       raised \c ENCODING-CONVERSION-ERROR instead of the option error)
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c HTTPCLIENT-OPTION-ERROR of @ref ConnectionProvider::HttpConnection::getAsyncConnectionManager()
+      "HttpConnection::getAsyncConnectionManager()" for an invalid \c http_version describes a string that is not valid
+      in its encoding instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected
