@@ -3,17 +3,20 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # SQL text that a tenant gives through the library (DbExecSqlDataProvider, the "sql" search option of DbDataProvider,
-# DbSelectRecordIterator and DbSelectBulkRecordInterface) follows the connection alone (qore#9135): a tenant, also one
-# whose sandbox does not allow uncontrolled APIs, gives it there on a datasource of its own, one that the host
-# transferred to its Program (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program
-# of the host created) or to it while it served it (SandboxManager::transferObjectToCaller()), and one that the host
-# lent to its Program (sqlutil_lend_datasource(), until it is returned); on a datasource that the host only passed to
-# it, another tenant's, or the host's, these paths refuse it with DB-SANDBOX-ERROR, also through the tenant's own
-# objects, while the tenant's own objects still select from it (a passed datasource still gives the tenant the
-# connection itself).  Host code that a tenant calls is the host's code, which gives SQL text as before.  A Program
-# that the sandboxes of two tenants govern gives none, also on a datasource lent to one of them.  Restricted code that
-# is not a tenant gives no SQL text (qore#6578), and the host gives it anywhere.  Runs on SQLite, and on PostgreSQL
-# when QORE_DB_CONNSTR_PGSQL is set.
+# DbSelectRecordIterator and DbSelectBulkRecordInterface) follows the owner rule of the connection (qore#8977,
+# qore#9135): a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it on a connection that it owns
+# or was given: a datasource of its own, one that the host transferred to its Program
+# (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created) or to
+# it while it served it (SandboxManager::transferObjectToCaller()), one that the host lent to its Program
+# (sqlutil_lend_datasource(), until it is returned), and one that the host only passed to it (the host's, a host
+# Program's or another tenant's: giving a tenant a datasource gives it the connection).  An object that the host lent
+# the tenant without its datasource takes no SQL text of it (DB-SANDBOX-ERROR; its other connection methods raise
+# PERMISSION-DENIED).  Host code that a tenant calls is the host's code, which gives SQL text as before.  A Program
+# that the sandboxes of two tenants govern is decided as the code of a tenant whose domain is not known (fail
+# closed): SQL text on a datasource that it was given, none through objects that the host lent it, also when they
+# are lent to one of the tenants.  Restricted code that is not a tenant gives no SQL text (qore#6578), and the host
+# gives it anywhere.  A sandbox that refuses SQL text (SandboxManager::setRawSqlAllowed(False)) refuses it on every
+# connection; see SqlUtilRawSqlPolicy.qtest.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 

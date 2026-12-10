@@ -15,8 +15,9 @@
 # that the host created on such a datasource.  An object on another datasource that it was only lent (the host's, one
 # of a host Program, or another tenant's) gives it neither (SQL text through the DbDataProvider classes:
 # DB-SANDBOX-ERROR), and a table name that it gives such a table gives no other table (qore#8947).  This holds whether
-# or not the tenant's sandbox allows uncontrolled APIs; code that mixes the code of two tenants gives no SQL text
-# through the DbDataProvider classes, and restricted code that is not a tenant gives none (qore#6578, qore#9135).
+# or not the tenant's sandbox allows uncontrolled APIs; code that mixes the code of two tenants (an object of one
+# tenant that calls a closure of another) uses the connections of the code that runs, also for SQL text, and
+# restricted code that is not a tenant gives no SQL text (qore#6578, qore#9135).
 # Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
@@ -1320,8 +1321,8 @@ hash<string, string> sub use_name(string name) {
             Datasource lent = hostDatasource(connstr(name), name == "sqlite");
             on_exit lent.rollback();
 
-            # a datasource that the host only passes to the tenant: the tenant's own objects on it use it, as before
-            # (but no SQL text: qore#9135)
+            # a datasource that the host only passes to the tenant gives it the connection: its own objects on it use
+            # it, SQL text included (qore#9135)
             assertEq(allowed(DsUses), p.callFunction("use_ds", lent),
                 kind + ": passed datasource, own objects");
             assertEq(all(TableNameUses, "ok"), p.callFunction("use_names", p.callFunction("mktable", lent)),

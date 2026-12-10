@@ -330,7 +330,8 @@ module SqlUtil {
     @ref BulkSqlUtil, the schemas of @ref Schema and the objects of @ref SchemaReverse; see
     @ref SqlUtil::sqlutil_connection_owner() "sqlutil_connection_owner()"),
     @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"
-    and the policy of the table names (see @ref sqlutil_sandbox_table_names); SQL text follows the connection alone
+    and the policy of the table names (see @ref sqlutil_sandbox_table_names); SQL text follows the same rule: a
+    connection that the tenant owns or was given takes its SQL text, and an object that it was only lent takes none
     (see @ref sqlutil_sandbox_sql_text):
     - a datasource that the tenant's sandbox created is its own: one that it opened itself, one that it created from
       a connection or a datasource name that the host provided for it, or one that the host transferred to it
@@ -342,8 +343,8 @@ module SqlUtil {
       created
     - the host also provides a datasource for the tenant by giving it the datasource itself or a connection (a
       @ref DbDataProvider::DatasourceConnection "DatasourceConnection" that it lends, or one that a connection provider
-      module that resolves names for the calling code gives it, see @ref connectionprovider_caller_scoped; in Qorus,
-      the connections of its own group), by resolving a name for it with the datasource lookup of
+      module that resolves names for the calling code gives it, see @ref connectionprovider_caller_scoped), by
+      resolving a name for it with the datasource lookup of
       @ref DbDataProvider::DbDataProviderBase::setDatasourceLookup() "DbDataProviderBase::setDatasourceLookup()", or by
       giving it an object that it made the tenant's with
       @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "AbstractSqlUtilBase::setDatasourceOwner()": the
@@ -481,7 +482,10 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
       does a datasource that the host lent to the tenant's %Program with @ref SqlUtil::sqlutil_lend_datasource()
       "sqlutil_lend_datasource()" (see @ref sqlutil_sandbox_connection_provisioning), and an object that the host made
       the tenant's with @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner()
-      "AbstractSqlUtilBase::setDatasourceOwner()"
+      "AbstractSqlUtilBase::setDatasourceOwner()".  Giving a tenant a connection or an object trusts it with the
+      connection, also for the code that it passes it on to: a tenant that the host gave a database or table object
+      with \c setDatasourceOwner() can give it to another tenant in the same way, which then gives SQL text through it
+      as well (qore#8977); a host that must keep SQL text from the other tenants lends the tenant objects instead
     - an object that the host lends the tenant without its datasource (a table, a database object, the
       @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers, a data provider, a mapper or a bulk
       operation of the host, or an object that the host made another tenant's) runs no SQL text of the tenant and
