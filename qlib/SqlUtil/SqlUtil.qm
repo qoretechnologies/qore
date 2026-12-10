@@ -9873,19 +9873,19 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.11.0
     */
     public bool sub sqlutil_caller_may_give_sql(*int owner, *Qore::SQL::AbstractDatasource ds) {
-        *bool owns;
-        return sqlutil_caller_may_give_sql_intern(owner, ds, \owns);
-    }
-
-    # the rule of sqlutil_caller_may_give_sql(); owns: the owner test of the connection
-    # (sqlutil_caller_owns_object_connection()) if it was made, which it sets if it makes it, so that a caller that
-    # also decides whether the calling code may use the connection makes it once
-    bool sub sqlutil_caller_may_give_sql_intern(*int owner, *Qore::SQL::AbstractDatasource ds, reference<*bool> owns) {
         # code that no sandbox governs: no sandbox refuses it SQL text, it is not the code of a tenant, and no sandbox
         # restricts it (the cost of the library's SQL text paths for the host)
         if (!SandboxManager::isSandboxed()) {
             return True;
         }
+        *bool owns;
+        return sqlutil_caller_may_give_sql_intern(owner, ds, \owns);
+    }
+
+    # the rule of sqlutil_caller_may_give_sql() for code that a sandbox governs; owns: the owner test of the
+    # connection (sqlutil_caller_owns_object_connection()) if it was made, which it sets if it makes it, so that a
+    # caller that also decides whether the calling code may use the connection makes it once
+    bool sub sqlutil_caller_may_give_sql_intern(*int owner, *Qore::SQL::AbstractDatasource ds, reference<*bool> owns) {
         # code whose sandbox refuses SQL text gives none, also on a connection that it owns (qore#9135)
         if (!SandboxManager::isCallerRawSqlAllowed()) {
             return False;

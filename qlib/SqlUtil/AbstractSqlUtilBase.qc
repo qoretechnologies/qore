@@ -783,13 +783,14 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         @since %SqlUtil 3.11.0
     */
     final bool checkCallerSqlMayUseConnection(string what) {
-        # code that no sandbox governs (qore#9135): checkCallerSql() passes, and so does callerMayUseConnection()
-        # unless the code is restricted from database access
-        if (!SandboxManager::isSandboxed() && !SandboxManager::isCallerRestricted(DOM_DATABASE)) {
-            return True;
-        }
         *bool owns;
-        if (!sqlutil_caller_may_give_sql_intern(ds_owner, ds, \owns)) {
+        if (!SandboxManager::isSandboxed()) {
+            # code that no sandbox governs (qore#9135): checkCallerSql() passes, and so does callerMayUseConnection()
+            # unless the code is restricted from database access
+            if (!SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                return True;
+            }
+        } else if (!sqlutil_caller_may_give_sql_intern(ds_owner, ds, \owns)) {
             sqlutil_throw_caller_sql(what);
         }
         if (!exists owns) {

@@ -707,5 +707,18 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", own), "restricted: own datasource");
             assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", ds), "restricted: the host's datasource");
         }
+        # code that is restricted from database access (PO_NO_DATABASE) and that no sandbox governs gives no SQL text
+        # through the host's provider, whose connection it may not use (qore#8977), also without a sandbox (the
+        # library's check of SQL text skips the sandbox tests only for code that may use every connection)
+        {
+            DbExecSqlDataProvider prov(ds);
+            Program nodb(PO_NO_DATABASE | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            nodb.parse("auto sub run(object prov) { try { return prov.doRequest({\"sql\": \"select id from t_data\"})"
+                ".result.id; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", "nodb");
+            assertEq("PERMISSION-DENIED", nodb.callFunction("run", prov), "PO_NO_DATABASE code: the host's provider");
+            ds.rollback();
+            assertEq((1,), prov.doRequest({"sql": "select id from t_data"}).result.id, "host: its own provider");
+            ds.rollback();
+        }
     }
 }
