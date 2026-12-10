@@ -119,6 +119,13 @@ string sub deserialize_discriminate(binary data) {
         s.getSchemaObjectAt(\"#/components/schemas/Pet\").getDataType();
     });
 }
+# deserializes a schema and resolves a reference that the caller gives with it
+string sub deserialize_resolve(binary data, string ref) {
+    return run(sub () {
+        OpenApi3::OpenApi3Schema s = Serializable::deserialize(data);
+        s.resolveSchemaObject(\"x\", ref, {});
+    });
+}
 string sub discriminate_own(string spec) {
     return run(sub () {
         OpenApi3::OpenApi3Schema s = OpenApi3::OpenApi3Loader::fromString(spec, True);
@@ -279,7 +286,8 @@ string sub cache_release(string root, string release) {
         assertEq("ok", unr.callFunction("from_string", "openapi3", openapi3), "unrestricted openapi3 $ref " + mode);
         assertEq("ok", unr.callFunction("dp_from_string", openapi3), "unrestricted data provider $ref " + mode);
 
-        # a discriminator mapping that names a file is resolved when the schema is used
+        # a discriminator mapping that names a file is resolved when the document is built, with the permissions of
+        # the code that builds it
         string disc = getDiscriminatorSchema(dir);
         assertEq("PERMISSION-DENIED", nofs.callFunction("discriminate_own", disc), "nofs discriminator " + mode);
         assertEq("ok", unr.callFunction("discriminate_own", disc), "unrestricted discriminator " + mode);
@@ -340,12 +348,18 @@ string sub cache_release(string root, string release) {
             OpenApi3::OpenApi3Schema sd = Serializable::deserialize(Serializable::serialize(
                 OpenApi3::OpenApi3Loader::fromString(disc, True)));
             assertEq("ok", nofs.callFunction("discriminate", sd), "deserialized lent schema discriminator " + mode);
-            # the code that deserializes a schema decides
+            # the host resolved the document's discriminator mappings when it built the schema, so the data holds
+            # them, and no code that deserializes it reads their files (qore#6947)
             binary data = Serializable::serialize(OpenApi3::OpenApi3Loader::fromString(disc, True));
-            assertEq("PERMISSION-DENIED", nofs.callFunction("deserialize_discriminate", data),
-                "schema deserialized by restricted code " + mode);
+            assertEq("ok", nofs.callFunction("deserialize_discriminate", data),
+                "schema deserialized by restricted code: the document's mappings " + mode);
             assertEq("ok", unr.callFunction("deserialize_discriminate", data),
                 "schema deserialized by unrestricted code " + mode);
+            # a file that the data does not hold is read with the permissions of the code that deserialized it
+            assertEq("PERMISSION-DENIED", nofs.callFunction("deserialize_resolve", data, dir + "/secret.json#/Secret"),
+                "schema deserialized by restricted code: a reference of the caller " + mode);
+            assertEq("ok", unr.callFunction("deserialize_resolve", data, dir + "/secret.json#/Secret"),
+                "schema deserialized by unrestricted code: a reference of the caller " + mode);
         }
     }
 
