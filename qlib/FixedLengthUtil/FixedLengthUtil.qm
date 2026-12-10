@@ -173,6 +173,9 @@ module FixedLengthUtil {
       may be a bare path or any registered scheme (<tt>file://</tt>, <tt>http(s)://</tt>, <tt>sftp://</tt>, ...)
     - the read data provider's \c ignore_empty option declares its default (\c false: an empty line is read as a
       record)
+    - the option value errors of the iterators and the writers describe a string that is not valid in its encoding
+      instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR; the module requires DataProvider
+      3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section fixedlengthutil_v1_6 Version 1.6
     - added support for data provider application actions
