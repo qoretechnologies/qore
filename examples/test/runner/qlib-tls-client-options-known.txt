@@ -13,10 +13,6 @@ qlib/ConnectDataProvider/ConnectDatagramEventDataProvider.qc:datagramLoop
 qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
 qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
 
-# Deel: a deliberate selection that refuses a verification opt-out, and drops the trust, the pin and the client
-# certificate too (to use http_client_tls_client_options() with allow_verify_opt_out = False)
-qlib/DeelDataProvider/DeelDataProviderBase.qc:constructor
-
 # the second clients of a provider, for another base URL of the same service
 qlib/LinkedInDataProvider/LinkedInDataProviderBase.qc:getRestClientForGenericCallImpl
 qlib/LinkedInDataProvider/LinkedInDataProviderBase.qc:getUploadClient
