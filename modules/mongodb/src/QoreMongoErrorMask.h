@@ -90,7 +90,10 @@ public:
         \c authMechanismProperties but those that never carry secrets, and a property whose name the driver does not
         know, name and value; any other credential that the driver keeps is replaced too.  As the URI is made from the
         driver's own reading, a text that the driver reads as a credential is never given, however it was written
-        (escapes, percent-encoding, separators in values; text that the driver ignores is not given either).
+        (escapes, percent-encoding, separators in values; text that the driver ignores is not given either, nor are
+        readPreferenceTags, readConcernLevel and compressors, which it keeps outside its options).  Text that can
+        hold a secret that the user meant to give is replaced too: a host with an '@' or '\', a public property value
+        with a ':', ',', '&' or '\', and a user name with a ':' or '\'.
 
         @throw std::bad_alloc if memory cannot be allocated
     */

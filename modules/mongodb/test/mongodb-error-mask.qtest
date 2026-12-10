@@ -760,6 +760,19 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:%s",
                 token):
                 ("authmechanism=MONGODB-AWS", "AWS_SESSION_TOKEN:***"),
+            # every driver ends the user information at its first '@': the rest of a password with an '@' that is not
+            # percent-encoded is read as a part of a host, which is replaced, as is a host after an escaped '@' that a
+            # 2.x driver does not read as one
+            sprintf("mongodb://u:p@%s@127.0.0.1/", pw): ("mongodb://u:***@***",),
+            sprintf("mongodb://u:p\\@%s@127.0.0.1/", pw): ("mongodb://u:***@",),
+            # a public property value with a ':' (as gssapiServiceName gives it too) can hold what a driver before 2.0.0
+            # reads as a part of it: it is replaced
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:a:b,AWS_SESSION_TOKEN:%s", token):
+                ("mongodb://127.0.0.1:27017/",),
+            sprintf("mongodb://127.0.0.1/?gssapiServiceName=a:b,AWS_SESSION_TOKEN:%s", token):
+                ("mongodb://127.0.0.1:27017/",),
+            # a user name with an escaped ':' (1.x) can hold the password: it is replaced
+            sprintf("mongodb://u\\:%s@127.0.0.1/", pw): ("@127.0.0.1:27017/",),
             "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
                 "CANONICALIZE_HOST_NAME:true": ("mongodb://u@127.0.0.1:27017/", "authmechanism=GSSAPI",
                 "SERVICE_NAME:svc", "CANONICALIZE_HOST_NAME:true"),

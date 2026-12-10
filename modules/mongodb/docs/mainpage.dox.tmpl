@@ -156,7 +156,11 @@ list<hash<auto>> docs = users.aggregate((
     @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string as the driver read it,
     made from the driver's own parse, with the same credentials replaced with <tt>***</tt>: a text that the driver
     reads as a credential is never given, however it was written, and the other parts are given as the driver keeps
-    them (option names in lower case); the credentials cannot be retrieved from a client.
+    them (option names in lower case; \c readPreferenceTags, \c readConcernLevel and \c compressors, which the driver
+    keeps outside its options, are left out), but for text that can hold a secret that the user meant to give (a host
+    with an <tt>@</tt>, a public property value with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or a backslash, and a user
+    name with a <tt>:</tt> or a backslash), which is replaced too; the credentials cannot be retrieved from a
+    client.
 
     @section mongodbsandbox Sandboxed Code
 

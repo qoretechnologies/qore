@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -472,43 +473,6 @@ void mechanismProperties() {
 }
 
 // the URI that MongoClient::getUri() gives: the credentials are replaced by its structure, everything else is kept
-// the credential-bearing values that the driver parsed from a URI: the password, the credential options and every
-// value of authMechanismProperties that is not public, with the name of each property that the driver does not know
-std::vector<std::string> parsedCredentialValues(const mongoc_uri_t* uri) {
-    std::vector<std::string> rv;
-    if (const char* pw = mongoc_uri_get_password(uri)) {
-        rv.push_back(pw);
-    }
-    for (const char* option : {MONGOC_URI_TLSCERTIFICATEKEYFILEPASSWORD, MONGOC_URI_SSLCLIENTCERTIFICATEKEYPASSWORD}) {
-        if (const char* value = mongoc_uri_get_option_as_utf8(uri, option, nullptr)) {
-            rv.push_back(value);
-        }
-    }
-    bson_t props;
-    if (mongoc_uri_get_mechanism_properties(uri, &props)) {
-        bson_iter_t iter;
-        if (bson_iter_init(&iter, &props)) {
-            const char* public_names[] = {"service_name", "service_realm", "service_host", "canonicalize_host_name",
-                "environment", "token_resource"};
-            while (bson_iter_next(&iter)) {
-                std::string key = bson_iter_key(&iter);
-                bool is_public = false;
-                for (const char* p : public_names) {
-                    is_public = is_public || !strcasecmp(key.c_str(), p);
-                }
-                if (!is_public && BSON_ITER_HOLDS_UTF8(&iter)) {
-                    rv.push_back(bson_iter_utf8(&iter, nullptr));
-                }
-                if (!is_public && strcasecmp(key.c_str(), "aws_session_token")) {
-                    rv.push_back(key);
-                }
-            }
-        }
-        bson_destroy(&props);
-    }
-    return rv;
-}
-
 // getUri(): the URI as the driver read it, with its credentials replaced (QoreMongoErrorMask::maskUri() parses it and
 // gives what maskParsedUri() makes of it); each row: the URI, the credential texts that must not be given, and texts
 // that must be (compared in lower case, as the driver keeps option names in lower case)
@@ -566,6 +530,18 @@ void maskedUris() {
         // know
         {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~kd,Zb~1,SERVICE_NAME:xs~2", {"to~kd", "Zb~1"},
             {}},
+        // the user information ends at its first '@' for every driver: the rest of a password with an '@' that is not
+        // percent-encoded is read as a host, which is replaced, as is a host after an escaped '@' that a 2.x driver
+        // does not read as one
+        {"mongodb://user:p@ss~ab12@host/", {"ss~ab12"}, {}},
+        {"mongodb://u:pw\\@ta~il@h/", {"ta~il"}, {}},
+        // a public value with a ':', ',', '&' or '\' can hold what a 1.x driver reads after it: it is replaced
+        {"mongodb://h/?authMechanismProperties=SERVICE_NAME:a:b,AWS_SESSION_TOKEN:to~kz", {"to~kz"}, {}},
+        {"mongodb://h/?gssapiServiceName=a:b,AWS_SESSION_TOKEN:to~ky", {"to~ky"}, {}},
+        {"mongodb://h/?authMechanismProperties=SERVICE_NAME:a%26b,AWS_SESSION_TOKEN:to~kx", {"to~kx"}, {}},
+        {"mongodb://h/?authMechanismProperties=SERVICE_NAME:a\\,AWS_SESSION_TOKEN:to~kw", {"to~kw"}, {}},
+        // a user name with an escaped ':' (1.x) can hold the password
+        {"mongodb://u\\:se~cr@h/", {"se~cr"}, {}},
         // a text that the driver cannot parse is given as its scheme only
         {"mongodb://user:pw~ke@host:notaport/", {"pw~ke", "notaport", "user"}, {"mongodb://***"}},
         {"user:pw~kf@host", {"pw~kf"}, {"***"}},
@@ -584,12 +560,6 @@ void maskedUris() {
                 std::string("maskUri(\"") + c.uri + "\"), which the driver does not parse, gives \"" + masked + "\"");
             continue;
         }
-        // no credential-bearing value that this driver parsed is given: those of the rows have a '~' (a short
-        // password that is also the host, as above, is given as the host)
-        for (const std::string& v : parsedCredentialValues(uri.uri)) {
-            require(v.find('~') == std::string::npos || !containsCi(masked, v), std::string("maskUri(\"") + c.uri
-                + "\") gives a credential that the driver parsed: \"" + masked + "\"");
-        }
         for (const std::string& kept : c.kept) {
             require(containsCi(masked, kept), std::string("maskUri(\"") + c.uri + "\") gives \"" + masked
                 + "\", without \"" + kept + "\"");
@@ -598,40 +568,63 @@ void maskedUris() {
     require(QoreMongoErrorMask::maskUri("").empty(), "the mask of an empty URI is not empty");
 }
 
-// the characters of the atoms of the corpus below: the check takes the parts of a parsed credential that are made of
-// them, so that the words of the URI around the atoms (option and property names) are not taken for credentials
-bool isAtomChar(char c) {
-    return strchr("qxjz0123456789~", c) && c;
-}
-
-// a deterministic corpus of URIs built from credential atoms and the separators and escapes that the driver reads
-// specially; for each URI that the driver parses, no part of 4 or more characters of a run of atom characters in a
-// credential-bearing value that the driver parsed (see parsedCredentialValues()) may be in maskUri(); for one that it
-// does not parse, nothing but the scheme is given
+// a deterministic corpus of URIs built from atoms and the separators and escapes that the driver reads specially; the
+// oracle is the input as it was generated, not the driver's parse: every atom that the generator put in a credential
+// position (the password, what follows an '@' in the user information, a credential option, the value or the name of
+// a property in authMechanismProperties, and any atom after a ':', a ',', a '&', a '\' or an escape of them in a
+// property value) is a credential, and no part of 4 characters of it may be in maskUri(), whatever the driver makes of
+// the URI; the only atoms that are not are the value that the generator gave to a public property (after
+// ",SERVICE_NAME:" in authMechanismProperties) and the atoms that continue it (with no separator, or an '@', '=' or
+// ';' between them); a URI that the driver does not parse gives its scheme only
 void maskedUriCorpus() {
     const std::vector<std::string> joins = {"", ",", ":", "%26", "%5C", "\\", "%2C", "%3A", "@", "\\&", "&",
         ",SERVICE_NAME:", ",Zb", "%40", "\\@", "=", ";"};
-    const std::vector<std::string> atoms = {"qx1~zj", "zq2~xj", "jx3~qz"};
-    std::vector<std::string> values;
+    const std::vector<std::string> value_atoms = {"qx1~zj", "zq2~xj", "jx3~qz"};
+    // the joins that continue the value of the atom before them
+    const std::set<std::string> continuing_joins = {"", "@", "%40", "=", ";"};
+    // a value and the atoms that are credentials in it, when it is given to a property option
+    struct CorpusValue {
+        std::string value;
+        std::vector<std::string> credentials;
+    };
+    std::vector<CorpusValue> values;
     for (const std::string& j1 : joins) {
         for (const std::string& j2 : joins) {
-            values.push_back(atoms[0] + j1 + atoms[1] + j2 + atoms[2]);
+            CorpusValue v{value_atoms[0] + j1 + value_atoms[1] + j2 + value_atoms[2], {value_atoms[0]}};
+            // the first atom is a credential (a value or a name of a property); the next is the value of a public
+            // property after ",SERVICE_NAME:", a part of the value of the atom before it after a continuing join, and
+            // else a credential
+            bool is_public = false;
+            const std::string* join[] = {&j1, &j2};
+            for (size_t i = 1; i < 3; ++i) {
+                const std::string& j = *join[i - 1];
+                is_public = (j == ",SERVICE_NAME:") || (is_public && continuing_joins.count(j));
+                if (!is_public) {
+                    v.credentials.push_back(value_atoms[i]);
+                }
+            }
+            values.push_back(v);
         }
     }
-    // the user information has atoms of its own, so that a credential atom is never also in a value that the driver
-    // reads as public (a public property after a ',' is one)
+    // the password, and the text after an escaped '@' in the user information
     const std::vector<std::string> prefixes = {"mongodb://h/", "mongodb://u:qq9~xx@h/db",
         "mongodb://u:qq9~xx\\@zz8~jj@h/", "mongodb://h/?appName=a@b&"};
-    const std::vector<std::string> options = {"authMechanismProperties=AWS_SESSION_TOKEN:",
-        "authMechanismProperties=", "tlsCertificateKeyFilePassword=", "gssapiServiceName=svc,AWS_SESSION_TOKEN:",
-        "authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:"};
+    // the options, and if their values are mechanism properties (else the whole value is a credential)
+    const std::vector<std::pair<std::string, bool>> options = {{"authMechanismProperties=AWS_SESSION_TOKEN:", true},
+        {"authMechanismProperties=", true}, {"tlsCertificateKeyFilePassword=", false},
+        {"gssapiServiceName=svc,AWS_SESSION_TOKEN:", true},
+        {"authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:", true}};
     const std::vector<std::string> suffixes = {"", "&appName=a@b", "&appName=pub-name"};
     size_t parsed = 0, total = 0;
     for (const std::string& prefix : prefixes) {
-        for (const std::string& option : options) {
-            for (const std::string& value : values) {
+        for (const auto& option : options) {
+            for (const CorpusValue& value : values) {
+                // the password and the text after an escaped '@' are credentials in every URI
+                std::vector<std::string> atoms = option.second ? value.credentials : value_atoms;
+                atoms.push_back("qq9~xx");
+                atoms.push_back("zz8~jj");
                 for (const std::string& suffix : suffixes) {
-                    std::string str = prefix + (prefix.back() == '&' ? "" : "?") + option + value + suffix;
+                    std::string str = prefix + (prefix.back() == '&' ? "" : "?") + option.first + value.value + suffix;
                     ++total;
                     std::string masked = QoreMongoErrorMask::maskUri(str);
                     Uri uri(str);
@@ -641,19 +634,10 @@ void maskedUriCorpus() {
                         continue;
                     }
                     ++parsed;
-                    for (const std::string& v : parsedCredentialValues(uri.uri)) {
-                        // each run of atom characters of 4 or more, and each of its parts of 4 characters
-                        for (size_t i = 0; i < v.size(); ) {
-                            size_t j = i;
-                            while (j < v.size() && isAtomChar(v[j])) {
-                                ++j;
-                            }
-                            for (size_t k = i; j - i >= 4 && k + 4 <= j; ++k) {
-                                require(masked.find(v.substr(k, 4)) == std::string::npos,
-                                    "maskUri() gives a part of a credential (" + v.substr(k, 4) + ") of \"" + str
-                                    + "\": \"" + masked + "\"");
-                            }
-                            i = j > i ? j : i + 1;
+                    for (const std::string& atom : atoms) {
+                        for (size_t k = 0; k + 4 <= atom.size(); ++k) {
+                            require(!containsCi(masked, atom.substr(k, 4)), "maskUri() gives a part of a credential ("
+                                + atom.substr(k, 4) + ") of \"" + str + "\": \"" + masked + "\"");
                         }
                     }
                 }

@@ -183,7 +183,12 @@ MongoDatabase MongoClient::getDatabase(string name) {
     in a value); the hosts, the user name, the database and the other options are given as the driver keeps them,
     percent-encoded but for the unreserved characters of RFC 3986, with the option names in the driver's form (in
     lower case, ex: \c appname), and \c gssapiServiceName as the \c SERVICE_NAME property that the driver makes of it;
-    an option that the driver ignores is not given.  The credentials cannot be retrieved from the client.
+    an option that the driver ignores is not given, nor are \c readPreferenceTags, \c readConcernLevel and
+    \c compressors, which the driver keeps outside its options.  Text that can hold a secret that the user meant to
+    give is replaced too: a host with an <tt>@</tt> (the rest of a user information that the driver ended at its first
+    <tt>@</tt>), a value of a public property with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or <tt>\\</tt> (which a
+    driver before 2.0.0 reads as taking the properties after it), and a user name with a <tt>:</tt> or <tt>\\</tt>.
+    The credentials cannot be retrieved from the client.
 
     @par Example:
     @code{.py}

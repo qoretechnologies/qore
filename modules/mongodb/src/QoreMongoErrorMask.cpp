@@ -500,7 +500,13 @@ void qore_mongo_uri_append_properties(std::string& rv, const bson_t* props) {
         }
         rv += qore_mongo_uri_encode(name);
         rv += ':';
-        if (isPublicMechanismProperty(name)) {
+        // a public value with a ':', ',', '&' or '\' can hold what a driver before 2.0.0 reads after it as a part of
+        // it (a value with a ':' or '&' takes the rest of the option, and a '\' escapes the separator after it): the
+        // secret that the user meant to give after it, so it is replaced
+        uint32_t len = 0;
+        const char* value = BSON_ITER_HOLDS_UTF8(&iter) ? bson_iter_utf8(&iter, &len) : nullptr;
+        if (isPublicMechanismProperty(name) && value && !memchr(value, ':', len) && !memchr(value, ',', len)
+                && !memchr(value, '&', len) && !memchr(value, '\\', len)) {
             qore_mongo_uri_append_value(rv, iter);
         } else {
             rv += QORE_MONGO_MASK;
@@ -526,7 +532,14 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
     const char* password = mongoc_uri_get_password(uri);
     if (username || password) {
         if (username) {
-            rv += qore_mongo_uri_encode(username);
+            // a user name with a ':' or a '\' is one that a driver read from a user information with an escaped ':'
+            // (a 1.x driver reads "u\:secret" as the user name), which can hold the password that the user meant to
+            // give: it is replaced
+            if (strpbrk(username, ":\\")) {
+                rv += QORE_MONGO_MASK;
+            } else {
+                rv += qore_mongo_uri_encode(username);
+            }
         }
         if (password) {
             rv += ":" QORE_MONGO_MASK;
@@ -535,8 +548,11 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
     }
 
     // the hosts as the driver read them (an IPv6 address in brackets, with its port)
+    // a host with an '@' (or a '\') is the rest of a user information that the driver ended at its first '@' (a
+    // password with an '@' that is not percent-encoded, or an escaped '@' that a 2.x driver does not read as one):
+    // its text can be the end of the password that the user meant to give, so it is replaced
     if (srv) {
-        rv += qore_mongo_uri_encode(srv);
+        rv += strpbrk(srv, "@\\") ? QORE_MONGO_MASK : qore_mongo_uri_encode(srv);
     } else {
         bool first = true;
         for (const mongoc_host_list_t* host = mongoc_uri_get_hosts(uri); host; host = host->next) {
@@ -544,7 +560,11 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
                 rv += ',';
             }
             first = false;
-            rv += qore_mongo_uri_encode(host->host_and_port, strlen(host->host_and_port), "[]:");
+            if (strpbrk(host->host_and_port, "@\\")) {
+                rv += QORE_MONGO_MASK;
+            } else {
+                rv += qore_mongo_uri_encode(host->host_and_port, strlen(host->host_and_port), "[]:");
+            }
         }
     }
     rv += '/';
@@ -589,35 +609,9 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
         while (bson_iter_next(&iter)) {
             const char* key = bson_iter_key(&iter);
             std::string key_lc = lowerCase(key);
-            if (BSON_ITER_HOLDS_ARRAY(&iter) && !isCredentialOption(key_lc)) {
-                // tag sets (readPreferenceTags): one option for each, "name:value" pairs
-                bson_iter_t tags;
-                if (!bson_iter_recurse(&iter, &tags)) {
-                    options.push_back(qore_mongo_uri_encode(key) + "=" QORE_MONGO_MASK);
-                    continue;
-                }
-                while (bson_iter_next(&tags)) {
-                    std::string opt = qore_mongo_uri_encode(key);
-                    opt += '=';
-                    bson_iter_t tag;
-                    if (BSON_ITER_HOLDS_DOCUMENT(&tags) && bson_iter_recurse(&tags, &tag)) {
-                        bool first = true;
-                        while (bson_iter_next(&tag)) {
-                            if (!first) {
-                                opt += ',';
-                            }
-                            first = false;
-                            opt += qore_mongo_uri_encode(bson_iter_key(&tag));
-                            opt += ':';
-                            qore_mongo_uri_append_value(opt, tag);
-                        }
-                    } else {
-                        opt += QORE_MONGO_MASK;
-                    }
-                    options.push_back(opt);
-                }
-                continue;
-            }
+            // readPreferenceTags, readConcernLevel and compressors are not kept in the options by the driver (it keeps
+            // them in its read preferences, read concern and compressors; libmongoc 1.26.0 to 2.5.10), so they are not
+            // given; a value of another type than a string, a number or a boolean is replaced
             std::string opt = qore_mongo_uri_encode(key);
             opt += '=';
             if (isCredentialOption(key_lc)) {
