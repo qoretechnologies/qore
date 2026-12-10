@@ -263,6 +263,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
+    - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
+      @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed and tenant
+      callers that do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -7375,17 +7380,37 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return "rest";
     }
 
+    #! Returns the owner of the connection for subclasses that override a getter that returns secrets (qore#9206)
+    /** An override of such a getter (@ref getOAuth2Options()) must check the caller itself with
+        @ref Qore::SandboxManager::checkSecretAccess() and this owner: overrides that do not delegate to the base
+        getter bypass the base check, and when loaded as a trusted library module a delegating override is seen by the
+        base getter as library code.
+
+        @return the program id of the owner of the connection, see @ref Qore::SandboxManager::checkSecretAccess()
+    */
+    private:hierarchy *int getSecretOwner() {
+        return getCreatorProgramId();
+    }
+
     #! Returns OAuth2 options in a standard format
-    /** @since %RestClient 2.0
+    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
+
+        @since %RestClient 2.0
     */
     hash<auto> getOAuth2Options() {
+        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 options");
         return real_opts{OAuth2Options};
     }
 
     #! Processes the OAuth2 token response
-    /** @since %RestClient 2.0
+    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
+
+        @since %RestClient 2.0
     */
     hash<auto> processOAuth2TokenResponse(hash<auto> resp) {
+        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 token response");
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
             doUpdateOptions(self, new_opts);

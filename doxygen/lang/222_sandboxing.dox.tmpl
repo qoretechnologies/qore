@@ -2240,9 +2240,18 @@ authenticate();
     do not cross from one owner to another: a report of such a case is a security issue only with a concrete scenario
     that names who owns the object, which restricted code borrows it, and why that code must not read it.
 
-    A lent object lends what its methods and members give, and a connection object gives its configuration: the code
-    that the host lends a connection to can read its URL, options and credentials, as it can use its clients (see
-    @ref sandbox_lent_connections).  Code that may not receive the host's secrets (sandboxed code, and code restricted
+    A lent object lends what its methods and members give, and a connection object generally gives its configuration
+    (see @ref sandbox_lent_connections), except where a method explicitly enforces connection ownership:
+    @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" (and its subclass
+    overrides) and @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+    "AbstractRestConnection::processOAuth2TokenResponse()" refuse sandboxed and tenant callers that do not own the
+    connection (\c PERMISSION-DENIED; trusted library code is allowed;
+    <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>; parse-option-restricted callers
+    without a sandbox are covered by
+    <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>, and direct access to
+    \c real_opts, \c getConnectionOptions(), \c getRealOptions(), and \c get(False) by
+    <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Code that may not receive the
+    host's secrets (sandboxed code, and code restricted
     from external information) gets connection objects from the lookup functions of the \c ConnectionProvider module
     only from modules that resolve names for the calling code (see @ref connectionprovider_caller_scoped "Connection
     Provider Modules and Restricted Callers"), and other connection objects only when trusted code lends or grants them
@@ -2379,8 +2388,10 @@ authenticate();
     raises \c PERMISSION-DENIED if the code changed them, also for runtime options and data provider options that can
     change the target (any other than the options for logging, threads and timeouts), and creates the client from a
     private copy of the connection with its creator's members, so that a change that the code makes while the
-    client is created (from another thread) does not reach it.  Such code can still read the connection's options,
-    including any credentials in them: lending a connection object lends its configuration (see
+    client is created (from another thread) does not reach it.  Except for methods that explicitly enforce ownership
+    (such as @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
+    @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+    "AbstractRestConnection::processOAuth2TokenResponse()"), lending a connection object lends its configuration (see
     @ref sandbox_lent_ownership).
 
     Code restricted from the \c FILESYSTEM domain that is lent a connection whose options or URL can name files that
