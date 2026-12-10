@@ -83,6 +83,7 @@
 #include <mutex>
 #include <pthread.h>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1986,10 +1987,145 @@ static bool is_caller_judged_uncontrolled_api(const QoreFunction* func, const Ab
 
     @return 0 if the call may proceed, -1 if it is refused (INVALID-FUNCTION-ACCESS raised)
 */
+// returns the domain bits of \a dom that the parse options \a po do not allow (QDOM_DEFAULT if all are allowed)
+static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po);
+
+static QORE_INTERN_NOINLINE int64 qore_get_runtime_variant_denied_domains(const AbstractQoreFunctionVariant* variant,
+        int64 vflags, const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po,
+        const QoreCallRefCreatorOptions* call_ref_creator, const QoreCallerCode* user_dom_code,
+        const QoreCallerCode* caller_code, const QoreProgram* pgm);
+
+static void raise_invalid_function_access(ExceptionSink* xsink, const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, int64 denied);
+
+// the domains that the check of the calling code's restrictions of a call whose builtin variant was fixed when the
+// code was parsed covers: those that check_sandbox_uncontrolled_api() takes out of line already, so that the calls of
+// the variants of the other domains pay nothing for it
+static_assert(!(QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS & ~(QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO)),
+    "the domains checked for fixed builtin variants must be taken out of line by check_sandbox_uncontrolled_api()");
+
+int64 qore_relieve_lent_caller_domains(int64 denied) {
+    // a host grant (SandboxManager::callWithSystemPolicy(), a capability of SandboxManager::createSystemPolicyCall())
+    // lends the external-information restriction of the calling code to the trusted code that it runs: the code that
+    // a grant does not cover (a callback or an object of the restricted code, code that a sandbox governs) still has
+    // it in the restrictions of the calling code
+    if ((denied & QDOM_EXTERNAL_INFO) && !qore_caller_restricts_domain(QDOM_EXTERNAL_INFO)) {
+        denied &= ~QDOM_EXTERNAL_INFO;
+    }
+    return denied;
+}
+
+bool qore_runtime_withholds_external_info() {
+    // as for a call of a builtin function of the domain, which runs in the Program of the code that makes it, in the
+    // code of a host Program that runs for a borrower restricted from external information (qore#7678)
+    if (qore_lent_program_refuses_external_info_builtin()) {
+        return true;
+    }
+    // the runtime parse options of the running code, with the caller's restrictions for module code that runs for a
+    // sandboxed caller, without the domains that a library module declares for its own code (as for its calls of
+    // builtin code and its reads of the constants of a domain: ConstantEntry::checkRuntimeDomain())
+    ThreadData* td = qore_get_thread_data();
+    if (!td) {
+        return false;
+    }
+    const QoreProgram* pgm = runtime_get_program(td);
+    QoreParseOptions po = qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), td, pgm);
+    if (!(po & PO_NO_EXTERNAL_INFO)) {
+        return qore_get_provenance_denied_domains(QDOM_EXTERNAL_INFO, pgm);
+    }
+    return qore_relieve_lent_caller_domains(QDOM_EXTERNAL_INFO);
+}
+
+int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm) {
+    // the code of a module that runs the closure or the method of an object created for restricted code, on a thread
+    // that the restricted code did not start (a worker thread of the module, a task of an I/O controller), does not
+    // have the caller's restrictions in its runtime parse options: the provenance of the closure or object has them
+    if (!(vflags & QDOM_EXTERNAL_INFO) || !pgm || !qore_program_is_module_inline(pgm)
+            || !qore_provenance_restricts_external_info()) {
+        return QDOM_DEFAULT;
+    }
+    // a library module that declares the domain uses it for its own code, also where no call into the module set its
+    // override (the code that runs is the module's own: a closure or a method of a class of its Program)
+    if (!(qore_relieve_program_declared_domains(QoreParseOptions(PO_NO_EXTERNAL_INFO), pgm) & PO_NO_EXTERNAL_INFO)) {
+        return QDOM_DEFAULT;
+    }
+    return QDOM_EXTERNAL_INFO;
+}
+
+namespace {
+//! the code that makes a call whose builtin variant was fixed when the code was parsed, as a run-time variant search
+//! for the call takes it (see QoreFunction::runtimeFindVariantImpl())
+struct QoreFixedCallCaller {
+    //! the options of the caller, which the domains are also checked against for a call that is not made through a
+    //! call reference
+    const QoreParseOptions* user_dom_po;
+    //! the options of the context that created the call reference that the call is made through, else nullptr; they
+    //! replace the caller's, as in a run-time variant search (qore_get_runtime_variant_denied_domains())
+    const QoreCallRefCreatorOptions* call_ref_creator;
+    //! the code whose module's declared domains are relieved in the check against the caller's options
+    const QoreCallerCode* user_dom_code;
+    //! the code making the call
+    const QoreCallerCode* caller_code;
+
+    //! the options that the domains are also checked against: the creator's for a call through a call reference, else
+    //! the caller's
+    DLLLOCAL const QoreParseOptions* userDomPo() const {
+        return call_ref_creator ? &call_ref_creator->po : user_dom_po;
+    }
+};
+}
+
+//! returns the domains of \a vflags, which QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS has, that the restrictions of the
+//! code making a call of the builtin variant \a variant, fixed when the code was parsed, do not allow
+/** The variant was checked against the options of the Program of the code when it was parsed; the code can run with
+    other restrictions: module code that a sandboxed caller calls runs with the caller's restrictions too
+    (qore_set_module_call_runtime_po_override()).  It is decided as a run-time variant search decides it
+    (qore_get_runtime_variant_denied_domains(), with the relief of the domains that a library module declares for its
+    own code), and with the restrictions that a host grant lends (qore_relieve_lent_caller_domains()), as for a variant
+    found at run time
+*/
+static QORE_INTERN_NOINLINE int64 qore_get_fixed_builtin_caller_denied_domains(
+        const AbstractQoreFunctionVariant* variant, int64 vflags, const QoreFixedCallCaller& caller) {
+    assert(vflags);
+    assert(!(vflags & ~QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS));
+    QoreParseOptions ppo = runtime_get_parse_options();
+    // the common case: neither the options of the running code nor the caller's restrict the domains; module code
+    // that runs for a closure or an object of restricted code can have the restriction in its provenance only
+    if (!qore_denied_domains(vflags, ppo)
+        && !(caller.userDomPo() && qore_denied_domains(vflags, *caller.userDomPo()))) {
+        return qore_get_provenance_denied_domains(vflags, getProgram());
+    }
+    // a call from a foreign thread with no current Program is not checked, as in a run-time variant search
+    const QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        return QDOM_DEFAULT;
+    }
+    int64 denied = qore_get_runtime_variant_denied_domains(variant, vflags, ppo, caller.user_dom_po,
+        caller.call_ref_creator, caller.user_dom_code, caller.caller_code, pgm);
+    return denied ? qore_relieve_lent_caller_domains(denied) : QDOM_DEFAULT;
+}
+
 //! the part of check_sandbox_uncontrolled_api() for a builtin variant of the uncontrolled-API or external-information
 //! domain: out of line, so that the frame of the per-call code that calls it does not grow (qore#7678)
+/** @param fixed the code making the call if its variant was fixed when the code was parsed, whose restrictions are
+    checked then (qore_get_fixed_builtin_caller_denied_domains()); nullptr for a variant found at run time, which the
+    variant search checked
+*/
 static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunction* func,
-        const AbstractQoreFunctionVariant* variant, int64 functionality, ExceptionSink* xsink) {
+        const AbstractQoreFunctionVariant* variant, int64 functionality, const QoreFixedCallCaller* fixed,
+        ExceptionSink* xsink) {
+    // a variant fixed when the code was parsed is checked against the restrictions of the code making the call as one
+    // found at run time is; not the destructor of a builtin class (see below), which is tested only for a call that is
+    // refused, as the test costs more than the decision of the common case
+    if (fixed && (functionality & QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS)) {
+        if (int64 denied = qore_get_fixed_builtin_caller_denied_domains(variant,
+                functionality & QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS, *fixed)) {
+            if (!dynamic_cast<const DestructorMethodFunction*>(func)) {
+                raise_invalid_function_access(xsink, func, variant, denied);
+                return -1;
+            }
+        }
+    }
     // a function of the external-information domain called by the code of a host Program that runs for a borrower
     // restricted from external information is refused as it is for the borrower, also when the call was resolved
     // when the code was parsed (qore#7678); not the destructor of a builtin class (see below)
@@ -2046,8 +2182,13 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
     return -1;
 }
 
+/** @param fixed returns the code making the call if its variant was fixed when the code was parsed (see
+    check_sandbox_restricted_builtin()), called only for a builtin variant of the domains checked out of line, so that
+    the calls of the other variants do not build it; nullptr for a variant found at run time
+*/
+template <typename F>
 static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFunction* func,
-        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+        const AbstractQoreFunctionVariant* variant, F fixed, ExceptionSink* xsink) {
     assert(variant);
     if (variant->isUser()) {
         return 0;
@@ -2056,11 +2197,13 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
     if (!(functionality & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))) {
         return 0;
     }
-    return check_sandbox_restricted_builtin(func, variant, functionality, xsink);
+    if constexpr (std::is_same_v<F, std::nullptr_t>) {
+        return check_sandbox_restricted_builtin(func, variant, functionality, nullptr, xsink);
+    } else {
+        const QoreFixedCallCaller caller = fixed();
+        return check_sandbox_restricted_builtin(func, variant, functionality, &caller, xsink);
+    }
 }
-
-// returns the domain bits of \a dom that the parse options \a po do not allow (QDOM_DEFAULT if all are allowed)
-static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po);
 
 //! returns the restriction classes that refuse the builtin member code of the uncontrolled-API domain of \a cls to
 //! code with the options \a po, as for a builtin method of the class (qore#7832)
@@ -2674,8 +2817,12 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
             }
         }
         // the variant is fixed: a sandbox that governs the call refuses an uncontrolled API before any default
-        // argument is evaluated (qore#5741)
-        if (check_sandbox_uncontrolled_api(func, variant, xsink)) {
+        // argument is evaluated (qore#5741), and the restrictions of the code making the call are checked as for a
+        // variant found at run time
+        auto fixed = [this] () -> QoreFixedCallCaller {
+            return {&caller_runtime_po, call_ref_po, &caller_code, &caller_code};
+        };
+        if (check_sandbox_uncontrolled_api(func, variant, fixed, xsink)) {
             return {};
         }
         if (prepareDefaultArgsImpl<ARG_DEF>(xsink, sig, variant, is_copy, self, nullptr, policy)) {
@@ -2686,9 +2833,9 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         }
         return {sig->getReturnTypeInfo(), true};
     }
-    // the variant is fixed: a sandbox that governs the call refuses an uncontrolled API before any default
-    // argument is evaluated (qore#5741)
-    if (check_sandbox_uncontrolled_api(func, variant, xsink)) {
+    // the variant was found at run time, which checked its domains: a sandbox that governs the call refuses an
+    // uncontrolled API before any default argument is evaluated (qore#5741)
+    if (check_sandbox_uncontrolled_api(func, variant, nullptr, xsink)) {
         return {};
     }
     if (prepareDefaultArgsImpl<ARG_DEF | ARG_OTHER>(xsink, sig, variant, is_copy, self, nullptr, policy)) {
@@ -5893,8 +6040,16 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             // another Program or that is made through a call reference are also checked against the restrictions of
             // the caller (qore#7543)
             if (int64 vflags = variant->getFunctionality()) {
-                if (int64 denied = qore_get_runtime_variant_denied_domains(variant, vflags, ppo, user_dom_po,
-                        call_ref_creator, user_dom_code, caller_code, pgm)) {
+                // the external-information restriction that a host grant lends is not checked (see
+                // qore_relieve_lent_caller_domains()), and module code that runs for a closure or an object of
+                // restricted code has the restriction of its provenance, as for a variant fixed when the code was
+                // parsed
+                int64 denied = qore_relieve_lent_caller_domains(qore_get_runtime_variant_denied_domains(variant,
+                    vflags, ppo, user_dom_po, call_ref_creator, user_dom_code, caller_code, pgm));
+                if (!denied && !variant->isUser()) {
+                    denied = qore_get_provenance_denied_domains(vflags, pgm);
+                }
+                if (denied) {
                     if (!(variant_filter & QRFV_ONLY_USER)) {
                         raise_invalid_function_access(xsink, this, variant, denied);
                     }

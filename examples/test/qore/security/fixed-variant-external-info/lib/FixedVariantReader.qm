@@ -1,0 +1,157 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for fixed-variant-external-info.qtest: it reads external information with builtin functions whose
+#! variants are fixed when the module is parsed, and with variants found at run time, for its callers, also under a
+#! host grant
+
+%modern
+
+module FixedVariantReader {
+    version = "1.0";
+    desc = "test module reading external information for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        # created by the module's own code: a call reference that a grant calls is the module's
+        FixedVariantReader::ReadEnv = \FixedVariantReader::read_env();
+        FixedVariantReader::ReadEnvDyn = \FixedVariantReader::read_env_dyn();
+    };
+}
+
+public namespace FixedVariantReader {
+    #! reads the environment with a fixed variant
+    public class EnvReader {
+        *string read(string name) {
+            return getenv(name);
+        }
+    }
+
+    our code ReadEnv;
+    our code ReadEnvDyn;
+
+    #! the variant of getenv() is fixed when the module is parsed
+    public *string sub read_env(string name) {
+        return getenv(name);
+    }
+
+    #! the variant of getenv() is found at run time: the argument has no type
+    public *string sub read_env_dyn(auto name) {
+        return getenv(name);
+    }
+
+    #! fixed variant: the startup environment
+    public *string sub read_startup_env(string name) {
+        return get_startup_environment(){name};
+    }
+
+    #! fixed variant: the PID of the process
+    public int sub read_pid() {
+        return getpid();
+    }
+
+    #! fixed variant: the name of the host
+    public string sub read_hostname() {
+        return gethostname();
+    }
+
+    #! fixed variant of a builtin method: the CA locations of the trust store
+    public int sub read_trust_store_count() {
+        return SSLTrustStore::getStoreCount();
+    }
+
+    #! fixed variant, called through a call reference of the module's own: as by a variant found at run time
+    public *string sub read_env_ref(string name) {
+        return ReadEnv(name);
+    }
+
+    #! fixed variant, in a closure of the module's own
+    public *string sub read_env_closure(string name) {
+        code c = *string sub (string n) { return getenv(n); };
+        return c(name);
+    }
+
+    #! reads the environment under a host grant: a fixed variant
+    public *string sub read_env_grant(string name) {
+        return call_static_method("SandboxManager", "callWithSystemPolicy", ReadEnv, name);
+    }
+
+    #! reads the environment under a host grant: a variant found at run time
+    public *string sub read_env_dyn_grant(string name) {
+        return call_static_method("SandboxManager", "callWithSystemPolicy", ReadEnvDyn, name);
+    }
+
+    #! the module's worker thread, which the host starts (start_worker()): no caller started it
+    our Queue Work;
+
+    #! starts the worker thread; called by the host before any caller
+    public sub start_worker() {
+        Work = new Queue();
+        background sub () {
+            while (True) {
+                *list<auto> job = Work.get();
+                if (!job) {
+                    break;
+                }
+                try {
+                    job[1].push(job[0]());
+                } catch (hash<ExceptionInfo> ex) {
+                    job[1].push(ex);
+                }
+            }
+        }();
+    }
+
+    #! stops the worker thread; called by the host when done
+    public sub stop_worker() {
+        Work.push();
+    }
+
+    #! runs the closure in the worker thread for another module's code (FixedVariantDeclared)
+    public auto sub run_closure_in_worker(code c) {
+        return run_in_worker(c);
+    }
+
+    #! runs the closure in the worker thread and returns its result, or rethrows its exception
+    auto sub run_in_worker(code c) {
+        Queue q();
+        Work.push((c, q));
+        auto rv = q.get();
+        if (rv.typeCode() == NT_HASH && rv.err) {
+            throw rv.err, rv.desc;
+        }
+        return rv;
+    }
+
+    #! fixed variant, in a closure of the module's own that its worker thread runs
+    public *string sub read_env_worker(string name) {
+        return run_in_worker(auto sub () { return getenv(name); });
+    }
+
+    #! variant found at run time, in a closure of the module's own that its worker thread runs
+    public *string sub read_env_dyn_worker(auto name) {
+        return run_in_worker(auto sub () { return getenv(name); });
+    }
+
+    #! the process-information variable, in a closure of the module's own that its worker thread runs
+    public auto sub read_env_var_worker(string name) {
+        return run_in_worker(auto sub () { return ENV{name}; });
+    }
+
+    #! fixed variant, in the method of an object that the caller created, which the worker thread calls
+    public *string sub read_env_object_worker(EnvReader r, string name) {
+        return run_in_worker(auto sub () { return r.read(name); });
+    }
+
+    #! calls the caller's code under a host grant
+    public auto sub grant_call(code c, auto arg) {
+        return call_static_method("SandboxManager", "callWithSystemPolicy", c, arg);
+    }
+
+    #! calls a function of a Program under a host grant
+    public auto sub grant_program(Program p, string func, auto arg) {
+        return call_static_method("SandboxManager", "callWithSystemPolicy",
+            auto sub () { return p.callFunction(func, arg); });
+    }
+}

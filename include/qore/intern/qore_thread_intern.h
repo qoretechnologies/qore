@@ -1728,6 +1728,13 @@ DLLLOCAL bool qore_lent_program_refuses_external_info();
 //! at run time (qore#7678)
 DLLLOCAL bool qore_lent_program_refuses_external_info_builtin();
 
+//! returns true if the code of the current Program runs for an object or a call reference of sandboxed code restricted
+//! from external information (a provenance frame applied since the thread's latest switch between Programs; module
+//! code runs with the restrictions of a sandboxed caller only), and the calling code is restricted from it (see
+//! qore_caller_restricts_domain()): code of a library module that runs, on a thread that the restricted code did not
+//! start, the closure or the method of an object created for that code (qore#9153)
+DLLLOCAL bool qore_provenance_restricts_external_info();
+
 class ThreadData;
 
 //! Records a call into a host Program for code restricted from external information, for the duration of the call

@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for fixed-variant-external-info.qtest that declares the external-information domain for its own code
+
+%modern
+
+%requires FixedVariantReader
+
+module FixedVariantDeclared {
+    domains = "EXTERNAL_INFO";
+    version = "1.0";
+    desc = "test module declaring the external-information domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FixedVariantDeclared {
+    #! the variant of getenv() is fixed when the module is parsed
+    public *string sub read_env(string name) {
+        return getenv(name);
+    }
+
+    #! the variant of getenv() is found at run time
+    public *string sub read_env_dyn(auto name) {
+        return getenv(name);
+    }
+
+    #! fixed variant, in a closure of the module's own that the worker thread of FixedVariantReader runs
+    public *string sub read_env_worker(string name) {
+        return FixedVariantReader::run_closure_in_worker(auto sub () { return getenv(name); });
+    }
+
+}

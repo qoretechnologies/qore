@@ -13739,6 +13739,34 @@ bool qore_caller_restricts_domain(int64 domain) {
     return qore_get_calling_code_restrictions(td).hasAny(dom);
 }
 
+bool qore_provenance_restricts_external_info() {
+    ThreadData* td = thread_data.get();
+    // no provenance frame: the code runs for no object or call reference of restricted code
+    if (!td || !td->sandbox_provenance) {
+        return false;
+    }
+    // only the frames applied while the code of the current Program runs: those before the thread's latest switch
+    // between Programs are of the code that called it, whose own restrictions decide for the code that it calls, as
+    // for a direct call of module code, which runs with its caller's restrictions only for a sandboxed caller (see
+    // runtime_module_call_inherits_caller_restrictions()); and only the provenance of sandboxed code restricted from
+    // external information: code restricted without a sandbox does not restrict the module code that runs for it
+    const QoreSandboxProvenanceHelper* switch_frame = td->latestSwitchProvenance();
+    bool restricted = false;
+    for (const auto* frame = td->sandbox_provenance; frame && frame != switch_frame; frame = frame->getPrevious()) {
+        const QoreSandboxContext* ctx = frame->getContext();
+        if (ctx->inherited_only || !(ctx->origin_restrictions & PO_NO_EXTERNAL_INFO)) {
+            continue;
+        }
+        if (ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
+                || ctx->origin_sandboxed) {
+            restricted = true;
+            break;
+        }
+    }
+    // a host grant lends the restriction to the trusted code that it runs (see qore_relieve_lent_caller_domains())
+    return restricted && qore_caller_restricts_domain(QDOM_EXTERNAL_INFO);
+}
+
 QoreParseOptions qore_get_caller_restricted_domains() {
     ThreadData* td = thread_data.get();
     // before the library is initialized, or on a thread that Qore does not know, only the embedding application runs

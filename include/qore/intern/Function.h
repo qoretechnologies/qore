@@ -1839,6 +1839,41 @@ DLLLOCAL inline const QoreProgram* qore_caller_code_pgm(const QoreCallerCode* co
 DLLLOCAL QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
         const ThreadData* td, const QoreProgram* pgm);
 
+//! the functional domains of a builtin variant, fixed when the code that calls it was parsed, that are checked against
+//! the restrictions of the code making the call as for a variant found at run time
+/** The variant was checked against the options of the Program of the code when it was parsed; module code that a
+    sandboxed caller calls runs with the caller's restrictions too, which only a check of the call can see (qore#9153).
+    The other domains of such a variant are checked where their use is (a policy of the governing sandbox, a check of
+    the calling code's restrictions in the builtin code), or are listed with the reason that they are not, in
+    examples/test/runner/test_fixed_variant_domain_inventory.py, which checks this list
+*/
+#define QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS (QDOM_EXTERNAL_INFO)
+
+//! returns \a denied without the external-information domain if a host grant lends it to the running code
+/** A host grant (SandboxManager::callWithSystemPolicy(), a capability of SandboxManager::createSystemPolicyCall())
+    lends the external-information restriction of the calling code to the trusted code that it runs; the code that the
+    grant does not cover (a callback or an object of restricted code, code that a sandbox governs) is still restricted
+    (see qore_caller_restricts_domain())
+*/
+DLLLOCAL int64 qore_relieve_lent_caller_domains(int64 denied);
+
+//! returns true if the running code may not read external information, as for a call of a builtin variant of the
+//! external-information domain (the process information variables, qore#9153)
+/** The runtime parse options of the running code, with the restrictions of a sandboxed caller that module code runs
+    with and without the domains that a library module declares for its own code, deny it and no host grant lends it
+    (qore_relieve_lent_caller_domains()), or the code is the code of a host Program that runs for a borrower restricted
+    from external information
+*/
+DLLLOCAL bool qore_runtime_withholds_external_info();
+
+//! returns QDOM_EXTERNAL_INFO if \a vflags has it and the code of \a pgm, a module's, runs for an object or a call
+//! reference of code restricted from it (see qore_provenance_restricts_external_info()), unless the library module
+//! declares the domain for its own code; else QDOM_DEFAULT
+/** For the checks whose runtime parse options do not have the restriction: a closure or object created for restricted
+    code that runs on a thread that the restricted code did not start (qore#9153)
+*/
+DLLLOCAL int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm);
+
 //! sets the runtime parse options override for a call of a user variant; see qore_set_user_call_runtime_po_override()
 /** The part of qore_set_user_call_runtime_po_override() for module code and for code that runs in a Program other
     than the one that defined it
