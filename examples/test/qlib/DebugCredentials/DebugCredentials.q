@@ -4,10 +4,12 @@
 #
 # the fixture of DebugCredentials.qtest (qore#9180): it runs code paths whose @debug statements write output, with
 # fake credentials, and prints everything that they write, to stdout or to a logger; it must run with --enable-debug
+# and with the module sources first in the module path (QORE_MODULE_DIR), as the test runs it: a compiled module
+# (*.qmod), which the module loader prefers to the sources in the same directory, has no @debug code in a Release
+# build, so the fixture does not name a module directory of its own
 
 %modern
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Logger
 %requires json
 %requires DbDataProvider
@@ -26,6 +28,9 @@
 %requires ShippoDataProvider
 %requires UnleashedDataProvider
 %requires WaveDataProvider
+%requires McpServerHandler
+%requires McpClient
+%requires McpClientDataProvider
 
 #! the fake credential; no real credential is ever used
 const Secret = "Fake9180Secret";
@@ -58,6 +63,32 @@ int sub closed_port() {
     return s.getSocketInfo().port;
 }
 
+#! an appender that raises an exception on a message that matches its pattern, so that the code that logs it stops
+#! there
+class StopAppender inherits LoggerAppenderWithLayout {
+    private {
+        string pattern;
+    }
+
+    constructor(string pattern) : LoggerAppenderWithLayout("stop", new LoggerLayoutPattern("%m")) {
+        self.pattern = pattern;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && regex(params, pattern)) {
+            throw "TEST-STOP", sprintf("stopped at %y", params);
+        }
+    }
+}
+
+#! returns a logger that writes every message to stdout and then stops the code on a message that matches the pattern
+Logger sub stopping_stdout_logger(string pattern) {
+    Logger logger = stdout_logger();
+    logger.addAppender(new StopAppender(pattern));
+    return logger;
+}
+
 #! runs the code, printing the error that it raises, if any
 sub run(string label, code c) {
     try {
@@ -71,6 +102,15 @@ sub run(string label, code c) {
 class RestHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse(200, make_json(RestResponse), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! the fake MCP server: its tool returns the fake credentials
+class TestMcpServer inherits McpServerHandler {
+    constructor(LoggerInterface logger) : McpServerHandler(logger, new PermissiveAuthenticator()) {
+        registerTool("secret", "Returns credentials", NOTHING, hash<auto> sub (*hash<auto> args) {
+            return {"password": Secret, "note": SecretText};
+        });
     }
 }
 
@@ -401,7 +441,14 @@ printf("== providers\n");
     customerio.setProviderLogger(logger);
     run("customerio get", sub () { customerio.doGet("/params", params); });
     run("customerio post", sub () { customerio.doPost("/body", body); });
+    run("customerio put", sub () { customerio.doPut("/body", body); });
     run("customerio track", sub () { customerio.doTrackPost("/track", body); });
+    run("customerio track put", sub () { customerio.doTrackPut("/track", body); });
+    # the Track API v2 client always has the URL of the service: the logger stops the request after the debug line,
+    # before the client sends it
+    customerio.setTrackApiCredentials("fakesite", "fakekey");
+    customerio.setProviderLogger(stopping_stdout_logger("^doTrackV2Post: "));
+    run("customerio track v2", sub () { customerio.doTrackV2Post("/v2", body); });
 
     printf("-- jotform\n");
     JotformRestClient::JotformRestClientIo jotform_rest({"url": url, "apikey": "fakekey"});
@@ -425,7 +472,10 @@ printf("== providers\n");
     mailgun.setProviderLogger(logger);
     run("mailgun get", sub () { mailgun.doGet("/params", params); });
     run("mailgun post", sub () { mailgun.doPost("/body", body); });
+    run("mailgun put", sub () { mailgun.doPut("/body", body); });
     run("mailgun form", sub () { mailgun.doPostFormEncoded("/form-body", body); });
+    run("mailgun multipart", sub () { mailgun.doPostMultipart("/multipart", body, ({"filename": "a.txt",
+        "content": "hello"},)); });
     # the response of the server has credentials; the message has none: the form-encoded body is logged as text, where
     # only the values of sensitive keys can be found
     run("mailgun send", sub () { mailgun.send({"from": "a@example.test", "to": "b@example.test", "subject": "hello",
@@ -437,12 +487,14 @@ printf("== providers\n");
     shipstation.setProviderLogger(logger);
     run("shipstation get", sub () { shipstation.doGet("/params", params); });
     run("shipstation post", sub () { shipstation.doPost("/body", body); });
+    run("shipstation put", sub () { shipstation.doPut("/body", body); });
 
     printf("-- shippo\n");
     TestShippo shippo(new ShippoRestClient::ShippoRestClientIo({"url": url, "apikey": "fakekey"}));
     shippo.setProviderLogger(logger);
     run("shippo get", sub () { shippo.doGet("/params", params); });
     run("shippo post", sub () { shippo.doPost("/body", body); });
+    run("shippo put", sub () { shippo.doPut("/body", body); });
 
     printf("-- unleashed\n");
     TestUnleashed unleashed(new UnleashedRestClient::UnleashedRestClientIo({"url": url, "apikey": "fakekey",
@@ -450,10 +502,30 @@ printf("== providers\n");
     unleashed.setProviderLogger(logger);
     run("unleashed get", sub () { unleashed.doGet("/params", params); });
     run("unleashed post", sub () { unleashed.doPost("/body", body); });
+    run("unleashed put", sub () { unleashed.doPut("/body", body); });
 
     printf("-- wave\n");
     TestWave wave(new WaveRestClient::WaveRestClientIo({"url": url, "token": "fakekey"}));
     wave.setProviderLogger(logger);
     run("wave graphql", sub () { wave.doGraphQL("query { user { id } }", body); });
+}
+# 7: an MCP tool whose result has credentials
+printf("== mcp\n");
+{
+    Logger logger("mcp", LoggerLevel::getLevelError());
+    HttpServer http(<HttpServerOptionInfo>{"logger": logger});
+    on_exit http.stop();
+    TestMcpServer server(logger);
+    http.setHandler("mcp", "", MimeTypeJson, server);
+    http.setDefaultHandler("mcp", server);
+    int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    McpClient client(sprintf("http://127.0.0.1:%d/mcp", port));
+    on_exit client.close();
+    client.initialize(<McpClientInfo>{"name": "DebugCredentials", "version": "1.0"});
+    AbstractDataProvider call = (new McpClientDataProvider(client)).getChildProvider("tools").getChildProvider("call");
+    run("mcp call", sub () {
+        hash<auto> result = call.doRequest({"name": "secret", "arguments": {"password": Secret}});
+        printf("got the tool result: %y\n", result.content[0].text.find(Secret) >= 0);
+    });
 }
 printf("== done\n");
