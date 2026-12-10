@@ -32,6 +32,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <new>
 
@@ -44,6 +45,11 @@ constexpr const char* credential_options[] = {
 };
 
 constexpr const char* mechanism_properties_option = "authmechanismproperties";
+// the legacy option whose value the driver reads as the properties "SERVICE_NAME:<value>" of authMechanismProperties
+// (when that option is not given): "svc,AWS_SESSION_TOKEN:tok" sets a session token (libmongoc 1.26 to 2.6; no other
+// option is read as properties)
+constexpr const char* gssapi_service_name_option = "gssapiservicename";
+constexpr const char gssapi_service_name_prefix[] = "SERVICE_NAME:";
 
 // the authMechanismProperties properties whose values are never secrets, in lower case: names of services, realms and
 // hosts, flags and the names of environments and resources; the values of all others are credentials
@@ -57,8 +63,8 @@ constexpr const char* public_mechanism_properties[] = {
 };
 
 // the other authMechanismProperties properties that the driver knows, in lower case; a property of another name is
-// none: a driver before 2.0.0 does not check the names, and a token with a ',' gives a property whose name is a part
-// of the token
+// none: a driver before 2.0.0, and any driver for a URI without authMechanism, does not check the names, and a token
+// with a ',' gives a property whose name is a part of the token
 constexpr const char* secret_mechanism_properties[] = {
     "aws_session_token",
 };
@@ -182,6 +188,32 @@ bool isCredentialOption(const std::string& name_lc) {
     return false;
 }
 
+//! true if a mechanism properties value has, once decoded, a character that the property parser of a driver before
+//! 2.0.0 (mongoc_uri_parse_auth_mechanism_properties() with scan_to_unichar(), libmongoc 1.26.0 and 1.30.14) reads
+//! as more than a character: '&', a terminator of names and values (a value then takes the rest of the option), and
+//! '\', which escapes the character after it
+bool qore_mongo_mechanism_properties_special(const std::string& value) {
+    return percentDecode(value).find_first_of("&\\") != std::string::npos;
+}
+
+//! destroys a BSON document that the driver initialized in a variable of the caller, also when an exception leaves
+//! the scope
+class BsonDestroyGuard {
+public:
+    explicit BsonDestroyGuard(bson_t* doc) : doc(doc) {
+    }
+
+    ~BsonDestroyGuard() {
+        bson_destroy(doc);
+    }
+
+    BsonDestroyGuard(const BsonDestroyGuard&) = delete;
+    BsonDestroyGuard& operator=(const BsonDestroyGuard&) = delete;
+
+private:
+    bson_t* doc;
+};
+
 bool isPublicMechanismProperty(const std::string& name) {
     std::string name_lc = lowerCase(name);
     for (const char* prop : public_mechanism_properties) {
@@ -262,29 +294,16 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
     // adds the value of a credential option, and of a mechanism property option the value of each property: what
     // follows the first ':' of each comma-separated property
     auto addCredential = [this](const std::string& name_lc, const std::string& value) {
+        if (name_lc == gssapi_service_name_option) {
+            // only the properties after the first one, the service name, which is not a secret
+            addMechanismProperties(gssapi_service_name_prefix + value);
+            return;
+        }
         add(secrets, value);
         if (name_lc != mechanism_properties_option) {
             return;
         }
-        for (const std::string& props : {value, percentDecode(value)}) {
-            size_t pstart = 0;
-            while (pstart <= props.size()) {
-                size_t pend = props.find(',', pstart);
-                if (pend == std::string::npos) {
-                    pend = props.size();
-                }
-                std::string prop = props.substr(pstart, pend - pstart);
-                size_t colon = prop.find(':');
-                if (colon != std::string::npos && !isPublicMechanismProperty(prop.substr(0, colon))) {
-                    add(secrets, prop.substr(colon + 1));
-                    // the name of a property that the driver does not know can be a part of a token
-                    if (!isKnownMechanismProperty(prop.substr(0, colon))) {
-                        add(secrets, prop.substr(0, colon));
-                    }
-                }
-                pstart = pend + 1;
-            }
-        }
+        addMechanismProperties(value);
     };
 
     // the options
@@ -306,7 +325,7 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
             if (eq != std::string::npos) {
                 std::string value = option.substr(eq + 1);
                 add(uri_values, value);
-                if (isCredentialOption(name_lc)) {
+                if (isCredentialOption(name_lc) || name_lc == gssapi_service_name_option) {
                     addCredential(name_lc, value);
                 }
             }
@@ -329,7 +348,7 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
             size_t eq = option.find('=');
             if (eq != std::string::npos) {
                 std::string name_lc = lowerCase(percentDecode(option.substr(0, eq)));
-                if (isCredentialOption(name_lc)) {
+                if (isCredentialOption(name_lc) || name_lc == gssapi_service_name_option) {
                     addCredential(name_lc, option.substr(eq + 1));
                 }
             }
@@ -350,6 +369,9 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
         }
         bson_t props;
         if (mongoc_uri_get_mechanism_properties(uri, &props)) {
+            // destroyed on every path, also when add() raises std::bad_alloc, as the API requires (libmongoc 1.26 to
+            // 2.6 initialize it statically over the URI's own document, so that nothing would leak today)
+            BsonDestroyGuard props_guard(&props);
             bson_iter_t iter;
             if (bson_iter_init(&iter, &props)) {
                 while (bson_iter_next(&iter)) {
@@ -364,106 +386,273 @@ QoreMongoErrorMask::QoreMongoErrorMask(const char* uri_string, const mongoc_uri_
                     }
                 }
             }
-            bson_destroy(&props);
         }
     }
 }
 
-std::string QoreMongoErrorMask::maskUri(const std::string& str) {
-    std::string rv;
-    rv.reserve(str.size());
-
-    // the scheme; a text without one is a URI that the driver could not have parsed: nothing is known of its parts
-    size_t scheme_end = str.find("://");
-    if (scheme_end == std::string::npos) {
-        return str.empty() ? str : QORE_MONGO_MASK;
-    }
-    scheme_end += 3;
-
-    // the user information, as the driver reads it: up to the first '@' (a password can have a '?' that is not
-    // percent-encoded; the driver rejects an unencoded '/' or '@' in it, which this masks all the same); the password
-    // is all that follows the first ':' of it
-    size_t at = str.find('@', scheme_end);
-    // the part of the text before this offset is in rv
-    size_t copied = 0;
-    size_t hosts_start = scheme_end;
-    if (at != std::string::npos) {
-        size_t colon = str.find(':', scheme_end);
-        if (colon != std::string::npos && colon + 1 < at) {
-            rv.append(str, 0, colon + 1);
-            rv += QORE_MONGO_MASK;
-            copied = at;
-        }
-        hosts_start = at;
-    }
-    // the hosts and the database
-    size_t options_start = str.find('?', hosts_start);
-    size_t authority_end = options_start == std::string::npos ? str.size() : options_start;
-    rv.append(str, copied, authority_end - copied);
-    if (options_start == std::string::npos) {
-        return rv;
-    }
-
-    // the options, with their separators as given; the driver separates them with '&' only (a ';' is part of a value)
-    rv += '?';
-    size_t start = options_start + 1;
-    while (start <= str.size()) {
-        size_t end = str.find('&', start);
-        if (end == std::string::npos) {
-            end = str.size();
-        }
-        std::string option = str.substr(start, end - start);
-        size_t eq = option.find('=');
-        std::string name_lc = lowerCase(percentDecode(option.substr(0, eq)));
-        if (eq == std::string::npos || eq + 1 == option.size() || !isCredentialOption(name_lc)) {
-            rv += option;
-        } else {
-            rv.append(option, 0, eq + 1);
-            if (name_lc != mechanism_properties_option) {
-                rv += QORE_MONGO_MASK;
-            } else {
-                // each comma-separated property: the value of one that never carries secrets is kept
-                std::string props = option.substr(eq + 1);
-                size_t pstart = 0;
-                while (pstart <= props.size()) {
-                    size_t pend = props.find(',', pstart);
-                    if (pend == std::string::npos) {
-                        pend = props.size();
-                    }
-                    std::string prop = props.substr(pstart, pend - pstart);
-                    size_t colon = prop.find(':');
-                    if (colon == std::string::npos
-                            // the driver splits the properties after decoding them: a name with an encoded ':' or ','
-                            // holds a value or another property
-                            || percentDecode(prop.substr(0, colon)).find_first_of(":,") != std::string::npos
-                            // a name that the driver does not know can be a part of a token that has a ','
-                            || !isKnownMechanismProperty(percentDecode(prop.substr(0, colon)))) {
-                        if (!prop.empty()) {
-                            rv += QORE_MONGO_MASK;
-                        }
-                    } else if ((isPublicMechanismProperty(percentDecode(prop.substr(0, colon)))
-                                // the driver separates the properties after decoding them: a public value with an
-                                // encoded ',' can hold another property, which is masked with it
-                                && lowerCase(prop).find("%2c") == std::string::npos)
-                            || colon + 1 == prop.size()) {
-                        rv += prop;
-                    } else {
-                        rv.append(prop, 0, colon + 1);
-                        rv += QORE_MONGO_MASK;
-                    }
-                    if (pend < props.size()) {
-                        rv += ',';
-                    }
-                    pstart = pend + 1;
+void QoreMongoErrorMask::addMechanismProperties(const std::string& value) {
+    // a '&' or '\' once decoded: a driver before 2.0.0 reads the value of a property up to the end of the option (see
+    // qore_mongo_mask_mechanism_properties())
+    bool special = qore_mongo_mechanism_properties_special(value);
+    for (const std::string& props : {value, percentDecode(value)}) {
+        size_t pstart = 0;
+        while (pstart <= props.size()) {
+            size_t pend = props.find(',', pstart);
+            if (pend == std::string::npos) {
+                pend = props.size();
+            }
+            std::string prop = props.substr(pstart, pend - pstart);
+            size_t colon = prop.find(':');
+            if (colon == std::string::npos) {
+                // a part of a token with a ',' (a driver before 2.0.0 leaves it out, a driver from 2.0.0 on
+                // refuses the URI)
+                if (!prop.empty()) {
+                    add(secrets, prop);
+                }
+            } else if (!isPublicMechanismProperty(prop.substr(0, colon))) {
+                add(secrets, prop.substr(colon + 1));
+                // the name of a property that the driver does not know can be a part of a token
+                if (!isKnownMechanismProperty(prop.substr(0, colon))) {
+                    add(secrets, prop.substr(0, colon));
+                }
+                // a driver before 2.0.0 reads a value with a ':' (or in an option with a '&' or '\') up to the end of
+                // the option, the properties after it included
+                if (special || prop.find(':', colon + 1) != std::string::npos) {
+                    add(secrets, props.substr(pstart + colon + 1));
                 }
             }
+            pstart = pend + 1;
         }
-        if (end < str.size()) {
-            rv += str[end];
+    }
+}
+
+namespace {
+//! percent-encodes every byte of a text but the unreserved characters of RFC 3986 (letters, digits, "-._~"), and
+//! those of keep
+std::string qore_mongo_uri_encode(const char* str, size_t len, const char* keep = "") {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string rv;
+    rv.reserve(len);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(str[i]);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'
+                || c == '_' || c == '~' || (c && strchr(keep, c))) {
+            rv += static_cast<char>(c);
+        } else {
+            rv += '%';
+            rv += hex[c >> 4];
+            rv += hex[c & 0xf];
         }
-        start = end + 1;
     }
     return rv;
+}
+
+std::string qore_mongo_uri_encode(const char* str) {
+    return qore_mongo_uri_encode(str, strlen(str));
+}
+
+//! appends the value of a parsed option or credential that is not a credential itself: its text, encoded; a value
+//! of another type than a string, a number or a boolean is replaced
+void qore_mongo_uri_append_value(std::string& rv, const bson_iter_t& iter) {
+    char buf[64];
+    switch (bson_iter_type(&iter)) {
+        case BSON_TYPE_UTF8: {
+            uint32_t len = 0;
+            const char* value = bson_iter_utf8(&iter, &len);
+            rv += qore_mongo_uri_encode(value, len);
+            break;
+        }
+        case BSON_TYPE_INT32:
+            snprintf(buf, sizeof buf, "%d", static_cast<int>(bson_iter_int32(&iter)));
+            rv += buf;
+            break;
+        case BSON_TYPE_INT64:
+            snprintf(buf, sizeof buf, "%lld", static_cast<long long>(bson_iter_int64(&iter)));
+            rv += buf;
+            break;
+        case BSON_TYPE_BOOL:
+            rv += bson_iter_bool(&iter) ? "true" : "false";
+            break;
+        default:
+            rv += QORE_MONGO_MASK;
+            break;
+    }
+}
+
+//! appends the authMechanismProperties of a parsed URI: the value of a public property, the name of a property that
+//! the driver knows with its value replaced, and a property that it does not know replaced whole, name and value
+void qore_mongo_uri_append_properties(std::string& rv, const bson_t* props) {
+    bson_iter_t iter;
+    if (!bson_iter_init(&iter, props)) {
+        rv += QORE_MONGO_MASK;
+        return;
+    }
+    bool first = true;
+    while (bson_iter_next(&iter)) {
+        if (!first) {
+            rv += ',';
+        }
+        first = false;
+        const char* name = bson_iter_key(&iter);
+        if (!isKnownMechanismProperty(name)) {
+            rv += QORE_MONGO_MASK ":" QORE_MONGO_MASK;
+            continue;
+        }
+        rv += qore_mongo_uri_encode(name);
+        rv += ':';
+        if (isPublicMechanismProperty(name)) {
+            qore_mongo_uri_append_value(rv, iter);
+        } else {
+            rv += QORE_MONGO_MASK;
+        }
+    }
+}
+
+//! frees a URI of the driver
+struct QoreMongoUriDeleter {
+    void operator()(mongoc_uri_t* uri) const {
+        mongoc_uri_destroy(uri);
+    }
+};
+}
+
+std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
+    std::string rv;
+    const char* srv = mongoc_uri_get_srv_hostname(uri);
+    rv += srv ? "mongodb+srv://" : "mongodb://";
+
+    // the user information: the user name, which is not a credential, and the password replaced
+    const char* username = mongoc_uri_get_username(uri);
+    const char* password = mongoc_uri_get_password(uri);
+    if (username || password) {
+        if (username) {
+            rv += qore_mongo_uri_encode(username);
+        }
+        if (password) {
+            rv += ":" QORE_MONGO_MASK;
+        }
+        rv += '@';
+    }
+
+    // the hosts as the driver read them (an IPv6 address in brackets, with its port)
+    if (srv) {
+        rv += qore_mongo_uri_encode(srv);
+    } else {
+        bool first = true;
+        for (const mongoc_host_list_t* host = mongoc_uri_get_hosts(uri); host; host = host->next) {
+            if (!first) {
+                rv += ',';
+            }
+            first = false;
+            rv += qore_mongo_uri_encode(host->host_and_port, strlen(host->host_and_port), "[]:");
+        }
+    }
+    rv += '/';
+    if (const char* db = mongoc_uri_get_database(uri)) {
+        rv += qore_mongo_uri_encode(db);
+    }
+
+    // the options as the driver read them, with the names it stores them under; a credential option is replaced, and
+    // so is the value of any other credential that the driver keeps
+    std::vector<std::string> options;
+    bson_iter_t iter;
+    const bson_t* credentials = mongoc_uri_get_credentials(uri);
+    if (credentials && bson_iter_init(&iter, credentials)) {
+        while (bson_iter_next(&iter)) {
+            const char* key = bson_iter_key(&iter);
+            std::string key_lc = lowerCase(key);
+            if (key_lc == "username" || key_lc == "password") {
+                continue;
+            }
+            std::string opt = qore_mongo_uri_encode(key);
+            opt += '=';
+            if (key_lc == mechanism_properties_option && BSON_ITER_HOLDS_DOCUMENT(&iter)) {
+                bson_t props;
+                uint32_t len = 0;
+                const uint8_t* data = nullptr;
+                bson_iter_document(&iter, &len, &data);
+                if (data && bson_init_static(&props, data, len)) {
+                    qore_mongo_uri_append_properties(opt, &props);
+                } else {
+                    opt += QORE_MONGO_MASK;
+                }
+            } else if (key_lc == "authmechanism" || key_lc == "authsource") {
+                qore_mongo_uri_append_value(opt, iter);
+            } else {
+                opt += QORE_MONGO_MASK;
+            }
+            options.push_back(opt);
+        }
+    }
+    const bson_t* opts = mongoc_uri_get_options(uri);
+    if (opts && bson_iter_init(&iter, opts)) {
+        while (bson_iter_next(&iter)) {
+            const char* key = bson_iter_key(&iter);
+            std::string key_lc = lowerCase(key);
+            if (BSON_ITER_HOLDS_ARRAY(&iter) && !isCredentialOption(key_lc)) {
+                // tag sets (readPreferenceTags): one option for each, "name:value" pairs
+                bson_iter_t tags;
+                if (!bson_iter_recurse(&iter, &tags)) {
+                    options.push_back(qore_mongo_uri_encode(key) + "=" QORE_MONGO_MASK);
+                    continue;
+                }
+                while (bson_iter_next(&tags)) {
+                    std::string opt = qore_mongo_uri_encode(key);
+                    opt += '=';
+                    bson_iter_t tag;
+                    if (BSON_ITER_HOLDS_DOCUMENT(&tags) && bson_iter_recurse(&tags, &tag)) {
+                        bool first = true;
+                        while (bson_iter_next(&tag)) {
+                            if (!first) {
+                                opt += ',';
+                            }
+                            first = false;
+                            opt += qore_mongo_uri_encode(bson_iter_key(&tag));
+                            opt += ':';
+                            qore_mongo_uri_append_value(opt, tag);
+                        }
+                    } else {
+                        opt += QORE_MONGO_MASK;
+                    }
+                    options.push_back(opt);
+                }
+                continue;
+            }
+            std::string opt = qore_mongo_uri_encode(key);
+            opt += '=';
+            if (isCredentialOption(key_lc)) {
+                opt += QORE_MONGO_MASK;
+            } else {
+                qore_mongo_uri_append_value(opt, iter);
+            }
+            options.push_back(opt);
+        }
+    }
+    for (size_t i = 0; i < options.size(); ++i) {
+        rv += i ? '&' : '?';
+        rv += options[i];
+    }
+    return rv;
+}
+
+std::string QoreMongoErrorMask::maskUri(const std::string& str) {
+    if (str.empty()) {
+        return str;
+    }
+    bson_error_t error;
+    std::unique_ptr<mongoc_uri_t, QoreMongoUriDeleter> uri(mongoc_uri_new_with_error(str.c_str(), &error));
+    if (!uri) {
+        // a URI that the driver cannot parse: nothing of it is known, so nothing of it is given but its scheme, if
+        // it is one of the driver's
+        if (!str.compare(0, 10, "mongodb://")) {
+            return "mongodb://" QORE_MONGO_MASK;
+        }
+        if (!str.compare(0, 14, "mongodb+srv://")) {
+            return "mongodb+srv://" QORE_MONGO_MASK;
+        }
+        return QORE_MONGO_MASK;
+    }
+    return maskParsedUri(uri.get());
 }
 
 void QoreMongoErrorMask::add(std::vector<std::string>& list, const std::string& value) {
@@ -605,6 +794,18 @@ std::string qore_mongo_mask_log_message(const std::string& message) {
         }
     }
     return QoreMongoErrorMask::applyCover(message, covered);
+}
+
+bool qore_mongo_built_with_structured_log() {
+#if MONGOC_CHECK_VERSION(1, 30, 0)
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool qore_mongo_structured_log_unmasked(int runtime_major, int runtime_minor, bool built_with_structured_log) {
+    return !built_with_structured_log && (runtime_major > 1 || (runtime_major == 1 && runtime_minor >= 30));
 }
 
 std::string qore_mongo_mask_log_message(const char* message) {

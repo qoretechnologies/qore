@@ -111,10 +111,23 @@ list<hash<auto>> docs = users.aggregate((
       \c sslClientCertificateKeyPassword, and the value of \c authMechanismProperties with the value of each of its
       properties, except those that never carry secrets: \c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
       \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE, and the name of each property that the
-      driver does not know, as a driver before 2.0.0 reads a token with a <tt>,</tt> as two properties, the second
-      named with a part of the token) are masked in every error text of the client and of its databases, collections
-      and cursors, as given in the connection string, percent-decoded and escaped as in a JSON string, in any letter
-      case
+      driver does not know: a driver before 2.0.0, and any driver for a connection string without \c authMechanism,
+      reads a token with a <tt>,</tt> as two properties, the second named with a part of the token; a driver before
+      2.0.0 also reads a value with a <tt>:</tt> or a <tt>&</tt> (once decoded) up to the end of the option, the
+      properties after it included, which are then a part of that value, and a backslash escapes the character after
+      it; and the properties after the service name in \c gssapiServiceName, which the
+      driver reads as the properties <tt>SERVICE_NAME:</tt><i>value</i>) are masked in every error text of the client
+      and of its databases, collections and cursors, as given in the connection string, percent-decoded and escaped as
+      in a JSON string, in any letter case
+    - a credential is masked wherever its text occurs, so a short one (a short password or value, or the name of a
+      property that the driver does not know, such as \c X in <tt>X:1</tt>) masks that text also where it is a part
+      of other words of an error text
+    - the credentials are taken from the driver's own parse of the connection string too (the password, the
+      credential options, the value of each property that is not public and the name of each property that the
+      driver does not know, as the driver read them), so that a text that the driver reads as a credential is masked
+      however it was written: a driver before 2.0.0 reads a value with a <tt>:</tt> or a <tt>&</tt> (once decoded) up
+      to the end of the option, the properties after it included, a backslash escapes the character after it, and a
+      part without a <tt>:</tt> joins the property after it into a name that the driver does not know
     - the driver cuts a long error text to the size of its error buffer, and its structured log shortens texts to the
       length that \c MONGODB_LOG_MAX_DOCUMENT_LENGTH gives and marks them with a final <tt>...</tt>, which can leave
       the start of a credential at the end of the text: the end of a text of the size of the error buffer or longer,
@@ -131,14 +144,19 @@ list<hash<auto>> docs = users.aggregate((
     The driver's log messages are masked with the credentials of every client that exists, the credentials of all
     clients at once.  This applies also to the driver's structured log, which the \c MONGODB_LOG_ALL,
     \c MONGODB_LOG_COMMAND, \c MONGODB_LOG_TOPOLOGY, \c MONGODB_LOG_SERVER_SELECTION and \c MONGODB_LOG_CONNECTION
-    environment variables turn on: the module writes its entries where the driver would (\c MONGODB_LOG_PATH:
-    \c stderr, the default, \c stdout or a file), in the driver's format, with each text of an entry masked.  The
-    first entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the
-    module's handler; it has no values of the connection string.
+    environment variables turn on with libmongoc 1.30.0 or later (an older driver has no structured log; warnings are
+    written also without them): the module writes its entries where the driver would (\c MONGODB_LOG_PATH: \c stderr,
+    the default, \c stdout or a file), in the driver's format, with each text of an entry masked.  A module built
+    with the headers of a libmongoc before 1.30.0, which cannot set its handler of the structured log, is not loaded
+    with a libmongoc of 1.30.0 or later (a \c MONGODB-DRIVER-ERROR exception): it would leave the structured log to
+    the driver's own handler, unmasked; it has to be built with the headers of the libmongoc it runs with.  The first
+    entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the module's
+    handler; it has no values of the connection string.
 
-    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string with the same
-    credentials replaced with <tt>***</tt>, where they are in it (its other parts are given as they are); the
-    credentials cannot be retrieved from a client.
+    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string as the driver read it,
+    made from the driver's own parse, with the same credentials replaced with <tt>***</tt>: a text that the driver
+    reads as a credential is never given, however it was written, and the other parts are given as the driver keeps
+    them (option names in lower case); the credentials cannot be retrieved from a client.
 
     @section mongodbsandbox Sandboxed Code
 

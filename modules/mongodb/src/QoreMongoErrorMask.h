@@ -57,8 +57,10 @@ constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
     so that a text that ends with a guess cannot be used to check it.  The values of the \c authMechanismProperties
     properties that never carry secrets (\c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
     \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE) are not credentials; the values of all other
-    properties are, and so are the names of the properties that the driver does not know (a driver before 2.0.0
-    reads a token with a \c "," as two properties, the second named with a part of the token).  User names are not
+    properties are, and so are the names of the properties that the driver does not know (a driver before 2.0.0,
+    and any driver for a URI without \c authMechanism, reads a token with a \c "," as two properties, the second
+    named with a part of the token), and, after a value with a \c ":" (or in an option with a \c "&" or a backslash,
+    once decoded), the rest of the option (a driver before 2.0.0 reads it as a part of that value).  User names are not
     credentials.
 
     An error of the parsing of the URI is masked further, as a URI that the driver cannot parse can have a
@@ -78,16 +80,26 @@ public:
     */
     DLLLOCAL QoreMongoErrorMask(const char* uri_string, const mongoc_uri_t* uri);
 
-    //! Returns the URI with the values of its credentials replaced by \c QORE_MONGO_MASK
-    /** The password of the user information, the values of the \c tlsCertificateKeyFilePassword and
-        \c sslClientCertificateKeyPassword options and the value of each property of the \c authMechanismProperties
-        option, except those of the properties that never carry secrets, are replaced where they are in the URI, by
-        its structure (not by searching the text for their values, which could also replace other parts of the URI
-        that contain a short credential); option names are compared percent-decoded and in any letter case, and a
-        property whose name and value cannot be told apart, or whose name the driver does not know, is replaced
-        whole.  An empty value is kept.
+    //! Returns a URI that the driver parsed, made from what the driver read, with its credentials replaced by
+    //! \c QORE_MONGO_MASK
+    /** The URI is not the text that was given but the driver's reading of it (qoretechnologies/qore#8944): its
+        scheme, user name, hosts, database and options as the driver keeps them (the options and their names as it
+        stores them, ex: \c appname for \c appName), each percent-encoded but for the unreserved characters.  The
+        password is replaced, and so are the values of the credential options (\c tlsCertificateKeyFilePassword and
+        \c sslClientCertificateKeyPassword, as the driver keeps them), the value of each property of
+        \c authMechanismProperties but those that never carry secrets, and a property whose name the driver does not
+        know, name and value; any other credential that the driver keeps is replaced too.  As the URI is made from the
+        driver's own reading, a text that the driver reads as a credential is never given, however it was written
+        (escapes, percent-encoding, separators in values; text that the driver ignores is not given either).
 
-        @param uri the URI as given
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL static std::string maskParsedUri(const mongoc_uri_t* uri);
+
+    //! Returns a URI text with its credentials replaced: the driver parses it, and maskParsedUri() gives it; a text
+    //! that the driver cannot parse gives only \c QORE_MONGO_MASK (after \c mongodb:// or \c mongodb+srv:// for a
+    //! text with that scheme), and an empty text is empty
+    /** @param uri the URI as given
 
         @throw std::bad_alloc if memory cannot be allocated
     */
@@ -139,6 +151,12 @@ private:
     //! Adds a value to a list, as given and percent-decoded
     DLLLOCAL static void add(std::vector<std::string>& list, const std::string& value);
 
+    //! adds the credentials of a mechanism properties value (authMechanismProperties, or the properties that the
+    //! driver makes of gssapiServiceName): the value of each property that is not public, the name of each property
+    //! that the driver does not know, a part without a ':', and the rest of the value after a value with a ':' (or in
+    //! a value with a '&' or '\' once decoded)
+    DLLLOCAL void addMechanismProperties(const std::string& value);
+
     //! Returns true if the text occurs in the URI, ignoring ASCII case
     DLLLOCAL bool inUri(const std::string& text) const;
 
@@ -172,5 +190,18 @@ DLLLOCAL std::string qore_mongo_mask_log_message(const char* message);
 */
 DLLLOCAL QoreStringNode* qore_mongo_error_desc(const QoreMongoErrorMask* mask, const char* what,
         const bson_error_t& error);
+
+//! Returns true if the driver's structured log would be written unmasked: the library that the module runs with has
+//! a structured log (libmongoc 1.30.0 or later, whose default handler writes warnings, more with MONGODB_LOG_*), and
+//! the module was built with older headers, without its handler of it (qore_mongo_set_structured_log_handler())
+/** @param runtime_major the major version of the library the module runs with (mongoc_get_major_version())
+    @param runtime_minor its minor version (mongoc_get_minor_version())
+    @param built_with_structured_log true if the module was built with headers of libmongoc 1.30.0 or later
+*/
+DLLLOCAL bool qore_mongo_structured_log_unmasked(int runtime_major, int runtime_minor, bool built_with_structured_log);
+
+//! Returns true if the module was built with the headers of libmongoc 1.30.0 or later, so that it sets its handler of
+//! the driver's structured log (qore_mongo_set_structured_log_handler())
+DLLLOCAL bool qore_mongo_built_with_structured_log();
 
 #endif

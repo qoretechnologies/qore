@@ -251,7 +251,63 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         addTestCase("a credential escaped in the structured log's JSON text is masked", \jsonEscapedLogTest());
         addTestCase("the values of public mechanism properties are not masked", \publicPropertyLogTest());
         addTestCase("getUri() gives no credential", \getUriTest());
+        addTestCase("driver versions are compared by their numbers", \versionTest());
         set_return_value(main());
+    }
+
+    #! if the driver's version is the one given or later
+    private static bool driverVersionAtLeast(int major, int minor, int micro) {
+        return versionAtLeast(mongodb_get_driver_version(), major, minor, micro);
+    }
+
+    #! if a version ("major.minor.micro", where a missing part is 0 and a suffix such as "-dev" is ignored) is the one
+    #! given or later
+    private static bool versionAtLeast(string version, int major, int minor, int micro) {
+        *list<*string> parts = (version =~ x/^([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?/);
+        if (!parts) {
+            throw "VERSION-ERROR", sprintf("not a version: %y", version);
+        }
+        list<int> v = map ($1 ?? "0").toInt(), parts;
+        # a missing part is 0
+        while (v.size() < 3) {
+            push v, 0;
+        }
+        return v[0] != major ? v[0] > major : (v[1] != minor ? v[1] > minor : v[2] >= micro);
+    }
+
+    #! versions of two parts, with suffixes and with the numbers of more than one digit are compared by their numbers
+    versionTest() {
+        assertTrue(versionAtLeast("1.30.0", 1, 30, 0));
+        assertFalse(versionAtLeast("1.29.2", 1, 30, 0));
+        assertTrue(versionAtLeast("2.5.10", 2, 5, 9));
+        assertFalse(versionAtLeast("2.5.8", 2, 5, 9));
+        assertTrue(versionAtLeast("2.5.10-dev", 2, 5, 10));
+        assertFalse(versionAtLeast("1.30.0-pre", 1, 30, 1));
+        assertTrue(versionAtLeast("1.30.0-pre", 1, 30, 0));
+        assertTrue(versionAtLeast("2.5", 2, 5, 0));
+        assertFalse(versionAtLeast("2.5", 2, 5, 1));
+        assertTrue(versionAtLeast("2", 1, 99, 99));
+        assertFalse(versionAtLeast("1.9.0", 1, 10, 0));
+        assertThrows("VERSION-ERROR", \MongoDbErrorMaskTest::versionAtLeast(), ("unknown", 1, 0, 0));
+        # the driver's own version is one
+        assertTrue(versionAtLeast(mongodb_get_driver_version(), 1, 0, 0));
+    }
+
+    #! if the driver has a structured log: libmongoc has one from 1.30.0 on (in 1.x and 2.x)
+    private static bool hasStructuredLog() {
+        return driverVersionAtLeast(1, 30, 0);
+    }
+
+    #! with a driver without a structured log, the MONGODB_LOG_* variables turn on no entry: the driver's log of the
+    #! failure goes through the module's handler of its other log, masked; the test is then skipped
+    private checkNoStructuredLog(ErrorMongoServer server, string key) {
+        string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug"});
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertFalse(out =~ /MONGODB_LOG/, "a driver without a structured log wrote an entry");
+        assertTrue(out =~ /endSessions/, "the driver logged no failure");
+        assertFalse(leaks(out), "a log message of the driver has a part of the sentinel");
+        testSkip(sprintf("libmongoc %s has no structured log (it has one from 1.30.0 on)",
+            mongodb_get_driver_version()));
     }
 
     #! a value that occurs in no text of the driver: random letters and digits with a "~" at least every third
@@ -354,8 +410,9 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             }
             if (!ex) {
                 # a URI that the driver accepts: libmongoc before 2.0.0 validates neither the authMechanismProperties
-                # (it parses "AWS_SESSION_TOKEN:<S>,<S>B:x" as two properties) nor the authentication mechanism and
-                # credentials (2.0.0 NEWS): in a child, its client is created, and neither its URI nor a log message
+                # (it parses "AWS_SESSION_TOKEN:<S>,<S>B:x" as two properties; a driver from 2.0.0 on does so too for
+                # a URI without authMechanism: getUriTest()) nor the authentication mechanism and credentials (2.0.0
+                # NEWS): in a child, its client is created, and neither its URI nor a log message
                 # of the driver gives a part of the sentinel; the mechanism is not a credential, and getUri() gives
                 # it as it is, so it has no sentinel there
                 ++accepted;
@@ -372,8 +429,13 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             assertTrue(matches(ex.desc, "^failed to parse MongoDB URI: .*\\(domain [0-9]+, code [0-9]+\\)$"),
                 tmpl + ": the description");
         }
-        # most of the URIs are refused by every driver
-        assertLt(ParseErrors.size() / 2, accepted, "too many URIs were accepted");
+        if (driverVersionAtLeast(2, 0, 0)) {
+            # libmongoc 2.0.0 validates the authentication mechanism, its credentials and its properties
+            assertEq(0, accepted, "a URI was accepted");
+        } else {
+            # most of the URIs are refused by every driver
+            assertLt(ParseErrors.size() / 2, accepted, "too many URIs were accepted");
+        }
     }
 
     parseDescriptionTest() {
@@ -385,7 +447,8 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             MongoClient client(withSentinel("mongodb://host/?sslClientCertificateKeyPassword=<S>"
                 "&tlsCertificateKeyFilePassword=other"));
         }, "conflict");
-        # libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options
+        # libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options (their
+        # NEWS: "Redact URI values in errors and logs"; 1.30.15 and 2.5.8 give both options with their values)
         if (!matches(ex.desc, "canonical name 'tlscertificatekeyfilepassword'")) {
             assertTrue(matches(ex.desc, "'sslclientcertificatekeypassword=\\*\\*\\*'"),
                 "the deprecated option's name is kept");
@@ -500,6 +563,9 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         string key = sentinel + "k";
         ErrorMongoServer server(serverText((key,)));
         on_exit server.stop();
+        if (!hasStructuredLog()) {
+            checkNoStructuredLog(server, key);
+        }
         string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug"});
         assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
         assertTrue(out =~ /^MONGODB_LOG [A-Za-z]+ command \{/m, "the driver wrote no structured log entry");
@@ -559,6 +625,11 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
     #! the structured log gives replies as JSON text, in which a quote and a backslash of a credential are escaped
     jsonEscapedLogTest() {
         string key = sentinel + "q";
+        if (!hasStructuredLog()) {
+            ErrorMongoServer server(serverText((key,)));
+            on_exit server.stop();
+            checkNoStructuredLog(server, key);
+        }
         # the key password ends with a quote and a backslash (%22 and %5C in the URI)
         string raw = key + "\"\\z";
         ErrorMongoServer server("");
@@ -611,52 +682,109 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
     }
 
     #! getUri() gives the URI with each credential masked, and everything else as given
+    #! getUri() gives the URI as the driver read it, made from the driver's parse, with the credentials replaced: no
+    #! part of the sentinel is in it, however the URI was written, and the parts that are not credentials are (the
+    #! option names as the driver keeps them, in lower case)
     getUriTest() {
         string pw = sentinel + "p";
         string key = sentinel + "k";
         string token = sentinel + "t";
-        hash<string, string> cases = {
-            "mongodb://127.0.0.1:27017/?replicaSet=rs": "mongodb://127.0.0.1:27017/?replicaSet=rs",
-            "mongodb://user@127.0.0.1:27017/db": "mongodb://user@127.0.0.1:27017/db",
+        hash<string, list<string>> cases = {
+            "mongodb://127.0.0.1:27017/?replicaSet=rs": ("mongodb://127.0.0.1:27017/", "replicaset=rs"),
+            "mongodb://user@127.0.0.1:27017/db": ("mongodb://user@127.0.0.1:27017/db",),
             sprintf("mongodb://user:%s@127.0.0.1:27017/db?authSource=admin&appName=a", pw):
-                "mongodb://user:***@127.0.0.1:27017/db?authSource=admin&appName=a",
+                ("mongodb://user:***@127.0.0.1:27017/db", "authsource=admin", "appname=a"),
             sprintf("mongodb://user:%s%%40x@h1:27017,h2:27018/?replicaSet=rs", pw):
-                "mongodb://user:***@h1:27017,h2:27018/?replicaSet=rs",
+                ("mongodb://user:***@h1:27017,h2:27018/", "replicaset=rs"),
             # a short password that occurs elsewhere in the URI: only the password is replaced
-            "mongodb://host:host@host/host?appName=host": "mongodb://host:***@host/host?appName=host",
+            "mongodb://host:host@host/host?appName=host": ("mongodb://host:***@host", "/host", "appname=host"),
             # the driver ends the user information at the first '@': a '?' that is not percent-encoded is part of the
             # password; an '@' in the database is not
-            sprintf("mongodb://u:%s?x@127.0.0.1/", pw): "mongodb://u:***@127.0.0.1/",
-            sprintf("mongodb://u:%s?x@127.0.0.1?appName=a", pw): "mongodb://u:***@127.0.0.1?appName=a",
-            sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): "mongodb://u:***@127.0.0.1/db@x",
-            sprintf("mongodb://u:%s@[::1]:27017/", pw): "mongodb://u:***@[::1]:27017/",
+            sprintf("mongodb://u:%s?x@127.0.0.1/", pw): ("mongodb://u:***@127.0.0.1",),
+            sprintf("mongodb://u:%s?x@127.0.0.1/?appName=a", pw): ("mongodb://u:***@127.0.0.1", "appname=a"),
+            # options without a '/' after the hosts: libmongoc before 1.28.0 refuses the URI ("A '/' is required
+            # between the host list and any options"), 1.28.0 and later accept it (1.28.0 NEWS: "Remove required slash
+            # to delimit options in MongoDB URI")
+            sprintf("mongodb://u:%s?x@127.0.0.1?appName=a", pw): ("mongodb://u:***@127.0.0.1", "appname=a"),
+            sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): ("mongodb://u:***@127.0.0.1:27017/db%40x",),
+            sprintf("mongodb://u:%s@[::1]:27017/", pw): ("mongodb://u:***@[::1]:27017/",),
             # the driver separates options with '&' only: a ';' is part of a value
             sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s;tail&appName=a", key):
-                "mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=***&appName=a",
+                ("tlscertificatekeyfilepassword=***", "appname=a"),
+            # an option value with '@' and no user information
+            sprintf("mongodb://127.0.0.1/?appName=a@b&authMechanismProperties=AWS_SESSION_TOKEN:%s", token):
+                ("appname=a%40b", "AWS_SESSION_TOKEN:***"),
+            sprintf("mongodb://127.0.0.1/db?tlsCertificateKeyFilePassword=%s&appName=a@b", key):
+                ("tlscertificatekeyfilepassword=***", "appname=a%40b"),
+            # a '\' escapes the '&' and the '@' after it for a 1.x driver, which reads what follows as a part of the
+            # credential (a 2.x driver ends the value there: the text after it, not a credential, is not the sentinel;
+            # the C++ test checks every part that the driver reads as a credential)
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s\\&appName=tail", token):
+                ("mongodb://127.0.0.1:27017/",),
+            sprintf("mongodb://127.0.0.1/?tlsCertificateKeyFilePassword=%s\\&appName=tail", key):
+                ("mongodb://127.0.0.1:27017/",),
+            sprintf("mongodb://u:%s\\@rest@127.0.0.1/", pw): ("mongodb://u:***@",),
             # an encoded ',' in a public property's value starts another property, after the driver decodes them
             sprintf("mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:x%%2CAWS_SESSION_TOKEN:%s", token):
-                "mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:***",
-            # an encoded ':' in a name: the driver reads the session token "<token>:x"
+                ("mongodb://127.0.0.1:27017/",),
+            # without authMechanism, every driver accepts a property of a name that it does not know: a token with a
+            # ',' is two properties, the second named with a part of the token, which is masked whole
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s,%sB:x", token, token):
+                ("AWS_SESSION_TOKEN:***",),
+            # a driver before 2.0.0 reads a value with a ':' up to the end of the option, the public property after it
+            # included
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s:x,SERVICE_NAME:pub", token):
+                ("AWS_SESSION_TOKEN:***",),
+            # a part without ':' and a public property after it are one property of a name that a 1.x driver does not
+            # know
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s,%sZ,SERVICE_NAME:x", token,
+                token):
+                ("AWS_SESSION_TOKEN:***",),
+            # every driver reads gssapiServiceName as the properties "SERVICE_NAME:<value>"
+            sprintf("mongodb://127.0.0.1/?gssapiServiceName=svc,AWS_SESSION_TOKEN:%s", token):
+                ("SERVICE_NAME:svc", "AWS_SESSION_TOKEN:***"),
+            # a '&' or '\' once decoded: a driver before 2.0.0 reads a value up to the end of the option after a '&',
+            # and a '\' escapes the ',' after it (a driver from 2.0.0 on may refuse the URI)
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s%%26x,SERVICE_NAME:pub", token):
+                ("AWS_SESSION_TOKEN:***",),
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s%%5C,SERVICE_NAME:pub", token):
+                ("AWS_SESSION_TOKEN:***",),
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN:%s\\,SERVICE_NAME:pub", token):
+                ("AWS_SESSION_TOKEN:***",),
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=AWS_SESSION_TOKEN%%3A%s:x,SERVICE_NAME:pub", token):
+                ("mongodb://127.0.0.1:27017/",),
             sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN%%3A%s:x",
                 token):
-                "mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=***",
-            sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s&appName=a", key):
-                "mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=***&appName=a",
-            sprintf("mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=%s", key):
-                "mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=***",
+                ("authmechanism=MONGODB-AWS",),
+            sprintf("mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=%s", key): ("=***", "tls=false"),
             sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:%s",
                 token):
-                "mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***",
+                ("authmechanism=MONGODB-AWS", "AWS_SESSION_TOKEN:***"),
             "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
-                "CANONICALIZE_HOST_NAME:true":
-                "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
-                "CANONICALIZE_HOST_NAME:true",
+                "CANONICALIZE_HOST_NAME:true": ("mongodb://u@127.0.0.1:27017/", "authmechanism=GSSAPI",
+                "SERVICE_NAME:svc", "CANONICALIZE_HOST_NAME:true"),
         };
         foreach hash<auto> i in (cases.pairIterator()) {
-            MongoClient client(i.key);
+            # the label never gives the sentinel
+            string label = replace(i.key, sentinel, "<S>");
+            MongoClient client;
+            try {
+                client = new MongoClient(i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                # only the URI without a '/' before its options, and only by a driver before 1.28.0, and a URI with a
+                # '&' or '\' in its mechanism properties or options, or with an '@' in an option value and no user
+                # information, by a driver from 2.0.0 on, may be refused, with no part of the credential
+                assertTrue((i.key =~ /@127\.0\.0\.1\?appName=a$/ && !driverVersionAtLeast(1, 28, 0))
+                    || (i.key =~ /(%26|%5C|\\|appName=a@b)/ && driverVersionAtLeast(2, 0, 0)),
+                    "a URI is refused: " + label);
+                assertFalse(leaks(ex.desc), "the refusal gives a part of the sentinel: " + label);
+                continue;
+            }
             string uri = client.getUri();
-            assertFalse(leaks(uri), "getUri() gives a part of the sentinel");
-            assertEq(i.value, uri);
+            assertFalse(leaks(uri), "getUri() gives a part of the sentinel: " + label);
+            foreach string part in (i.value) {
+                assertTrue(uri.lwr().find(part.lwr()) >= 0, sprintf("%s: getUri() has no %y", label, part));
+            }
         }
     }
 

@@ -77,6 +77,9 @@ void qore_mongo_set_log_handler() {
     mongoc_log_set_handler(qore_mongoc_log_handler, nullptr);
 }
 
+// the driver's structured log (mongoc_structured_log_*, MONGODB_LOG_*) exists from libmongoc 1.30.0 on, in 1.x and in
+// 2.x; an older driver has none, and all of its log messages go through the handler set above, which masks them
+#if MONGOC_CHECK_VERSION(1, 30, 0)
 namespace {
 //! holds a BSON document of the driver and frees it (bson_t is aligned, so std::unique_ptr cannot hold it without
 //! a warning)
@@ -243,7 +246,10 @@ void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_ent
 }
 }
 
+#endif
+
 bool qore_mongo_set_structured_log_handler(mongoc_client_t* client) {
+#if MONGOC_CHECK_VERSION(1, 30, 0)
     // the levels and the length of documents that the environment gives, as libmongoc's default options have them
     std::unique_ptr<mongoc_structured_log_opts_t, StructuredLogOptsDeleter> opts(mongoc_structured_log_opts_new());
     if (!opts) {
@@ -253,6 +259,11 @@ bool qore_mongo_set_structured_log_handler(mongoc_client_t* client) {
     mongoc_structured_log_opts_set_max_document_length_from_env(opts.get());
     mongoc_structured_log_opts_set_handler(opts.get(), qore_mongo_structured_log_handler, nullptr);
     return mongoc_client_set_structured_log_opts(client, opts.get());
+#else
+    // no structured log to mask
+    (void)client;
+    return true;
+#endif
 }
 
 //! the stream type of the module's socket stream; libmongoc's own types are small numbers

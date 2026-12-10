@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
+#include <strings.h>
 
 namespace {
 
@@ -208,16 +210,16 @@ void parseErrorsKeepNames() {
     require(!uri2.uri, "conflicting key passwords are accepted");
     QoreMongoErrorMask mask2(str.c_str(), nullptr);
     desc = describe(mask2, "parse", uri2.error, true);
-#if MONGOC_CHECK_VERSION(2, 5, 9) || (MONGOC_MAJOR_VERSION == 1 && MONGOC_CHECK_VERSION(1, 30, 16))
-    // libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options
-    require(desc.find("canonical name 'tlscertificatekeyfilepassword'") != std::string::npos,
-        "the canonical option's name is masked: " + desc);
-#else
-    require(desc.find("sslclientcertificatekeypassword=" QORE_MONGO_MASK) != std::string::npos,
-        "the deprecated option's name is masked: " + desc);
-    require(desc.find("tlscertificatekeyfilepassword=" QORE_MONGO_MASK) != std::string::npos,
-        "the canonical option's name or value is not masked: " + desc);
-#endif
+    // libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options (their
+    // NEWS: "Redact URI values in errors and logs"; 1.30.15 and 2.5.8 give both options with their values); either
+    // text is accepted, not chosen by the version, as a patch release of another series can have either
+    require(!containsNoCase(desc, sentinel), "the conflict's description has the sentinel: " + desc);
+    if (desc.find("canonical name 'tlscertificatekeyfilepassword'") == std::string::npos) {
+        require(desc.find("sslclientcertificatekeypassword=" QORE_MONGO_MASK) != std::string::npos,
+            "the deprecated option's name is masked: " + desc);
+        require(desc.find("tlscertificatekeyfilepassword=" QORE_MONGO_MASK) != std::string::npos,
+            "the canonical option's name or value is not masked: " + desc);
+    }
 
     str = withSentinel("<S>://host/");
     Uri uri3(str);
@@ -470,76 +472,197 @@ void mechanismProperties() {
 }
 
 // the URI that MongoClient::getUri() gives: the credentials are replaced by its structure, everything else is kept
-void maskedUris() {
-    const std::pair<std::string, std::string> cases[] = {
-        {"mongodb://host", "mongodb://host"},
-        {"mongodb://user:pw@host:27017/db?authSource=admin", "mongodb://user:***@host:27017/db?authSource=admin"},
-        // a short password that occurs elsewhere in the URI: only the password is replaced
-        {"mongodb://host:host@host/host?appName=host", "mongodb://host:***@host/host?appName=host"},
-        {"mongodb://user@host:27017/", "mongodb://user@host:27017/"},
-        {"mongodb://user:@host/", "mongodb://user:@host/"},
-        // the user information ends at the first '@', as the driver reads it (password "p", host "w@host"); a '?' in a
-        // password that is not percent-encoded is part of it; an '@' in the database is not; the driver rejects a '/'
-        // that is not percent-encoded in a password, which is masked all the same
-        {"mongodb://user:p@w@host/", "mongodb://user:***@w@host/"},
-        {"mongodb://u:pa?ss@host/", "mongodb://u:***@host/"},
-        {"mongodb://u:p?w@host?tls=false", "mongodb://u:***@host?tls=false"},
-        {"mongodb://u:p/w@host/", "mongodb://u:***@host/"},
-        {"mongodb://u:pw@host/db@x", "mongodb://u:***@host/db@x"},
-        // IPv6 hosts: their ':' is not a password separator
-        {"mongodb://[::1]:27017/", "mongodb://[::1]:27017/"},
-        {"mongodb://u@[::1]:27017/", "mongodb://u@[::1]:27017/"},
-        {"mongodb://u:pw@[::1]:27017/", "mongodb://u:***@[::1]:27017/"},
-        {"mongodb://user:p%40w@h1,h2:27018/?replicaSet=rs", "mongodb://user:***@h1,h2:27018/?replicaSet=rs"},
-        {"mongodb+srv://u:pw@cluster.example.com/", "mongodb+srv://u:***@cluster.example.com/"},
-        {"mongodb://host/?tls=true&tlsCertificateKeyFilePassword=kp&appName=a",
-            "mongodb://host/?tls=true&tlsCertificateKeyFilePassword=***&appName=a"},
-        // names in any case and percent-encoded; the driver separates options with '&' only: a ';' is part of a value
-        {"mongodb://host/?TLSCERTIFICATEKEYFILEPASSWORD=kp&sslClientCertificateKeyPassword=kp2",
-            "mongodb://host/?TLSCERTIFICATEKEYFILEPASSWORD=***&sslClientCertificateKeyPassword=***"},
-        {"mongodb://host/?tlsCertificateKeyFilePassword=abc;defgh&appName=a",
-            "mongodb://host/?tlsCertificateKeyFilePassword=***&appName=a"},
-        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:abc;defghi",
-            "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:***"},
-        {"mongodb://host/?tlsCertificateKeyFilePassword=a=b", "mongodb://host/?tlsCertificateKeyFilePassword=***"},
-        {"mongodb://host/?tlsCertificateKeyFile%50assword=kp", "mongodb://host/?tlsCertificateKeyFile%50assword=***"},
-        {"mongodb://host/?tlsCertificateKeyFilePassword=", "mongodb://host/?tlsCertificateKeyFilePassword="},
-        {"mongodb://host/?tlsCertificateKeyFilePassword", "mongodb://host/?tlsCertificateKeyFilePassword"},
-        // authMechanismProperties: public properties are kept, all others are replaced, also one without a ':'
-        {"mongodb://u@host/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
-            "CANONICALIZE_HOST_NAME:true,SERVICE_REALM:realm",
-            "mongodb://u@host/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
-            "CANONICALIZE_HOST_NAME:true,SERVICE_REALM:realm"},
-        {"mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:tok,service_name:s",
-            "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***,service_name:s"},
-        {"mongodb://host/?authMechanismProperties=secret,ENVIRONMENT:azure,X:",
-            "mongodb://host/?authMechanismProperties=***,ENVIRONMENT:azure,***"},
-        // a property that the driver does not know is replaced with its name: a driver before 2.0.0 reads a token
-        // with a ',' as two properties, the second named with a part of the token
-        {"mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:to~k1,en~k2:x",
-            "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***,***"},
-        {"mongodb://host/?authMechanismProperties=SERVICE%5FNAME:svc,TOKEN%3Avalue",
-            "mongodb://host/?authMechanismProperties=SERVICE%5FNAME:svc,***"},
-        // the driver separates the properties after decoding them: an encoded ',' in a public value can start a
-        // secret property
-        {"mongodb://host/?authMechanismProperties=SERVICE_NAME:x%2CAWS_SESSION_TOKEN:secret",
-            "mongodb://host/?authMechanismProperties=SERVICE_NAME:***"},
-        // an encoded ':' or ',' in a name: the driver reads the value or another property in it
-        {"mongodb://u:pw@h/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN%3Asecret:x",
-            "mongodb://u:***@h/?authMechanism=MONGODB-AWS&authMechanismProperties=***"},
-        {"mongodb://h/?authMechanismProperties=FOO:a,SERVICE_REALM%2CAWS_SESSION_TOKEN%3Atok:z",
-            "mongodb://h/?authMechanismProperties=***,***"},
-        // an empty query
-        {"mongodb://user:pw@host/?", "mongodb://user:***@host/?"},
-        // a text without a scheme is replaced whole
-        {"user:pw@host", "***"},
-        {"", ""},
-    };
-    for (const auto& c : cases) {
-        std::string masked = QoreMongoErrorMask::maskUri(c.first);
-        require(masked == c.second, "maskUri(\"" + c.first + "\") gives \"" + masked + "\", expected \"" + c.second
-            + "\"");
+// the credential-bearing values that the driver parsed from a URI: the password, the credential options and every
+// value of authMechanismProperties that is not public, with the name of each property that the driver does not know
+std::vector<std::string> parsedCredentialValues(const mongoc_uri_t* uri) {
+    std::vector<std::string> rv;
+    if (const char* pw = mongoc_uri_get_password(uri)) {
+        rv.push_back(pw);
     }
+    for (const char* option : {MONGOC_URI_TLSCERTIFICATEKEYFILEPASSWORD, MONGOC_URI_SSLCLIENTCERTIFICATEKEYPASSWORD}) {
+        if (const char* value = mongoc_uri_get_option_as_utf8(uri, option, nullptr)) {
+            rv.push_back(value);
+        }
+    }
+    bson_t props;
+    if (mongoc_uri_get_mechanism_properties(uri, &props)) {
+        bson_iter_t iter;
+        if (bson_iter_init(&iter, &props)) {
+            const char* public_names[] = {"service_name", "service_realm", "service_host", "canonicalize_host_name",
+                "environment", "token_resource"};
+            while (bson_iter_next(&iter)) {
+                std::string key = bson_iter_key(&iter);
+                bool is_public = false;
+                for (const char* p : public_names) {
+                    is_public = is_public || !strcasecmp(key.c_str(), p);
+                }
+                if (!is_public && BSON_ITER_HOLDS_UTF8(&iter)) {
+                    rv.push_back(bson_iter_utf8(&iter, nullptr));
+                }
+                if (!is_public && strcasecmp(key.c_str(), "aws_session_token")) {
+                    rv.push_back(key);
+                }
+            }
+        }
+        bson_destroy(&props);
+    }
+    return rv;
+}
+
+// getUri(): the URI as the driver read it, with its credentials replaced (QoreMongoErrorMask::maskUri() parses it and
+// gives what maskParsedUri() makes of it); each row: the URI, the credential texts that must not be given, and texts
+// that must be (compared in lower case, as the driver keeps option names in lower case)
+struct MaskedUriCase {
+    const char* uri;
+    std::vector<std::string> secrets;
+    std::vector<std::string> kept;
+};
+
+bool containsCi(const std::string& text, const std::string& part) {
+    return containsNoCase(text, part);
+}
+
+void maskedUris() {
+    const MaskedUriCase cases[] = {
+        {"mongodb://host", {}, {"mongodb://host"}},
+        {"mongodb://user:pw~x1@host:27017/db?authSource=admin", {"pw~x1"},
+            {"mongodb://user:***@host:27017/db", "authsource=admin"}},
+        // a short password that occurs elsewhere in the URI: only the password is replaced
+        {"mongodb://host:host@host/host?appName=host", {}, {"mongodb://host:***@host", "/host", "appname=host"}},
+        {"mongodb://user@host:27017/", {}, {"mongodb://user@host:27017/"}},
+        {"mongodb://u:pa~ss9@[::1]:27017/", {"pa~ss9"}, {"mongodb://u:***@[::1]:27017/"}},
+        {"mongodb://user:p%40w~q7@h1,h2:27018/?replicaSet=rs", {"w~q7", "p@w"}, {"user:***@", "replicaset=rs"}},
+        {"mongodb://host/?tls=true&tlsCertificateKeyFilePassword=kp~zz1&appName=a", {"kp~zz1"},
+            {"tlscertificatekeyfilepassword=***", "appname=a"}},
+        {"mongodb://host/?TLSCERTIFICATEKEYFILEPASSWORD=kp~zz2", {"kp~zz2"}, {"=***"}},
+        {"mongodb://host/?sslClientCertificateKeyPassword=kp~zz3", {"kp~zz3"}, {"=***"}},
+        {"mongodb://host/?tlsCertificateKeyFilePassword=abc;defgh&appName=a", {"abc;defgh", "defgh"},
+            {"appname=a"}},
+        {"mongodb://u@host/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
+            "CANONICALIZE_HOST_NAME:true,SERVICE_REALM:realm", {},
+            {"authmechanism=GSSAPI", "SERVICE_NAME:svc", "SERVICE_REALM:realm"}},
+        {"mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:to~k0", {"to~k0"},
+            {"AWS_SESSION_TOKEN:***"}},
+        // a property that the driver does not know is replaced whole: a token with a ',' is two properties for a
+        // driver before 2.0.0, and for any driver without authMechanism
+        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:to~k1,en~k2:x", {"to~k1", "en~k2"}, {}},
+        // what a driver reads as a value with a ':' or a '&', or after a '\', is all a credential
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:a~1:b~2,SERVICE_NAME:xy~3", {"a~1", "b~2"}, {}},
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~k3%26x,SERVICE_NAME:y", {"to~k3"}, {}},
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~k4\\,SERVICE_NAME:y", {"to~k4"}, {}},
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN%3Ato~k5:x,SERVICE_NAME:y", {"to~k5"}, {}},
+        {"mongodb://h/?gssapiServiceName=svc,AWS_SESSION_TOKEN:to~k6", {"to~k6"}, {"SERVICE_NAME:svc"}},
+        // an option value with '@' and no user information: the options are masked all the same
+        {"mongodb://h/?appName=a@b&authMechanismProperties=AWS_SESSION_TOKEN:to~k7", {"to~k7"}, {"appname=a%40b"}},
+        {"mongodb://h/db?tlsCertificateKeyFilePassword=pw~k8&appName=a@b", {"pw~k8"}, {"appname=a%40b"}},
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~k9&appName=a@b", {"to~k9"}, {"appname=a%40b"}},
+        // a '\' escapes the '&' and the '@' after it for a 1.x driver: what follows is then a part of the value that
+        // it reads (a 2.x driver ends the value there); the parts that the driver reads as credentials are checked
+        // below whatever the driver
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~ka\\&appName=ta~il", {"to~ka"}, {}},
+        {"mongodb://h/?tlsCertificateKeyFilePassword=pw~kb\\&appName=ta~ib", {"pw~kb"}, {}},
+        {"mongodb://u:pw~kc\\@re~st@h/", {"pw~kc"}, {}},
+        // a part without ':' and a public property after it: one property of a name that a 1.x driver does not
+        // know
+        {"mongodb://h/?authMechanismProperties=AWS_SESSION_TOKEN:to~kd,Zb~1,SERVICE_NAME:xs~2", {"to~kd", "Zb~1"},
+            {}},
+        // a text that the driver cannot parse is given as its scheme only
+        {"mongodb://user:pw~ke@host:notaport/", {"pw~ke", "notaport", "user"}, {"mongodb://***"}},
+        {"user:pw~kf@host", {"pw~kf"}, {"***"}},
+    };
+    for (const MaskedUriCase& c : cases) {
+        std::string masked = QoreMongoErrorMask::maskUri(c.uri);
+        for (const std::string& secret : c.secrets) {
+            require(!containsCi(masked, secret), std::string("maskUri(\"") + c.uri + "\") gives a credential: \""
+                + masked + "\"");
+        }
+        // a URI that this driver does not parse (ex: libmongoc 2.x refuses an '@' in an option value without user
+        // information) is given as its scheme only
+        Uri uri(c.uri);
+        if (!uri.uri) {
+            require(masked == "mongodb://***" || masked == "mongodb+srv://***" || masked == "***",
+                std::string("maskUri(\"") + c.uri + "\"), which the driver does not parse, gives \"" + masked + "\"");
+            continue;
+        }
+        // no credential-bearing value that this driver parsed is given: those of the rows have a '~' (a short
+        // password that is also the host, as above, is given as the host)
+        for (const std::string& v : parsedCredentialValues(uri.uri)) {
+            require(v.find('~') == std::string::npos || !containsCi(masked, v), std::string("maskUri(\"") + c.uri
+                + "\") gives a credential that the driver parsed: \"" + masked + "\"");
+        }
+        for (const std::string& kept : c.kept) {
+            require(containsCi(masked, kept), std::string("maskUri(\"") + c.uri + "\") gives \"" + masked
+                + "\", without \"" + kept + "\"");
+        }
+    }
+    require(QoreMongoErrorMask::maskUri("").empty(), "the mask of an empty URI is not empty");
+}
+
+// the characters of the atoms of the corpus below: the check takes the parts of a parsed credential that are made of
+// them, so that the words of the URI around the atoms (option and property names) are not taken for credentials
+bool isAtomChar(char c) {
+    return strchr("qxjz0123456789~", c) && c;
+}
+
+// a deterministic corpus of URIs built from credential atoms and the separators and escapes that the driver reads
+// specially; for each URI that the driver parses, no part of 4 or more characters of a run of atom characters in a
+// credential-bearing value that the driver parsed (see parsedCredentialValues()) may be in maskUri(); for one that it
+// does not parse, nothing but the scheme is given
+void maskedUriCorpus() {
+    const std::vector<std::string> joins = {"", ",", ":", "%26", "%5C", "\\", "%2C", "%3A", "@", "\\&", "&",
+        ",SERVICE_NAME:", ",Zb", "%40", "\\@", "=", ";"};
+    const std::vector<std::string> atoms = {"qx1~zj", "zq2~xj", "jx3~qz"};
+    std::vector<std::string> values;
+    for (const std::string& j1 : joins) {
+        for (const std::string& j2 : joins) {
+            values.push_back(atoms[0] + j1 + atoms[1] + j2 + atoms[2]);
+        }
+    }
+    // the user information has atoms of its own, so that a credential atom is never also in a value that the driver
+    // reads as public (a public property after a ',' is one)
+    const std::vector<std::string> prefixes = {"mongodb://h/", "mongodb://u:qq9~xx@h/db",
+        "mongodb://u:qq9~xx\\@zz8~jj@h/", "mongodb://h/?appName=a@b&"};
+    const std::vector<std::string> options = {"authMechanismProperties=AWS_SESSION_TOKEN:",
+        "authMechanismProperties=", "tlsCertificateKeyFilePassword=", "gssapiServiceName=svc,AWS_SESSION_TOKEN:",
+        "authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:"};
+    const std::vector<std::string> suffixes = {"", "&appName=a@b", "&appName=pub-name"};
+    size_t parsed = 0, total = 0;
+    for (const std::string& prefix : prefixes) {
+        for (const std::string& option : options) {
+            for (const std::string& value : values) {
+                for (const std::string& suffix : suffixes) {
+                    std::string str = prefix + (prefix.back() == '&' ? "" : "?") + option + value + suffix;
+                    ++total;
+                    std::string masked = QoreMongoErrorMask::maskUri(str);
+                    Uri uri(str);
+                    if (!uri.uri) {
+                        require(masked == "mongodb://***", "the mask of an unparsed URI is not its scheme only: "
+                            + masked);
+                        continue;
+                    }
+                    ++parsed;
+                    for (const std::string& v : parsedCredentialValues(uri.uri)) {
+                        // each run of atom characters of 4 or more, and each of its parts of 4 characters
+                        for (size_t i = 0; i < v.size(); ) {
+                            size_t j = i;
+                            while (j < v.size() && isAtomChar(v[j])) {
+                                ++j;
+                            }
+                            for (size_t k = i; j - i >= 4 && k + 4 <= j; ++k) {
+                                require(masked.find(v.substr(k, 4)) == std::string::npos,
+                                    "maskUri() gives a part of a credential (" + v.substr(k, 4) + ") of \"" + str
+                                    + "\": \"" + masked + "\"");
+                            }
+                            i = j > i ? j : i + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    require(parsed > total / 4, "too few URIs of the corpus were parsed: " + std::to_string(parsed) + " of "
+        + std::to_string(total));
+    std::printf("corpus: %zu URIs, %zu parsed by libmongoc %s\n", total, parsed, mongoc_get_version());
 }
 
 // the mask of a URI that is not parsed yet (for the driver's warnings while it parses it) has the credentials as the
@@ -552,6 +675,18 @@ void unparsedCredentials() {
         {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:tok;tail", "tok;tail"},
         // the name of a property that the driver does not know: a part of a token with a ','
         {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:to~k1,en~k2:va~l3", "en~k2"},
+        // a part of a token with a ',' and without a ':'
+        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:ab~c1,de~fgh", "de~fgh"},
+        // the properties that the driver makes of gssapiServiceName
+        {"mongodb://host/?gssapiServiceName=svc,AWS_SESSION_TOKEN:to~k9x", "to~k9x"},
+        // a '&' or '\' once decoded: a value takes the rest of the option (a driver before 2.0.0)
+        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:tA~1%26tB~2,SERVICE_NAME:tC~3",
+            "tA~1&tB~2,SERVICE_NAME:tC~3"},
+        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:tA~1\\,SERVICE_NAME:tC~3",
+            "tA~1\\,SERVICE_NAME:tC~3"},
+        // a value with a ':' takes the rest of the option (a driver before 2.0.0)
+        {"mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:tA~1:tB~2,SERVICE_NAME:tC~3",
+            "tA~1:tB~2,SERVICE_NAME:tC~3"},
         // the options start after the user information, which can have a '?'
         {"mongodb://u:p?w@h/?tlsCertificateKeyFilePassword=s2~xyz", "s2~xyz"},
     };
@@ -560,6 +695,44 @@ void unparsedCredentials() {
         std::string masked = mask.mask(("text [" + c.second + "] end").c_str());
         require(masked == "text [***] end", "the unparsed mask of \"" + c.first + "\" gives \"" + masked + "\"");
     }
+}
+
+// the mask of a parsed URI alone (the driver's properties): the name of a property that the driver does not know is
+// masked; a URI without authMechanism, which every driver accepts with such a name
+void parsedCredentials() {
+    Uri uri("mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:to~k1,en~k2:va~l3");
+    require(uri.uri != nullptr, std::string("the URI does not parse: ") + uri.error.message);
+    QoreMongoErrorMask mask("", uri.uri);
+    for (const char* secret : {"to~k1", "en~k2", "va~l3"}) {
+        std::string masked = mask.mask((std::string("text [") + secret + "] end").c_str());
+        require(masked == "text [***] end", std::string("the parsed mask of ") + secret + " gives \"" + masked + "\"");
+    }
+}
+
+// a module built without the handler of the structured log (headers before 1.30.0) and run with a library that has
+// one (1.30.0 or later) would leave the driver's structured log unmasked: the module refuses to load then
+void structuredLogMismatch() {
+    struct Case {
+        int major;
+        int minor;
+        bool built;
+        bool unmasked;
+    };
+    const Case cases[] = {
+        {1, 26, false, false}, {1, 29, false, false}, {1, 30, false, true}, {1, 31, false, true}, {2, 0, false, true},
+        {2, 5, false, true}, {1, 30, true, false}, {2, 5, true, false}, {3, 0, false, true},
+    };
+    for (const Case& c : cases) {
+        require(qore_mongo_structured_log_unmasked(c.major, c.minor, c.built) == c.unmasked,
+            "the structured log of libmongoc " + std::to_string(c.major) + "." + std::to_string(c.minor)
+            + (c.built ? " with" : " without") + " the module's handler");
+    }
+    // the library that this test runs with, and the headers it was built with: never unmasked, as the module is
+    // built with the headers of the library it runs with here
+    require(qore_mongo_built_with_structured_log() == MONGOC_CHECK_VERSION(1, 30, 0),
+        "the module's build flag does not follow the headers it was built with");
+    require(!qore_mongo_structured_log_unmasked(mongoc_get_major_version(), mongoc_get_minor_version(),
+        qore_mongo_built_with_structured_log()), "the structured log of this build is unmasked");
 }
 
 // with no mask, only the domain and code are given
@@ -587,7 +760,10 @@ int main() {
         jsonEscapedCredentials();
         mechanismProperties();
         maskedUris();
+        maskedUriCorpus();
         unparsedCredentials();
+        parsedCredentials();
+        structuredLogMismatch();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "FAIL after %u checks: %s\n", checks, error.what());
         status = 1;

@@ -122,9 +122,9 @@ public:
         if (!uri) {
             return nullptr;
         }
-        // the URI given to the constructor, which was checked and converted to UTF-8; its credentials are not given
-        // (qoretechnologies/qore#8944)
-        return new QoreStringNode(QoreMongoErrorMask::maskUri(mongoc_uri_get_string(uri)), QCS_UTF8);
+        // the URI as the driver read it, with its credentials replaced: made from the driver's parse, so that a text
+        // that the driver reads as a credential is never given, however it was written (qoretechnologies/qore#8944)
+        return new QoreStringNode(QoreMongoErrorMask::maskParsedUri(uri), QCS_UTF8);
     }
 
     //! Returns the mask of the driver's error texts
