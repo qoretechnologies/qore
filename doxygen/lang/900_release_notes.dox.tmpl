@@ -3981,6 +3981,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref openapi3intro "OpenApi3" 1.1 and @ref swaggerintro "Swagger" 2.7: a deserialized schema reads the files of
+      its external references only if trusted code of this process serialized and deserializes it (see
+      @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences" in RestSchemaValidator 2.6;
+      <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
+
     - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
       @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
       @ref Qore::RE_Global "RE_Global" at the end of the whole match instead of the last capture, and advance empty

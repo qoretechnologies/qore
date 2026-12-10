@@ -61,7 +61,7 @@
 %requires json
 
 module RestSchemaValidator {
-    version = "2.5";
+    version = "2.6";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -108,6 +108,12 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
+    - added @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences", which keeps the
+      external references of a schema document and restores them from serialized data only if trusted code of the
+      same process serialized and deserializes it (<a href="https://github.com/qoretechnologies/qore/issues/9182">issue
+      9182</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
     - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
@@ -406,6 +412,209 @@ public namespace RestSchemaValidator {
                 throw ex.err, sprintf("an object of class '%s' cannot store a cache that it builds for this caller: a process-wide registration accepted the object, but it is not shared, so the code of its class gets no update scope and the cache is checked as a change of a registered object, which refuses it (qore#8934); the module shares the objects that code that is not restricted (and that does not act for restricted code) creates, so create the document with such code, or do not register it: %s", obj.className(), ex.desc), ex.arg;
             }
             rethrow;
+        }
+    }
+
+    #! The external references that a schema document names itself, with the permissions of the code that built it
+    /** A schema reads the files of the external references that its document names (also in the files of those
+        references) with the permissions of the code that built it, also when it resolves a reference later for
+        other code, such as the code that the host lends the schema to; a reference that other code gives to a method
+        of the schema is read only if that code may read the file itself (qore#6980).
+
+        Serialized data of a schema holds the references of its document and whether its builder could read files.
+        Deserialized data is trusted only if trusted code (code that is not sandboxed, does not act for sandboxed code
+        and is not restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain) of the same process
+        serialized a schema that trusted code built, and trusted code deserializes it; the data then carries a seal
+        that only this module can make.  Other deserialized data restores no references and reads no files: every
+        external reference of the schema that is not already resolved raises \c PERMISSION-DENIED, whatever code
+        resolves it, so data that other code produced cannot name files for the deserializing code to read
+        (qore#9182).
+
+        @note Serialized data is trusted only in the process that serialized it: data persisted and deserialized in
+        another process reads no files of its external references; such a schema must be built again from its
+        document
+
+        @since RestSchemaValidator 2.6
+    */
+    public final class RestSchemaExternalReferences inherits Qore::Serializable {
+        #! The version of the seal of serialized data
+        const SealVersion = "qore-rest-schema-ext-refs-1";
+
+        private:internal {
+            #! The schema format of the document, as given by the schema
+            string format;
+
+            #! The identity of the document (the hash of its source)
+            string doc_hash;
+
+            #! The external references that the document names
+            hash<string, bool> refs = {};
+
+            #! True if the code that built the schema, or deserialized trusted data of it, may read local files
+            transient bool files_allowed = False;
+
+            #! True if trusted code built the schema, or deserialized trusted data of it: only then is it sealed when
+            #! trusted code serializes it
+            transient bool trusted = False;
+
+            #! True if the references were restored from serialized data
+            transient bool restored = False;
+
+            #! The key of the seals of this process, which only this class reads; never serialized
+            static binary key = get_random_bytes(32);
+        }
+
+        #! Creates the references of a document that the calling code builds
+        /** @param format the schema format of the document, which a seal covers (ex: \c "OpenApi3")
+            @param doc_hash the identity of the document (the hash of its source), which a seal covers
+            @param refs the external references that the document names
+        */
+        constructor(string format, string doc_hash, hash<string, bool> refs) {
+            self.format = format;
+            self.doc_hash = doc_hash;
+            self.refs = refs;
+            files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+            trusted = RestSchemaExternalReferences::callerTrusted();
+            # shared like the other objects of a schema that trusted code creates (qore#6843)
+            AbstractObjectBase::markShared(self);
+        }
+
+        #! Returns references of a document that read no files and are never sealed
+        /** A schema that restores no trusted references from serialized data uses them
+
+            @param format the schema format of the document (ex: \c "OpenApi3")
+            @param doc_hash the identity of the document (the hash of its source)
+        */
+        static RestSchemaExternalReferences getUntrusted(string format, string doc_hash) {
+            RestSchemaExternalReferences rv(format, doc_hash, {});
+            rv.files_allowed = False;
+            rv.trusted = False;
+            rv.restored = True;
+            return rv;
+        }
+
+        #! A copy reads files only if the copied references do and the code that copies them may read files, and is
+        #! trusted only if they are and the code that copies them is trusted
+        copy(RestSchemaExternalReferences old) {
+            files_allowed = old.files_allowed && !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+            trusted = old.trusted && RestSchemaExternalReferences::callerTrusted();
+            # a copy that restricted code makes is refused for that code's restriction
+            restored = old.restored && trusted;
+            AbstractObjectBase::markShared(self);
+        }
+
+        #! Returns @ref True if the document names the given external reference itself
+        bool isOwn(string ref) {
+            return refs{ref} ?? False;
+        }
+
+        #! Adds the external references that the file of one of the document's own references names
+        /** Called when the file of an own reference is read: its references are the document's as well
+        */
+        addOwn(hash<string, bool> new_refs) {
+            # one key at a time: a concurrent resolution adds its own
+            map refs{$1} = True, keys new_refs;
+        }
+
+        #! Returns @ref True if the files of the document's own references may be read
+        bool filesAllowed() {
+            return files_allowed;
+        }
+
+        #! Returns @ref True if trusted code built the schema or deserialized trusted data of it
+        bool isTrusted() {
+            return trusted;
+        }
+
+        #! Returns why the files of the external references cannot be read, if filesAllowed() is @ref False
+        string getFileRefusalReason() {
+            if (!restored) {
+                return "the code that created the schema is restricted from the FILESYSTEM functional domain";
+            }
+            return trusted
+                ? "the code that deserialized the schema is restricted from the FILESYSTEM functional domain"
+                : "the schema was restored from serialized data that is not trusted: only data that trusted code of "
+                    "this process serialized and deserializes reads the files of its external references (qore#9182)";
+        }
+
+        #! Returns @ref True if these are the references of the given document
+        /** A schema that restores references of another document from serialized data restores none
+        */
+        bool isForDocument(string format, string doc_hash) {
+            return self.format == format && self.doc_hash == doc_hash;
+        }
+
+        #! Serializes the references, with a seal if trusted code serializes trusted references
+        private:internal hash<auto> serializeMembers(*hash<auto> members) {
+            list<string> ref_list = sort(keys refs);
+            hash<auto> rv = {
+                "format": format,
+                "doc_hash": doc_hash,
+                "refs": ref_list,
+                "files": files_allowed,
+            };
+            if (trusted && RestSchemaExternalReferences::callerTrusted()) {
+                rv.seal = RestSchemaExternalReferences::getSeal(format, doc_hash, ref_list, files_allowed);
+            }
+            return rv;
+        }
+
+        #! Restores the references only from sealed data that trusted code deserializes; other data restores none
+        private:internal deserializeMembers(*hash<auto> members) {
+            *string fmt = members.format.typeCode() == NT_STRING ? members.format : NOTHING;
+            *string dh = members.doc_hash.typeCode() == NT_STRING ? members.doc_hash : NOTHING;
+            format = fmt ?? "";
+            doc_hash = dh ?? "";
+            refs = {};
+            files_allowed = False;
+            trusted = False;
+            restored = True;
+            AbstractObjectBase::markShared(self);
+            if (!exists fmt || !exists dh || members.refs.typeCode() != NT_LIST
+                    || members.files.typeCode() != NT_BOOLEAN || members.seal.typeCode() != NT_BINARY
+                    || !RestSchemaExternalReferences::callerTrusted()) {
+                return;
+            }
+            list<string> ref_list = ();
+            foreach auto ref in (members.refs) {
+                if (ref.typeCode() != NT_STRING) {
+                    return;
+                }
+                push ref_list, ref;
+            }
+            # the seal covers the references in their order: a list in another order is not the list sealed
+            if (!RestSchemaExternalReferences::sameSeal(members.seal,
+                    RestSchemaExternalReferences::getSeal(fmt, dh, ref_list, members.files))) {
+                return;
+            }
+            map refs{$1} = True, ref_list;
+            # the deserializing code is trusted, so it is not restricted from the file system
+            files_allowed = members.files;
+            trusted = True;
+        }
+
+        #! Returns @ref True if the calling code is trusted: not sandboxed, not acting for sandboxed code and not
+        #! restricted from the FILESYSTEM functional domain
+        private:internal static bool callerTrusted() {
+            return SandboxManager::createsSharedObjects() && !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+        }
+
+        #! Returns the seal of the given references: an HMAC-SHA256 with the key of the process over an unambiguous
+        #! encoding (a JSON list) of the seal version, the format, the document identity, the file permission and
+        #! the sorted references
+        private:internal static binary getSeal(string format, string doc_hash, list<string> ref_list, bool files) {
+            string msg = make_json((SealVersion, format, doc_hash, files, ref_list));
+            return hmac(CRYPTO_DIGEST_SHA256, msg, key);
+        }
+
+        #! Compares two seals in a time that does not depend on where they differ
+        private:internal static bool sameSeal(binary given, binary expected) {
+            int n = expected.size();
+            int diff = given.size() ^ n;
+            for (int i = 0; i < n; ++i) {
+                diff |= (given[i] ?? 0) ^ expected[i];
+            }
+            return !diff;
         }
     }
 
