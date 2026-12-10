@@ -2016,8 +2016,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
 
         bool from_pool = False;
-        # set if no stream of the connection was reserved: a new connection whose connect failed; its request raises
-        # the connection's error, and no reservation is marked or released (#6193; see getConnection())
+        # set if no stream of the connection was reserved: a new connection whose connect failed or that is closing;
+        # its request raises the connection's error, and no reservation is marked or released (#6193; see
+        # getConnection())
         bool unreserved;
         HttpClientConnection conn = getConnection(url_info, \from_pool, non_blocking, \unreserved, deadline,
             \expired_before_wait);
@@ -4443,8 +4444,8 @@ printf("%d connection(s) migrated\n", migrated);
         no longer alters connection establishment — the cancelable non-blocking
         happy-eyeballs path is @ref acquireConnectionAsync().
         @param unreserved set to True if a stream of the connection was not reserved for the caller: only a new
-        connection whose connect failed, or that is draining, before its reservation (see below); the caller then
-        neither marks nor releases a reservation
+        connection whose connect failed, or that is closing (see HttpClientConnection::isClosing()), before its
+        reservation (see below); the caller then neither marks nor releases a reservation
         @param deadline the time by which the connection must be acquired, if any, on the monotonic clock in
         microseconds: it bounds the wait for a connection that another request is creating and the happy-eyeballs
         race, and no connection is created once it has passed (#6429)
@@ -4455,8 +4456,10 @@ printf("%d connection(s) migrated\n", migrated);
 
         @par Invariant of a failed reservation (#6193)
         A new connection is added to the pool and reserved under the pool's write lock, so no other request can have
-        reserved it first; its reservation fails only if the connection is closed (its connect failed) or draining,
-        and then no request can reserve it later either.  The connection is returned anyway, so that the request
+        reserved it first; its reservation fails only if the connection is closed (its connect failed) or closing
+        (see HttpClientConnection::isClosing(): draining, or an HTTP/3 connection whose QUIC session the server
+        closed after the handshake, which is marked closed once the error of the close is recorded), and then no
+        request can reserve it later either.  The connection is returned anyway, so that the request
         raises the connection's own error (a sandbox denial, a refused connect, a proxy error), and the closed
         connection is evicted by the next pool scan.
 
@@ -4728,7 +4731,7 @@ printf("%d connection(s) migrated\n", migrated);
                     if (!conn.tryReserveStream()) {
                         # see the invariant of a failed reservation above (#6193): the connection accepts no
                         # reservation, so no other request has or can get one
-                        @assert(conn.isClosed() || conn.isDraining());
+                        @assert(conn.isClosing());
                         unreserved = True;
                     }
                     return conn;
