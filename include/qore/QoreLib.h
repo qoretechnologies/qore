@@ -537,10 +537,20 @@ static inline bool qore_ispunct(unsigned char c) { return std::ispunct(c) != 0; 
 static inline bool qore_isspace(unsigned char c) { return std::isspace(c) != 0; }
 static inline bool qore_isupper(unsigned char c) { return std::isupper(c) != 0; }
 static inline bool qore_isxdigit(unsigned char c) { return std::isxdigit(c) != 0; }
+//! returns the lower-case form of a character as the C library's tolower() gives it in the LC_CTYPE locale
+/** @note depends on the locale (ex: in tr_TR.ISO-8859-9, 'I' is lowered to 0xFD); use qore_ascii_tolower() (see
+    qore/common.h) for protocol tokens and identifiers, which are compared as ASCII
+*/
 static inline char qore_tolower(unsigned char c) { return static_cast<char>(std::tolower(c)); }
+//! returns the upper-case form of a character as the C library's toupper() gives it in the LC_CTYPE locale
+/** @note depends on the locale; use qore_ascii_toupper() (see qore/common.h) for protocol tokens and identifiers
+*/
 static inline char qore_toupper(unsigned char c) { return static_cast<char>(std::toupper(c)); }
 
 //! convert a string to lower-case in place
+/** @note uses qore_tolower(), so the result depends on the LC_CTYPE locale; protocol tokens and identifiers are
+    lowered with qore_ascii_tolower() and compared with qore_ascii_strcasecmp() (see qore/common.h)
+*/
 static inline void strtolower(char* str) {
    while (*(str)) {
       (*str) = qore_tolower(*str);
@@ -549,6 +559,9 @@ static inline void strtolower(char* str) {
 }
 
 //! convert a string to upper-case in place
+/** @note uses qore_toupper(), so the result depends on the LC_CTYPE locale; use qore_ascii_toupper() (see
+    qore/common.h) for protocol tokens and identifiers
+*/
 static inline char* strtoupper(char* str) {
    char* p = str;
    while (*(p)) {

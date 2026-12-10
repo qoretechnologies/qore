@@ -7,7 +7,8 @@
 # ASCII case, whatever the LC_CTYPE locale of the process, which an embedding application or a native extension can
 # set: in tr_TR.ISO-8859-9, the C library's tolower() and strcasecmp() lower 'I' to 0xFD (a dotless i), so that a name
 # written in capitals with an 'I' did not match its lower-case spelling (qore#9175).  Each case sends or receives such
-# a name with HTTPClient in the locale and checks the bytes on the wire.
+# a name with HTTPClient in the locale and checks the bytes on the wire; the other cases check names that the library
+# compares in the same way: charset names, functional domain names, DBI option names and sandbox host patterns.
 #
 # The test sets the locale with dbg_set_ctype_locale(), so it needs a library with debugging, and a locale in which
 # tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9.  When none is installed, the test makes one with localedef (from
@@ -21,6 +22,8 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../TestCertificates.qm
+# the mock DBI driver whose option names are all declared not sensitive, so that only the name rule masks a value
+%requires dbitest
 
 %exec-class HttpTokenCasecmpLocaleTest
 
@@ -158,6 +161,9 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
         addTestCase("Transfer-Encoding and Connection response headers are recognized", \responseTest());
         addTestCase("default headers are keyed without regard to ASCII case", \defaultHeadersTest());
         addTestCase("charset names are found without regard to ASCII case", \charsetTest());
+        addTestCase("functional domain names are found without regard to ASCII case", \domainTest());
+        addTestCase("the DBI option name rule masks a value without regard to ASCII case", \dbiOptionTest());
+        addTestCase("sandbox host patterns match without regard to ASCII case", \sandboxHostTest());
         set_return_value(main());
     }
 
@@ -344,5 +350,74 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
         string s = inLocale(string sub () { return binary(<e9>).toString("latin1"); });
         assertEq("ISO-8859-1", s.encoding(), "the encoding is found by its alias");
         assertEq(<c3a9>, binary(convert_encoding(s, "UTF-8")), "the text is converted");
+    }
+
+    domainTest() {
+        checkRun();
+        # the functional domain names of a "dom" attribute (and of a module's "domains" key) are found without regard
+        # to case; "filesystem" and "process_control" (i = 0x69) are FILESYSTEM and PROCESS_CONTROL
+        *hash<ExceptionInfo> ex = inLocale(*hash<ExceptionInfo> sub () {
+            Program p(PO_NEW_STYLE);
+            try {
+                p.parse("sub f() [dom=filesystem,process_control] {}", "domains");
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+        });
+        assertNothing(ex, "the domain names are found");
+        # an unknown name is still refused
+        ex = inLocale(*hash<ExceptionInfo> sub () {
+            Program p(PO_NEW_STYLE);
+            try {
+                p.parse("sub f() [dom=filesystems] {}", "domains");
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+        });
+        assertEq("PARSE-EXCEPTION", ex.err, "an unknown domain name is refused");
+    }
+
+    dbiOptionTest() {
+        checkRun();
+        # the value of an option whose name has the word "uri" in any case is masked: "DBURI" (I = 0x49) names a URI,
+        # which can embed credentials; the driver declares it not sensitive, so only its name masks it
+        hash<auto> masked = inLocale(hash<auto> sub () {
+            return mask_datasource_options("dbitestoptnames", {"DBURI": "v", "timezone": "v"});
+        });
+        assertEq({"DBURI": "****", "timezone": "v"}, masked, "the URI option is masked, the other one shown");
+    }
+
+    sandboxHostTest() {
+        checkRun();
+        # a host allowed by a pattern in lower case is allowed when given in capitals (I = 0x49), as the network policy
+        # compares host names without regard to case; another host is denied by the default policy.  Both names
+        # resolve to 127.0.0.1 through a hosts file of the test's own, so that the policy decides the outcome
+        TmpDir dir("qore-ctype-hosts-");
+        File f();
+        f.open2(dir.path + DirSep + "hosts", O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write("127.0.0.1\tINTERNAL.example other.example\n");
+        f.close();
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_cares_set_hosts_file", dir.path + DirSep + "hosts");
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_cares_set_hosts_file", "");
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("string sub check(string host) {
+    try {
+        SandboxManager::checkNetworkConnect(host, 80);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "sandbox-host");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedHost("internal.example");
+        p.setSandboxManager(sm);
+        list<string> rv = inLocale(list<string> sub () {
+            return (p.callFunction("check", "INTERNAL.example"), p.callFunction("check", "other.example"));
+        });
+        assertEq("allowed", rv[0], "the allowed host in capitals is allowed");
+        assertEq("NETWORK-ACCESS-DENIED", rv[1], "another host is denied");
     }
 }
