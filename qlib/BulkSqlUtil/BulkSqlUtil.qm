@@ -35,6 +35,9 @@
 # use SqlUtil
 %requires(reexport) SqlUtil
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 module BulkSqlUtil {
     version = "1.6";
     desc = "user module performing bulk DML operations with SqlUtil";
