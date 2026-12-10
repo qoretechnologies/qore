@@ -102,6 +102,12 @@
     %Qore 2 sent both as given directly and through a \c CONNECT tunnel; see @ref http_client_migration_qore2_targets
     (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
 
+    @par HTTP Client Redirects to Another Origin Verify Its Server
+    A redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer applies the original origin's
+    verification opt-out or client certificate, so it fails if the other server cannot be verified, also under
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" (a client with no such settings follows the process-wide mode;
+    see @ref httpclient_redirects) (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>).
+
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
     Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
     \c HTTP2-REQUEST-ERROR), and HTTP/2 and HTTP/3 refuse a \c CONNECT that is not an extended \c CONNECT; see
@@ -4156,6 +4162,10 @@
     - the login request of @ref zeyosrestclientintro "ZeyosRestClient" and the token revocation request of
       @ref salesforcerestclientintro "SalesforceRestClient" do not follow HTTP redirects, which repeated the request
       with its credentials to the target (see @ref restclient_token_redirects)
+
+    - a redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer uses the original origin's TLS
+      verification settings or client certificate (see @ref httpclient_redirects)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
