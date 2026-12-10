@@ -2428,7 +2428,9 @@ public namespace RestSchemaValidator {
             };
             # a variant that is not kept under keys of a tenant is kept for every caller of the Program's cache,
             # which can be the cache of trusted code that called the code of a tenant: it is made outside of the
-            # tenant build scope of a build in a schema that the tenant owns (qore#8966)
+            # tenant build scope of a build in a schema that the tenant owns (qore#8966); in the non-tenant branch,
+            # this is defence in depth for the walk that buildsForCallerTenant() and takeForCallerTenant() share,
+            # and the freeze below is required (qore#6843)
             HashDataType rv = tenant
                 ? AbstractRestSchemaValidator::runCallerTenantBuild(make)
                 : AbstractRestSchemaValidator::runNonTenantBuild(make);
@@ -3063,6 +3065,9 @@ public namespace RestSchemaValidator {
                 rv = AbstractRestSchemaValidator::runCallerTenantBuild(build);
                 rv.freezeForCaller();
             } else {
+                # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
+                # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
+                # (qore#6843)
                 rv = AbstractRestSchemaValidator::runNonTenantBuild(build);
                 # a value of a per-Program cache cannot be changed (see getRestDefaultsType())
                 rv.freeze();
@@ -4044,7 +4049,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         bool buildsTenantTypes() {
-            return AbstractDataProviderType::buildsForCallerTenant() && SandboxManager::isObjectOwnedByCaller(self);
+            # code that no sandbox governs has no tenant: tested here first, as such code is the common caller of
+            # every lookup; buildsForCallerTenant() tests it again for its other callers (qore#8966)
+            return SandboxManager::isSandboxed() && AbstractDataProviderType::buildsForCallerTenant()
+                && SandboxManager::isObjectOwnedByCaller(self);
         }
 
         #! Returns the key of a type or field that a schema keeps for the tenant of the calling code in the per-%Program cache

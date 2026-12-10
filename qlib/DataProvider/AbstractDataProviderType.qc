@@ -1480,7 +1480,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.14
     */
     static bool buildsForCallerTenant() {
-        return DataProviderSandboxState::buildsForCallerTenant();
+        # code that no sandbox governs has no tenant (see createsTenantTypes()): tested first, as the schema modules
+        # ask on every lookup, and such code is their common caller (qore#8966)
+        return SandboxManager::isSandboxed() && DataProviderSandboxState::buildsForCallerTenant();
     }
 
     #! Runs a type build of a schema module, whose types belong to the tenant of the calling code (qore#8966)
@@ -1938,9 +1940,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     #! Returns an appropriate object for the given type
     static AbstractDataProviderType get(Type type, *hash<auto> options, *hash<auto> tags,
             auto default_value, *hash<NameDescInfo> attr) {
-        # the types that the factory creates for the tenant's code belong to the tenant (qore#8966)
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
         *hash<TenantBuildScope> saved_scope;
-        bool scoped = DataProviderSandboxState::openFactoryScope(\saved_scope);
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
         on_exit if (scoped) {
             DataProviderSandboxState::closeTenantBuildScope(saved_scope);
         }
@@ -1962,9 +1966,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @param options type options for the data type object
     */
     static AbstractDataProviderType get(string typename, *hash<auto> options) {
-        # the types that the factory creates for the tenant's code belong to the tenant (qore#8966)
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
         *hash<TenantBuildScope> saved_scope;
-        bool scoped = DataProviderSandboxState::openFactoryScope(\saved_scope);
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
         on_exit if (scoped) {
             DataProviderSandboxState::closeTenantBuildScope(saved_scope);
         }
@@ -2069,9 +2075,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         descriptions give, and none if the description gives none
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
-        # the types that the factory creates for the tenant's code belong to the tenant (qore#8966)
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
         *hash<TenantBuildScope> saved_scope;
-        bool scoped = DataProviderSandboxState::openFactoryScope(\saved_scope);
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
         on_exit if (scoped) {
             DataProviderSandboxState::closeTenantBuildScope(saved_scope);
         }
@@ -2104,9 +2112,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.11
     */
     static AbstractDataProviderType getFromGraph(hash<DataTypeGraphInfo> graph) {
-        # the types that the factory creates for the tenant's code belong to the tenant (qore#8966)
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
         *hash<TenantBuildScope> saved_scope;
-        bool scoped = DataProviderSandboxState::openFactoryScope(\saved_scope);
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
         on_exit if (scoped) {
             DataProviderSandboxState::closeTenantBuildScope(saved_scope);
         }

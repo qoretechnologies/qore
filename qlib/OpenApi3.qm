@@ -2211,6 +2211,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             rv = runCallerTenantBuild(build);
             rv.freezeForCaller();
         } else {
+            # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
+            # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
+            # (qore#6843)
             rv = runNonTenantBuild(build);
             # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
             # sandboxed code calls, so it cannot be changed (qore#6843)

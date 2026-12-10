@@ -284,6 +284,11 @@ class DataProviderSandboxState {
             return False;
         }
         if (scope.factory) {
+            # bound to the frame of the tenant's call of the factory: code that the factory would run in another
+            # frame creates nothing for the tenant; no factory runs code of the caller's Program today: get(Type)
+            # evaluates no hashdecl member default (getFields() does, after the factory returns), and the restoring
+            # factories check default values only against types that this module resolves by name, which are never
+            # the caller's hashdecls; so this guards a future such path
             return caller.program_id == scope.program_id && caller.frame == scope.frame;
         }
         # the code of a schema module is library code, which is restricted only in a frame in which a closure that
@@ -291,6 +296,9 @@ class DataProviderSandboxState {
         # schema modules create while they serve the tenant; it is not checked for such closures, as the frames
         # passed below are not (the walk checks that only the schema modules lie between the code and the frame of
         # the build, so a caller at or below the frame of the build, which the walk does not pass, is refused there)
+        # defence in depth: the walk below reaches the frame of the build only through the schema modules, so another
+        # module's code fails there too: the frame of the build is that of runTenantTypeBuild() in this module, in
+        # which no other module's code runs
         if (!caller.library || !exists caller.module || !TenantBuildModules{caller.module}) {
             return False;
         }
@@ -380,6 +388,9 @@ class DataProviderSandboxState {
             return DataProviderSandboxState::runOutsideTenantBuildScope(build);
         }
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        # the library, restricted and trusted_frame terms are defence in depth for isolation, as
+        # getTenantBuildCaller() below also fails closed for a caller that acts for restricted code; they make
+        # such a caller fail with the error below instead of running the build outside of a scope
         if (!caller || !caller.library || caller.restricted || !exists caller.trusted_frame
             || !exists caller.module || !TenantBuildModules{caller.module}) {
             throw "DATA-PROVIDER-TENANT-BUILD-ERROR", sprintf("a tenant type build is run only by the unrestricted "
