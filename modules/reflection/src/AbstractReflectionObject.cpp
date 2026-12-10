@@ -218,12 +218,26 @@ int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const Q
             return 0;
         }
     }
-    const QoreProgram* decl_pgm = th->getProgram();
-    if (decl_pgm && decl_pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE))) {
+    // the Program that declares the typed hash can be another one than that of the handle, and it can be deleted in
+    // another thread meanwhile: it is retained before its options are read, so that its object stays allocated
+    // (qore#8591)
+    ReflectionProgramDepRefHolder decl_pgm(th->getProgramDepRef());
+    if (*decl_pgm && (*decl_pgm)->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE))) {
+        // the namespaces of the typed hash are read in the Program that declares it, which keeps them from being
+        // destroyed while the thread is in it; a Program being deleted cannot be entered (PROGRAM-ERROR)
+        QoreExternalProgramContextHelper tch(xsink, *decl_pgm);
+        if (*xsink) {
+            return -1;
+        }
         // a typed hash that the module exports can be named by any code that loads the module, as a class that it
         // exports can (see reflection_check_class_export()): a module whose code builds data types from another
         // module's typed hashes (DataProvider's HashDataType) evaluates their member defaults (qore#6481)
-        return caller.checkModuleExport(caller.canSeeDeclaration(decl_pgm, th->getNamespace(), reflection_exported(th)),
+        const QoreNamespace* ns = th->getNamespace();
+        // the declaring Program, which the thread is in, has not destroyed its namespaces, as its deletion waits for
+        // the thread (qore_program_private::del()); canSeeDeclaration() answers that a null namespace is visible, so
+        // the check fails closed should that ever break
+        assert(ns);
+        return caller.checkModuleExport(ns && caller.canSeeDeclaration(*decl_pgm, ns, reflection_exported(th)),
             "typed hash", th->getName(), xsink);
     }
     // a typed hash of another Program that the caller's Program does not inherit or import

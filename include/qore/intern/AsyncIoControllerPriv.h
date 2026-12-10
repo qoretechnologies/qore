@@ -3568,10 +3568,12 @@ public:
     */
     DLLLOCAL static void dbgFailNextTimerHold();
 
-    //! Debug-only: makes the next timer dispatch in QoreCallDispatcher::dispatchAsync() throw std::bad_alloc
+    //! Debug-only: makes the next off-I/O-thread timer dispatch in QoreCallDispatcher::dispatchAsync() throw
+    //! std::bad_alloc
     /** Called by the dbg_async_io_fail_next_timer_dispatch() test hook (qore#8925): with @a fail = true, arms a
-        one-shot throw inside dispatchAsync()'s try block so tests can verify the catch claims the dispatched timer;
-        with @a fail = false, disarms any pending injection.
+        one-shot throw inside dispatchAsync()'s try block when called off the I/O thread (!on_async_io_thread, i.e.,
+        via dbgReleaseHeldTimerCallbacks()) so tests can verify the catch claims the dispatched timer without aborting
+        an I/O thread that dispatches another timer; with @a fail = false, disarms any pending injection.
     */
     DLLLOCAL static void dbgFailNextTimerDispatch(bool fail = true);
 

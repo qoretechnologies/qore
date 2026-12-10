@@ -799,6 +799,8 @@ if (NOT CARES_FOUND_SYSTEM)
         EXCLUDE_FROM_ALL
     )
     FetchContent_MakeAvailable(cares)
+    # GCC 13 (aarch64) reports a memcpy() into an address union in a Release build
+    qore_third_party_disable_warnings("${cares_SOURCE_DIR}" GCC_WARNINGS stringop-overflow)
 
     # Restore cache variables
     if (DEFINED _SAVE_CARES_BUILD_TESTING)
@@ -1479,6 +1481,8 @@ if (NOT QUIC_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(nghttp3)
+    # its WARNCFLAGS give its sources -Winline
+    qore_third_party_disable_warnings("${nghttp3_SOURCE_DIR}" WARNINGS inline)
 
     # --- ngtcp2 (with OpenSSL crypto backend) ---
     set(ENABLE_OPENSSL ON CACHE BOOL "" FORCE)
@@ -1494,6 +1498,8 @@ if (NOT QUIC_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(ngtcp2)
+    # its WARNCFLAGS give its sources -Winline; GCC reports two maybe-uninitialized values in a Debug build
+    qore_third_party_disable_warnings("${ngtcp2_SOURCE_DIR}" WARNINGS inline GCC_WARNINGS maybe-uninitialized)
 
     # Restore cache variables
     if (DEFINED _SAVE_BUILD_TESTING)

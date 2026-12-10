@@ -1,0 +1,350 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - AOT code generation and module loading
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTClosureParamDefaultClassConstTest
+
+#! Regression test for qore#9021: closure parameter defaults reading class, namespace, and external constants in
+#! AOT images
+class AOTClosureParamDefaultClassConstTest inherits QUnit::Test {
+    public {
+        const HelperModuleSource = "%modern
+module AOTClosureParamDefaultHelperMod {
+    version = \"1.0\";
+    desc = \"Helper module exporting constants for qore#9021\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+
+public const ExtMap = {\"e\": string sub (auto v) { return \"e:\" + v; }};
+
+public class ExtHolder {
+    public {
+        const ExtClassMap = {\"ec\": string sub (auto v) { return \"ec:\" + v; }};
+    }
+}
+";
+
+        #! Shared declarations used by both the module tests and the standalone executable test (S5)
+        const SharedDecls = "
+public class Base {
+    public {
+        const Inherited = {\"b\": string sub (auto v) { return \"b:\" + v; }};
+    }
+}
+
+public class C inherits Base {
+    public {
+        const Serializers = {\"a\": string sub (auto v) { return \"a:\" + v; }};
+        const Plain = {\"k\": \"v\"};
+        # Closure inside a class constant initializer (S4)
+        const ClassInitClosure = string sub (string ct, hash<string, code> h = Serializers) {
+            return h{ct}(12);
+        };
+    }
+    private {
+        const PrivMap = {\"p\": string sub (auto v) { return \"p:\" + v; }};
+    }
+
+    static code mkStaticUnqual() {
+        return string sub (string ct, hash<string, code> h = Serializers) {
+            return h{ct}(1);
+        };
+    }
+
+    static code mkStaticQual() {
+        return string sub (string ct, hash<string, code> h = C::Serializers) {
+            return h{ct}(2);
+        };
+    }
+
+    code mkInstUnqual() {
+        return string sub (string ct, hash<string, code> h = Serializers) {
+            return h{ct}(3);
+        };
+    }
+
+    code mkInstQual() {
+        return string sub (string ct, hash<string, code> h = C::Serializers) {
+            return h{ct}(4);
+        };
+    }
+
+    static code mkNestedUnqual() {
+        code outer = code sub () {
+            return string sub (string ct, hash<string, code> h = Serializers) {
+                return h{ct}(5);
+            };
+        };
+        return outer();
+    }
+
+    static code mkNestedQual() {
+        code outer = code sub () {
+            return string sub (string ct, hash<string, code> h = C::Serializers) {
+                return h{ct}(6);
+            };
+        };
+        return outer();
+    }
+
+    static code mkPrivate() {
+        return string sub (string ct, hash<string, code> h = PrivMap) {
+            return h{ct}(7);
+        };
+    }
+
+    static code mkInherited() {
+        return string sub (string ct, hash<string, code> h = Inherited) {
+            return h{ct}(8);
+        };
+    }
+
+    static code mkPlain() {
+        return string sub (string k, hash<string, string> h = Plain) {
+            return h{k};
+        };
+    }
+
+    static code mkExtConst() {
+        return string sub (string ct, hash<string, code> h = ExtMap) {
+            return h{ct}(15);
+        };
+    }
+
+    static code mkExtClassConst() {
+        return string sub (string ct, hash<string, code> h = ExtHolder::ExtClassMap) {
+            return h{ct}(16);
+        };
+    }
+}
+
+public namespace Ns {
+    public const NsMap = {\"ns\": string sub (auto v) { return \"ns:\" + v; }};
+
+    public code sub mkNsConstUnqual() {
+        return string sub (string ct, hash<string, code> h = NsMap) {
+            return h{ct}(11);
+        };
+    }
+
+    public code sub mkNsConstQual() {
+        return string sub (string ct, hash<string, code> h = Ns::NsMap) {
+            return h{ct}(11);
+        };
+    }
+
+    public class NC {
+        public {
+            const Map = {\"n\": string sub (auto v) { return \"n:\" + v; }};
+        }
+
+        static code mkUnqual() {
+            return string sub (string ct, hash<string, code> h = Map) {
+                return h{ct}(9);
+            };
+        }
+
+        static code mkQual() {
+            return string sub (string ct, hash<string, code> h = Ns::NC::Map) {
+                return h{ct}(10);
+            };
+        }
+    }
+}
+
+# Closure in a top-level constant initializer (S4)
+public const TopInitClosure = string sub (string ct, hash<string, code> h = C::Serializers) {
+    return h{ct}(13);
+};
+
+# Top-level function returning a closure with a class constant default (S4)
+public code sub mkTopLevelClosure() {
+    return string sub (string ct, hash<string, code> h = C::Serializers) {
+        return h{ct}(14);
+    };
+}
+";
+
+        const ModuleHeader = "%modern
+%requires AOTClosureParamDefaultHelperMod
+module AOTClosureParamDefaultClassConstMod {
+    version = \"1.0\";
+    desc = \"Test closure parameter defaults reading constants in AOT images (qore#9021)\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+";
+
+        const DriverBody = "
+C c();
+code custom = string sub (auto v) { return \"x:\" + v; };
+code top_inline = string sub (string ct, hash<string, code> h = Ns::NsMap) { return h{ct}(17); };
+printf(\"su=%s\\n\", C::mkStaticUnqual()(\"a\"));
+printf(\"sq=%s\\n\", C::mkStaticQual()(\"a\"));
+printf(\"iu=%s\\n\", c.mkInstUnqual()(\"a\"));
+printf(\"iq=%s\\n\", c.mkInstQual()(\"a\"));
+printf(\"nu=%s\\n\", C::mkNestedUnqual()(\"a\"));
+printf(\"nq=%s\\n\", C::mkNestedQual()(\"a\"));
+printf(\"pr=%s\\n\", C::mkPrivate()(\"p\"));
+printf(\"in=%s\\n\", C::mkInherited()(\"b\"));
+printf(\"pl=%s\\n\", C::mkPlain()(\"k\"));
+printf(\"nsu=%s\\n\", Ns::NC::mkUnqual()(\"n\"));
+printf(\"nsq=%s\\n\", Ns::NC::mkQual()(\"n\"));
+printf(\"nscu=%s\\n\", Ns::mkNsConstUnqual()(\"ns\"));
+printf(\"nscq=%s\\n\", Ns::mkNsConstQual()(\"ns\"));
+printf(\"cic=%s\\n\", C::ClassInitClosure(\"a\"));
+printf(\"tic=%s\\n\", TopInitClosure(\"a\"));
+printf(\"tlc=%s\\n\", mkTopLevelClosure()(\"a\"));
+printf(\"ext=%s\\n\", C::mkExtConst()(\"e\"));
+printf(\"extc=%s\\n\", C::mkExtClassConst()(\"ec\"));
+printf(\"topi=%s\\n\", top_inline(\"ns\"));
+printf(\"ov=%s\\n\", C::mkStaticUnqual()(\"x\", {\"x\": custom}));
+";
+
+        const DriverScript = "%modern
+%requires AOTClosureParamDefaultClassConstMod
+printf(\"mod=%s\\n\", get_module_hash().AOTClosureParamDefaultClassConstMod.filename);
+" + DriverBody;
+
+        const ExpectedBody = "su=a:1
+sq=a:2
+iu=a:3
+iq=a:4
+nu=a:5
+nq=a:6
+pr=p:7
+in=b:8
+pl=v
+nsu=n:9
+nsq=n:10
+nscu=ns:11
+nscq=ns:11
+cic=a:12
+tic=a:13
+tlc=a:14
+ext=e:15
+extc=ec:16
+topi=ns:17
+ov=x:1
+";
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("AOTClosureParamDefaultClassConstTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase(mode + ": source module", \sourceModeTest(), (mode,));
+            addTestCase(mode + ": AOT module (--module --strip-source)", \aotModuleModeTest(), (mode,));
+        }
+        addTestCase("qcc -O3: standalone executable", \aotExecutableTest());
+        set_return_value(main());
+    }
+
+    private writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    private string envPrefix(string mod_dir) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, mod_dir);
+    }
+
+    private checkOutput(string stdout, string expected_suffix, string label) {
+        list<string> lines = stdout.split("\n");
+        assertTrue(lines.size() >= 2, label + ": has output lines");
+        assertTrue(lines[0] =~ /^mod=/, label + ": first line is mod=...");
+        assertTrue(lines[0].endsWith(expected_suffix),
+            sprintf("%s: loaded %y (expected suffix %y)", label, lines[0], expected_suffix));
+        string body = join("\n", lines[1..]);
+        assertEq(trim(ExpectedBody), trim(body), label + ": results match");
+    }
+
+    sourceModeTest(string mode) {
+        TmpDir tmp("qore-aot-9021-src-");
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultHelperMod.qm", HelperModuleSource);
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultClassConstMod.qm", ModuleHeader + SharedDecls);
+        string drv_path = tmp.path + DirSep + "driver.qr";
+        writeFile(drv_path, DriverScript);
+
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("%s %s -b --enable-debug --exec-mode=%s %s", envPrefix(tmp.path), qore_bin, mode, drv_path));
+        assertEq(0, res.rc, sprintf("source/%s exit 0 (stderr=%y)", mode, res.stderr));
+        assertEq("", res.stderr, sprintf("source/%s clean stderr", mode));
+        checkOutput(res.stdout, ".qm", "source/" + mode);
+    }
+
+    aotModuleModeTest(string mode) {
+        TmpDir tmp("qore-aot-9021-aot-");
+        string src_dir = tmp.path + DirSep + "src";
+        string qmod_dir = tmp.path + DirSep + "qmod";
+        mkdir(src_dir);
+        mkdir(qmod_dir);
+        string helper_qm = src_dir + DirSep + "AOTClosureParamDefaultHelperMod.qm";
+        string helper_qmod = qmod_dir + DirSep + "AOTClosureParamDefaultHelperMod.qmod";
+        string mod_path = src_dir + DirSep + "AOTClosureParamDefaultClassConstMod.qm";
+        string qmod_path = qmod_dir + DirSep + "AOTClosureParamDefaultClassConstMod.qmod";
+        string drv_path = tmp.path + DirSep + "driver.qr";
+        writeFile(helper_qm, HelperModuleSource);
+        writeFile(mod_path, ModuleHeader + SharedDecls);
+        writeFile(drv_path, DriverScript);
+
+        hash<ExecModeHarness::ModeRunResult> hres = ExecModeHarness::run_command(
+            sprintf("%s %s --module --strip-source -O3 -o %s %s", envPrefix(src_dir), qcc_bin, helper_qmod, helper_qm));
+        assertEq(0, hres.rc, sprintf("qcc helper --module exit 0 (stderr=%y)", hres.stderr));
+        assertTrue(is_file(helper_qmod), "compiled helper .qmod exists");
+
+        hash<ExecModeHarness::ModeRunResult> cres = ExecModeHarness::run_command(
+            sprintf("%s %s --module --strip-source -O3 -o %s %s", envPrefix(src_dir), qcc_bin, qmod_path, mod_path));
+        assertEq(0, cres.rc, sprintf("qcc --module exit 0 (stderr=%y)", cres.stderr));
+        assertTrue(is_file(qmod_path), "compiled .qmod exists");
+
+        hash<ExecModeHarness::ModeRunResult> rres = ExecModeHarness::run_command(
+            sprintf("%s %s -b --enable-debug --exec-mode=%s %s", envPrefix(qmod_dir), qore_bin, mode, drv_path));
+        assertEq(0, rres.rc, sprintf("aot/%s exit 0 (stderr=%y)", mode, rres.stderr));
+        assertEq("", rres.stderr, sprintf("aot/%s clean stderr", mode));
+        checkOutput(rres.stdout, ".qmod", "aot/" + mode);
+    }
+
+    aotExecutableTest() {
+        TmpDir tmp("qore-aot-9021-exe-");
+        writeFile(tmp.path + DirSep + "AOTClosureParamDefaultHelperMod.qm", HelperModuleSource);
+        string script_path = tmp.path + DirSep + "standalone.qr";
+        string exe_path = tmp.path + DirSep + "standalone";
+        string script = "%modern\n%requires AOTClosureParamDefaultHelperMod\n" + SharedDecls + DriverBody;
+        writeFile(script_path, script);
+
+        hash<ExecModeHarness::ModeRunResult> cres = ExecModeHarness::run_command(
+            sprintf("%s %s -O3 -o %s %s", envPrefix(tmp.path), qcc_bin, exe_path, script_path));
+        assertEq(0, cres.rc, sprintf("qcc -O3 exe exit 0 (stderr=%y)", cres.stderr));
+        assertTrue(is_file(exe_path), "compiled executable exists");
+
+        hash<ExecModeHarness::ModeRunResult> rres = ExecModeHarness::run_command(
+            sprintf("%s %s -b --enable-debug", envPrefix(tmp.path), exe_path));
+        assertEq(0, rres.rc, sprintf("standalone exe exit 0 (stderr=%y)", rres.stderr));
+        assertEq("", rres.stderr, "standalone exe clean stderr");
+        assertEq(ExpectedBody, rres.stdout, "standalone exe results match");
+    }
+}

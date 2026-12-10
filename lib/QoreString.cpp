@@ -1488,7 +1488,9 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatGeneric(con
 
 int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
     //printd(5, "concat() buf='%s' str='%s'\n", ownedBuffer(), str->priv->effective_buf());
-    if (getEncoding() != QCS_UTF8) {
+    const QoreEncoding* enc = getEncoding();
+    // only a generic Unicode string (UTF-16, UTF-32) can start with a byte order mark that gives its byte order
+    if (enc != QCS_UTF8 && qore_encoding_private::get(*enc)->isGenericUnicode()) [[unlikely]] {
         return concatGeneric(str, xsink);
     }
     // if it's not a null string
@@ -1496,7 +1498,7 @@ int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
         return 0;
     }
 
-    TempEncodingHelper cstr(str, QCS_UTF8, xsink);
+    TempEncodingHelper cstr(str, enc, xsink);
     if (*xsink) {
         return -1;
     }
@@ -1544,7 +1546,9 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_string_private::concatRaisingGene
 }
 
 int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsink) {
-    if (getEncoding() != QCS_UTF8) {
+    const QoreEncoding* enc = getEncoding();
+    // only a generic Unicode string (UTF-16, UTF-32) can start with a byte order mark that gives its byte order
+    if (enc != QCS_UTF8 && qore_encoding_private::get(*enc)->isGenericUnicode()) [[unlikely]] {
         return concatRaisingGeneric(str, xsink);
     }
     // if it's not a null string
@@ -1552,7 +1556,7 @@ int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsi
         return 0;
     }
 
-    TempEncodingHelper cstr(str, QCS_UTF8, xsink);
+    TempEncodingHelper cstr(str, enc, xsink);
     if (*xsink) {
         return -1;
     }
@@ -2351,8 +2355,9 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
 
     const bool keep_bom = (byte_offset > 0 || byte_num == 0) && startsWithGenericBom();
     // move down entries if necessary
-    if (byte_end != len)
+    if (byte_end != len) {
         memmove(ownedBuffer() + byte_offset, ownedBuffer() + byte_end, sizeof(char) * (len - byte_end));
+    }
 
     // calculate new length
     len -= byte_num;
@@ -3653,8 +3658,9 @@ QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink*
             return 0;
 
         // generic BOMs are already stripped by convert_encoding_intern(); any U+FEFF in targ is a literal character,
-        // matching QoreStringNode::convertEncoding(); tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE
-        if (nccs != QCS_UTF8 && targ->priv->len) {
+        // matching QoreStringNode::convertEncoding(); tag generic UTF-16/UTF-32 BOM look-alikes with explicit BE (only
+        // a generic target can have one)
+        if (nccs != QCS_UTF8 && targ->priv->len && qore_encoding_private::get(*nccs)->isGenericUnicode()) {
             targ->priv->encoding = qore_encoding_private::get(*nccs)->getPartEncoding(
                 nccs, nullptr, 0, targ->c_str(), targ->priv->len, false);
         }
@@ -4968,37 +4974,6 @@ void qore_string_private::abandon_view() {
     dec_view_parent();
 }
 
-int qore_string_private::compute_substr_range(qore_offset_t offset, size_t& byte_offset, size_t& byte_len,
-        ExceptionSink* xsink) const {
-    const char* b = effective_buf();
-    if (!getEncoding()->isMultiByte()) {
-        size_t n_offset = (offset < 0) ? ((size_t)std::max<qore_offset_t>((qore_offset_t)len + offset, 0))
-                                       : (size_t)offset;
-        if (n_offset >= len)
-            return -1;
-        byte_offset = n_offset;
-        byte_len = len - n_offset;
-        return 0;
-    }
-    // multibyte: resolve offset via character count
-    if (offset < 0) {
-        int clength = getLengthFrom(b, 0, xsink);
-        if (xsink && *xsink)
-            return -1;
-        offset = clength + offset;
-        if ((offset < 0) || (offset >= clength))
-            return -1;
-    }
-    size_t start = getByteLenFrom(b, 0, offset, xsink);
-    if (xsink && *xsink)
-        return -1;
-    if (start >= len)
-        return -1;
-    byte_offset = start;
-    byte_len = len - start;
-    return 0;
-}
-
 int qore_string_private::compute_substr_range(qore_offset_t offset, qore_offset_t length, size_t& byte_offset,
         size_t& byte_len, ExceptionSink* xsink) const {
     const char* b = effective_buf();
@@ -5232,8 +5207,21 @@ unsigned int QoreString::getUnicodePointFromBytePos(size_t offset, unsigned& len
 
 QoreString* QoreString::reverse() const {
     QoreString* str = new QoreString(priv->getEncoding());
-    priv->concat_reverse(*str->priv);
+    // the reversed text starts with the last character of the text (qore#8762)
+    str->priv->encoding = priv->concat_reverse_part(*str->priv);
     return str;
+}
+
+const QoreEncoding* qore_string_private::concat_reverse_generic_part(qore_string_private& targ) const {
+    const QoreEncoding* enc = getEncoding();
+    const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+    assert(ep->isGenericUnicode());
+    // a byte order mark is a character of the text, as for length(): it ends the reversed text (qore#9024)
+    concat_reverse(targ);
+    const char* buf = effective_buf();
+    // the reversed text starts with the last character of the text: it is a part of the text that does not start at
+    // its start, tagged by the rule of a part of a string (qore#8762, qore#9024)
+    return ep->getPartEncoding(enc, buf, len, targ.effective_buf(), targ.len, false);
 }
 
 int qore_string_private::concat_reverse_stateful(qore_string_private& targ) const {
@@ -5737,6 +5725,10 @@ void qore_http_field_value_check(QoreStringNode* str) {
 
 // documented in qore_string_private.h
 bool qore_http_target_text_valid(const char* p, size_t len) {
+    // a request target has no fragment (RFC 9112 section 3.2): the normal path refuses a target with a '#' (qore#9161)
+    if (memchr(p, '#', len)) {
+        return false;
+    }
     // the common case: ASCII without percent encoding
     bool simple = true;
     for (size_t i = 0; i < len; ++i) {

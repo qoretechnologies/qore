@@ -7736,8 +7736,12 @@ public class HttpAsyncSocketIoController {
             };
             controller.submit(submit_info, True);  # replace=True since connection key may be reused
             # a connection of a listener removed before this submission is not in the removal's snapshot of the
-            # listener's connections, so it is cancelled here, as the removal cancels the others: either this check
-            # sees the listener removed, or the connection was registered before the snapshot was taken (qore#5991).
+            # listener's connections, so it is cancelled here, as the removal cancels the others: this check sees the
+            # listener removed, or the connection was registered before the snapshot was taken (qore#5991), or both:
+            # then both end the connection, without harm, as each step may be repeated (the cancel of an operation
+            # that has ended is ignored, the timer of a delayed response is canceled by the one that removes its
+            # entry, and a flush of the callbacks waits for one that runs and discards those that have not started,
+            # of which none is left after the cancel; qore#9154).
             # An operation that ends the connection - the send of its last response, or the close after it - is
             # left to finish: a request that returns after the removal is answered and its connection closed (see
             # handleRequestResult()).  A response whose request returned just before the removal is sent with an

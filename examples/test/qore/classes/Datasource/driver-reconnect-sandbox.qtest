@@ -65,6 +65,8 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
             \testAfterErrorSocketDenied());
         addTestCase("a check that refuses without an exception", \testCheckSilentRefusal());
         addTestCase("a check that raises an exception and allows", \testCheckAllowWithException());
+        addTestCase("a pooled connection whose check shows a fault", \testPoolCheckFault());
+        addTestCase("a connection in a transaction whose check shows a fault", \testTransactionCheckFault());
         set_return_value(main());
     }
 
@@ -368,6 +370,71 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
         hash<auto> h = reconnectWithCheckFault(2);
         assertEq("DBG-RECONNECT-CHECK-FAULT", h.result, "the exception of the check is raised");
         assertEq(1, h.closed, "the reconnect was refused, and the connection aborted");
+    }
+
+    #! a pooled connection whose reconnect check refuses, or raises an exception and allows, is not reconnected: the
+    #! pool releases it, and the next use gets a new connection (qore#8669)
+    testPoolCheckFault() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fault of the reconnect check is set with a debug hook");
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(DriverReconnectSandboxTest::restricting());
+        p.parse("DatasourcePool sub pool(string c) { return new DatasourcePool(c + \"{min=1,max=1}\"); }",
+            "sandboxed");
+        DatasourcePool pool = p.callFunction("pool", ConnStr);
+        on_exit delete pool;
+        assertEq(1, DriverReconnectSandboxTest::reconnect(pool));
+        # (fault, the error of the refused reconnect)
+        list<list<auto>> cases = (
+            (2, "DBG-RECONNECT-CHECK-FAULT"),
+            (1, "DATASOURCE-ACCESS-DENIED"),
+        );
+        foreach list<auto> c in (cases) {
+            assertEq(2, DriverReconnectSandboxTest::reconnect(pool), sprintf("fault %d: a reconnect before", c[0]));
+            {
+                call_function("dbg_ds_reconnect_check_fault", c[0]);
+                on_exit call_function("dbg_ds_reconnect_check_fault", 0);
+                assertEq(c[1], DriverReconnectSandboxTest::reconnect(pool),
+                    sprintf("fault %d: the reconnect is refused", c[0]));
+            }
+            # the refused connection was released: the next use reconnects a new connection for the first time
+            assertEq(1, DriverReconnectSandboxTest::reconnect(pool),
+                sprintf("fault %d: the next use got a new connection", c[0]));
+        }
+    }
+
+    #! a connection in a transaction whose reconnect check raises an exception and allows is not reconnected: the
+    #! transaction ends with the aborted connection, and the next use reopens it (qore#8669)
+    testTransactionCheckFault() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fault of the reconnect check is set with a debug hook");
+        }
+        Datasource ds = DriverReconnectSandboxTest::open(DriverReconnectSandboxTest::restricting());
+        on_exit {
+            if (ds.inTransaction()) {
+                ds.rollback();
+            }
+            ds.close();
+        }
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        ds.beginTransaction();
+        assertTrue(ds.inTransaction());
+        int open_count = live();
+        *string err;
+        {
+            call_function("dbg_ds_reconnect_check_fault", 2);
+            on_exit call_function("dbg_ds_reconnect_check_fault", 0);
+            try {
+                ds.exec(Reconnect);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }
+        assertEq("DBG-RECONNECT-CHECK-FAULT", err, "the exception of the check is raised");
+        assertFalse(ds.inTransaction(), "the refused reconnect ended the transaction");
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds), "the next use reopened the connection");
     }
 
     testUnrestricted() {

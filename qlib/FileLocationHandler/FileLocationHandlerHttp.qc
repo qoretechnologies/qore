@@ -104,8 +104,10 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 client.className());
         }
         if (*hash<auto> unknown = opts - (keys BoundManagerOpts)) {
-            throw "LOCATION-ERROR", sprintf("unsupported request option(s) %y; supported options: %y", keys unknown,
-                keys BoundManagerOpts);
+            # the keys are written with location_error_text(): a key that is not valid in its encoding cannot be
+            # written (qore#9006)
+            throw "LOCATION-ERROR", sprintf("unsupported request option(s) %s; supported options: %y",
+                location_error_text(keys unknown), keys BoundManagerOpts);
         }
         bound_mgr = client;
         hash<UrlInfo> url_info = parse_url(url);
@@ -1018,10 +1020,13 @@ class HttpIoSupport {
     */
     static object createManager(*hash<auto> opts) {
         load_module(ModuleName);
-        *string protocol = ProtocolMap{opts.http_version ?? "auto"};
+        # a string that is not valid in its encoding is no version: it cannot be looked up (UTF-16) nor written
+        # (qore#9006)
+        *string protocol = (opts.http_version.typeCode() == NT_STRING && !opts.http_version.isEncodingValid())
+            ? NOTHING : ProtocolMap{opts.http_version ?? "auto"};
         if (!protocol) {
-            throw "LOCATION-ERROR", sprintf("invalid http_version %y; expecting one of: %y", opts.http_version,
-                keys ProtocolMap);
+            throw "LOCATION-ERROR", sprintf("invalid http_version %s; expecting one of: %y",
+                location_error_text(opts.http_version), keys ProtocolMap);
         }
         hash<auto> mgr_opts = {
             "protocol": protocol,

@@ -1418,6 +1418,9 @@ public:
 #ifdef DEBUG
     //! the points in waitForTerminationAndClear() where dbg_teardown_hook is called
     enum class DbgTeardownPoint {
+        //! before the cleanup callback, which waits for the asynchronous I/O operations of the Program; no lock is
+        //! held, and the hook must not wait
+        BeforeCleanupCallback,
         //! after the cleanup callback and before the Program is marked as being torn down by the thread; no lock is
         //! held, and the hook can wait
         AfterCleanupCallback,

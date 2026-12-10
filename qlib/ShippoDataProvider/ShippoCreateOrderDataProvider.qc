@@ -122,7 +122,7 @@ public class ShippoCreateOrderDataProvider inherits ShippoDataProviderBase {
             body.notes = req.notes;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating order with body: %y", body));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: creating order with body: %y", http_mask_value(body)));
         hash<auto> response = doPost("/orders", body);
         @debug(log(LoggerLevel::DEBUG, "doRequestImpl: created order %y", response.object_id));
         return response;

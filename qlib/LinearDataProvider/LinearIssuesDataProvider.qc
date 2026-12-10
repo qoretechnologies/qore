@@ -185,7 +185,7 @@ public class LinearIssuesDataProvider inherits LinearDataProviderBase {
         if (filter) {
             vars.filter = filter;
         }
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: filter=%y", filter));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: filter=%y", http_mask_value(filter)));
 
         int pageSize = search_options.limit ?? DefaultPageSize;
 

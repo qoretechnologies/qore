@@ -313,10 +313,13 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         the target of the client for the borrower
     */
     static HttpClientIo::HttpClientConnectionManager getHttpConnectionManager(hash<auto> options) {
-        *string protocol = HttpVersionProtocolMap{options.http_version ?? "auto"};
+        # a string that is not valid in its encoding is no version, and cannot be looked up (a UTF-16 string raises
+        # ENCODING-CONVERSION-ERROR) nor written (qore#9006)
+        *string protocol = AbstractDataProvider::isEncodingInvalid(options.http_version)
+            ? NOTHING : HttpVersionProtocolMap{options.http_version ?? "auto"};
         if (!protocol) {
-            throw "CONSTRUCTOR-ERROR", sprintf("invalid http_version %y; expecting one of: %y", options.http_version,
-                keys HttpVersionProtocolMap);
+            throw "CONSTRUCTOR-ERROR", sprintf("invalid http_version %s; expecting one of: %y",
+                AbstractDataProvider::getErrorValue(options.http_version), keys HttpVersionProtocolMap);
         }
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts({
             "protocol": protocol,

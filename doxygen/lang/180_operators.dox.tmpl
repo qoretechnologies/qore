@@ -2128,7 +2128,7 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
     @subsection regex_extract_operator Regular Expression Pattern Extraction Operator
 
     @par Synopsis
-    Matches regular expression patterns (enclosed in parentheses) in a string and returns a list giving the text matched for each pattern. If the regular expression does not match, then no value (@ref nothing) is returned. See @ref qore_regex_options for the meaning of the \c i, \c s, \c x, and \c m options after the regular expression.\n<br>
+    Matches regular expression patterns (enclosed in parentheses) in a string and returns a list giving the text matched for each pattern; a pattern that matches no text gives an empty string. If the regular expression does not match, then no value (@ref nothing) is returned. With the \c g option, the list has an element for every pattern of every match, @ref nothing for a pattern that a match does not use (see @ref qore_regex_global_matches). See @ref qore_regex_options for the meaning of the \c i, \c s, \c x, and \c m options after the regular expression.\n<br>
     See @ref qore_regex for more information about regular expression support in %Qore.
 
     @par Syntax
@@ -2142,6 +2142,8 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
     @code{.py}
 list =~ x/(\w+):(\w+)/;
 list =~ x/(.*)\.(.*)/;
+# returns ("ab", "", "cd", "")
+"ab cd" =~ x/(\w*)/g;
     @endcode
 
     <b>Arguments Processed by =~ x//</b>

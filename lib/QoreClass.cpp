@@ -954,6 +954,12 @@ const QoreProgram* qore_type_owner_program(const qore_class_private* owner) {
     return owner->getNamespaceProgram();
 }
 
+qore_program_id_t qore_type_owner_program_id(const qore_class_private* owner) {
+    QoreProgram* p;
+    qore_program_id_t id;
+    return owner->getNamespaceOwner(p, id) ? id : 0;
+}
+
 bool QoreSourceProgramHolder::setNamespaceProgramSlow(const qore_class_private* c, QoreProgram* p,
         qore_program_id_t id) {
     // the Program that the class holds a dependency reference to stays allocated while the class exists, as does a
@@ -1144,7 +1150,7 @@ int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink) {
     const qore_class_private* c = qore_class_private::get(*m.getClass());
     assert(c);
     // only a class whose owning Program has been deleted (see qore_class_check_deleted_owner()) needs the domains
-    if (c->spgm.load() || c->released_spgm_id.load() || c->hasNamespace() || !c->namespaceIsDeleted()) {
+    if (!c->ownerDeleted()) {
         return 0;
     }
     // the variant is selected for the arguments: refused if any variant has a functional domain
@@ -5255,7 +5261,9 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* BCEAList::findArgsImpl(LexicalSemanticPo
     bceamap_t::iterator i = lower_bound(classid);
     // not found
     if (i == end() || i->first != classid) {
-        insert(i, bceamap_t::value_type(classid, new BCEANode));
+        auto node = std::make_unique<BCEANode>();
+        insert(i, bceamap_t::value_type(classid, node.get()));
+        node.release();
         *aexeced = false;
         variant = nullptr;
         return nullptr;
@@ -5280,9 +5288,10 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* BCEAList::findArgsImpl(LexicalSemanticPo
 bool BCEAList::visitNoConstructorClass(qore_classid_t classid) {
     bceamap_t::iterator i = lower_bound(classid);
     if (i == end() || i->first != classid) {
-        BCEANode* n = new BCEANode(false);
+        auto n = std::make_unique<BCEANode>(false);
         n->walked = true;
-        insert(i, bceamap_t::value_type(classid, n));
+        insert(i, bceamap_t::value_type(classid, n.get()));
+        n.release();
         return false;
     }
     if (i->second->walked) {
@@ -5306,22 +5315,35 @@ QORE_INTERN_ALWAYS_INLINE int BCEAList::addImpl(LexicalSemanticPolicy policy, qo
     // see if class already exists in the list
     bceamap_t::iterator i = lower_bound(classid);
     bool n = ((i == end() || i->first != classid));
-    if (!n && i->second->execed)
+    if (!n && (i->second->execed || i->second->args_set)) {
         return 0;
+    }
 
     // save arguments for evaluation in the constructor
     if (n) {
-        BCEANode* node = new BCEANode(loc, arg ? arg->listRefSelf() : nullptr, variant);
-        if constexpr (Lexical) node->semantic_policy = policy;
-        insert(i, bceamap_t::value_type(classid, node));
-    }
-    else {
+        auto node = std::make_unique<BCEANode>(loc, nullptr, variant);
+        if constexpr (Lexical) {
+            node->semantic_policy = policy;
+        }
+        // insert before taking the list reference so a bad_alloc in insert() cannot leak either (qore#9076)
+        bceamap_t::iterator inserted = insert(i, bceamap_t::value_type(classid, node.get()));
+        node.release();
+        if (arg) {
+            inserted->second->args = arg->listRefSelf();
+        }
+    } else {
+        assert(!i->second->loc);
         assert(!i->second->args);
         assert(!i->second->variant);
         assert(!i->second->execed);
-        i->second->args = arg ? arg->listRefSelf() : 0;
+        assert(!i->second->args_set);
+        i->second->loc = loc;
+        i->second->args = arg ? arg->listRefSelf() : nullptr;
         i->second->variant = reinterpret_cast<const MethodVariant*>(variant);
-        if constexpr (Lexical) i->second->semantic_policy = policy;
+        i->second->args_set = true;
+        if constexpr (Lexical) {
+            i->second->semantic_policy = policy;
+        }
     }
     return 0;
 }
@@ -5397,9 +5419,9 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
                 }
             } else {
                 if (parse_args) {
-                    type_vec_t argTypeInfo;
-                    err = parse_args->initArgs(parse_context, argTypeInfo, args);
-                    parse_args = nullptr;
+                    parse_error(*loc, "base class %s of %s has no constructor and cannot be passed constructor "
+                        "arguments", sclass->getName(), classname);
+                    err = -1;
                 }
             }
             if (parse_context.lvids) {
@@ -7629,6 +7651,10 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
+    // a class whose Program has been deleted has no static methods to find (qore#8592)
+    if (!n && priv->ownerDeleted()) {
+        return nullptr;
+    }
     ns_pgm_helper.lockRootOf(n);
     ClassAccess access;
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
@@ -7642,6 +7668,10 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
+    // a class whose Program has been deleted has no static methods to find (qore#8592)
+    if (!n && priv->ownerDeleted()) {
+        return nullptr;
+    }
     ns_pgm_helper.lockRootOf(n);
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
@@ -10152,16 +10182,73 @@ namespace {
 std::atomic<void (*)(const QoreProgram*, int)> root_ns_hook{nullptr};
 }
 
+namespace {
+//! a test hook called by the readers of the path of a hashdecl or an enum (qore#8592); see
+//! qore_dbg_set_decl_path_hook()
+std::atomic<void (*)(const char*, int)> decl_path_hook{nullptr};
+}
+
+DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
+    if (void (*hook)(const char*, int) = decl_path_hook.load(std::memory_order_acquire)) {
+        hook(name, point);
+    }
+}
+
+//! sets the test hook called by the readers of the path of a hashdecl or an enum after they have read its namespace
+//! and before they use it (qore#8592): 9 in TypedHashDecl::getNamespacePath(), 10 in QoreEnumDecl::getNamespacePath(),
+//! 11 when a new instance of a generic hashdecl added at run time reads the root of the generic's namespace,
+//! with the name of the declaration, 12 before qore_program_find_namespace() walks the namespace of a class,
+//! hashdecl or enum reached in a Program, with the name of the namespace, and 13 in TypedHashDecl::getProgram() and
+//! getProgramDepRef() after they have read the Program that owns the namespace of the hashdecl, with the name of the
+//! hashdecl, and 14 when a new instance of a generic hashdecl added at run time has entered the generic's namespace
+//! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591),
+//! 15 in QoreNamespaceEntry::enterDeclNamespace() after it has referenced the runtime namespace lock of the root of
+//! the namespace of a hashdecl or an enum of another Program and before it takes its read lock, 16 once it holds the
+//! read lock, with the name of the declaration, and 17 in HashDeclList::resolveExternalParentHashDecls() before it
+//! reads the namespace of the parent of a hashdecl, with the name of the hashdecl (qore#8591); debug builds only
+/** At points 9 to 11 and 13 the hook is called with no lock held: it can wait for another thread that destroys the
+    namespace (at 13 the Program is retained if it was read by getProgramDepRef(), and not if by getProgram()).
+    At point 14 the thread holds the read lock of the runtime namespace of the root namespace of the generic's
+    namespace if a Program owns it and the thread is not in that Program: the lock keeps a thread that deletes the
+    Program from destroying the namespace, as at point 12.
+    Point 12 is reached for every caller of qore_program_find_namespace(), including the reflection GlobalVar and
+    Constant classes; for a namespace of a class, hashdecl or enum (qore_program_find_decl_namespace()),
+    the hook is called with the read lock of the runtime namespace of the namespace's root namespace held if the
+    namespace is attached to a root namespace, unless the thread holds its write lock; the lock keeps a thread that
+    deletes the Program that owns it from destroying it (the hook can therefore not wait for that thread to finish).
+    At point 15 the thread holds a reference to the runtime namespace lock and no lock: it can wait for a thread that
+    deletes the Program that owns the namespace.  At point 16 it holds the read lock of the runtime namespace of that
+    Program, which keeps the deleting thread from destroying the namespace: the hook must not wait for that thread.
+    At point 17 the thread holds the parse context and the runtime namespace write lock of the Program that it
+    imports into, and no lock of the Program of the parent: it can wait for a thread that deletes that Program
+*/
+extern "C" DLLLOCAL void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
+    decl_path_hook.store(hook, std::memory_order_release);
+}
+
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point) {
     if (void (*hook)(const QoreProgram*, int) = root_ns_hook.load(std::memory_order_acquire)) {
         hook(pgm, point);
     }
 }
 
+DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& rwl) {
+    if (void (*hook)(const QoreProgram*, int) = root_ns_hook.load(std::memory_order_acquire)) {
+        // the write lock is free unless a reader holds the read lock (the root namespace is destroyed by the one
+        // thread that holds no lock of it)
+        if (!rwl.trywrlock()) {
+            rwl.unlock();
+            return;
+        }
+        hook(pgm, 9);
+    }
+}
+
 //! sets the test hook called by the root namespace of a Program before it is destroyed, when it waits for the readers
-//! of the namespaces of its classes in other threads (qore#8155): 6 before it takes the write lock of its runtime
-//! namespace, 8 once it has it; debug builds only, looked up by test modules with dlsym()
-/** The hook is called with no lock held at 6, and with the write lock at 8: it must not take the read lock then
+//! of the namespaces of its classes in other threads (qore#8155): 9 if a reader holds the read lock of its runtime
+//! namespace, which it waits for (qore#8591), then 6 before it takes the write lock of its runtime namespace, 8 once it
+//! has it; debug builds only, looked up by test modules with dlsym()
+/** The hook is called with no lock held at 9 and 6, and with the write lock at 8: it must not take the read lock then
 */
 extern "C" DLLEXPORT void qore_dbg_set_root_ns_hook(void (*hook)(const QoreProgram*, int)) {
     root_ns_hook.store(hook, std::memory_order_release);
@@ -12576,6 +12663,10 @@ const QoreMethod* qore_class_private::runtimeFindCallableStaticMethod(const char
         // the namespace is used while the thread is in the Program that owns it (qore#8155)
         QoreNamespaceEntry ns_pgm_helper;
         const qore_ns_private* n = enterNamespace(ns_pgm_helper);
+        // a class whose Program has been deleted has no static methods to call (qore#8592)
+        if (!n && ownerDeleted()) {
+            return nullptr;
+        }
         ns_pgm_helper.lockRootOf(n);
         w = runtimeFindCommittedStaticMethod(nme, access, class_ctx);
         if (!w) {
@@ -12611,6 +12702,10 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = enterNamespace(ns_pgm_helper);
+    // a class whose Program has been deleted has no methods to call (qore#8592)
+    if (!n && ownerDeleted()) {
+        return false;
+    }
     ns_pgm_helper.lockRootOf(n);
 
     if (mask & QCCM_NORMAL) {

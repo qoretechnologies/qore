@@ -48,7 +48,7 @@ QoreHashNode* QoreMongoDatabase::runCommand(const QoreHashNode* command, Excepti
 
     if (!result) {
         bson_destroy(&reply);
-        xsink->raiseException("MONGODB-DATABASE-ERROR", "command failed: %s", error.message);
+        client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "command failed", error);
         return nullptr;
     }
 

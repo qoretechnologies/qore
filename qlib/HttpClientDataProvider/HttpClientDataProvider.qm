@@ -121,6 +121,9 @@ module HttpClientDataProvider {
     @section httpclientdataprovider_relnotes Release Notes
 
     @subsection httpclientdataprovider_v1_2 HttpClientDataProvider v1.2
+    - the \c CONSTRUCTOR-ERROR for an invalid \c http_version option describes a string that is not valid in its
+      encoding instead of giving its invalid bytes (UTF-8) or raising \c ENCODING-CONVERSION-ERROR (UTF-16)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the \c CONSTRUCTOR-ERROR of the constructor that takes a connection manager, a URL and options, for an option
       it does not support, names an option key that is not valid in its encoding as
       @ref DataProvider::AbstractDataProvider::getErrorNames() "AbstractDataProvider::getErrorNames()" writes it,

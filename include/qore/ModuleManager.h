@@ -124,7 +124,10 @@
     qore_sandbox_refuses_uncontrolled_api_classes() and QoreModuleCommandContext::getSandboxRestrictedClasses() (a
     member added to a class that only %Qore creates) with their feature macro
     QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES, and the option name QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES
-    (#7832)
+    (#7832);
+    the three overloads of qore_program_find_decl_namespace() (for a class, a typed hash and an enum), and
+    TypedHashDecl::getProgramDepRef() with its feature macro _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF, for reflection
+    of declarations whose Program can be deleted in another thread (#8591)
 */
 #define QORE_MODULE_API_MINOR 4
 

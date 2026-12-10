@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a module whose initialization, which runs with the lock of the module loader held, waits until the host's pending
+#! initialization runs and then registers a scheme (qore#9062)
+%modern
+%requires SchemeInitDeadlockSync
+%requires ConnectionProvider
+
+module SchemeInitDeadlockY {
+    version = "1.0";
+    desc = "registers a scheme in its initialization after the host's pending initialization started";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        SchemeInitDeadlockSync::signalInit();
+        SchemeInitDeadlockSync::waitGate();
+        ConnectionSchemeCache::registerScheme("sid-y", HttpConnection::ConnectionScheme);
+    };
+}

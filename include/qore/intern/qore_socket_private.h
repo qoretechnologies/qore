@@ -5914,6 +5914,11 @@ public:
 
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
 
+        // the whole status line or request line, taken before the request line is split into its parts below
+        // (qore#9161): the "request-uri" key and the data event give the request line, as HTTPClient gives it
+        bool emit_data_event = isEventDataEnabled();
+        SimpleRefHolder<QoreStringNode> status_line((info || emit_data_event) ? new QoreStringNode(buf) : nullptr);
+
         // process header flags
         int flags = CHF_PROCESS;
 
@@ -5966,16 +5971,12 @@ public:
         }
 
         // write status line or request line to the info hash and raise a data event if applicable
-        bool emit_data_event = isEventDataEnabled();
-        if (info || emit_data_event) {
-            QoreStringNode* status_line = new QoreStringNode(buf);
+        if (status_line) {
             if (emit_data_event) {
-                do_data_event_intern(QORE_EVENT_SOCKET_DATA_READ, source, *status_line);
+                do_data_event_intern(QORE_EVENT_SOCKET_DATA_READ, source, **status_line);
             }
             if (info) {
-                info->setKeyValue(info_key, status_line, nullptr);
-            } else {
-                status_line->deref(nullptr);
+                info->setKeyValue(info_key, status_line.release(), nullptr);
             }
         }
 

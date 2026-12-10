@@ -1102,6 +1102,12 @@ QoreValue ParseObjectMethodReferenceNode::makeReferenceForClass(QoreObject* o, c
                     runtime_get_class())) {
                 return new RunTimeObjectMethodReferenceNode(loc, o, method.c_str(), true);
             }
+            // the static methods of a class whose Program has been deleted are not found (qore#8592): the reference
+            // looks the method up by name when it is called, and the call is refused as a direct call through the
+            // object is
+            if (qore_class_private::get(*oc)->ownerDeleted()) {
+                return new RunTimeObjectMethodReferenceNode(loc, o, method.c_str());
+            }
             xsink->raiseException(*loc, "OBJECT-METHOD-REFERENCE-ERROR", QoreValue(),
                 "cannot resolve reference to %s::%s(): unknown method", o->getClassName(), method.c_str());
             return QoreValue();
@@ -2510,6 +2516,16 @@ const QoreProgram* qore_call_reference_code_program(const ResolvedCallReferenceN
     const QoreClass* cls = m->getClass();
     const QoreProgram* pgm = cls->getSourceProgram();
     return pgm ? pgm : cls->getProgram();
+}
+
+bool qore_call_reference_code_owner_deleted(const ResolvedCallReferenceNode* rcr) {
+    assert(rcr);
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    if (!m) {
+        return false;
+    }
+    const qore_class_private* c = qore_class_private::get(*m->getClass());
+    return c && c->ownerDeleted();
 }
 
 //! returns the user variant of a call reference to a user function (not a closure or a method), or nullptr
