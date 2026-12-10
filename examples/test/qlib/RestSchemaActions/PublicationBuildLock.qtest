@@ -197,6 +197,9 @@ class PublicationBuildLockTest inherits QUnit::Test {
         static Program sb;
         #! an object that the restricted Program created: a value that holds it cannot be published
         static object sb_obj;
+        #! the output-type callback of an operation that no registration reached, held here so that no callback that
+        #! is registered captures it (a closure's captured values are published with the action that holds it)
+        static *code unregistered_cb;
     }
 
     constructor() : QUnit::Test("the publication of deferred response types holds the schema's build lock", "1.0") {
@@ -228,6 +231,8 @@ class PublicationBuildLockTest inherits QUnit::Test {
             \raisingGroupTest());
         addTestCase("sandboxed code cannot change a thread's record of its schema locks", \schemaLockRecordTest());
         addTestCase("a resolution in a type build of another schema collects no batch", \nestedBuildTest());
+        addTestCase("the callback of an operation that no registration reached defers nothing",
+            \unregisteredOperationTest());
         set_return_value(main());
     }
 
@@ -297,6 +302,63 @@ class PublicationBuildLockTest inherits QUnit::Test {
         }
 %else
         testSkip("requires a debug build (dbg_object_with_write_lock())");
+%endif
+    }
+
+    #! The callback of a shared operation whose set no registration reached, run by the callback of another app's
+    #! action, defers nothing: its committed type is published as that action's output type, in no walk with the lock
+    #! of the operation's schema, which the catalog does not publish (qore#6947)
+    unregisteredOperationTest() {
+%ifdef QoreDebug
+        OpenApi3Schema schema = PublicationBuildLockTest::schema();
+        RestSchemaActionSet set(schema, Manifest, NOTHING, NOTHING, NOTHING,
+            <RestSchemaActionSetOptionInfo>{"lazy_response_types": True});
+        RestSchemaActionOperation op = set.getOperationEx("get-node");
+        AbstractDataProviderType committed = op.getResponseType();
+        assertFalse(op.isResponseTypePending(), "the premise: the response type is committed");
+        assertTrue(SandboxManager::isSharedObject(op), "the premise: the operation is shared");
+        assertFalse(SandboxManager::isRegisteredObject(op), "the premise: no registration reached the operation");
+        PublicationBuildLockTest::unregistered_cb = set.getActionInfo("unregistered", "get-node").get_output_type;
+        on_exit remove PublicationBuildLockTest::unregistered_cb;
+        list<object> owners = ();
+        assertTrue(PublicationBuildLockTest::setOwnerHook(sub (string app, object owner) {
+            push owners, owner;
+        }), "the premise: the catalog has the owner hook");
+        on_exit PublicationBuildLockTest::setOwnerHook();
+
+        string app = registerApp("PblUnregistered");
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "a",
+            "path": "/a",
+            "display_name": "a",
+            "short_desc": "a",
+            "desc": "a",
+            "action_code": DPAT_API,
+            "get_output_type": *AbstractDataProviderType sub () {
+                return PublicationBuildLockTest::unregistered_cb();
+            },
+        });
+        # a second action with a callback: the catalog collects a batch for an app with more than one
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "b",
+            "path": "/b",
+            "display_name": "b",
+            "short_desc": "b",
+            "desc": "b",
+            "action_code": DPAT_API,
+            "get_output_type": *AbstractDataProviderType sub () {
+                return new HashDataType(app + "_b");
+            },
+        });
+        list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app);
+        assertEq(2, acts.size());
+        assertTrue(acts[0].output_type === committed, "the output type is the operation's committed type");
+        # (a walk with the lock of the operation's schema would report it here)
+        assertEq(0, owners.size(), "the batch had no value of an owner");
+%else
+        testSkip("requires a debug build (the catalog's owner hook)");
 %endif
     }
 
