@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 1.10
 
-%requires HttpServerUtil >= 1.0.12
+%requires HttpServerUtil >= 1.7
 %requires WebSocketUtil >= 1.6
 %requires Util
 %requires AsyncSocketIo
@@ -140,6 +140,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
 
     @section websockethandler_v2_8 Version 2.8
+    - the code of a handler of restricted code (a subclass of a restricted %Program) gets no value of the server in
+      the context of the upgrade request, of startImpl() or of getConnectionImpl() (the code of the server's I/O and
+      its mask of log messages; the handler's own object of the listener is given as before); this class's trusted
+      code gets them itself, also when a startImpl() of the subclass calls
+      the one of this class (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
     - the extensions that @ref WebSocketHandler::WebSocketHandler::handleRequest() "handleRequest()" negotiates for a
       connection are released when the server abandons its handoff (see
       @ref WebSocketHandler::WebSocketHandler::upgradeAbandoned() "upgradeAbandoned()"); they were kept for a
@@ -2792,6 +2797,12 @@ class WebSocketStreamProcessor {
 }
 
 public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Logger::LoggerWrapper {
+    private:internal {
+        #! the access of this class's trusted code to the server's values of a connection of a handler of
+        #! restricted code, claimed when the module is initialized (qore#9161); a subclass cannot read it
+        static *HttpServer::HttpServerValueAccess server_values = WebSocketHandler::claimServerValues();
+    }
+
     public {
         #! default socket send timeout
         const DefaultSocketSendTimeout = 30s;
@@ -3657,6 +3668,23 @@ handler.setCloseTimeout(2s);
         return remove request_poll_ops{cid};
     }
 
+    #! returns the access to the server's values of the connections of handlers of restricted code; none if it cannot
+    #! be claimed (then such a handler gets no WebSocket connection: fails closed)
+    private:internal static *HttpServer::HttpServerValueAccess claimServerValues() {
+        try {
+            return HttpServer::HttpServerValueAccess::claim();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! returns the server's header information of the connection, with the code of its I/O (qore#9161)
+    /** The context of a handler of restricted code has none of the server's code (see
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "AbstractHttpSocketHandlerInterface::start()")
+    */
+    private:internal hash<auto> getServerInfo(hash<auto> cx) {
+        return (server_values ? server_values.getContext(self, cx) : cx)."header-info" ?? {};
+    }
+
     #! called from the HTTP server after the handleRequest() method indicates that a dedicated connection should be established
     /** Depending on the transport, the method delegates I/O to different async mechanisms:
         - <b>HTTP/1.1 async</b>: an @ref Qore::HttpWebSocketPollOperationBase "HttpWebSocketPollOperationBase" C++ poll
@@ -3681,6 +3709,9 @@ handler.setCloseTimeout(2s);
     */
     bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
         softstring cid = cx.id;
+        # the server's values of the connection (the code of its I/O in "header-info"): the context of a handler of
+        # restricted code has none of them; this class's trusted code gets them (qore#9161)
+        hash<auto> server_info = getServerInfo(cx);
         bool is_extended_connect = is_websocket_extended_connect(cx, hdr);
         bool is_http3 = is_extended_connect && (cx."header-info".http3 ?? False);
         bool is_http2 = is_extended_connect && (cx."header-info".http2 ?? False);
@@ -3692,8 +3723,8 @@ handler.setCloseTimeout(2s);
         # (qore#7476)
         *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op = takeRequestPollOp(cid);
         # the server gives a handle of the poll operation, never the poll operation itself (qore#7338)
-        if (!ws_poll_op && cx."header-info".ws_poll_op) {
-            ws_poll_op = cx."header-info".ws_poll_op;
+        if (!ws_poll_op && server_info.ws_poll_op) {
+            ws_poll_op = server_info.ws_poll_op;
         }
         # an HTTP/1.1 connection always has a poll operation (the server's async I/O makes one); one without it (a
         # request whose poll operation the server keeps, and that was taken or not given) gets no connection
@@ -3771,7 +3802,7 @@ handler.setCloseTimeout(2s);
             # touches the socket for reading.  Using direct_io=True
             # would cause the handler and I/O controller to compete for the same
             # TCP socket, corrupting the HTTP/2 session.
-            *Queue h2_data_queue = cx."header-info".stream_data_queue;
+            *Queue h2_data_queue = server_info.stream_data_queue;
             if (!h2_data_queue) {
                 throw "WEBSOCKET-HTTP2-ERROR", "HTTP/2 WebSocket requires "
                     "a stream data Queue from the I/O controller";
@@ -3791,7 +3822,7 @@ handler.setCloseTimeout(2s);
             @assert(h3_stream_id >= 0, "missing HTTP/3 stream id for WebSocket");
             # CONNECT response was already sent by HttpServer.qm before calling start()
             # Create HTTP/3 stream context for WebSocket frame I/O
-            *Queue h3_data_queue = cx."header-info".stream_data_queue;
+            *Queue h3_data_queue = server_info.stream_data_queue;
             bool uses_frame_state = cx."header-info".stream_uses_frame_state ?? False;
             code<nothing()> wake = sub () {
                 if (async_ctrl) {
@@ -3865,7 +3896,7 @@ handler.setCloseTimeout(2s);
             # before startImpl() was called — this is required because
             # registered() may throw and the client needs the 101 regardless.
             # the server's code registers the connection with its async I/O (qore#7200)
-            *code<nothing()> ws_register = cx."header-info".ws_register;
+            *code<nothing()> ws_register = server_info.ws_register;
             if (ws_register) {
                 ws_register();
             }
@@ -3876,10 +3907,10 @@ handler.setCloseTimeout(2s);
 
             # the end of the connection: this handler's cleanup, then the server's (the code that the server gives
             # in the connection's header-info as ws_end), which ran when this method returned while it waited
-            *code<nothing()> server_end = cx."header-info".ws_end;
+            *code<nothing()> server_end = server_info.ws_end;
             # holds the server for the whole end of the connection (issue #7188)
-            *code<nothing()> server_hold = cx."header-info".ws_end_hold;
-            *code<nothing()> accept_end = cx."header-info".ws_accept_end;
+            *code<nothing()> server_hold = server_info.ws_end_hold;
+            *code<nothing()> accept_end = server_info.ws_accept_end;
             if (!server_end || !accept_end) {
                 # a server that does not give its end of the connection ends the connection when this method
                 # returns, so this thread waits for the connection to end
@@ -3939,11 +3970,11 @@ handler.setCloseTimeout(2s);
         # frame decode/dispatch on worker threads. No handler polling loop.
         # the server's end of the stream, which this handler runs when the stream ends, and the code that runs it on a
         # thread of the server's handler pool: no thread then waits for the stream (qore#5752)
-        *code<nothing()> server_end = cx."header-info".ws_end;
+        *code<nothing()> server_end = server_info.ws_end;
         # holds the server for the whole end of the stream (issue #7188)
-        *code<nothing()> server_hold = cx."header-info".ws_end_hold;
-        *code<nothing(code<nothing()>)> submit_end = cx."header-info".ws_submit;
-        *code<nothing()> accept_end = cx."header-info".ws_accept_end;
+        *code<nothing()> server_hold = server_info.ws_end_hold;
+        *code<nothing(code<nothing()>)> submit_end = server_info.ws_submit;
+        *code<nothing()> accept_end = server_info.ws_accept_end;
         Counter stream_done(1);
         WebSocketStreamProcessor stream_proc(wsc, self, stream_done);
         wsc.setStreamProcessor(stream_proc);
@@ -3954,7 +3985,7 @@ handler.setCloseTimeout(2s);
         # Register the stream processor as a stream data listener
         # The I/O controller dispatches onStreamData() to a worker for both H2 and H3
         *code<nothing(object)> register_listener =
-            cx."header-info".register_stream_listener;
+            server_info.register_stream_listener;
         if (register_listener) {
             logDebug("WebSocketHandler: registering stream listener for cid %y (h2=%y h3=%y)",
                 cid, is_http2, is_http3);

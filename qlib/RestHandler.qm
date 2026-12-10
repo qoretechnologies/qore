@@ -2246,8 +2246,7 @@ public namespace RestHandler {
                 }
             }
             foreach string key in (rest_context_keys) {
-                if (cx.hasKey(key) && !rcx.hasKey(key) && !inlist(key, AbstractStreamRequest::ServerContextKeys)
-                        && !AbstractHttpRequestHandler::holdsObjectOrCode(cx{key})) {
+                if (cx.hasKey(key) && !rcx.hasKey(key) && !AbstractStreamRequest::isServerValue(key, cx{key})) {
                     rcx{key} = cx{key};
                 }
             }
