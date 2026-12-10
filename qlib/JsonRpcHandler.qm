@@ -38,12 +38,12 @@
 %requires Logger
 
 # need HttpServerUtil definitions
-%requires HttpServerUtil >= 0.3.12
+%requires HttpServerUtil >= 1.7
 
 %modern
 
 module JsonRpcHandler {
-    version = "2.0.2";
+    version = "2.1";
     desc = "JsonRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -92,6 +92,12 @@ http.waitStop();
     @endcode
 
     @section jsonrpchandler_relnotes JsonRpcHandler Release Notes
+
+    @subsection jsonrpchandler_2_1 JsonRpcHandler v2.1
+    - the method and the log message callback of a restricted %Program get the parameters of a \c GET request
+      without the query parameters that the handler's trusted authenticator declares as credentials of the
+      platform; the parameters of a call in the message body are given unchanged
+      (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @subsection jsonrpchandler_2_0_2 JsonRpcHandler v2.0.2
     - the method and the log message callback of a restricted %Program get the request without its credentials,

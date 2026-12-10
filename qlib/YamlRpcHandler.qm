@@ -35,12 +35,12 @@
 %requires Util
 
 # need HttpServerUtil module at a minimum in this module
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.7
 
 %modern
 
 module YamlRpcHandler {
-    version = "1.5";
+    version = "1.6";
     desc = "YamlRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,12 @@ http.waitStop();
     @endcode
 
     @section yamlrpchandler_relnotes YamlRpcHandler Release Notes
+
+    @subsection yamlrpchandler_v1_6 YamlRpcHandler v1.6
+    - the method and the log message callback of a restricted %Program get the parameters of a \c GET request
+      without the query parameters that the handler's trusted authenticator declares as credentials of the
+      platform; the parameters of a call in the message body are given unchanged
+      (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @subsection yamlrpchandler_v1_5 YamlRpcHandler v1.5
     - the log message callback of a restricted %Program gets the request without its credentials, with the keys that

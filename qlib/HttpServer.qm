@@ -25,8 +25,8 @@
 %requires qore >= 1.0
 # need mime definitions
 %requires Mime >= 1.0
-%requires Util >= 3.0
-%requires(reexport) HttpServerUtil >= 1.0
+%requires Util >= 3.1
+%requires(reexport) HttpServerUtil >= 1.7
 %requires FileLocationHandler
 %requires Logger
 %requires AsyncSocketIo
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.7";
+    version = "1.8";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -497,12 +497,15 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
-    @section http1_7 HttpServer 1.7
+    @section http1_8 HttpServer 1.8
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
       that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
-      request target with a \c "#" is answered with 400, as a request target has no fragment
-      (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+      request target with a \c "#" is answered with 400 on every path, also by a handler that answers inline, as a
+      request target has no fragment; the query parameters that a trusted authenticator declares are withheld from
+      restricted code (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+
+    @section http1_7 HttpServer 1.7
     - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of the
       handler once for each protocol upgrade (\c 101) or HTTP/2 or HTTP/3 extended \c CONNECT stream that it answered
       for but did not start
@@ -12415,7 +12418,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @throw URL-ENCODING-ERROR the path cannot be decoded
 
-        @since HttpServer 1.7
+        @since HttpServer 1.8
     */
     static string decodeResourcePath(string path) {
         # an encoded "?" is encoded once more, so that decoding it gives "%3F": every step is one pass over the path

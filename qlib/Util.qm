@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.0";
+    version = "3.1";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,12 +114,14 @@ module Util {
 /** @page utilrelnotes Release Notes
 
 
-    @section util_3_0 Util 3.0
+    @section util_3_1 Util 3.1
     - added @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of query strings that
       @ref Util::parse_uri_query() "parse_uri_query()" and the request filter of the HTTP server use; a query string
       is now split on both \c "&" and \c ";", also when it has both: before, only on \c ";" if it had one, else
       on \c "&"; the name of a parameter is the text before its first \c "=", also when it is empty: before,
       \c "=a=b" gave the name \c "a" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+
+    @section util_3_0 Util 3.0
     - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
       as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
       does not have raises \c INVALID-MEMBER and the error that is handled is lost
@@ -441,7 +443,7 @@ public hashdecl UriQueryInfo {
 }
 
 #! One parameter of a URI query string, as parse_uri_query_params() gives it
-/** @since Util 3.0
+/** @since Util 3.1
 */
 public hashdecl UriQueryParamInfo {
     #! the parameter as it is in the query string, without its separator
@@ -1917,7 +1919,7 @@ list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c");
     - the work is linear in the size of the query string
     - a name or a value that cannot be decoded raises the error of decode_url()
 
-    @since Util 3.0
+    @since Util 3.1
 */
 public list<hash<UriQueryParamInfo>> sub parse_uri_query_params(string query) {
     list<hash<UriQueryParamInfo>> rv = cast<list<hash<UriQueryParamInfo>>>(());

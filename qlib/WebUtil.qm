@@ -33,14 +33,14 @@
 %modern
 
 module WebUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module supporting web server operations";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
 }
 
-%requires HttpServerUtil >= 0.3.11
+%requires HttpServerUtil >= 1.7
 %requires Mime >= 1.0
 %requires Util >= 1.0
 
@@ -224,6 +224,12 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
 
     @section webutil_relnotes Release Notes
 
+    @subsection webutil_v1_10 WebUtil v1.10
+    - @ref WebUtil::FileHandler "FileHandler" takes the name of the resource from the raw request target
+      (@ref WebUtil::FileHandler::getResourceName() "FileHandler::getResourceName()"): a percent-encoded \c "?" is a
+      character of the name (\c "/a%3Fb" names \c "a?b", \c "/a%253Fb" names \c "a%3Fb"), also under a URL root;
+      it served \c "a" for \c "/a%3Fb" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+
     @subsection webutil_v1_9 WebUtil v1.9
     - @ref WebUtil::FileHandler "FileHandler" and @ref WebUtil::FileTemplate "FileTemplate" (also when
       @ref WebUtil::TemplateFileManager::render() "TemplateFileManager::render()" creates it, also for a lent
@@ -242,10 +248,6 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       with status 404 when the file is compressed on the fly or a range of it is requested; it answered with 500
     - a template that is compiled again gets at least the restrictions of the @ref Qore::Program "Program" that it
       replaces (see @ref webutil_template_trust)
-    - @ref WebUtil::FileHandler "FileHandler" takes the name of the resource from the raw request target
-      (@ref WebUtil::FileHandler::getResourceName() "FileHandler::getResourceName()"): a percent-encoded \c "?" is a
-      character of the name (\c "/a%3Fb" names \c "a?b", \c "/a%253Fb" names \c "a%3Fb"); it served \c "a" for
-      \c "/a%3Fb" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @subsection webutil_v1_8_1 WebUtil v1.8.1
     - template code that is restricted gets the request context without the credentials of the request (see
@@ -2427,7 +2429,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 
         @return the path of the resource, decoded, without the query of the request, in the form of \c hdr.path
 
-        @since WebUtil 1.9
+        @since WebUtil 1.10
     */
     static string getResourceName(string hdr_path, *string raw_path) {
         if (raw_path) {

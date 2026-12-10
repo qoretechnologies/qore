@@ -24,7 +24,7 @@
 
 %requires qore >= 1.0
 %requires Mime >= 1.0
-%requires(reexport) Util >= 1.0
+%requires(reexport) Util >= 3.1
 %requires Logger
 %requires FileLocationHandler
 %requires(reexport) HttpUtil
@@ -40,7 +40,7 @@
 %modern
 
 module HttpServerUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -399,13 +399,16 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
 
-    @section httputil1_6 HttpServerUtil 1.6
+    @section httputil1_7 HttpServerUtil 1.7
     - added @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams()
       "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
-      names are removed from the request that the code of a restricted %Program gets (see
-      @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
+      names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
+      handler parses from the query for it, never from the message body; the masked path keeps the server's query
+      log masking (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
       added @ref HttpServer::AbstractStreamRequest::removeQueryParameters()
       "AbstractStreamRequest::removeQueryParameters()", which removes them from a URI or a path
+
+    @section httputil1_6 HttpServerUtil 1.6
     - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
       "AbstractHttpRequestHandler::upgradeAbandoned()",
       called once for a protocol upgrade or dedicated connection that the handler answered for but that was never
@@ -3367,7 +3370,7 @@ public class AbstractAuthenticator {
         @return the names of the query parameters that carry credentials that the platform's authentication reads; by
         default none
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     *list<string> getPlatformCredentialQueryParams() {
     }
@@ -4662,7 +4665,7 @@ public class AbstractStreamRequest {
             page was requested with; \c Content-Location and the WebDAV \c Destination field of a request are URIs
             as well
 
-            @since HttpServerUtil 1.6
+            @since HttpServerUtil 1.7
         */
         const UriHeaders = ("content-location", "destination", "referer");
 
@@ -5150,7 +5153,7 @@ public class AbstractStreamRequest {
 
         @return \a uri without the query parameters of \a names and the user information of an absolute URI
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     static string removeQueryParameters(string uri, *softlist<string> names, *string raw_target) {
         hash<string, bool> withheld = {};
@@ -8370,7 +8373,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     private final string withholdQueryCredentials(hash<auto> cx, string path) {
         return AbstractStreamRequest::removeQueryParameters(path, getRequestFilterOptions().platform_query_params,
@@ -8398,7 +8401,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read (see
         @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     private final *hash<auto> withholdQueryArguments(*hash<auto> args) {
         if (!args) {

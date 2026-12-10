@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.0
+%requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires(reexport) Logger
 %requires reflection
 
 module RestHandler {
-    version = "1.6.8";
+    version = "1.7";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,11 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_7 RestHandler v1.7
+    - a REST class of restricted code gets no argument from a query parameter that the handler's trusted authenticator
+      declares as a credential of the platform; the message body and its fields are given unchanged (see
+      @ref rest_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @section rh_1_6_8 RestHandler v1.6.8
     - chunked requests with an unsupported \c Content-Encoding (\c HTTP-UNSUPPORTED-CONTENT-ENCODING) are now answered
