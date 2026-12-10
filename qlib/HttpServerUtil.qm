@@ -1523,7 +1523,11 @@ public hashdecl HttpListenerOptionInfo {
     */
     string http_version = "auto";
 
-    #! Additional info added to the notification callback when listeners are started
+    #! Additional info merged into the listener's socket info (and notification callback when listeners are started)
+    /** Keys provided here are merged on top of the listener's socket info for both TCP and QUIC listeners and
+        therefore override matching reported keys such as \c address or \c port; use distinct custom key names to
+        avoid overwriting socket metadata.
+    */
     hash<auto> ext_info;
 
     #! Free-form information to be used by custom listener startup code

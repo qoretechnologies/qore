@@ -151,6 +151,8 @@ public class HttpServerQuicLoggerTest inherits QUnit::Test {
         addTestCase("QUIC listener without logger falls back to server logger", \testQuicListenerFallbackLogger());
         addTestCase("direct addQuicListener honours stopc and ext_info", \testDirectQuicListenerStopcAndExtInfo());
         addTestCase("paired QUIC listener inherits ext_info without double stopc", \testPairedQuicListenerExtInfoAndStopc());
+        addTestCase("stopping only paired QUIC listener does not fire stopc and leaves TLS running",
+            \testStoppingOnlyPairedQuicListener());
 
         set_return_value(main());
     }
@@ -367,5 +369,64 @@ public class HttpServerQuicLoggerTest inherits QUnit::Test {
             sprintf("stopc is invoked once for the TCP listener, not twice with paired QUIC (got: %y)",
                 stopped_names));
         assertEq(tcp_info.name, stopped_names[0], "stopc receives TCP listener name");
+    }
+
+    testStoppingOnlyPairedQuicListener() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("ping", new PingHandler());
+
+        Mutex m();
+        list<string> stopped_names = ();
+        code stop_cb = sub (string lname) {
+            AutoLock al(m);
+            push stopped_names, lname;
+        };
+
+        hash<auto> tcp_info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": cert,
+            "key": key,
+            "enable_h3": True,
+            "stopc": stop_cb,
+        });
+        server.waitForAsyncIo();
+
+        *hash<auto> quic_linfo;
+        foreach hash<auto> l in (server.getListeners().pairIterator()) {
+            if (l.value.id != tcp_info.id && l.value.name =~ /^quic-/) {
+                quic_linfo = l.value;
+                break;
+            }
+        }
+        assertTrue(exists quic_linfo, "paired QUIC listener exists");
+        assertNeq(tcp_info.name, quic_linfo.name, "paired QUIC listener has a distinct name");
+
+        # Stop only the paired QUIC listener
+        server.stopListenerID(quic_linfo.id);
+        assertEq((), stopped_names, "stopping only the paired QUIC listener must not invoke stopc");
+
+        hash<auto> remaining = server.getListeners();
+        assertTrue(remaining.hasKey(string(tcp_info.id)), "TLS listener stays registered after paired QUIC stop");
+        assertFalse(remaining.hasKey(string(quic_linfo.id)), "paired QUIC listener is removed after stop");
+
+        # Verify the TLS listener still answers HTTPS requests
+        RestClientIo::RestClientIo https_client({
+            "url": sprintf("https://127.0.0.1:%d", tcp_info.port),
+            "data": "auto",
+            "error_passthru": True,
+            "allow_any_response": True,
+            "protocol": "h1",
+            "ssl_verify_cert": False,
+        });
+        hash<auto> resp = https_client.restGet("/ping-after-quic-stop");
+        assertEq(200, resp.status_code, "TLS listener still serves HTTPS after paired QUIC stop");
+        assertEq("pong", resp.body, "TLS listener returns expected body after paired QUIC stop");
+
+        # Now stop the TLS listener and verify stopc fires exactly once with the TLS listener name
+        server.stopListenerID(tcp_info.id);
+        assertEq((tcp_info.name,), stopped_names,
+            sprintf("stopping TLS listener invokes stopc once with TLS listener name (got: %y)", stopped_names));
     }
 }
