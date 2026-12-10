@@ -32,6 +32,11 @@ public class DeclOwnerForeignThreadTest inherits QUnit::Test {
             \survivorTest());
         addTestCase("an instance made on a thread unknown to Qore while its generic hashdecl is added to a Program",
             \lateMarkTest());
+        addTestCase("a fault after the native thread is held releases it and clears the hook", \lateHeldFaultTest());
+        addTestCase("a native thread that exits before the hook is reported at once", \lateThreadFaultTest());
+        addTestCase("a native thread that cannot be started leaves no hook armed", \lateStartFaultTest());
+        addTestCase("concurrent late instances are serialized", \lateConcurrentTest());
+        addTestCase("an invalid fault is rejected", \lateInvalidFaultTest());
         set_return_value(main());
     }
 
@@ -139,5 +144,102 @@ public class DeclOwnerForeignThreadTest inherits QUnit::Test {
             h{"refs_taken_before", "refs_taken", "xrefs"});
         assertEq(Members, h.members);
         delete p;
+    }
+
+    #! makes a late instance with dbg_generic_instance_late() in a new Program with the namespace \a name and checks it
+    private lateInstance(string name) {
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        hash<auto> h = call_function("dbg_generic_instance_late", p, name);
+        assertEq({"refs_taken_before": False, "refs_taken": True, "xrefs": 0},
+            h{"refs_taken_before", "refs_taken", "xrefs"}, name);
+        assertEq(Members, h.members, name);
+    }
+
+    #! fault 1 of dbg_generic_instance_late(): an exception after the native thread has been held, before it is
+    #! released; the thread is released and joined and the hook cleared (the process was ended with an unjoined thread)
+    lateHeldFaultTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        assertThrows("DBG-GENERIC-INSTANCE-ERROR", "injected fault after the native thread was held",
+            sub () { call_function("dbg_generic_instance_late", p, "DbgFtF1", 1); });
+        # the hook was cleared: a following call is held and released again
+        lateInstance("DbgFtF1b");
+    }
+
+    #! fault 2 of dbg_generic_instance_late(): the native thread throws before it reaches the hook; that is reported
+    #! as soon as the thread has ended (it was reported after a wait of 60 seconds)
+    lateThreadFaultTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        date start = now_us();
+        assertThrows("DBG-GENERIC-INSTANCE-ERROR", "did not reach the hook",
+            sub () { call_function("dbg_generic_instance_late", p, "DbgFtF2", 2); });
+        # a sanity bound only, far below the former 60 second wait, also under valgrind
+        assertLt(20s, now_us() - start);
+        lateInstance("DbgFtF2b");
+    }
+
+    #! fault 3 of dbg_generic_instance_late(): the native thread cannot be started (the exception of the constructor of
+    #! std::thread); the latch is disarmed and the hook cleared, which the following call checks (it left the latch
+    #! armed with the generic hashdecl that it freed)
+    lateStartFaultTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        assertThrows("DBG-GENERIC-INSTANCE-ERROR", "injected fault starting the native thread",
+            sub () { call_function("dbg_generic_instance_late", p, "DbgFtF3", 3); });
+        lateInstance("DbgFtF3b");
+    }
+
+    #! a fault of dbg_generic_instance_late() outside 0 - 3 raises an error and makes no instance
+    lateInvalidFaultTest() {
+        skipIfNoDebugging();
+        Program p(PO_NEW_STYLE);
+        p.parse("int sub f() { return 1; }", "foreign-thread");
+        assertThrows("DBG-GENERIC-INSTANCE-ERROR", "invalid fault 4",
+            sub () { call_function("dbg_generic_instance_late", p, "DbgFtF4", 4); });
+        assertThrows("DBG-GENERIC-INSTANCE-ERROR", "invalid fault -1",
+            sub () { call_function("dbg_generic_instance_late", p, "DbgFtF4", -1); });
+        # nothing was armed or added: a following call works
+        lateInstance("DbgFtF4");
+    }
+
+    #! calls of dbg_generic_instance_late() in several threads at once are serialized: each holds its own native thread
+    lateConcurrentTest() {
+        skipIfNoDebugging();
+        const int Threads = 4;
+        const int Calls = 3;
+        Counter c(Threads);
+        list<string> errors();
+        Mutex m();
+        for (int i = 0; i < Threads; ++i) {
+            background sub (int t) {
+                on_exit c.dec();
+                for (int j = 0; j < Calls; ++j) {
+                    string name = sprintf("DbgFtC%d_%d", t, j);
+                    try {
+                        Program p(PO_NEW_STYLE);
+                        p.parse("int sub f() { return 1; }", "foreign-thread");
+                        hash<auto> h = call_function("dbg_generic_instance_late", p, name);
+                        if (h{"refs_taken_before", "refs_taken", "xrefs"}
+                            != {"refs_taken_before": False, "refs_taken": True, "xrefs": 0}
+                            || h.members != Members) {
+                            m.lock();
+                            on_exit m.unlock();
+                            errors += sprintf("%s: unexpected result: %y", name, h);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        m.lock();
+                        on_exit m.unlock();
+                        errors += sprintf("%s: %s: %s", name, ex.err, ex.desc);
+                    }
+                }
+            }(i);
+        }
+        c.waitForZero();
+        assertEq((), errors);
     }
 }
