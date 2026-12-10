@@ -53757,6 +53757,7 @@ static QoreValue f_dbg_tls_answer_and_reset(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+namespace {
 //! The TLS server peer of dbg_tls_exporter_peer(), made with OpenSSL directly (qore#9152)
 /** The peer accepts one connection, completes the handshake, derives its own exporter value with the arguments given,
     and reads until the client ends the connection.
@@ -53875,6 +53876,7 @@ struct DbgTlsExporterPeer {
         }
     }
 };
+}
 
 //! Debug-only: runs \a connect against a TLS server peer that gives its own exporter value (qore#9152)
 /** Starts a TLS server peer made with OpenSSL directly on \c 127.0.0.1, calls \a connect with its port, and returns
