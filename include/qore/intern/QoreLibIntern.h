@@ -2968,12 +2968,14 @@ DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err
     @param path_sent_as_is true if the request target is written to the message as given, so that it cannot contain
     control characters, a horizontal tab or a space either (RFC 9112 sections 3 and 3.2); false if it is
     percent-encoded before it is sent, so that only a NUL character, which would cut it, is refused
+    @param name_rule how a header name is checked besides its control and NEL characters (see
+    q_check_http_header_values())
 
     @return 0 if the request can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
-        bool path_sent_as_is = true);
+        bool path_sent_as_is = true, q_http_name_rule_e name_rule = QHNR_TEXT);
 
 //! checks the method and request target of a request as the bytes that are sent
 /** For a transport that takes the method and target from more than one source (such as HTTP/2, where the caller's

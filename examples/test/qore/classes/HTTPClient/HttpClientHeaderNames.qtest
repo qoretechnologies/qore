@@ -172,6 +172,17 @@ class HttpClientHeaderNamesTest inherits QUnit::Test {
                 }, name, c[1], desc + " send after a token name");
         }
         assertEmpty("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"": "v"}); }, "empty name get");
+        # the extended CONNECT methods check the names the same way, before they connect
+        foreach list<auto> c in (NotTokens) {
+            string name = c[0];
+            string desc = sprintf("name of %d bytes", name.size());
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp2Connect("/", {name: "v"}, "websocket"); },
+                name, c[1], desc + " sendHttp2Connect");
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp3Connect("/", {name: "v"}, "websocket"); },
+                name, c[1], desc + " sendHttp3Connect");
+        }
+        assertEmpty("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp2Connect("/", {"": "v"}, "websocket"); },
+            "empty name sendHttp2Connect");
         # a name with a control character keeps the error of the text rule (qore#9022)
         try {
             h.get("/", {"X-A\r\nSECRET": "v"});

@@ -258,19 +258,6 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c WebSocketClient and \c ServerSentEventClient modules use.  An option that is not given is not set, and the
     process-wide TLS verification mode applies (see set_global_tls_verify_mode()).
 
-    @anchor httpclient_header_names
-    @par Header Field Names
-    A header field name given to a send method, with the \c headers option of the constructor or with
-    addDefaultHeaders() is an ASCII HTTP token (RFC 9110 section 5.6.2: not empty, with only ASCII letters, digits and
-    <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another separator or a character that is not ASCII), as a
-    name such as <tt>"Host "</tt> or one with \c ":" would be read by a server as another field: a name that is not one
-    is refused before anything is sent, with \c HTTP-CLIENT-HEADER-ERROR for a request and with
-    \c HTTP-CLIENT-OPTION-ERROR for a default header, and the error gives no character of the name, only its length and
-    the offset of its first byte that is not allowed (or that it is empty), as a field given as
-    <tt>"name: value"</tt> would give its value (since %Qore 3.0; earlier versions sent such a name as given).  A
-    name that starts with \c ":" (a pseudo-header field) is not checked here: it is not sent over HTTP/1.1, and over
-    HTTP/2 and HTTP/3 only the pseudo-header fields of a request can be given; see @ref socket_http_fields.
-
     Before %Qore 3.0, the value was converted leniently, which could set the verification of the server other than
     intended (issue #8875): @ref NULL, an empty string, \c 0.0 or an empty list, hash or binary was
     @ref False "False", and, under the default @ref perl-bool-eval "%perl-bool-eval", every other non-empty string,
@@ -278,6 +265,20 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     a string was converted as a number, so that \c "false" and \c "no" were @ref False "False" and \c "1abc"
     @ref True "True").  A configuration that gave such a value gives a \c bool or one of the spellings above, or
     leaves the option out.
+
+    @anchor httpclient_header_names
+    @par Header Field Names
+    A header field name given to a send method (also sendHttp2Connect() and sendHttp3Connect()), with the
+    \c headers option of the constructor or with addDefaultHeaders() is an ASCII HTTP token (RFC 9110 section 5.6.2:
+    not empty, with only ASCII letters, digits and <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another
+    separator or a character that is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read
+    by a server as another field: a name that is not one is refused before anything is sent, with
+    \c HTTP-CLIENT-HEADER-ERROR for a request and with \c HTTP-CLIENT-OPTION-ERROR for a default header, whatever its
+    value, and the error gives no character of the name, only its length and the offset of its first byte that is not
+    allowed (or that it is empty), as a field given as <tt>"name: value"</tt> would give its value (since %Qore 3.0;
+    earlier versions sent such a name as given).  A name that starts with \c ":" (a pseudo-header field) is not
+    checked here and is not refused: it is not sent over HTTP/1.1 (it is dropped, as in earlier versions), and over
+    HTTP/2 and HTTP/3 only the pseudo-header fields of a request can be given; see @ref socket_http_fields.
 
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the
@@ -1241,9 +1242,11 @@ if (resp.status_code == 200) {
 *hash<auto> HTTPClient::sendHttp2Connect(string path, *hash<auto> headers, string protocol,
         *reference<hash<auto>> info) [flags=NAMED_ARGS] {
     // the path, protocol and header values are sent as C strings, which would be cut at a NUL character; these
-    // requests do not go through the request header processing of the other requests
+    // requests do not go through the request header processing of the other requests, so a header name is checked
+    // as an ASCII HTTP token here, as by getRequestHeaders(), so that the error is this class's (a pseudo-header field
+    // name is left to the session, which allows the ones of a request)
     if (q_check_http_request(nullptr, path, headers, nullptr, "HTTP-CLIENT-URL-ERROR", "HTTP-CLIENT-HEADER-ERROR",
-            xsink, false)
+            xsink, false, QHNR_TOKEN_SKIP_PSEUDO)
         || q_check_http_string(*protocol, "protocol", "protocols", "HTTP2-CONNECT-ERROR",
             false, xsink)) {
         return QoreValue();
@@ -1297,9 +1300,11 @@ if (resp.status_code == 200) {
 *hash<auto> HTTPClient::sendHttp3Connect(string path, *hash<auto> headers, string protocol,
         *reference<hash<auto>> info) [flags=NAMED_ARGS] {
     // the path, protocol and header values are sent as C strings, which would be cut at a NUL character; these
-    // requests do not go through the request header processing of the other requests
+    // requests do not go through the request header processing of the other requests, so a header name is checked
+    // as an ASCII HTTP token here, as by getRequestHeaders(), so that the error is this class's (a pseudo-header field
+    // name is left to the session, which allows the ones of a request)
     if (q_check_http_request(nullptr, path, headers, nullptr, "HTTP-CLIENT-URL-ERROR", "HTTP-CLIENT-HEADER-ERROR",
-            xsink, false)
+            xsink, false, QHNR_TOKEN_SKIP_PSEUDO)
         || q_check_http_string(*protocol, "protocol", "protocols", "HTTP3-CONNECT-ERROR",
             false, xsink)) {
         return QoreValue();

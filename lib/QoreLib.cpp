@@ -3303,7 +3303,7 @@ int q_check_http_request_line_parts(const char* method, size_t method_len, const
 
 int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
-        bool path_sent_as_is) {
+        bool path_sent_as_is, q_http_name_rule_e name_rule) {
     // the method and request target are written to the request line or HTTP/2 and HTTP/3 pseudo-headers as C strings,
     // which would be cut at a NUL character, and a CR or LF would end the request line and start a header or another
     // request
@@ -3324,7 +3324,7 @@ int q_check_http_request(const QoreString* method, const QoreString* path, const
     if (path && path_sent_as_is && q_check_http_target_bytes(path->c_str(), path->size(), path_err, xsink)) {
         return -1;
     }
-    return q_check_http_header_values(headers, header_err, xsink);
+    return q_check_http_header_values(headers, header_err, xsink, name_rule);
 }
 
 int q_check_host_service(const QoreString* host, const QoreString* service, const char* err,
