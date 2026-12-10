@@ -2040,6 +2040,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             @since WebSocketClient 2.4
         */
         *HttpClientIo::HttpClientConnectionManager hcio_mgr;
+
+        #! True if the TLS options changed after @ref hcio_mgr was created (see tlsOptionsChanged(); qore#9124)
+        bool hcio_mgr_stale;
     }
 
     private:internal {
@@ -6811,6 +6814,18 @@ ws.setEventQueue();
         client_tls = {};
         remove http_opts{"ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
             "ssl_key_der", "ssl_key_password"};
+        tlsOptionsChanged();
+    }
+
+    #! Makes the next connection of the client use the TLS options as changed by a subclass
+    /** A subclass that changes the TLS options of the client (\c http_opts) for its next connection, such as for a URL
+        of another origin, calls it, so that a connection manager that was created with the options before is not used
+        for the next connection (qore#9124)
+
+        @since WebSocketClient 2.5
+    */
+    private tlsOptionsChanged() {
+        hcio_mgr_stale = True;
     }
 
     #! Checks the TLS options of the client that its connection manager takes (qore#9124)
@@ -6922,6 +6937,14 @@ ws.setEventQueue();
     /** @param force_protocol override protocol selection
     */
     private ensureHcioMgr(*string force_protocol) {
+        # a manager created with TLS options that changed since is not used for a new connection (qore#9124)
+        if (hcio_mgr_stale) {
+            hcio_mgr_stale = False;
+            if (hcio_mgr && !hcio_stream) {
+                HttpClientIo::HttpClientConnectionManager old = remove hcio_mgr;
+                old.closeAll();
+            }
+        }
         if (!hcio_mgr) {
             # the code that created the client decides (qore#7262)
             hcio_mgr = creator_proof

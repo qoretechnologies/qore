@@ -1392,6 +1392,7 @@ hash<auto> h = ws.getInfo();
             http_opts.ssl_verify_mode = http_opts.ssl_verify_mode.toInt() | SSL_VERIFY_PEER;
         }
         http_opts.ssl_verify_cert = True;
+        tlsOptionsChanged();
         logInfo("the gateway URL is on another origin than the client's: its server's TLS certificate is verified");
     }
 

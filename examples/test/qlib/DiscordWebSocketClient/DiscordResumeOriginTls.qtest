@@ -51,6 +51,10 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         *TlsClientOptionsServer resume;
         #! the WebSocket URL of the resume server
         string resume_url;
+        #! the server of the gateway URL that the client is given, with a certificate of another CA
+        *TlsClientOptionsServer first;
+        #! the WebSocket URL of the first server
+        string first_url;
     }
 
     constructor() : QUnit::Test("Discord resume origin TLS", "1.0") {
@@ -58,6 +62,7 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         addTestCase("the trust options of the client verify the resume server", \trusted());
         addTestCase("a resume gateway URL on the client's origin keeps the opt-out", \sameOrigin());
         addTestCase("the client certificate is not presented to another origin", \clientCert());
+        addTestCase("a resume after a connect to the client's origin is verified", \connectThenResume());
         set_return_value(main());
     }
 
@@ -68,11 +73,14 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         if (!TlsClientOptionsServer::unavailable()) {
             resume = new TlsClientOptionsServer(new NotFoundHandler());
             resume_url = "wss" + resume.url.substr(5) + "/";
+            first = new TlsClientOptionsServer(new NotFoundHandler());
+            first_url = "wss" + first.url.substr(5) + "/";
         }
     }
 
     globalTearDown() {
         delete resume;
+        delete first;
     }
 
     private checkPki() {
@@ -168,6 +176,26 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             c.preamble();
             string err = errorText(connectError(c, what));
             assertFalse(err =~ /404/, what + ": the client certificate was presented to another origin: " + err);
+            # the resume server refuses the TLS handshake without a client certificate
+            assertRegex("SSL|TLS|certificate|alert|handshake", err, what + ": the TLS handshake is refused");
+        }
+    }
+
+    #! the client connects to its own origin with its opt-out first, then is given a resume gateway URL of another
+    #! origin: the connection to it is verified, also when the connection manager of the first connect is still there
+    connectThenResume() {
+        checkPki();
+        foreach hash<auto> optout in (optOuts()) {
+            string what = sprintf("%y", optout);
+            ResumeOriginClient c({"url": first_url + "gw", "token": "t", "connect_timeout": 10s} + optout);
+            on_exit c.disconnect();
+            # premise: the opt-out applies to the client's origin: the TLS handshake succeeds, the upgrade fails
+            string err = errorText(connectError(c, what));
+            assertRegex("404", err, what + ": the first server was reached with the opt-out");
+            c.ready(resume_url);
+            c.preamble();
+            err = errorText(connectError(c, what + ": resume"));
+            assertRegex("certificate verify failed", err, what + ": the resume server is verified");
         }
     }
 
