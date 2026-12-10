@@ -529,7 +529,7 @@ try {
         # what the reopening found and did (debug builds): another thread of the process can hold a descriptor on a
         # closed standard number at that moment, which is then left to it (qore#8533)
         lines += refill_record("refill");
-        if (run_ctx == "failure") {
+        if (Option::HAVE_LIBRARY_DEBUGGING && run_ctx == "failure") {
             # the moves off each standard number so far: once the variant without an ExceptionSink set its manager,
             # a descriptor that the library created on a closed number was moved off it and the null device put on
             # it (qore#8540), which the reopening then found
