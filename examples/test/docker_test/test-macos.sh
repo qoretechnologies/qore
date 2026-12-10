@@ -256,10 +256,10 @@ qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE
 # SKIPPED, and the job's log then has the frames of this compiler ("stack-usage-frame: " lines), which
 # "tools/check-stack-usage.py --make-budgets <log>" turns into its budget file; a skipped check exits with 77, which the
 # summary of the job shows as skipped (see ci-suites.sh: skipping is opt-in, with qore_ci_suite_skippable).  A build of
-# a compiler major version that has a budget file but other flags, hardening or target fails (--strict-calibration):
-# a change of the build's settings must not turn the check off
+# a compiler major version that has a budget file but other flags, hardening or target fails (MISCALIBRATED): a change
+# of the build's settings must not turn the check off
 qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budgets-arm64-apple-darwin-*.txt)" \
-    python3 -I "${QORE_SRC_DIR}/tools/check-stack-usage.py" --skip-exit-code 77 --strict-calibration "${BUILD_DIR}"
+    python3 -I "${QORE_SRC_DIR}/tools/check-stack-usage.py" --skip-exit-code 77 "${BUILD_DIR}"
 # The Mach-O loader checks exercise the qore and qcc just built (#7029).
 # The stack diagnostics exercise Darwin's sample/lldb and attach restrictions.
 # The export check reads the Mach-O export list with Darwin's nm -gU (qore#8546).

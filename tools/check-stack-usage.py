@@ -16,8 +16,9 @@ level, the other compiler flags, the hardening options that the compiler enables
 headers: the budgets are calibrated for the compiler and its major version, the build type and its flags, the other
 compiler flags (CMAKE_CXX_FLAGS), the hardening macros that the compiler predefines with them, link-time optimization
 and the target (the compiler's -dumpmachine triple, which names the C library) named in the budget file, and are only
-checked for a build that matches them all (any other build, such as one made with a multi-config generator, is
-reported, not checked, unless --force is given).
+checked for a build that matches them all (unless --force is given: any other build is skipped if it is not a Release
+build, such as one made with a multi-config generator, or one of a compiler and major version without budgets, and
+fails as MISCALIBRATED otherwise).
 
 Budgets exist for Release builds only (a budget file for another build type is an error): CI checks them in the
 build-perf job (x86_64 Release), and the frames of debug builds, whose code is not what users run, are not budgeted.
@@ -52,20 +53,19 @@ A target can have a budget file for each compiler and major version (tools/stack
 and major version>.txt, ex: stack-usage-budgets-arm64-apple-darwin-clang21.txt); the file of the build's compiler and
 major version is chosen, or else the first file of its target, which is then reported as not calibrated for it.  The
 target is the compiler's -dumpmachine triple without the version of Darwin (arm64-apple-darwin27.2.0 is
-arm64-apple-darwin).  When the build is a Release build that its budgets are not calibrated for, the check is
-SKIPPED, and the frames of the budgeted functions in this build are printed as "stack-usage-frame: " lines (also with
---frames): "check-stack-usage.py --make-budgets <log>" turns them, from a CI job's log, into a budget file of that
-build's compiler, flags and target, with the margin rule of margin(): max(32, the frame's 5% rounded up to a multiple
-of 16) bytes, 160 bytes for QoreIRInterpreter::execute.  With --strict-calibration, only a build of a compiler and
-major version without budgets (UNCALIBRATED-COMPILER) is skipped: a build of the budgets' compiler and major version
-that differs from them in any other way fails as MISCALIBRATED, as a change of its flags must not turn the check off.
+arm64-apple-darwin).  When the build is a Release build of a compiler and major version without budgets
+(UNCALIBRATED-COMPILER), the check is SKIPPED, and the frames of the budgeted functions in this build are printed
+as "stack-usage-frame: " lines (also with --frames): "check-stack-usage.py --make-budgets <log>" turns them, from a
+CI job's log, into a budget file of that build's compiler, flags and target, with the margin rule of margin(): max(32,
+the frame's 5% rounded up to a multiple of 16) bytes, 160 bytes for QoreIRInterpreter::execute.  A Release build of
+the budgets' compiler and major version that differs from them in any other way fails as MISCALIBRATED, with its
+frames, as a change of its flags must not turn the check off.
 
-usage: check-stack-usage.py [--budgets FILE] [--force] [--verbose] [--frames] [--skip-exit-code CODE]
-                            [--strict-calibration] BUILD_DIR
+usage: check-stack-usage.py [--budgets FILE] [--force] [--verbose] [--frames] [--skip-exit-code CODE] BUILD_DIR
        check-stack-usage.py --make-budgets LOG
 exit status: 0 when every budget is met, the --skip-exit-code (default 0) when the build is not one the budgets are
 for (skipped), 1 when a budget is exceeded or a function is missing, SPLIT, FOLDED, DYNAMIC, NO-SYMBOL, NO-CODE or has
-an OVERLOAD-CALL (or the build is MISCALIBRATED, with --strict-calibration), 2 for a usage or input error
+an OVERLOAD-CALL, or the build is MISCALIBRATED, 2 for a usage or input error
 """
 
 import argparse
@@ -944,11 +944,6 @@ def main(argv=None):
     parser.add_argument("--skip-exit-code", type=skip_exit_code, default=0, metavar="CODE",
         help="the exit status when the check is skipped: 0 (the default) or 3 to 255, as 1 and 2 are those of a "
         "failed check and an input error (CI's suites run with qore_ci_suite_skippable take 77 as skipped)")
-    parser.add_argument("--strict-calibration", action="store_true",
-        help="skip only a build that no budget file is for: a compiler and major version without a budget file of "
-        "the target, or not a Release build; a Release build of the budgets' compiler and major version that differs "
-        "in any other way (flags, hardening, link-time optimization, target, not a single compilation unit) fails "
-        "as MISCALIBRATED (exit status 1), with its frames printed")
     if argv is None:
         argv = sys.argv[1:]
     if any(a == "--make-budgets" or a.startswith("--make-budgets=") for a in argv):
@@ -996,25 +991,21 @@ def main(argv=None):
                     "Release builds only; per-level growth in debug builds is covered by recursion-frame-budget.qtest"
                     % build_type)
                 return args.skip_exit_code
-            # a build of a compiler and major version that has no budget file yet is skipped (its frames make one);
-            # one that has, but differs in its flags, hardening, link-time optimization, target or compilation units,
-            # is MISCALIBRATED: with --strict-calibration, it fails (a change of the build must not turn the check off)
+            # only a build of a compiler and major version that has no budget file yet is skipped (its frames make
+            # one); one that has, but differs in its flags, hardening, link-time optimization, target or compilation
+            # units, is MISCALIBRATED and fails: a change of the build must not turn the check off
             miscalibrated = compiler_mismatch(settings, config) is None
             if args.force:
                 print("stack usage: note: the budgets are not calibrated for this build: %s" % mismatch)
-            elif miscalibrated and args.strict_calibration:
+            elif miscalibrated:
                 print("stack usage: FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are "
                     "not calibrated for this build: %s (%s): restore the build's settings, or if the change is "
                     "intended, make its budget file from the frames below (--make-budgets)" % (mismatch, budget_path))
-            elif miscalibrated:
-                # the frames of this build, for a budget file of its own
-                print("stack usage: SKIPPED: the budgets are not calibrated for this build: %s (%s; use --force to "
-                    "check them anyway, --strict-calibration to fail)" % (mismatch, budget_path))
             else:
                 print("stack usage: SKIPPED: UNCALIBRATED-COMPILER: no budgets for this build's compiler and major "
                     "version: %s (%s; use --force to check them anyway)" % (mismatch, budget_path))
             # a failure or skip returns below, with the frames of this build
-            exit_code = 1 if miscalibrated and args.strict_calibration else args.skip_exit_code
+            exit_code = 1 if miscalibrated else args.skip_exit_code
 
         if mismatch and not args.force:
             # the frames of a build that is skipped are printed when they can be computed; when they cannot (no .su
@@ -1077,8 +1068,9 @@ def main(argv=None):
             print("         %s" % signature)
     if failed:
         print("stack usage: FAILED: %d function(s) over budget, missing, split, folded, dynamic, without symbol or "
-            "code, or calling an overload; a frame on the per-call path of interpreted code costs its size at every level of a recursion: "
-            "shrink it, or if the growth is justified, raise the budget in %s and explain why in the commit"
+            "code, or calling an overload; a frame on the per-call path of interpreted code costs its size at every "
+            "level of a recursion: shrink it, or if the growth is justified, raise the budget in %s and explain why in "
+            "the commit"
             % (failed, args.budgets))
         return 1
     print("stack usage: OK: %d function(s) within budget" % len(budgets))
