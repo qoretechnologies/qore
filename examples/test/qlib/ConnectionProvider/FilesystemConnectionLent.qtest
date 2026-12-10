@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires DataStreamClient
+%requires DiscordRestClient
+%requires GoogleRestClient
+%requires RestClient
+
+%exec-class FilesystemConnectionLentTest
+
+#! A file connection that the host lent to sandboxed code does not reveal the host's directory to it (qore#9177) and
+#! gives it its information (qore#9178)
+/** The sandbox's file policy refuses the borrower the host's directory; the connection decides by the caller before it
+    touches the file system, so the error that the borrower gets does not name the directory, and the information that
+    the borrower asks for first needs no module that its restrictions refuse.
+*/
+
+#! the code of the borrower
+const BorrowerCode = "%modern
+#! gets the connection's directory object; returns what happened
+string sub get_dir(object conn, bool connect = True) {
+    try {
+        conn.get(connect);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! asks for the connection's information; returns what happened
+string sub get_info(object conn) {
+    try {
+        hash<auto> h = conn.getInfo();
+        return \"ok:\" + (h.dataprovider_subtypes ? sprintf(\"%y\", keys h.dataprovider_subtypes) : \"none\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+#! asks for the connection's subtypes; returns what happened
+string sub get_subtypes(object conn) {
+    try {
+        return sprintf(\"ok:%y\", keys conn.getDataProviderSubtypes());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+class FilesystemConnectionLentTest inherits QUnit::Test {
+    private {
+        #! the directory of the host's connection
+        string dir;
+    }
+
+    constructor() : QUnit::Test("lent file connection: the borrower learns no host path", "1.0", \ARGV) {
+        addTestCase("get() does not name the host's directory", \getTest());
+        addTestCase("get() without a connection check does not name the host's directory", \getNoConnectTest());
+        addTestCase("get() of the connections that read files does not name them", \fileOptionsTest());
+        addTestCase("a refusal of the borrower's policy does not change the connection's state", \stateTest());
+        addTestCase("getInfo() works for a sandboxed borrower that asks first", \getInfoTest());
+        addTestCase("the subtypes work for a sandboxed borrower that asks first", \subtypesTest());
+        addTestCase("the other connections that load subtype modules lazily work for a sandboxed borrower",
+            \otherConnectionsTest());
+        addTestCase("the host sees its directory in its own errors", \hostTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        dir = normalize_dir(tmp_location() + "/fs-conn-lent-" + get_random_string(8));
+        mkdir(dir);
+    }
+
+    tearDown() {
+        rmdir(dir);
+    }
+
+    #! a borrower that a sandbox policy refuses the file system and the loading of modules
+    private Program getBorrower(bool no_external_info = False) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_MODULES | (no_external_info ? PO_NO_EXTERNAL_INFO : 0));
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    #! the host's connection
+    private ConnectionProvider::FilesystemConnection getConnection(*hash<auto> opts) {
+        return new ConnectionProvider::FilesystemConnection("fs-conn", "", "file://" + dir, {}, opts);
+    }
+
+    getTest() {
+        # a directory that does not exist: the check of the connection fails for the host
+        FilesystemConnection conn = getConnection();
+        string res = getBorrower().callFunction("get_dir", conn);
+        assertFalse(res.find(dir) != -1, "the error names the host's directory: " + res);
+        assertFalse(res.find(basename(dir)) != -1, "the error names the host's directory name: " + res);
+    }
+
+    getNoConnectTest() {
+        FilesystemConnection conn = getConnection();
+        string res = getBorrower().callFunction("get_dir", conn, False);
+        assertFalse(res.find(dir) != -1, "the error names the host's directory: " + res);
+    }
+
+    fileOptionsTest() {
+        # the connections that read a certificate and a key: the files are the host's
+        hash<auto> o = {"ssl_cert_path": dir + "/cert.pem", "ssl_key_path": dir + "/key.pem"};
+        hash<auto> a = {"monitor": False};
+        foreach AbstractConnection conn in ((
+                new ConnectionProvider::HttpConnection("http-conn", "", "https://127.0.0.1:1", a, o),
+                new RestClient::RestConnection("rest-conn", "", "https://127.0.0.1:1", a, o),
+                new DataStreamClient::DataStreamConnection("ds-conn", "", "https://127.0.0.1:1", a, o),
+            )) {
+            foreach bool connect in (False, True) {
+                string res = getBorrower().callFunction("get_dir", conn, connect);
+                assertEq("CONNECTION-ERROR", res.substr(0, 16), conn.name + ": " + res);
+                assertFalse(res.find(dir) != -1, conn.name + ": the error names the host's path: " + res);
+                assertFalse(res.find("cert.pem") != -1, conn.name + ": the error names the host's file: " + res);
+            }
+        }
+    }
+
+    stateTest() {
+        FilesystemConnection conn = getConnection();
+        string status = conn.status;
+        # a borrower that may read external information, and one that may not
+        foreach bool no_external_info in (False, True) {
+            string res = getBorrower(no_external_info).callFunction("get_dir", conn);
+            assertEq("CONNECTION-ERROR", res.substr(0, 16), res);
+            assertFalse(res.find(dir) != -1, "the error names the host's directory: " + res);
+            assertEq(status, conn.status, "the status of the connection");
+            assertFalse(conn.status.find(dir) != -1, "the status names the host's directory");
+        }
+    }
+
+    getInfoTest() {
+        FilesystemConnection conn = getConnection();
+        # the borrower asks first: the host has not called getInfo()
+        string res = getBorrower().callFunction("get_info", conn);
+        assertEq("ok:", res.substr(0, 3), res);
+        assertFalse(res.find(dir) != -1, "the information names the host's directory: " + res);
+    }
+
+    subtypesTest() {
+        FilesystemConnection conn = getConnection();
+        string res = getBorrower().callFunction("get_subtypes", conn);
+        assertEq("ok:", res.substr(0, 3), res);
+    }
+
+    otherConnectionsTest() {
+        # the subtype modules of each are loaded by its own class, whatever the policy of the borrower
+        foreach AbstractConnection conn in ((
+                new ConnectionProvider::FtpConnection("ftp-conn", "", "ftp://user:pw@127.0.0.1:1/dir",
+                    {"monitor": False}),
+                new DiscordRestClient::DiscordRestConnection("discord-conn", "", DiscordRestClientBase::DefaultUrl,
+                    {"monitor": False}, {"token": "x"}),
+                new GoogleRestClient::GmailRestConnection("gmail-conn", "", GmailRestConnection::DefaultUrl,
+                    {"monitor": False}, {"token": "x"}),
+            )) {
+            string res = getBorrower().callFunction("get_subtypes", conn);
+            assertEq("ok:", res.substr(0, 3), conn.name + ": " + res);
+            res = getBorrower().callFunction("get_info", conn);
+            assertEq("ok:", res.substr(0, 3), conn.name + ": " + res);
+        }
+    }
+
+    hostTest() {
+        # the host asks for what it owns: a certificate that is missing is named for it
+        ConnectionProvider::HttpConnection http("http-host", "", "https://127.0.0.1:1", {"monitor": False},
+            {"ssl_cert_path": dir + "/cert.pem", "ssl_key_path": dir + "/key.pem"});
+        try {
+            http.get();
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.desc.find(dir) != -1, ex.desc);
+        }
+        # the host asks for what it owns: the connection to a directory that does not exist names it
+        FilesystemConnection conn("fs-missing", "", "file://" + dir + "/missing");
+        try {
+            conn.get();
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-ERROR", ex.err);
+            assertTrue(ex.desc.find(dir + "/missing") != -1, ex.desc);
+        }
+    }
+}

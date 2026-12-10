@@ -2150,7 +2150,13 @@ class MyDataProvider inherits AbstractDataProvider {
         # a private copy with its creator's target (see getLentTargetSource(); qore#7327)
         AbstractConnection src = getLentTargetSource(rtopts);
         if (!connect) {
-            object o = src.getImpl(False, rtopts);
+            object o;
+            try {
+                o = src.getImpl(False, rtopts);
+            } catch (hash<ExceptionInfo> ex) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             postProcess(o);
             return o;
         }
@@ -2167,8 +2173,29 @@ class MyDataProvider inherits AbstractDataProvider {
             handleConnected();
             return o;
         } catch (hash<ExceptionInfo> ex) {
+            # a refusal of the calling code's file system policy is no fault of the connection
+            checkCallerFileRefusal(ex);
             setErrorStatus(ex);
             rethrow;
+        }
+    }
+
+    #! Raises an error without a host path if the file system policy of the sandboxed calling code refused a file
+    /** The files and the directory that a connection uses are the host's: the error of a refusal by the sandbox's file
+        system policy of the code that the connection was lent to names the path, which the connection's other
+        accessors withhold from that code (\c getUrl(), \c getInfo(), \c getConfigHash()), so the caller is given an
+        error that does not name it (qore#9177).  The connection's state is not changed: the connection is not at
+        fault.
+
+        @param ex the exception that creating the client raised
+
+        @throw CONNECTION-ERROR \a ex is a \c FILESYSTEM-ACCESS-DENIED error and the calling code is sandboxed; the
+        error does not name the path
+    */
+    private:internal checkCallerFileRefusal(hash<ExceptionInfo> ex) {
+        if (ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted()) {
+            throw "CONNECTION-ERROR", sprintf("connection %y: the file system policy of the calling code refuses a "
+                "file or directory that the connection uses", name);
         }
     }
 
@@ -2225,7 +2252,13 @@ class MyDataProvider inherits AbstractDataProvider {
         # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
         AbstractConnection src = getLentTargetSource(rtopts);
         if (!connect) {
-            object o = src.getAsyncImpl(False, rtopts);
+            object o;
+            try {
+                o = src.getAsyncImpl(False, rtopts);
+            } catch (hash<ExceptionInfo> ex) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             postProcess(o);
             watchFirstConnection(o);
             return o;
@@ -2241,6 +2274,7 @@ class MyDataProvider inherits AbstractDataProvider {
             return o;
         } catch (hash<ExceptionInfo> ex) {
             last_check = now_us();
+            checkCallerFileRefusal(ex);
             setErrorStatus(ex);
             rethrow;
         }
@@ -2430,7 +2464,12 @@ class MyDataProvider inherits AbstractDataProvider {
             checkLentClientTarget();
         }
         # the client is created from a private copy with the creator's target for restricted code (qore#7327)
-        return getLentTargetSource().getImpl(False);
+        try {
+            return getLentTargetSource().getImpl(False);
+        } catch (hash<ExceptionInfo> ex) {
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns @ref True if the connection supports the async request API

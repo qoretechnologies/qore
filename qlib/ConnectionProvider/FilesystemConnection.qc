@@ -442,22 +442,38 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
     */
     private Dir getImpl(bool connect = True, *hash rtopts) {
         Dir dir();
-        if (urlh.path.val()) {
-            dir.chdir(urlh.path);
-        }
-        if (connect) {
-            if (!opts.readonly && (!is_writeable(urlh.path) || !dir.exists())) {
-                # the directory is a host directory: not named to code restricted from external information
-                # (qore#7954)
-                if (!SandboxManager::callerMayReadExternalInfo()) {
-                    throw "CONNECTION-ERROR", sprintf("connection %y (type %y) points to a non-existent, "
-                        "inaccessible, or read-only directory", name,
-                        get_masked_url_scheme(urlh.protocol));
-                }
-                throw "CONNECTION-ERROR", sprintf("connection %y (type %y url %y) points to non-existent, "
-                    "inaccessible, or read-only directory %y", name, get_masked_url_scheme(urlh.protocol),
-                    safe_url, urlh.path);
+        # the directory is a host directory: what an error says is decided by the calling code before anything of the
+        # file system is told to it (qore#7954, qore#9177)
+        bool may_read = SandboxManager::callerMayReadExternalInfo();
+        bool failed;
+        try {
+            if (urlh.path.val()) {
+                dir.chdir(urlh.path);
             }
+            failed = connect && !opts.readonly && (!is_writeable(urlh.path) || !dir.exists());
+        } catch (hash<ExceptionInfo> ex) {
+            # the file system policy of a sandbox that governs the calling code, which was lent the connection,
+            # refused the directory: get() replaces the error, which names the directory, with one that does not, and
+            # leaves the connection's state as it is (see AbstractConnection::checkCallerFileRefusal())
+            if (ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted()) {
+                rethrow;
+            }
+            # any other error names the directory too: it is not passed on to code restricted from external
+            # information
+            if (may_read) {
+                rethrow;
+            }
+            may_read = False;
+            failed = True;
+        }
+        if (failed) {
+            if (!may_read) {
+                throw "CONNECTION-ERROR", sprintf("connection %y (type %y) points to a non-existent, "
+                    "inaccessible, or read-only directory", name, get_masked_url_scheme(urlh.protocol));
+            }
+            throw "CONNECTION-ERROR", sprintf("connection %y (type %y url %y) points to non-existent, "
+                "inaccessible, or read-only directory %y", name, get_masked_url_scheme(urlh.protocol),
+                safe_url, urlh.path);
         }
         return dir;
     }

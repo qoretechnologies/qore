@@ -205,6 +205,7 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerDatagramFireAndFor
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerServerStream
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerFileRefusal  # the caller's file system policy decides which error it gets
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
 entry never-handed-out+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetLentTargetHook lent-target-hook
@@ -236,6 +237,7 @@ reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache:
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
+gate - qlib/ConnectionProvider/FilesystemConnection.qc FilesystemConnection::getImpl  # the caller decides what an error of the host directory says
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::clearGenericApiCallChildBuilder
