@@ -385,6 +385,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - the client presents the client certificate and key of its TLS options (\c ssl_cert_path, \c ssl_cert_data,
       \c ssl_key_path, \c ssl_key_data, and their DER and password forms), which were ignored; they are read when the
       client is created (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - an invalid value of the \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store or
+      \c ssl_pinned_cert option is refused when the client is created, where it failed at the first connect, with an
+      error that names the option and not the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the data provider of a WebSocket connection takes the connection's client, with all the options of the
       connection, where it created a client from a selection without the TLS options
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
@@ -4360,6 +4364,9 @@ ws.setEventQueue();
                 http_opts{opt} = HttpClientIo::http_client_bool_option(opt, http_opts{opt}, "WEBSOCKET-ERROR");
             }
         }
+        # the other TLS options are checked now, as the connection manager that the client creates when it connects
+        # checks them, so that a client with an invalid value is refused when it is created (qore#9124)
+        WebSocketClient::checkTlsOptions(http_opts);
 
         if (http_opts.hasKey("yield")) {
             if (!http_opts.yield.callp()) {
@@ -6784,6 +6791,35 @@ ws.setEventQueue();
         logInfo("Connected to %y (http2: %y, http3: %y)", get_masked_url(url), http2_websocket, http3_websocket);
         ++num_connects;
         cid = seq.next();
+    }
+
+    #! Checks the TLS options of the client that its connection manager takes (qore#9124)
+    /** @param opts the options of the client
+
+        @throw WEBSOCKET-ERROR \c ssl_verify_mode is not an integer or is negative, \c ssl_ca_file or \c ssl_ca_path
+        is not a string, or \c ssl_trust_store is not an @ref Qore::SSLTrustStore "SSLTrustStore" object; the
+        exception names the option and the type of the value, never the value
+        @throw HTTPCLIENT-OPTION-ERROR \c ssl_pinned_cert is not a certificate (see
+        @ref HttpClientIo::http_client_ssl_pinned_cert() "http_client_ssl_pinned_cert()")
+    */
+    private static checkTlsOptions(hash<auto> opts) {
+        if (exists opts.ssl_verify_mode && (opts.ssl_verify_mode.typeCode() != NT_INT || opts.ssl_verify_mode < 0)) {
+            throw "WEBSOCKET-ERROR", sprintf("the \"ssl_verify_mode\" option must be a non-negative integer (an "
+                "SSL_VERIFY_* constant); got type %y", opts.ssl_verify_mode.fullType());
+        }
+        foreach string opt in ("ssl_ca_file", "ssl_ca_path") {
+            if (exists opts{opt} && opts{opt}.typeCode() != NT_STRING) {
+                throw "WEBSOCKET-ERROR", sprintf("the %y option must be a string; got type %y", opt,
+                    opts{opt}.fullType());
+            }
+        }
+        if (exists opts.ssl_trust_store && !(opts.ssl_trust_store instanceof SSLTrustStore)) {
+            throw "WEBSOCKET-ERROR", sprintf("the \"ssl_trust_store\" option must be an SSLTrustStore object; got "
+                "type %y", opts.ssl_trust_store.fullType());
+        }
+        if (exists opts.ssl_pinned_cert) {
+            HttpClientIo::http_client_ssl_pinned_cert(opts.ssl_pinned_cert);
+        }
     }
 
     #! Returns True if SSL certificate verification is disabled
