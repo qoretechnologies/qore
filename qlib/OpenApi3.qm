@@ -387,9 +387,11 @@ or a date, and a \c date-time string property of an object alternative a date
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
       and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
-    - the discriminator mappings of a schema are resolved when its document is built; the resolved mappings that
-      serialized data carries are used only if the data is trusted, as are the external references of the document
-      (see @ref OpenApi3::OpenApi3Schema::externalReferencesTrusted() "OpenApi3Schema::externalReferencesTrusted()";
+    - the discriminator mappings of a schema are resolved when its document is built; a schema object of a
+      deserialized document uses the resolved mappings that the data carries only if the data is trusted, as are the
+      external references of the document, and one without its document uses those of its own data, which read no
+      file, unless they lead back to it (see
+      @ref OpenApi3::OpenApi3Schema::externalReferencesTrusted() "OpenApi3Schema::externalReferencesTrusted()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
     @section openapi3_1_1 OpenApi3 v1.1
@@ -2525,7 +2527,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     /** They are trusted if trusted code built the document, or deserialized data of it that trusted code of this
         process serialized (see
         @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences"); the discriminator
-        mappings that the serialized data of its schema objects carries are used only then (qore#9182)
+        mappings that the serialized data of its schema objects carries are used by the schema objects of the
+        document only then (qore#9182); a schema object deserialized without its document uses those that its data
+        carries, which are objects of that data and read no file, unless they lead back to it (qore#6947)
 
         @since OpenApi3 1.2
     */
@@ -6319,8 +6323,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! Resolved discriminator branches, retained when the weak document reference is serialized away
         hash<string, SchemaObject> mappedSchemas = {};
 
-        #! @ref True if the branches in mappedSchemas were restored from serialized data: they are used only if the
-        #! data of the document is trusted, or if the document is not there (qore#9182)
+        #! @ref True if the branches in mappedSchemas were restored from serialized data: with its document, they are
+        #! used only if the data of the document is trusted; without it, they are used unless they lead back to this
+        #! object (see getDiscriminatorSchema(); qore#9182, qore#6947)
         transient bool mappings_restored = False;
 
         #! The data type of the schema as a union alternative, if it differs from its data type
@@ -7323,10 +7328,26 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         to it; validation follows mapping edges with the same value, so such a cycle never terminates
     */
     private SchemaObject getDiscriminatorSchema(string key) {
-        # a branch that serialized data carries is used only if the data of the document is trusted, as are the
-        # external references of the document (qore#9182); without its document, the schema object resolves nothing
-        if (mappedSchemas{key} && (!mappings_restored || !exists openapi3 || openapi3.externalReferencesTrusted())) {
-            return mappedSchemas{key};
+        if (*SchemaObject carried = mappedSchemas{key}) {
+            # a branch that this object resolved itself, or one that trusted data of its document carries, as the
+            # external references of the document are trusted (qore#9182)
+            if (!mappings_restored || (exists openapi3 && openapi3.externalReferencesTrusted())) {
+                return carried;
+            }
+            # without its document (data of the object alone, data that names no document, or a document destroyed
+            # since), the branches that its data carries are all that it has: objects of that data, which read no
+            # file; a branch whose carried mappings lead back to this object is refused, as one resolved from its
+            # document is (resolveDiscriminatorSchema()), since validation follows mapping edges with the same value
+            # (qore#6947)
+            if (!exists openapi3) {
+                hash<string, bool> seen = {};
+                if (carried === self || carried.carriesMappingTo(self, \seen)) {
+                    throw "INVALID-REFERENCE", sprintf("schema %y maps discriminator %y to %y, whose own discriminator "
+                        "mappings lead back to %y", name, discriminator, carried.name, name);
+                }
+                return carried;
+            }
+            # a document whose data is not trusted resolves the mapping again, which reads no file
         }
         OpenApi3Schema doc = getLiveDocument();
         # the mappings are resolved when the document is built (resolveDiscriminatorMappings()); a miss later, in
@@ -7370,6 +7391,36 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 # the validation that needs the mapping raises the error, as when it was resolved lazily
             }
         }
+    }
+
+    #! Returns @ref True if a mapping edge that this object carries leads to the given schema object
+    /** Follows the branches that the object carries for the values of its discriminator mapping, as validation
+        follows them, without a document (see getDiscriminatorSchema())
+
+        @param target the schema object to look for
+        @param seen the schema objects already followed, by unique hash, which bounds the walk in cyclic data
+
+        @return @ref True if \a target is reachable through the carried branches
+    */
+    private bool carriesMappingTo(SchemaObject target, reference<hash<string, bool>> seen) {
+        if (!discriminatorMapping || oneOf || anyOf) {
+            return False;
+        }
+        foreach string key in (keys discriminatorMapping) {
+            *SchemaObject branch = mappedSchemas{key};
+            if (!branch) {
+                continue;
+            }
+            string id = branch.uniqueHash();
+            if (seen{id}) {
+                continue;
+            }
+            seen{id} = True;
+            if (branch === target || branch.carriesMappingTo(target, \seen)) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! Returns @ref True if this schema's discriminator mappings can reach the given schema

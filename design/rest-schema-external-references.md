@@ -64,11 +64,20 @@ References that sandboxed or restricted code creates are never trusted, so trust
 seal.
 
 An OpenAPI 3 schema object resolves the discriminator mappings of its document when the document is built and
-serializes the mapped schema objects with its own data (qore#6947). Those carried mappings are data as well: a
-deserialized schema object uses them only if the data of its document is trusted
-(`OpenApi3Schema::externalReferencesTrusted()`); otherwise it resolves the mapping again, which reads no file. A
-schema object deserialized without its document keeps its carried mappings, as all of its data comes from the same
-source and resolving reads no file.
+serializes the mapped schema objects with its own data (qore#6947). Those carried mappings are data as well:
+
+- A deserialized schema object that has its document uses them only if the data of its document is trusted
+  (`OpenApi3Schema::externalReferencesTrusted()`); otherwise it resolves the mapping again from its document, which
+  reads no file.
+- A schema object without its document uses the mappings that its data carries: data of the object alone, data that
+  names no document for it (also data of a document whose schema object had its document reference removed, which
+  untrusted data can do), or an object whose document was destroyed since. Those branches are objects of the same
+  data, which its source could equally have put in the place of the branch that the document names, and they read no
+  file; a carried branch whose own carried mappings lead back to the object is refused with `INVALID-REFERENCE`, as
+  one resolved from a document is, since validation follows mapping edges with the same value.
+- A schema object cannot tell whether the data that it was deserialized from held its document, so the data of a
+  document whose schema objects name no document is not refused: refusing it would take a walk of every schema
+  object of the document at each deserialization, and it would refuse nothing that such data cannot do otherwise.
 
 ## Limits
 

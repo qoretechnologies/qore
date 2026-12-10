@@ -90,6 +90,11 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             "references", \identityTest(), "Swagger");
         addTestCase("OpenAPI 3: the discriminator mappings that data carries are used only if it is trusted",
             \mappingTest());
+        addTestCase("OpenAPI 3: a schema object restored without its document uses the mappings of its own data, "
+            "which read no file", \documentlessTest());
+        addTestCase("OpenAPI 3: a schema object of untrusted document data that names no document uses the mappings of "
+            "its own data, which read no file", \noDocumentReferenceTest());
+        addTestCase("OpenAPI 3: a carried mapping that leads back to its schema object is refused", \carriedCycleTest());
         addTestCase("restricted code: its deserialization reads no files; its references are never sealed",
             \restrictedCodeTest());
         addTestCase("the key of the seals cannot be read by sandboxed or restricted code", \keySecrecyTest());
@@ -424,6 +429,200 @@ public class SerializedReferenceTrustTest inherits QUnit::Test {
             assertThrows("PERMISSION-DENIED", "not trusted|sealed references of its document",
                 \u.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
         }
+    }
+
+    #! The source of a document whose schema object Pet maps the discriminator value "cat" to the Cat of pets.json
+    static string mappedSource() {
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "m", "version": "1"},
+            "paths": {},
+            "components": {"schemas": {"Pet": {
+                "type": "object",
+                "required": ("kind",),
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {"propertyName": "kind", "mapping": {"cat": "pets.json#/Cat"}},
+            }}},
+        });
+    }
+
+    #! The data of the schema object Pet alone: serialized after its document was destroyed, so it names none
+    hash<auto> objectOnlyData() {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(SerializedReferenceTrustTest::mappedSource(), True,
+            {"def_path": dir});
+        OpenApi3::SchemaObject pet = doc.getSchemaObjectAt("#/components/schemas/Pet");
+        delete doc;
+        return Serializable::serializeToData(pet);
+    }
+
+    #! Returns the index key of the serialized schema object with the given identity
+    static string objectKey(hash<auto> data, string identity) {
+        foreach hash<auto> i in (data._index.pairIterator()) {
+            if (i.value.hasKey("_class_data")
+                    && i.value._class_data{"RestSchemaValidator::AbstractRestSchemaObject"}.schema_identity
+                        === identity) {
+                return i.key;
+            }
+        }
+        throw "TEST-ERROR", sprintf("no serialized schema object %y", identity);
+    }
+
+    #! The data with the property \c purrs of the carried Cat changed to an integer, which is a boolean in the Cat of
+    #! pets.json
+    hash<auto> retypeCarried(hash<auto> data) {
+        int n = 0;
+        foreach hash<auto> i in (data._index.pairIterator()) {
+            if (!i.value.hasKey("_class_data")) {
+                continue;
+            }
+            hash<auto> so = i.value._class_data{"RestSchemaValidator::AbstractSchemaObject"} ?? {};
+            *string identity = i.value._class_data{"RestSchemaValidator::AbstractRestSchemaObject"}.schema_identity;
+            if (so.name == "purrs" && identity =~ /^pets\.json#\/Cat\//) {
+                assertEq("boolean", so.type, "the premise: the carried property is the boolean of pets.json");
+                data._index{i.key}._class_data{"RestSchemaValidator::AbstractSchemaObject"}.type = "integer";
+                ++n;
+            }
+        }
+        assertEq(1, n, "the premise: the data carries the property once");
+        return data;
+    }
+
+    #! The data with the carried schema object of the first key mapping "cat" to that of the second, with the
+    #! discriminator and the mapping of Pet
+    static hash<auto> carryEdge(hash<auto> data, string from, string to) {
+        string pet = SerializedReferenceTrustTest::objectKey(data, "#/components/schemas/Pet");
+        data._index{from}._class_data{"RestSchemaValidator::AbstractSchemaObject"}.discriminator = "kind";
+        data._index{from}._class_data{"OpenApi3::SchemaObject"}.discriminatorMapping
+            = data._index{pet}._class_data{"OpenApi3::SchemaObject"}.discriminatorMapping;
+        string mapped = data._index{from}._class_data{"OpenApi3::SchemaObject"}.mappedSchemas._index;
+        data._index{mapped}._members = {"cat": {"_index": to}};
+        return data;
+    }
+
+    #! The index key of the carried property \c purrs of the Cat of pets.json
+    static string purrsKey(hash<auto> data) {
+        foreach hash<auto> i in (data._index.pairIterator()) {
+            if (i.value.hasKey("_class_data")
+                    && i.value._class_data{"RestSchemaValidator::AbstractSchemaObject"}.name === "purrs"
+                    && i.value._class_data{"RestSchemaValidator::AbstractRestSchemaObject"}.schema_identity
+                        =~ /^pets\.json#\/Cat\//) {
+                return i.key;
+            }
+        }
+        throw "TEST-ERROR", "no carried property purrs";
+    }
+
+    #! The data with a cycle of carried mappings for "cat": Pet to itself (\c "self"), Pet to Cat to Pet (\c "two"),
+    #! Pet to Cat to purrs to Pet (\c "three"), or Pet to Cat to purrs to Cat, which does not lead back to Pet
+    #! (\c "inner")
+    static hash<auto> carryCycle(hash<auto> data, string kind) {
+        string pet = SerializedReferenceTrustTest::objectKey(data, "#/components/schemas/Pet");
+        string cat = SerializedReferenceTrustTest::objectKey(data, "pets.json#/Cat");
+        string purrs = SerializedReferenceTrustTest::purrsKey(data);
+        switch (kind) {
+            case "self":
+                return SerializedReferenceTrustTest::carryEdge(data, pet, pet);
+            case "two":
+                return SerializedReferenceTrustTest::carryEdge(data, cat, pet);
+            case "three":
+                data = SerializedReferenceTrustTest::carryEdge(data, cat, purrs);
+                return SerializedReferenceTrustTest::carryEdge(data, purrs, pet);
+            case "inner":
+                data = SerializedReferenceTrustTest::carryEdge(data, cat, purrs);
+                return SerializedReferenceTrustTest::carryEdge(data, purrs, cat);
+        }
+        throw "TEST-ERROR", kind;
+    }
+
+    #! A schema object restored without its document uses the mappings that its data carries: objects of that data,
+    #! which read no file; a value that names a mapping that the data does not carry resolves nothing (qore#6947)
+    documentlessTest() {
+        hash<auto> data = objectOnlyData();
+        string pet_key = SerializedReferenceTrustTest::objectKey(data, "#/components/schemas/Pet");
+        assertEq(NOTHING, data._index{pet_key}._class_data{"OpenApi3::SchemaObject"}.openapi3,
+            "the premise: the data names no document");
+        assertEq(NOTHING, (map $1, data._index.iterator(),
+            $1.hasKey("_class") && $1._class == "OpenApi3::OpenApi3Schema")[0], "the premise: the data holds no document");
+
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        OpenApi3::SchemaObject pet = restore(data);
+        pet.check(False, True, "/p", "POST", "body", \v);
+        # the carried Cat validates the value
+        hash<auto> bad = {"kind": "cat", "purrs": "yes"};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "purrs", \pet.check(), (False, True, "/p", "POST", "body", \bad));
+        # the branch is the object of the data, not one read from pets.json, whose purrs is a boolean
+        OpenApi3::SchemaObject changed = restore(retypeCarried(data));
+        assertThrows("SCHEMA-VALIDATION-ERROR", "purrs", \changed.check(), (False, True, "/p", "POST", "body", \v));
+        # a mapping that the data does not carry: nothing is resolved, and no file is read
+        OpenApi3::SchemaObject none = restore(dropCarried(data, "cat"));
+        assertThrows("SCHEMA-DOCUMENT-DESTROYED", \none.check(), (False, True, "/p", "POST", "body", \v));
+    }
+
+    #! A schema object of document data that is not trusted uses no carried mapping while it names its document, and
+    #! uses those of its own data, which read no file, once the data names no document for it: as data of the object
+    #! alone, which untrusted data can equally give (see design/rest-schema-external-references.md)
+    noDocumentReferenceTest() {
+        hash<auto> data = Serializable::serializeToData(OpenApi3Loader::fromString(
+            SerializedReferenceTrustTest::mappedSource(), True, {"def_path": dir}));
+        # unsealed: the data is not trusted
+        remove data._index{refsEntry(data).key}._class_data{RefsClass}.seal;
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        OpenApi3Schema u = restore(data);
+        assertFalse(u.externalReferencesTrusted(), "the premise: the data is not trusted");
+        assertThrows("PERMISSION-DENIED", "not trusted|sealed references of its document",
+            \u.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
+
+        string pet_key = SerializedReferenceTrustTest::objectKey(data, "#/components/schemas/Pet");
+        assertEq(NT_HASH, data._index{pet_key}._class_data{"OpenApi3::SchemaObject"}.openapi3.typeCode(),
+            "the premise: Pet names its document");
+        data._index{pet_key}._class_data{"OpenApi3::SchemaObject"}.openapi3 = NOTHING;
+        OpenApi3Schema n = restore(data);
+        OpenApi3::SchemaObject pet = n.getSchemaObjectAt("#/components/schemas/Pet");
+        assertTrue(pet.isTypeBuildSchemaDestroyed(), "Pet names no document");
+        pet.check(False, True, "/p", "POST", "body", \v);
+        # the branch is the object of the data, not one read from pets.json
+        OpenApi3Schema changed = restore(retypeCarried(data));
+        assertThrows("SCHEMA-VALIDATION-ERROR", "purrs",
+            \changed.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
+        # and one that leads back to Pet is refused
+        OpenApi3Schema cycle = restore(SerializedReferenceTrustTest::carryCycle(data, "two"));
+        assertThrows("INVALID-REFERENCE", "lead back",
+            \cycle.getSchemaObjectAt("#/components/schemas/Pet").check(), (False, True, "/p", "POST", "body", \v));
+    }
+
+    #! A carried branch whose carried mappings lead back to the schema object is refused, as one resolved from the
+    #! document is: validation follows mapping edges with the same value, so it would not end (qore#6947)
+    carriedCycleTest() {
+        hash<auto> data = objectOnlyData();
+        hash<auto> v = {"kind": "cat", "purrs": True};
+        foreach string kind in ("self", "two", "three") {
+            OpenApi3::SchemaObject pet = restore(SerializedReferenceTrustTest::carryCycle(data, kind));
+            assertThrows("INVALID-REFERENCE", "schema \"Pet\" maps .* lead back to \"Pet\"", \pet.check(),
+                (False, True, "/p", "POST", "body", \v), kind);
+        }
+        # a mapping of a oneOf object leads back to Pet, but validation checks the alternatives of such an object
+        # and follows none of its mappings: the carried Cat is used, and its alternative (the boolean purrs) does not
+        # match the value
+        hash<auto> oneof = SerializedReferenceTrustTest::carryCycle(data, "two");
+        string cat_key = SerializedReferenceTrustTest::objectKey(oneof, "pets.json#/Cat");
+        string alternatives = oneof._index{cat_key}._class_data{"OpenApi3::SchemaObject"}.oneOf._index;
+        oneof._index{alternatives}._elements = ({"_index": SerializedReferenceTrustTest::purrsKey(oneof)},);
+        OpenApi3::SchemaObject one = restore(oneof);
+        assertThrows("SCHEMA-VALIDATION-ERROR", \one.check(), (False, True, "/p", "POST", "body", \v));
+        # a cycle that does not lead back to Pet: Pet uses the carried Cat, which refuses its own branch
+        OpenApi3::SchemaObject inner = restore(SerializedReferenceTrustTest::carryCycle(data, "inner"));
+        assertThrows("INVALID-REFERENCE", "schema \"cat\" maps .* lead back to \"cat\"", \inner.check(),
+            (False, True, "/p", "POST", "body", \v));
+        # the carried Cat with a mapping of its own that does not lead back is used
+        hash<auto> other = objectOnlyData();
+        string cat = SerializedReferenceTrustTest::objectKey(other, "pets.json#/Cat");
+        other._index{cat}._class_data{"RestSchemaValidator::AbstractSchemaObject"}.discriminator = "kind";
+        string pet = SerializedReferenceTrustTest::objectKey(other, "#/components/schemas/Pet");
+        other._index{cat}._class_data{"OpenApi3::SchemaObject"}.discriminatorMapping
+            = other._index{pet}._class_data{"OpenApi3::SchemaObject"}.discriminatorMapping;
+        # Cat carries no branch for "cat": validating with it needs its document, which it does not have
+        OpenApi3::SchemaObject p = restore(other);
+        assertThrows("SCHEMA-DOCUMENT-DESTROYED", \p.check(), (False, True, "/p", "POST", "body", \v));
     }
 
     #! A reference that changed document data names, here a discriminator mapping that is resolved when a value is

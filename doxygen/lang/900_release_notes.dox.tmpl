@@ -4592,10 +4592,10 @@
       of the references of its document, only if trusted code of this process serialized and deserializes it (see
       @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences" in RestSchemaValidator 2.6;
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
-    - a published REST schema is immutable, and untrusted serialized data uses no discriminator mapping it carries
-      (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()"; DataProvider 3.20,
-      RestSchemaValidator 2.6, OpenApi3 1.2, Swagger 2.7, AsyncApi 1.1, RestClient 2.10, RestClientIo 1.1, RestHandler
-      1.7, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
+      mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
+      DataProvider 3.20, RestSchemaValidator 2.6, OpenApi3 1.2, Swagger 2.7, AsyncApi 1.1, RestClient 2.10, RestClientIo
+      1.1, RestHandler 1.7, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     - regular expression extraction returns empty captures, and global extraction continues after empty matches and
       matches with unset groups and no longer returns overlapping matches; every global match, count, split and
