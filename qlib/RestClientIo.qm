@@ -9644,12 +9644,14 @@ public class RestClientSyncSseStream {
             reader = rest.restSseReaderTarget(method, <RestClient::RestRequestTarget>{
                 "mode": RestClient::RestPathMode::OriginAbsolute, "path": resolved_path}, headers, payload);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
-                if (ex.arg.status_code >= 300) {
+            # a hashdecl instance without the members of a response has no such member to read (qore#9047)
+            hash<auto> arg = get_exception_arg_hash(ex.arg);
+            if (ex.err == "REST-RESPONSE-ERROR" && arg.status_code) {
+                if (arg.status_code >= 300) {
                     throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: %s",
-                        ex.arg.status_code, ex.desc), (ex.arg.headers ?? {}) + {
-                        "status_code": ex.arg.status_code,
-                        "body": ex.arg.body,
+                        arg.status_code, ex.desc), (arg.headers ?? {}) + {
+                        "status_code": arg.status_code,
+                        "body": arg.body,
                     };
                 }
                 throw "SSE-ERROR", ex.desc, ex.arg;

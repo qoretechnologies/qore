@@ -301,17 +301,20 @@ while (i.next()) {
     "convert_encoding()", concatenation, comparison, and every other conversion of the string to another encoding
     (ex: for parsing) decode its characters in the BOM's byte order without the BOM; such a string is converted even
     to its own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()",
-    which give big-endian text without the BOM; without a BOM, the string is big-endian.  Slices and mutations that
-    drop or move a leading BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
-    @ref Qore::split() "split()", @ref Qore::join() "join()", and @ref Qore::strmul() "strmul()") tag the resulting
-    string with the explicit byte-order encoding (\c "UTF-16LE" or \c "UTF-16BE"), and raise
-    \c ENCODING-CONVERSION-ERROR in \c split(), \c join(), and \c strmul() if a truncated code unit follows the BOM
-    (BOM-less odd-length strings keep their raw bytes, matching explicit \c "UTF-16BE").  A slice that does not start
-    at the beginning of the string, a split piece after the first, or a BOM-less @ref Qore::join() "join()" result
-    whose first code unit is U+FEFF or U+FFFE is tagged \c "UTF-16BE" so that character is preserved while ordinary
-    BOM-less slices keep the generic tag.  The generic \c "UTF-32" encoding behaves the same way (using \c "UTF-32LE"
-    and \c "UTF-32BE"): text in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte
-    order and is not converted, and no BOM is written when text is converted to it.
+    which give big-endian text without the BOM; without a BOM, the string is big-endian.  Parts and mutations that
+    drop or move a leading little-endian BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
+    @ref Qore::split() "split()", @ref Qore::StringSplitIterator "StringSplitIterator", @ref Qore::join() "join()",
+    and @ref Qore::strmul() "strmul()") tag a non-empty result with the explicit little-endian encoding (\c "UTF-16LE"
+    or \c "UTF-32LE"); parts of a big-endian BOM or BOM-less source keep the generic tag unless the result starts with
+    a BOM look-alike (U+FEFF, or U+FFFE in \c "UTF-16"), in which case it is tagged \c "UTF-16BE" or \c "UTF-32BE" so
+    that character is not mistaken for a BOM (in \c "UTF-32", a leading U+FFFE is not a BOM look-alike and keeps
+    \c "UTF-32").  Unlike file and stream reads, which tag all subsequent chunks with the explicit byte-order
+    encoding, in-memory string operations keep ordinary big-endian parts generic and promote only BOM look-alikes.
+    \c split(), \c join(), \c strmul(), and \c + / \c += (on either operand) raise
+    \c ENCODING-CONVERSION-ERROR if a truncated code unit follows a leading BOM (BOM-less odd-length strings keep
+    their raw bytes, matching explicit \c "UTF-16BE" / \c "UTF-32BE").  The generic \c "UTF-32" encoding behaves the
+    same way (using \c "UTF-32LE" and \c "UTF-32BE"): text in it is big-endian with no BOM, a BOM in either byte order
+    at its start gives its byte order and is not converted, and no BOM is written when text is converted to it.
 
     The following classes support parsing UTF-16 data by converting it to UTF-8 and processing the UTF-8 data:
     - @ref Qore::DataLineIterator

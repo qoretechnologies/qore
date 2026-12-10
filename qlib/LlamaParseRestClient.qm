@@ -29,6 +29,7 @@
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
+%requires Util >= 3.0
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
 
@@ -501,8 +502,12 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
         @return @ref True if the server rejected the API key
     */
     private static bool isApiKeyRejection(hash<ExceptionInfo> ex) {
-        return ex.err == "REST-RESPONSE-ERROR"
-            && (ex.arg.status_code == 401 || ex.arg.status_code == 403);
+        if (ex.err != "REST-RESPONSE-ERROR") {
+            return False;
+        }
+        # a hashdecl instance without a status code has no such member to read (qore#9047)
+        auto status_code = get_exception_arg_hash(ex.arg).status_code;
+        return status_code == 401 || status_code == 403;
     }
 
     #! Normalizes an endpoint URL for comparison against @ref KnownApiUrls

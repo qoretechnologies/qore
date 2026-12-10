@@ -294,6 +294,10 @@ QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, Except
         targ->deref();
         return 0;
     }
+    if (nccs != QCS_UTF8 && targ->size()) {
+        qore_string_private::get(*targ)->encoding = qore_encoding_private::get(*nccs)->getPartEncoding(
+            nccs, nullptr, 0, targ->c_str(), targ->size(), false);
+    }
     return targ;
 }
 
@@ -301,7 +305,11 @@ QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, Except
 QoreStringNode::QoreStringNode(const char* str, const QoreEncoding* from, const QoreEncoding* to,
         ExceptionSink* xsink) : SimpleValueQoreNode(NT_STRING), QoreString(to) {
     qore_string_private::get(*this)->owning_node = this;
-    qore_string_private::convert_encoding_intern(str, ::strlen(str), from, *this, to, xsink);
+    if (!qore_string_private::convert_encoding_intern(str, ::strlen(str), from, *this, to, xsink)
+            && to != QCS_UTF8 && priv->len) {
+        priv->encoding = qore_encoding_private::get(*to)->getPartEncoding(
+            to, nullptr, 0, c_str(), priv->len, false);
+    }
 }
 
 // static function

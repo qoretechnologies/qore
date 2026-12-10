@@ -717,9 +717,35 @@ static std::string get_origin_url(const con_info& c) {
     return rv;
 }
 
-// returns the absolute URL of a request target on a connection, with no user information
-static std::string get_request_url(const con_info& c, const std::string& target) {
+// returns the request target as it is sent (qore_http_request_target(), qore#9089), for a reported request line
+static const char* get_reported_request_target(const char* method, const char* target, std::string& buf) {
+    QoreHttpTargetForm form;
+    const char* rv = qore_http_request_target(method, target, buf, form);
+    return *rv ? rv : "/";
+}
+
+// returns the absolute-form request target that the HTTP/1 client sends through a plain HTTP proxy, as
+// Http1ClientPollOperationPriv::submitRequest() makes it: the origin with no default port, then the target in
+// origin-form, or the origin alone for the asterisk-form of OPTIONS (RFC 9112 sections 3.2.2 and 3.2.4)
+static std::string get_plain_proxy_request_target(const con_info& c, const char* method, const char* target) {
+    std::string buf;
+    QoreHttpTargetForm form;
+    const char* t = qore_http_request_target(method, target, buf, form);
+    std::string rv = "http://";
+    rv += (!c.port || c.port == 80) ? qore_url_host(c.host) : qore_url_authority(c.host, c.port);
+    if (form != QoreHttpTargetForm::Asterisk) {
+        rv += *t ? t : "/";
+    }
+    return rv;
+}
+
+// returns the absolute URL of a request target on a connection, with no user information; the asterisk-form of an
+// OPTIONS request names the origin alone (RFC 9112 section 3.2.4)
+static std::string get_request_url(const con_info& c, const std::string& target, const char* method = nullptr) {
     std::string rv = get_origin_url(c);
+    if (method && !strcmp(method, "OPTIONS") && target == "*") {
+        return rv;
+    }
     if (target.empty() || target[0] != '/') {
         rv += '/';
     }
@@ -2097,9 +2123,10 @@ struct qore_httpclient_priv {
 
     method_map_t additional_methods_map;
 
-    // characters that must be encoded when pre_encoded_urls is enabled - all control chars plus {}|\\^[]`
+    // characters that must be encoded when pre_encoded_urls is enabled - all control chars, the space (which would
+    // end the request target in the request line, qore#9089) plus {}|\\^[]`
     static constexpr const char* must_encode_chars = "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e"
-        "\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f{}|\\^[]`";
+        "\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f {}|\\^[]`";
 
     // characters subject to percent encoding by Qore
     typedef std::map<char, const char*> pct_encoding_map_t;
@@ -2360,7 +2387,8 @@ struct qore_httpclient_priv {
             return;
         }
         QoreString req_line;
-        req_line.sprintf("%s %s HTTP/%s", method, msgpath && msgpath[0] ? msgpath : "/",
+        std::string target_buf;
+        req_line.sprintf("%s %s HTTP/%s", method, get_reported_request_target(method, msgpath, target_buf),
             http11 ? "1.1" : "1.0");
         event_sink->sendMessage(req_line, headers);
     }
@@ -3343,7 +3371,7 @@ struct qore_httpclient_priv {
 
     // called locked
     DLLLOCAL const char* getMsgPath(ExceptionSink* xsink, const con_info& connection, const char* mpath,
-            QoreString& pstr, bool already_encoded = false, bool include_proxy_prefix = true) {
+            QoreString& pstr, bool already_encoded = false) {
         pstr.clear();
 
         // use default path if no path is set
@@ -3351,23 +3379,6 @@ struct qore_httpclient_priv {
             mpath = connection.path.empty()
                 ? (default_path.empty() ? "/" : (const char*)default_path.c_str())
                 : (const char*)connection.path.c_str();
-        }
-
-        if (include_proxy_prefix && proxy_connection.has_url() && !proxy_connected) {
-            // create URL string for path for proxy
-            pstr.concat("http");
-            if (connection.ssl) {
-                pstr.concat('s');
-            }
-            pstr.concat("://");
-            // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
-            pstr.concat(qore_url_host(connection.host).c_str());
-            if (connection.port && connection.port != 80) {
-                pstr.sprintf(":%d", connection.port);
-            }
-            if (mpath[0] != '/') {
-                pstr.concat('/');
-            }
         }
 
         if (already_encoded) {
@@ -4072,12 +4083,14 @@ struct qore_httpclient_priv {
         @param ans response hash with headers
         @param meth HTTP method
         @param mpath request path
+        @param req_conn the connection that the request was sent to: the client's own, or the one of a request that
+        names its own target or of a followed redirect
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
         @return true if an auth header was computed and the request should be retried
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
-            const char* mpath, QoreHashNode* nh, ExceptionSink* xsink) {
+            const char* mpath, const con_info& req_conn, QoreHashNode* nh, ExceptionSink* xsink) {
         const char* challenge_hdr = (code == 401) ? "www-authenticate" : "proxy-authenticate";
         const char* auth_hdr = (code == 401) ? "Authorization" : "Proxy-Authorization";
         const con_info& creds = (code == 401) ? connection : proxy_connection;
@@ -4095,8 +4108,17 @@ struct qore_httpclient_priv {
         QoreStringNode* auth_value = nullptr;
 
         if (ac.scheme == "Digest") {
-            auth_value = computeDigestAuth(meth, mpath,
-                creds.username.c_str(), creds.password.c_str(), ac);
+            // the "uri" of the response is the request target as it is sent (RFC 7616 section 3.4.6; qore#9089):
+            // the absolute-form for a proxy challenge to a request sent through a plain HTTP proxy
+            std::string target_buf;
+            const char* digest_uri;
+            if (code == 407 && proxy_connection.has_url() && !req_conn.ssl && !req_conn.is_unix) {
+                target_buf = get_plain_proxy_request_target(req_conn, meth, mpath);
+                digest_uri = target_buf.c_str();
+            } else {
+                digest_uri = get_reported_request_target(meth, mpath, target_buf);
+            }
+            auth_value = computeDigestAuth(meth, digest_uri, creds.username.c_str(), creds.password.c_str(), ac);
         } else if (ac.scheme == "Basic") {
             QoreString tmp;
             tmp.sprintf("%s:%s", creds.username.c_str(), creds.password.c_str());
@@ -5265,7 +5287,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded, false);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
     if (*xsink) {
         return nullptr;
     }
@@ -5473,7 +5495,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded, false);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
     if (*xsink) {
         return nullptr;
     }
@@ -6587,7 +6609,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
-        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded, false);
+        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded);
         if (*xsink) {
             return nullptr;
         }
@@ -6598,8 +6620,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
         // Populate request-uri and request headers in info hash
         if (info) {
+            std::string target_buf;
             info->setKeyValue("request-uri", new QoreStringNodeMaker("%s %s HTTP/%s", meth,
-                msgpath && msgpath[0] ? msgpath : "/", http11 ? "1.1" : "1.0"), xsink);
+                get_reported_request_target(meth, msgpath, target_buf), http11 ? "1.1" : "1.0"), xsink);
             if (*xsink) {
                 return nullptr;
             }
@@ -6617,8 +6640,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 return nullptr;
             }
             // the URL of the request being sent: the URL that produced the response once the chain completes
-            info->setKeyValue("effective-url", new QoreStringNode(get_request_url(this_connection, cur_target)),
-                xsink);
+            info->setKeyValue("effective-url", new QoreStringNode(get_request_url(this_connection, cur_target,
+                meth)), xsink);
             if (*xsink) {
                 return nullptr;
             }
@@ -6690,7 +6713,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // reports its own event, as in the legacy path.
         if (event_sink->active()) {
             QoreString req_line;
-            req_line.sprintf("%s %s HTTP/%s", meth, msgpath && msgpath[0] ? msgpath : "/",
+            std::string target_buf;
+            req_line.sprintf("%s %s HTTP/%s", meth, get_reported_request_target(meth, msgpath, target_buf),
                 http11 ? "1.1" : "1.0");
             event_sink->sendMessage(req_line, *nh);
         }
@@ -7067,7 +7091,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         // Handle 401/407 auth challenges in streaming path
                         if (!auth_retried && !error_passthru
                                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                            if (tryAuthChallenge(code, **ans, meth, msgpath,
+                            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection,
                                     *nh, xsink)) {
                                 if (*xsink) {
                                     channel->close();
@@ -7565,7 +7589,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // Handle 401/407 auth challenges
                     if (!auth_retried && !error_passthru
                             && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                        if (tryAuthChallenge(code, **ans, meth, msgpath,
+                        if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection,
                                 *nh, xsink)) {
                             if (*xsink) {
                                 channel->close();
@@ -8076,7 +8100,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // Handle 401/407 auth challenges — retry once with computed credentials
         if (!auth_retried && !error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-            if (tryAuthChallenge(code, **ans, meth, msgpath, *nh, xsink)) {
+            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, *nh, xsink)) {
                 if (*xsink) {
                     return nullptr;
                 }
@@ -8339,14 +8363,15 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     QoreString pathstr(enc ? enc : QCS_UTF8);
-    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr, false);
+    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr);
     if (*xsink) {
         return nullptr;
     }
 
     if (info) {
+        std::string target_buf;
         info->setKeyValue("request-uri", new QoreStringNodeMaker("%s %s HTTP/%s", meth,
-            msgpath && msgpath[0] ? msgpath : "/", http11 ? "1.1" : "1.0"), xsink);
+            get_reported_request_target(meth, msgpath, target_buf), http11 ? "1.1" : "1.0"), xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -8416,7 +8441,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
 
     if (event_sink->active()) {
         QoreString req_line;
-        req_line.sprintf("%s %s HTTP/%s", meth, msgpath && msgpath[0] ? msgpath : "/",
+        std::string target_buf;
+        req_line.sprintf("%s %s HTTP/%s", meth, get_reported_request_target(meth, msgpath, target_buf),
             http11 ? "1.1" : "1.0");
         event_sink->sendMessage(req_line, *nh);
     }
@@ -9214,7 +9240,9 @@ public:
             return;
         }
         QoreString req_line;
-        req_line.sprintf("%s %s HTTP/%s", method, target && target[0] ? target : "/", http_version);
+        std::string target_buf;
+        req_line.sprintf("%s %s HTTP/%s", method, get_reported_request_target(method, target, target_buf),
+            http_version);
         sink->sendMessage(req_line, headers);
     }
 
@@ -10276,10 +10304,12 @@ public:
                 return;
             }
         }
+        std::string target_buf;
         info->setKeyValue("request-uri", new QoreStringNodeMaker("%s %s HTTP/%s", request->method.c_str(),
-            request->target.c_str(), request->http_version.c_str()), xsink);
-        info->setKeyValue("effective-url", new QoreStringNode(get_request_url(request->conn, request->target)),
-            xsink);
+            get_reported_request_target(request->method.c_str(), request->target.c_str(), target_buf),
+            request->http_version.c_str()), xsink);
+        info->setKeyValue("effective-url", new QoreStringNode(get_request_url(request->conn, request->target,
+            request->method.c_str())), xsink);
         if (request->redirect_info) {
             ConstHashIterator hi(request->redirect_info);
             while (hi.next()) {
@@ -10496,7 +10526,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     const char* scheme = this_connection.ssl ? "https" : "http";
     QoreString pathstr(enc ? enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded, false);
+    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
     if (*xsink) {
         return nullptr;
     }

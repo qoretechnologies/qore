@@ -263,13 +263,14 @@ class HttpServerH3StopDrainTest inherits QUnit::Test {
         appender.waitFor("drain started");
         assertEq(1, stopped.getCount(), "stop() waits for the request in progress");
 
-        if (fail_sends) {
+        # the caller passes fail_sends only in a debug build, which has the dbg_quic_*() hooks
+        if (fail_sends && Option::HAVE_LIBRARY_DEBUGGING) {
             # the datagrams are kept and sent again after a delay that starts at 1 ms and doubles with each failure
             call_function("dbg_quic_fail_sends", port, False, (map $1, xrange(1, 8)), Qore::Err::ENOBUFS);
         }
         handler.releaseAll();
         hash<auto> resp = responses.get(30s);
-        if (fail_sends) {
+        if (fail_sends && Option::HAVE_LIBRARY_DEBUGGING) {
             hash<auto> failures = call_function("dbg_quic_fail_sends_end");
             assertGt(0, failures.failed, "sends of the server failed after the request was released");
         }

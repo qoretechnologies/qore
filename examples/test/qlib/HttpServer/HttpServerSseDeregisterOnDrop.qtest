@@ -71,6 +71,17 @@ class TestLogAppender inherits LoggerAppenderWithLayout {
         }
         return n;
     }
+
+    list<string> getMatchingMessages(string substr) {
+        AutoLock al(lm);
+        list<string> rv = ();
+        foreach string line in (all_lines) {
+            if (line.find(substr) >= 0) {
+                push rv, line;
+            }
+        }
+        return rv;
+    }
 }
 
 #! Tracks stop() on an AbstractSseEventSource to prove run.end() executes even if deregisterConnection() throws
@@ -401,6 +412,39 @@ class CustomH2SseHandler inherits HttpServer::AbstractHttpSocketHandler {
     }
 }
 
+#! Plain request handler (not AbstractHttpSocketHandlerInterface) returning an SSE response without sse_source
+class NonSocketSseHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        entered.push(string(cx.id));
+        return {
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+        };
+    }
+}
+
+#! Request handler that writes an HTTP/1.1 response through its socket and then returns an invalid SSE reply
+class AlreadyRespondedSseHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+    }
+
+    constructor() {
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        entered.push(string(cx.id));
+        s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain"}, "already sent");
+        throw "SSE-HANDLER-ERROR", "simulated post-write SSE failure";
+    }
+}
+
 #! Verifies HttpServer calls deregisterConnection() exactly once on every dropped SSE stream path (qore#8908)
 class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
     public {
@@ -438,7 +482,27 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
             \testHttp1EndCallbackRaisingListenerRunsSourceStop());
         addTestCase("refusesLongLived() 503 during stop drain deregisters once on HTTP/1.1 and HTTP/2 (qore#8908)",
             \testRefusesLongLivedDrain503Deregisters());
+        addTestCase("non-socket-handler SSE refusal logs once with cid to listener logger (qore#8908)",
+            \testNonSocketHandlerSseRefusalLogsOnce());
+        addTestCase("HTTP/1.x already-responded SSE refusal early return logs cid to listener logger (qore#8908)",
+            \testAlreadyRespondedH1EarlyReturnLogsCid());
         set_return_value(main());
+    }
+
+    #! Asserts that exactly one SSE-HANDLER-ERROR line was logged and carries listener, cid, handler, and error
+    private assertSseHandlerErrorLine(TestLogAppender appender, int port, string cid_num, string handler_name,
+            string expected_err, string label) {
+        list<string> lines = appender.getMatchingMessages("SSE-HANDLER-ERROR");
+        assertEq(1, lines.size(), label + ": SSE-HANDLER-ERROR logged once");
+        string line = lines[0];
+        assertRegex(
+            sprintf("\\((?:ipv4\\(127\\.0\\.0\\.1\\):%d|quic-%d-[0-9]+)\\): cid %s: handler: %s:",
+                port, port, cid_num, handler_name),
+            line,
+            sprintf("%s: SSE-HANDLER-ERROR line carries listener, cid %s, and handler %y (got: %y)",
+                label, cid_num, handler_name, line));
+        assertTrue(line.find(expected_err) >= 0,
+            sprintf("%s: SSE-HANDLER-ERROR line carries %y (got: %y)", label, expected_err, line));
     }
 
     private static hash<auto> getTlsCertKey() {
@@ -529,12 +593,10 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         hs.stop();
         assertEq(cid, dereg_cid, "deregisterConnection called with cx.id");
         assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
-        assertEq(1, listener_appender.countMessages("SSE-HANDLER-ERROR"),
-            "HTTP/1.x missing-setup SSE-HANDLER-ERROR logged once to listener logger");
+        assertSseHandlerErrorLine(listener_appender, port, cid, "sse", "setupAsyncSseConnectionForRequest",
+            "HTTP/1.x missing-setup");
         assertEq(1, listener_appender.countMessages("setupAsyncSseConnectionForRequest"),
             "HTTP/1.x missing-setup message logged once to listener logger");
-        assertTrue(listener_appender.hasMessage("cid " + cid + ":"),
-            "HTTP/1.x missing-setup log carries cid prefix");
         assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
             "HTTP/1.x missing-setup not duplicated to server logger when listener has its own logger");
     }
@@ -602,12 +664,10 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         hs.stop();
         assertEq(cid, dereg_cid, "deregisterConnection called with cx.id on handler_close refusal");
         assertEq(1, handler.getDeregistered().size(), "deregisterConnection called exactly once after stop");
-        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
-            "handler_close SSE-HANDLER-ERROR logged once");
+        assertSseHandlerErrorLine(appender, port, cid, "sse", "connection close flag set",
+            "handler_close refusal");
         assertEq(1, appender.countMessages("connection close flag set"),
             "handler_close refusal message logged once");
-        assertTrue(appender.hasMessage("cid " + cid + ":"),
-            "handler_close refusal log carries cid prefix");
     }
 
     private testHttp1SetupThrowsDeregisters() {
@@ -844,12 +904,10 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(cid, dereg_cid, "HTTP/2 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/2 missing-setup deregisterConnection called exactly once after stop");
-        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
-            "HTTP/2 missing-setup SSE-HANDLER-ERROR logged once");
+        assertSseHandlerErrorLine(appender, port, cid.split(":")[0], "sse", "setupAsyncSseConnectionHttp2",
+            "HTTP/2 missing-setup");
         assertEq(1, appender.countMessages("setupAsyncSseConnectionHttp2"),
             "HTTP/2 missing-setup error logged once to server logger");
-        assertTrue(appender.hasMessage("cid " + cid.split(":")[0] + ":"),
-            "HTTP/2 missing-setup log carries cid prefix");
     }
 
     private testHttp3MissingSetupMethodReturns500AndDeregisters() {
@@ -885,12 +943,10 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(cid, dereg_cid, "HTTP/3 missing-setup deregisterConnection called with <cx.id>:<stream_id>");
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/3 missing-setup deregisterConnection called exactly once after stop");
-        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
-            "HTTP/3 missing-setup SSE-HANDLER-ERROR logged once");
+        assertSseHandlerErrorLine(appender, port, cid.split(":")[0], "sse", "setupAsyncSseConnectionHttp3",
+            "HTTP/3 missing-setup");
         assertEq(1, appender.countMessages("setupAsyncSseConnectionHttp3"),
             "HTTP/3 missing-setup error logged once to server logger");
-        assertTrue(appender.hasMessage("cid " + cid.split(":")[0] + ":"),
-            "HTTP/3 missing-setup log carries cid prefix");
     }
 
     private testHttp3RejectsHttp2OnlySetupHandler() {
@@ -927,8 +983,8 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/3 H2-only-setup deregisterConnection called exactly once after stop");
         assertEq(0, handler.h2_setup_calls, "setupAsyncSseConnectionHttp2() was never called on HTTP/3");
-        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
-            "HTTP/3 H2-only-setup SSE-HANDLER-ERROR logged once");
+        assertSseHandlerErrorLine(appender, port, cid.split(":")[0], "sse", "setupAsyncSseConnectionHttp3",
+            "HTTP/3 H2-only-setup");
     }
 
     private testHttp2RejectsHttp3OnlySetupHandler() {
@@ -964,8 +1020,8 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
         assertEq(1, handler.getDeregistered().size(),
             "HTTP/2 H3-only-setup deregisterConnection called exactly once after stop");
         assertEq(0, handler.h3_setup_calls, "setupAsyncSseConnectionHttp3() was never called on HTTP/2");
-        assertEq(1, appender.countMessages("SSE-HANDLER-ERROR"),
-            "HTTP/2 H3-only-setup SSE-HANDLER-ERROR logged once");
+        assertSseHandlerErrorLine(appender, port, cid.split(":")[0], "sse", "setupAsyncSseConnectionHttp2",
+            "HTTP/2 H3-only-setup");
     }
 
     private testHttp1EndCallbackThrowsRunsSourceStop() {
@@ -1151,5 +1207,83 @@ class HttpServerSseDeregisterOnDropTest inherits QUnit::Test {
             assertEq(1, handler.getDeregistered().size(),
                 "HTTP/2 drain deregisterConnection called exactly once after stop");
         }
+    }
+
+    private testNonSocketHandlerSseRefusalLogsOnce() {
+        TestLogAppender server_appender();
+        Logger server_logger("sse-nonsock-srv", LoggerLevel::getLevelInfo());
+        server_logger.addAppender(server_appender);
+        TestLogAppender listener_appender();
+        Logger listener_logger("sse-nonsock-lst", LoggerLevel::getLevelInfo());
+        listener_logger.addAppender(listener_appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": server_logger});
+        on_exit hs.stop();
+        NonSocketSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "logger": listener_logger,
+        }).port;
+        hs.waitForAsyncIo();
+
+        string cid;
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            cid = handler.entered.get(Timeout);
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(500, h.status_code, "non-socket-handler SSE refusal returns 500");
+        }
+
+        hs.stop();
+        assertSseHandlerErrorLine(listener_appender, port, cid, "sse",
+            "does not inherit AbstractHttpSocketHandlerInterface", "non-socket-handler SSE refusal");
+        assertEq(1, listener_appender.countMessages("AbstractHttpSocketHandlerInterface"),
+            "non-socket-handler refusal message logged once to listener logger");
+        assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
+            "non-socket-handler refusal not duplicated to server logger when listener has its own logger");
+    }
+
+    private testAlreadyRespondedH1EarlyReturnLogsCid() {
+        TestLogAppender server_appender();
+        Logger server_logger("sse-already-resp-srv", LoggerLevel::getLevelInfo());
+        server_logger.addAppender(server_appender);
+        TestLogAppender listener_appender();
+        Logger listener_logger("sse-already-resp-lst", LoggerLevel::getLevelInfo());
+        listener_logger.addAppender(listener_appender);
+        HttpServer hs(<HttpServerOptionInfo>{"logger": server_logger});
+        on_exit hs.stop();
+        AlreadyRespondedSseHandler handler();
+        hs.setDefaultHandler("sse", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "logger": listener_logger,
+        }).port;
+        hs.waitForAsyncIo();
+
+        string cid;
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, Timeout);
+            on_exit c.close();
+            c.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+            cid = handler.entered.get(Timeout);
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(200, h.status_code, "handler's already-sent HTTP/1.1 response is returned");
+            string body = c.recv(int(h."content-length"), Timeout);
+            assertEq("already sent", body, "handler's already-sent HTTP/1.1 body is preserved");
+        }
+
+        hs.stop();
+        assertSseHandlerErrorLine(listener_appender, port, cid, "sse",
+            "simulated post-write SSE failure", "HTTP/1.x already-responded early return");
+        assertEq(1, listener_appender.countMessages("simulated post-write SSE failure"),
+            "HTTP/1.x already-responded SSE refusal logged once to listener logger");
+        assertEq(0, server_appender.countMessages("SSE-HANDLER-ERROR"),
+            "HTTP/1.x already-responded SSE refusal not duplicated to server logger when listener has its own logger");
     }
 }

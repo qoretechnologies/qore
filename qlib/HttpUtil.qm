@@ -64,6 +64,9 @@ module HttpUtil {
     @ref HttpUtil::http_get_fields() "http_get_fields()" and @ref HttpUtil::http_set_field() "http_set_field()", which
     read and write the fields of the hash of an HTTP message (see @ref httputil_message_fields).
 
+    @ref HttpUtil::http_accept_quality() "http_accept_quality()" gives the quality value that the media ranges of an
+    \c Accept field give a media type (content negotiation, RFC 9110 section 12.5.1).
+
     @section httputil_message_fields The Fields of an HTTP Message Hash
 
     The hash of an HTTP message, such as the header hash of a request that @ref Qore::Socket::readHTTPHeader()
@@ -243,39 +246,151 @@ public list<string> sub http_split_list(*string value) {
     if (!value.val()) {
         return rv;
     }
+    # the value is scanned once, in time linear in its length also with multi-byte characters (the field can be as
+    # long as the server's header size limit and is read for an error response): its tokens are runs of characters
+    # that are neither a comma nor a quote, quoted strings (with their quoted pairs; an unterminated one ends at the end
+    # of the value), and the commas that separate the elements
     string elem = "";
-    bool quoted = False;
-    int len = value.length();
-    for (int i = 0; i < len; ++i) {
-        string c = value[i];
-        if (quoted) {
-            elem += c;
-            if (c == "\\") {
-                # a quoted pair: the next character is taken as it is
-                if (++i < len) {
-                    elem += value[i];
-                }
-            } else if (c == "\"") {
-                quoted = False;
-            }
-            continue;
-        }
-        if (c == ",") {
+    foreach string token in (value =~ x/([^,"]++|"(?:[^"\\]++|\\[\s\S]?)*+(?:"|\z)|,)/g) {
+        if (token == ",") {
             trim elem;
             if (elem.val()) {
                 push rv, elem;
             }
             elem = "";
-            continue;
+        } else {
+            elem += token;
         }
-        if (c == "\"") {
-            quoted = True;
-        }
-        elem += c;
     }
     trim elem;
     if (elem.val()) {
         push rv, elem;
+    }
+    return rv;
+}
+
+#! Returns the quality value that the media ranges of an \c Accept field give a media type
+/** Content negotiation (RFC 9110 section 12.5.1): the media range that matches the media type most specifically gives
+    its quality value (its \c q parameter, 1.0 without one):
+    - <tt>type/subtype</tt> (the media type itself, compared case-insensitively) is more specific than
+      <tt>type/</tt><tt>*</tt>, which is more specific than <tt>*</tt><tt>/</tt><tt>*</tt>
+    - a media range with parameters other than \c q (ex: <tt>text/html;level=1</tt>) matches only a media type with
+      those parameters, and so never the media type given here, which has none
+    - of several media ranges of the same specificity, the first one counts
+    - a quality value of 0 means that the media type is not acceptable
+
+    @param ranges the elements of the \c Accept field, as @ref http_get_list_field_elements() gives them
+    @param media_type the media type, <tt>type/subtype</tt> of token characters without parameters (ex:
+    \c "text/html"); not a media range with a wildcard
+
+    @return the quality value of the media type, from 0 (not acceptable, also if no media range matches it) to 1, or
+    @ref nothing if an element is not a valid media range: a media range that is not <tt>type/subtype</tt>,
+    <tt>type/</tt><tt>*</tt> or <tt>*</tt><tt>/</tt><tt>*</tt> with token characters, a parameter that is not
+    <tt>name=value</tt> with a token or a quoted string as its value, or a \c q parameter that is not a quality
+    value (\c 0 to \c 1 with at most three decimals, RFC 9110 section 12.4.2); the field then states no preference
+    that can be relied on.  Whitespace is allowed around the semicolons, but not around the \c = of a parameter
+    (RFC 9110 section 5.6.6): <tt>text/html; q=0.5</tt> is valid, <tt>text/html;q = 0.5</tt> is not
+
+    @par Example:
+    @code{.py}
+# the quality value that the request gives HTML
+*float q = http_accept_quality(http_get_list_field_elements(hdr, "accept"), "text/html");
+    @endcode
+
+    @since %HttpUtil 1.0
+*/
+public *float sub http_accept_quality(list<string> ranges, string media_type) {
+    # a media type, not a media range: token characters (RFC 9110 section 5.6.2), and no wildcard
+    (*string type, *string subtype) = (media_type.lwr() =~ x/^([-!#$%&'*+.^_`|~0-9a-z]+)\/([-!#$%&'*+.^_`|~0-9a-z]+)$/);
+    if (!type || type == "*" || subtype == "*") {
+        throw "HTTP-ACCEPT-ERROR", sprintf("%y is not a media type (type/subtype)", media_type);
+    }
+    # the quality value of the most specific match so far, and its specificity (3: type/subtype, 2: type/*, 1: */*)
+    float quality = 0.0;
+    int specificity = 0;
+    foreach string element in (ranges) {
+        *hash<auto> range = http_parse_media_range(element);
+        if (!range) {
+            return;
+        }
+        if (range.params) {
+            continue;
+        }
+        int spec;
+        if (range.type == "*") {
+            spec = 1;
+        } else if (range.type != type) {
+            continue;
+        } else if (range.subtype == "*") {
+            spec = 2;
+        } else if (range.subtype == subtype) {
+            spec = 3;
+        } else {
+            continue;
+        }
+        if (spec > specificity) {
+            specificity = spec;
+            quality = range.q;
+        }
+    }
+    return quality;
+}
+
+# Returns a media range of an Accept field (RFC 9110 sections 12.5.1 and 5.6.6): "type" and "subtype" in lower case,
+# "params": the parameters before the weight, if any, keyed by their names in lower case, and "q": the quality value;
+# nothing if the element is not a valid media range
+*hash<auto> sub http_parse_media_range(string element) {
+    # the parts separated by semicolons that are not in a quoted string, scanned once (see http_split_list()); a
+    # quoted string that is not terminated, also after a backslash at the end, makes the element invalid
+    list<string> parts = ();
+    string part = "";
+    foreach string token in (element =~ x/([^;"]++|"(?:[^"\\]++|\\[\s\S]?)*+(?:"|\z)|;)/g) {
+        if (token == ";") {
+            push parts, trim(part);
+            part = "";
+            continue;
+        }
+        if (token[0] == "\"" && token !~ /^"(?:[^"\\]++|\\[\s\S])*+"$/) {
+            return;
+        }
+        part += token;
+    }
+    push parts, trim(part);
+
+    (*string type, *string subtype) = (parts[0].lwr() =~ x/^([-!#$%&'*+.^_`|~0-9a-z]+)\/([-!#$%&'*+.^_`|~0-9a-z]+)$/);
+    if (!type || (type == "*" && subtype != "*")) {
+        return;
+    }
+    hash<auto> rv = {
+        "type": type,
+        "subtype": subtype,
+        "q": 1.0,
+    };
+    bool weight;
+    for (int i = 1; i < parts.size(); ++i) {
+        # an empty parameter is allowed (RFC 9110 section 5.6.6)
+        if (!parts[i].val()) {
+            continue;
+        }
+        (*string name, *string value) = (parts[i] =~
+            x/^([-!#$%&'*+.^_`|~0-9a-zA-Z]+)=([-!#$%&'*+.^_`|~0-9a-zA-Z]+|"(?:[^"\\]|\\.)*")$/);
+        if (!name) {
+            return;
+        }
+        name = name.lwr();
+        if (name == "q") {
+            if (weight) {
+                return;
+            }
+            if (value !~ /^(0(\.[0-9]{0,3})?|1(\.0{0,3})?)$/) {
+                return;
+            }
+            rv.q = float(value);
+            weight = True;
+        } else if (!weight) {
+            # a parameter of the media range; what follows the weight is not part of the range
+            rv.params{name} = value;
+        }
     }
     return rv;
 }
@@ -1077,8 +1192,15 @@ public class HttpRedirectFollower {
         @ref HttpRedirectFollower, the \c HttpClientIo module (\c HttpClientConnectionManager::request() and
         \c requestAsync(), the \c path option of \c HttpClientRequestPollOperation) and the handlers of the
         \c FileLocationHandler module that are bound to a client.  The lower-level request APIs of the
-        \c HttpClientIo module (ex: \c HttpClientConnectionManager::submitRequestAsync()) send a target exactly as it
-        is given; a caller encodes it first, ex: with \c HttpClientIo::encode_http_request_target().
+        \c HttpClientIo module (ex: \c HttpClientConnectionManager::submitRequestAsync()) do not encode a target; a
+        caller encodes it first: the target of a URL with \c Util::get_http_request_target(), which also removes any
+        fragment, or a path and query with \c HttpClientIo::encode_http_request_target(), which encodes a \c "#".
+
+        The HTTP clients send every request with a target in origin-form, starting with \c "/" (except \c "*" for
+        an \c OPTIONS request and the target of a \c CONNECT request that is not an extended \c CONNECT): a \c "/" is
+        prefixed to a target without one by the client, not by this method, directly and through a proxy, for HTTP/1
+        and for the \c ":path" of HTTP/2 and HTTP/3, so a target can never change the host that a request is sent to
+        (qore#9089).
 
         @param target the request target: a path with any query and fragment
 

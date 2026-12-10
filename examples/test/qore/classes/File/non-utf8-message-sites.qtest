@@ -19,6 +19,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../../TestInterpreter.qm
+%requires ../../../TestSocketDir.qm
 %requires ../../../RefusedQuicPort.qm
 %requires HttpClientIo
 
@@ -146,6 +147,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("HTTPClient: a reason phrase", \httpReasonTest());
         addTestCase("HTTPClient: a reason phrase in a poll operation", \httpPollReasonTest());
         addTestCase("HTTPClient: the reason phrase of a proxy's CONNECT refusal", \httpProxyReasonTest());
+        addTestCase("HTTPClient: a chunk size line", \httpChunkSizeTest());
         addTestCase("HttpClientIo: the reason phrase of a proxy's CONNECT refusal to an HTTP/2 connection",
             \http2ProxyReasonTest());
         addTestCase("HttpClientPingPollOperationBase: a reason phrase", \pingReasonTest());
@@ -197,6 +199,13 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         if (ex.desc.isEncodingValid()) {
             assertTrue(ex.desc.find(frag) >= 0, sprintf("%s: the description %y has %y", label, ex.desc, frag));
         }
+    }
+
+    #! asserts that the UNIX socket path \a path fits sockaddr_un.sun_path on every platform (104 bytes with the
+    #! terminator on macOS), so that the error asserted is not the refusal of a path that is too long
+    private assertSocketPathFits(string path) {
+        binary b = binary(path);
+        assertLt(104, b.size(), sprintf("the UNIX socket path %y fits sockaddr_un.sun_path", b));
     }
 
     #! creates an entry whose name is not valid UTF-8 with \a create; returns True if it was created
@@ -433,7 +442,10 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 %ifdef Windows
         testSkip("UNIX domain sockets");
 %endif
-        string path = bad(dir + "/" + strmul("s", 120) + "-caf");
+        # a short directory: the path is too long for sockaddr_un.sun_path by its name alone, and a deep TMPDIR would
+        # make it long enough for the description to show it shortened, without its end
+        TestSocketDir sdir();
+        string path = bad(sdir.path + "/" + strmul("s", 120) + "-caf");
         assertValid("SOCKET-CONNECT-ERROR", "-caf\\xe9", sub () { Socket s(); s.connectUNIX(path); },
             "Socket::connectUNIX(too long)");
     }
@@ -442,31 +454,43 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
 %ifdef Windows
         testSkip("UNIX domain sockets");
 %endif
+        # a short directory: a UNIX socket path in the test's directory under a deep TMPDIR can be longer than
+        # sockaddr_un.sun_path (104 bytes on macOS), and is then refused as too long before the directory is reached
+        TestSocketDir sdir();
+        string path = bad(sdir.path + "/no-dir-caf", "/sock");
+        assertSocketPathFits(path);
         assertValid("SOCKET-BIND-ERROR", "no-dir-caf\\xe9",
-            sub () { Socket s(); s.bindUNIX(bad(dir + "/no-dir-caf", "/sock")); }, "Socket::bindUNIX(missing dir)");
+            sub () { Socket s(); s.bindUNIX(path); }, "Socket::bindUNIX(missing dir)");
         SandboxManager sm();
-        sm.setFilesystemSandboxRoot(dir);
+        sm.setFilesystemSandboxRoot(sdir.path);
         sm.setNetworkDefaultPolicy(True);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("sub b(string n) { Socket s(); s.bindUNIX(n); }", "bind");
+        path = bad(sdir.path + "/no-dir-sandboxed-caf", "/sock");
+        assertSocketPathFits(path);
         assertValid("SOCKET-BIND-ERROR", "no-dir-sandboxed-caf\\xe9",
-            sub () { p.callFunction("b", bad(dir + "/no-dir-sandboxed-caf", "/sock")); },
-            "Socket::bindUNIX(sandboxed, missing dir)");
+            sub () { p.callFunction("b", path); }, "Socket::bindUNIX(sandboxed, missing dir)");
     }
 
     socketNetworkDeniedTest() {
 %ifdef Windows
         testSkip("UNIX domain sockets");
 %endif
+        # a short directory: a path longer than sockaddr_un.sun_path (104 bytes on macOS), as one in the test's
+        # directory under a deep TMPDIR can be, is refused as too long (SOCKET-CONNECT-ERROR) before any policy can
+        # judge it, as the policy judges the socket address, which cannot hold it (issue #6910)
+        TestSocketDir sdir();
+        string path = bad(sdir.path + "/sock-denied-caf");
+        assertSocketPathFits(path);
         SandboxManager sm();
-        sm.setFilesystemSandboxRoot(dir);
+        sm.setFilesystemSandboxRoot(sdir.path);
         sm.setNetworkDefaultPolicy(False);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("sub c(string n) { Socket s(); s.connectUNIX(n); }", "sock-denied");
         assertValid("NETWORK-ACCESS-DENIED", "sock-denied-caf\\xe9",
-            sub () { p.callFunction("c", bad(dir + "/sock-denied-caf")); }, "Socket::connectUNIX(network denied)");
+            sub () { p.callFunction("c", path); }, "Socket::connectUNIX(network denied)");
     }
 
     programImportTest() {
@@ -704,6 +728,22 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         ex = assertValid("HTTP1-CONNECT-ERROR", "HTTP 403: Café", sub () { drive(phc.startPollSendRecv("GET", "/")); },
             "HTTPClient::startPollSendRecv(proxy CONNECT)");
         assertEq("proxy CONNECT failed with HTTP 403: Café", ex.desc);
+    }
+
+    #! a chunk size line that the server sent and that is not valid is given escaped, for a blocking request and for a
+    #! poll operation
+    httpChunkSizeTest() {
+        binary resp = binary("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nz") + <e9>
+            + binary("\r\n");
+        ResponseServer server((resp, resp));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        hash<ExceptionInfo> ex = assertValid("HTTP1-RECV-ERROR", "invalid chunk size line: z\\xe9",
+            sub () { hc.get("/"); }, "HTTPClient::get(chunk size)");
+        assertEq("invalid chunk size line: z\\xe9", ex.desc);
+        ex = assertValid("HTTP1-RECV-ERROR", "invalid chunk size line: z\\xe9",
+            sub () { drive(hc.startPollSendRecv("GET", "/")); }, "HTTPClient::startPollSendRecv(chunk size)");
+        assertEq("invalid chunk size line: z\\xe9", ex.desc);
     }
 
     #! the HttpClientIo h2 connection makes its proxy tunnel itself; the reason phrase is given in its error too

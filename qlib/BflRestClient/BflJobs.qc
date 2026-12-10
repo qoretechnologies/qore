@@ -298,7 +298,7 @@ public hash<auto> sub downloadMedia(string url, timeout budget = 60s, int max_by
         # Neither transport exceptions nor signed URL queries may escape through diagnostics.
         if (ex.err =~ /TIMEOUT/) { throw "BFL-DOWNLOAD-TIMEOUT", "asset download deadline expired"; }
         throw "BFL-DOWNLOAD-ERROR", "asset download failed validation or transfer",
-            {"cause": ex.err, "status_code": ex.arg.status_code};
+            {"cause": ex.err, "status_code": get_exception_arg_hash(ex.arg).status_code};
     }
 }
 }

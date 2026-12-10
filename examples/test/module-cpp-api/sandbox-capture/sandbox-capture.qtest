@@ -108,6 +108,7 @@ class SandboxCaptureApiTest inherits QUnit::Test {
 
         addTestCase("a capture made in a sandbox checks against its policy", \testCapturedPolicy());
         addTestCase("a check whose sink holds an exception already", \testCheckAfterError());
+        addTestCase("a path that cannot be resolved is refused", \testUnresolvablePath());
         addTestCase("the captured policy applies inside a policy barrier", \testPolicyBarrier());
         addTestCase("the captured policy applies on another tenant's thread", \testOtherTenant());
         addTestCase("a thread that only an inherited sandbox governs keeps its policy", \testInheritedOnly());
@@ -246,6 +247,17 @@ class SandboxCaptureApiTest inherits QUnit::Test {
         assertEq("allowed", checkAfterError(h, pub), "an allowed path is allowed");
         assertEq(("CPPAPIUSER-PRIOR-ERROR", DeniedErr), checkAfterError(h, secret),
             "a denied path is denied with its own exception");
+    }
+
+    #! a path that cannot be resolved (a link loop) is refused with SANDBOX-PATH-ERROR, never allowed (qore#8669)
+    testUnresolvablePath() {
+        string loop = dir.path + "/loop";
+        symlink(loop, loop);
+        on_exit unlink(loop);
+        int h = captureA();
+        assertThrows("SANDBOX-PATH-ERROR", \sb_capture_check_read(), (h, loop + "/x"));
+        assertEq(("CPPAPIUSER-PRIOR-ERROR", "SANDBOX-PATH-ERROR"), checkAfterError(h, loop + "/x"),
+            "the error of the resolution follows the exception already raised");
     }
 
     testCapturedPolicy() {

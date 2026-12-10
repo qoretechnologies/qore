@@ -96,6 +96,18 @@
     \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
     <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
+    @par HTTP Client Request Targets Are Always in Origin-Form
+    @ref Qore::HTTPClient::send() "HTTPClient::send()" and the @ref httpclientiointro "HttpClientIo" requests prefix a
+    \c "/" to a target without one; %Qore 2 sent it as given, and an absolute URL in absolute-form, which is now a path
+    of the client's origin (use \c HTTPClient::sendUrl()); see @ref http_client_migration_qore2_targets
+    (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
+
+    @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
+    Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
+    \c HTTP2-REQUEST-ERROR), and HTTP/2 and HTTP/3 refuse a \c CONNECT that is not an extended \c CONNECT; see
+    @ref http_client_migration_qore2_targets (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue
+    9089</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
@@ -196,6 +208,12 @@
     request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names
     case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
     @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
+
+    @par HttpServer Sends Error Text as Plain Text Unless the Request Prefers HTML
+    @ref HttpServer::HttpServer "HttpServer" sends error text as an HTML page only if the request has no \c Accept field
+    or prefers \c text/html to \c text/plain, and as \c text/plain otherwise (e.g. for <tt>*</tt><tt>/</tt><tt>*</tt>);
+    2.x always sent the HTML page (see @ref httpserver_error_bodies;
+    <a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>).
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
@@ -1483,10 +1501,10 @@
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
     @par Option Errors for a String Not Valid in Its Encoding Raise the Option Error
-    A connection or data provider option given a string that is not valid in its encoding raises
-    \c CONNECTION-OPTION-ERROR or \c OPTION-VALUE-ERROR, which describes the string without its value (see
-    @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "AbstractDataProvider::getErrorValueDesc()"), instead
-    of \c ENCODING-CONVERSION-ERROR (UTF-16) or an error with its invalid bytes (UTF-8) (issue #9006).
+    An option given a string that is not valid in its encoding, or a list or a hash that holds one, raises the option
+    error, which describes it without its value (see @ref DataProvider::AbstractDataProvider::getErrorValueDesc()
+    "getErrorValueDesc()"); an option key or a connection name that is not is described without its bytes (see
+    @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()") (issue #9006).
 
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
@@ -1821,6 +1839,12 @@
     leading mark, tags generic \c "UTF-16" or \c "UTF-32" with the explicit byte order, and applies it to later reads
     (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
 
+    @par Implicit Conversion to UTF-8 Keeps a Leading U+FEFF Character
+    Implicit conversion to UTF-8 (\c +, \c sprintf(), regex matching) now keeps a leading \c U+FEFF character instead
+    of stripping it — e.g. <tt>"" + convert_encoding(chr(0xfeff) + "q", "UTF-16BE")</tt> keeps \c U+FEFF and
+    <tt>/^A/</tt> on a BOM followed by \c U+FEFF and \c "A" is @ref False — while a generic \c "UTF-16" / \c "UTF-32"
+    byte order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
+
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
     location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 used the
@@ -1856,7 +1880,19 @@
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
+    @par HTTPClient Refuses Control Characters in Credentials
+    @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
+    "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
+    DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
+    (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Notification of Abandoned Protocol Upgrades
+    @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
+    called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
+    was never started, so that the handler can release what it reserved for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
@@ -3214,6 +3250,9 @@
       - see @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
+      - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
+        handler whose protocol upgrade or extended \c CONNECT stream it did not start
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - a streamed HTTP/2 or HTTP/3 response to a client that takes nothing for the stall time fails with
         \c STREAM-SEND-TIMEOUT; the new listener option
         @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate" sets a minimum rate (see
@@ -3254,6 +3293,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
+        "AbstractHttpRequestHandler::upgradeAbandoned()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - see @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -3518,6 +3560,10 @@
       - the @ref select_option_forshare "forshare" select option acquires shared row locks on PostgreSQL, MySQL and
         MariaDB, and raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax
         (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+      - @ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+        @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
+        @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
+        on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
       - see @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
@@ -3528,6 +3574,12 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
+        exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
+      - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
+        \c INVALID-MEMBER, for an exception, a source exception or a chained exception that is a hashdecl instance
+        without the members of an exception, and a chained exception that is not a hash ends the chain instead of
+        raising \c RUNTIME-TYPE-ERROR (see @ref util_3_0)
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
       - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
@@ -4019,9 +4071,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
-      \c split(), \c join(), \c strmul(), and \c + operands strip it (raising \c ENCODING-CONVERSION-ERROR for a
-      truncated code unit after a BOM or invalid generic \c + operands), BE-BOM strings compare equal to matching text,
-      and BOM-dropped or U+FEFF-led results use explicit tags (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
+      \c split(), \c join(), \c strmul(), and \c + operands handle it (raising \c ENCODING-CONVERSION-ERROR for a
+      truncated code unit after a BOM), LE-BOM parts use explicit LE tags, and BE/BOM-less parts and
+      \c convert_encoding() outputs stay generic unless they start with a BOM look-alike (@ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>)
 
     - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
       methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
@@ -6251,6 +6303,10 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
+    - an HTTP client request target without a leading \c "/" could change the host of a request sent through a plain
+      HTTP proxy; every HTTP client request target is now in origin-form, also in a Digest \c uri and in the client
+      modules that send the path of a URL (see @ref http_client_migration_qore2_targets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>)
     - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
       \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
       information; such a location is now refused, and those errors do not give it (see

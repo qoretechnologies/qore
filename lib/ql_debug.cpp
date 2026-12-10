@@ -6349,9 +6349,9 @@ static void ut_policy_lookup_on_native_thread(UnitTestCounters& c) {
     released and before the socket forgets it, which is exactly where an unserialized racer would still read it.
 
     The hook gives the number to the other connection only if it is still free (F_DUPFD): a descriptor that another
-    thread opened meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
-    started) can have taken it, and dup2() would then take that descriptor over, and the other thread's close of it
-    would close a descriptor of the test or of the next one.  The attempt is then inconclusive, and is made again.
+    thread opened meanwhile (ex: a file that a library reads in another thread) can have taken it, and dup2() would
+    then take that descriptor over, and the other thread's close of it would close a descriptor of the test or of the
+    next one.  The attempt is then inconclusive, and is made again.
 
     @return false if the attempt is inconclusive (another descriptor took the number), true if it was made; the
     assertions of an inconclusive attempt are made only if @p last is set
@@ -15021,10 +15021,9 @@ public:
 
         The number is never free: the new descriptor takes it over while it is open (dup2() replaces the open
         descriptor in one step).  A number that the test closed could be taken by a descriptor that another thread
-        opens meanwhile (ex: pthread_setname_np() opens /proc/self/task/<tid>/comm when a native cleanup worker is
-        started), which the test would then take over and close, and the other thread's close of its descriptor would
-        then close a descriptor that the next test made (seen as "connect close target is bound (closed);
-        getsockname() failed with errno 9").
+        opens meanwhile (ex: a file that a library reads in another thread), which the test would then take over and
+        close, and the other thread's close of its descriptor would then close a descriptor that the next test made
+        (seen as "connect close target is bound (closed); getsockname() failed with errno 9").
     */
     static void runReplaceDescriptorGeneration(UnitTestCounters& c) {
         QoreSocket qs;
@@ -31985,6 +31984,13 @@ static QoreValue f_dbg_async_io_fail_next_timer_hold(const QoreListNode* params,
     return QoreValue();
 }
 
+//! Debug-only: makes the next timer dispatch in QoreCallDispatcher::dispatchAsync() throw std::bad_alloc (qore#8925)
+static QoreValue f_dbg_async_io_fail_next_timer_dispatch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    AsyncIoControllerPriv::dbgFailNextTimerDispatch(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
 //! Debug-only: waits until at least the given number of timer callbacks are held; False if the wait timed out
 static QoreValue f_dbg_async_io_wait_held_timer_callbacks(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -34420,11 +34426,14 @@ static QoreValue f_dbg_standard_refill_set_manager(const QoreListNode* params, R
 }
 
 //! Returns the record of the last reopening of the standard descriptors as a list of hashes (qore#8533)
-/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened" or \c "closed"), and
-    \c dev and \c ino, the device and inode of the file of a descriptor found open (0 otherwise)
+/** One hash per standard descriptor: \c state (\c "unchecked", \c "open", \c "reopened", \c "closed" or \c "gone":
+    found open, and closed before it could be identified, qore#8593), and \c dev and \c ino, the device and inode of
+    the file of a descriptor found open (0 otherwise)
 */
 static QoreListNode* dbg_standard_refill_record_list(ExceptionSink* xsink) {
-    static const char* states[] = {"unchecked", "open", "reopened", "closed"};
+    static const char* states[] = {"unchecked", "open", "reopened", "closed", "gone"};
+    static_assert(sizeof(states) / sizeof(states[0]) == QoreDbgStandardRefillRecord::Gone + 1,
+        "a name for each state of the record");
     QoreDbgStandardRefillRecord rec = qore_dbg_last_standard_refill();
     ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
     for (int fd = 0; fd < 3; ++fd) {
@@ -34447,9 +34456,10 @@ static QoreValue f_dbg_standard_refill_last(const QoreListNode* params, RuntimeC
 //! Runs qore_refill_standard_descriptors() with a plan of faults and concurrent changes of the descriptor table
 //! (qore#8347)
 /** The keys of \a plan are the members of QoreDbgStandardRefillPlan (\c open_fails, \c setfd_fails, \c getfd_eintr,
-    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask).  Returns a hash with \c rc, \c err and \c desc (the
-    exception raised, if any; it is not raised), \c race_opened_fd, the faults left unused (\c getfd_eintr,
-    \c open_eintr, \c race_fd), and \c record (see dbg_standard_refill_record_list())
+    \c open_eintr, \c race_fd, \c race_path, \c race_close_mask, \c race_retake, \c record_gone_fd,
+    \c record_gone_skip).  Returns a hash with \c rc, \c err and \c desc (the exception raised, if any; it is not
+    raised), \c race_opened_fd, \c race_retaken_mask, the faults left unused (\c getfd_eintr, \c open_eintr,
+    \c race_fd, \c record_gone_fd), and \c record (see dbg_standard_refill_record_list())
 */
 static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreHashNode* h = get_param_value(params, 0).get<const QoreHashNode>();
@@ -34465,6 +34475,10 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         plan.race_path = race_path->c_str();
     }
     plan.race_close_mask = static_cast<int>(h->getKeyValue("race_close_mask").getAsBigInt());
+    plan.race_retake = static_cast<int>(h->getKeyValue("race_retake").getAsBigInt());
+    QoreValue record_gone_fd = h->getKeyValue("record_gone_fd");
+    plan.record_gone_fd = record_gone_fd.isNothing() ? -1 : static_cast<int>(record_gone_fd.getAsBigInt());
+    plan.record_gone_skip = static_cast<int>(h->getKeyValue("record_gone_skip").getAsBigInt());
     ExceptionSink refill_xsink;
     int refill_rc;
     {
@@ -34481,6 +34495,8 @@ static QoreValue f_dbg_standard_refill_run(const QoreListNode* params, RuntimeCo
         refill_xsink.clear();
     }
     rv->setKeyValue("race_opened_fd", plan.race_opened_fd, xsink);
+    rv->setKeyValue("race_retaken_mask", plan.race_retaken_mask, xsink);
+    rv->setKeyValue("record_gone_fd", plan.record_gone_fd, xsink);
     rv->setKeyValue("getfd_eintr", plan.getfd_eintr, xsink);
     rv->setKeyValue("open_eintr", plan.open_eintr, xsink);
     rv->setKeyValue("race_fd", plan.race_fd, xsink);
@@ -36667,6 +36683,25 @@ static QoreValue f_dbg_release_detached_async_io_sockets(const QoreListNode* par
     for (AbstractPrivateData* pd : detached) {
         pd->deref(xsink);
     }
+    return QoreValue();
+}
+
+//! Debug-only: makes the reconnect check of the calling thread show a fault (qore#8669)
+/** qore_dbi_check_reconnect() must refuse a reconnect whose check refuses without raising an exception, and one whose
+    check raises an exception, also when the check reports that the reconnect is allowed
+
+    @param fault 0: none; 1: the check refuses without raising an exception; 2: the check raises
+    \c DBG-RECONNECT-CHECK-FAULT and allows the reconnect
+*/
+static QoreValue f_dbg_ds_reconnect_check_fault(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 fault = get_param_value(params, 0).getAsBigInt();
+    if (fault < QDS_DBG_RECONNECT_CHECK_NONE || fault > QDS_DBG_RECONNECT_CHECK_ALLOW_WITH_EXCEPTION) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ds_reconnect_check_fault(): unknown fault %lld",
+            (long long)fault);
+        return QoreValue();
+    }
+    qore_ds_dbg_set_reconnect_check_fault((int)fault);
     return QoreValue();
 }
 
@@ -41407,6 +41442,45 @@ static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
         QoreStringValueHelper h(nbv, QCS_UTF16, &xsink);
         UT_ASSERT(c, !xsink && *h == static_cast<const QoreString*>(*nb),
             "QoreStringValueHelper: UTF-16 without a BOM is not converted");
+    }
+
+    // M8: QoreString::convertEncoding() tags generic UTF-16/UTF-32 BOM look-alikes with explicit BE and preserves
+    // literal U+FEFF on conversion to UTF-8 (qore#9024 fu5)
+    const QoreEncoding* utf32be = QEM.findCreate("UTF-32BE");
+    {
+        QoreString src_feff("\xef\xbb\xbfq", 4, QCS_UTF8);
+        std::unique_ptr<QoreString> u16(src_feff.convertEncoding(QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && is(u16, "\xfe\xff\x00\x71", 4, QCS_UTF16BE),
+            "QoreString::convertEncoding: UTF-8 U+FEFFq to UTF-16 promotes to UTF-16BE");
+        std::unique_ptr<QoreString> back(u16->convertEncoding(QCS_UTF8, &xsink));
+        UT_ASSERT(c, !xsink && is(back, "\xef\xbb\xbfq", 4, QCS_UTF8),
+            "QoreString::convertEncoding: UTF-16BE U+FEFFq back to UTF-8 preserves U+FEFF");
+        std::unique_ptr<QoreString> u32(src_feff.convertEncoding(utf32, &xsink));
+        UT_ASSERT(c, !xsink && is(u32, "\x00\x00\xfe\xff\x00\x00\x00\x71", 8, utf32be),
+            "QoreString::convertEncoding: UTF-8 U+FEFFq to UTF-32 promotes to UTF-32BE");
+        QoreString src_fffe("\xef\xbf\xbeq", 4, QCS_UTF8);
+        std::unique_ptr<QoreString> u32_fffe(src_fffe.convertEncoding(utf32, &xsink));
+        UT_ASSERT(c, !xsink && is(u32_fffe, "\x00\x00\xff\xfe\x00\x00\x00\x71", 8, utf32),
+            "QoreString::convertEncoding: UTF-8 U+FFFEq to UTF-32 keeps generic UTF-32");
+    }
+
+    // M9: QoreStringNode::createAndConvertEncoding() / QoreStringNode(str, from, to, xsink) look-alike tagging
+    {
+        SimpleRefHolder<QoreStringNode> n16(
+            QoreStringNode::createAndConvertEncoding("\xef\xbb\xbfq", QCS_UTF8, QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && n16 && n16->getEncoding() == QCS_UTF16BE && n16->size() == 4
+            && !memcmp(n16->c_str(), "\xfe\xff\x00\x71", 4),
+            "QoreStringNode::createAndConvertEncoding: U+FEFFq to UTF-16 promotes to UTF-16BE");
+        SimpleRefHolder<QoreStringNode> n32(
+            QoreStringNode::createAndConvertEncoding("\xef\xbb\xbfq", QCS_UTF8, utf32, &xsink));
+        UT_ASSERT(c, !xsink && n32 && n32->getEncoding() == utf32be && n32->size() == 8
+            && !memcmp(n32->c_str(), "\x00\x00\xfe\xff\x00\x00\x00\x71", 8),
+            "QoreStringNode::createAndConvertEncoding: U+FEFFq to UTF-32 promotes to UTF-32BE");
+        SimpleRefHolder<QoreStringNode> n16_plain(
+            QoreStringNode::createAndConvertEncoding("q", QCS_UTF8, QCS_UTF16, &xsink));
+        UT_ASSERT(c, !xsink && n16_plain && n16_plain->getEncoding() == QCS_UTF16 && n16_plain->size() == 2
+            && !memcmp(n16_plain->c_str(), "\x00\x71", 2),
+            "QoreStringNode::createAndConvertEncoding: plain q to UTF-16 keeps generic UTF-16");
     }
     xsink.clear();
 }
@@ -50515,7 +50589,22 @@ static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, E
     int flags = get_param_value(params, 2).getAsBool() ? QORE_PIN_RESOLVE_LEAF_LINK : 0;
     flags |= (int)get_param_value(params, 3).getAsBigInt();
     errno = 0;
-    QorePinnedPath* pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    QorePinnedPath* pin;
+    if (get_param_value(params, 4).getAsBool()) {
+        // the path is pinned with a sink that holds an exception of the operation already, which must not decide
+        // it (qore#8669): a pinned path discards it; a refusal raises it, followed by the error of the pin
+        ExceptionSink pin_xsink;
+        pin_xsink.raiseException("DBG-PRIOR-ERROR", "an exception of the operation before the path was pinned");
+        pin = qore_pin_path(path.c_str(), mode, flags, &pin_xsink);
+        if (pin) {
+            pin_xsink.clear();
+        } else {
+            xsink->assimilate(pin_xsink);
+            return QoreValue();
+        }
+    } else {
+        pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     if (!pin) {
         if (*xsink) {
@@ -51450,6 +51539,7 @@ DbgHttpHold (&dbg_http_holds)[static_cast<int>(QoreDbgHttpHoldPoint::Count)] = d
 }
 
 std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
+std::atomic<bool> qore_dbg_timer_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 
 void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
@@ -51466,6 +51556,8 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
         armed = DbgHttpHold();
         if (point == QoreDbgHttpHoldPoint::ContinuePoll) {
             qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::TimerBeforeCall) {
+            qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -51648,7 +51740,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h3-end-unclaimed": an HTTP/3 client poll operation read the end of a stream whose request has ended already
     (with an error or a cancellation) and released the stream (the polling thread, within its poll pass; with a
     release Counter of 0, it only reports it; with another, it holds the I/O thread with no lock held, as described
-    below; qore#8527, qore#8819)
+    below; qore#8527, qore#8819);
+    \c "timer-before-call": a callback worker popped a fired timer work item and is about to check owner/program
+    shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
@@ -51758,6 +51852,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ChannelErrorDelivered);
     } else if (!strcmp(name->c_str(), "h3-end-unclaimed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed);
+    } else if (!strcmp(name->c_str(), "timer-before-call")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
@@ -51815,6 +51911,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall)) {
+        qore_dbg_timer_before_call_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -52023,6 +52121,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
         }
     }
     qore_dbg_continue_poll_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }
@@ -55911,6 +56010,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_async_io_fail_next_timer_hold", f_dbg_async_io_fail_next_timer_hold,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_fail_next_timer_dispatch", f_dbg_async_io_fail_next_timer_dispatch,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QoreValue(true), "fail");
     qns.addBuiltinVariant("dbg_http_send_bound_steps", f_dbg_http_send_bound_steps,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, listTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stall_ms",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "min_rate", bigIntTypeInfo, QORE_PARAM_NO_ARG, "window_ms",
@@ -56253,6 +56354,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_detached_async_io_sockets", f_dbg_release_detached_async_io_sockets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_ds_reconnect_check_fault", f_dbg_ds_reconnect_check_fault,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fault");
     qns.addBuiltinVariant("dbg_ds_arm_connection_abort", f_dbg_ds_arm_connection_abort,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4,
         QC_ABSTRACTDATASOURCE->getTypeInfo(), QORE_PARAM_NO_ARG, "ds",
@@ -56820,9 +56923,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
-    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 4,
+    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
-        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags");
+        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags", boolTypeInfo, QoreValue(false),
+        "prior_error");
     qns.addBuiltinVariant("dbg_pinned_path_op", f_dbg_pinned_path_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
         3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id", stringTypeInfo, QORE_PARAM_NO_ARG, "op", hashOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "args");

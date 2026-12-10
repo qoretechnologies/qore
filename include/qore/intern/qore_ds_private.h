@@ -1673,4 +1673,19 @@ private:
     DLLLOCAL void orphansDone(bool close, ExceptionSink* xsink);
 };
 
+#ifdef DEBUG
+//! the faults that dbg_ds_reconnect_check_fault() makes the reconnect check of the calling thread show (qore#8669)
+enum qore_ds_dbg_reconnect_check_fault_e : int {
+    //! no fault: the check decides as the policies do
+    QDS_DBG_RECONNECT_CHECK_NONE = 0,
+    //! the check refuses without raising an exception
+    QDS_DBG_RECONNECT_CHECK_SILENT_REFUSAL = 1,
+    //! the check raises an exception and reports that the reconnect is allowed
+    QDS_DBG_RECONNECT_CHECK_ALLOW_WITH_EXCEPTION = 2,
+};
+
+//! sets the fault of the reconnect check of the calling thread; see qore_ds_dbg_reconnect_check_fault_e
+DLLLOCAL void qore_ds_dbg_set_reconnect_check_fault(int fault);
+#endif
+
 #endif

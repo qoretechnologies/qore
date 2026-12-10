@@ -226,14 +226,25 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
     }
 
     #! returns @ref True if the client's \c Accept header requests an SSE (\c text/event-stream) response
+    /** The response is SSE if the \c Accept field gives \c text/event-stream a higher quality value than
+        \c application/json (content negotiation, RFC 9110 section 12.5.1; see
+        @ref HttpUtil::http_accept_quality() "http_accept_quality()"): \c text/event-stream with a quality value of 0
+        is not acceptable, media ranges that match both equally (<tt>*</tt><tt>/</tt><tt>*</tt>) state no preference,
+        and a field that is not valid states no preference that can be relied on; the response is then JSON (also for
+        <tt>text/event-stream, application/json</tt>, which accepts both equally)
+    */
     private bool wantsEventStream(hash<auto> hdr) {
+        list<string> accept;
         foreach string k in (keys hdr) {
             if (k.lwr() == "accept") {
-                string av = hdr{k}.typeCode() == NT_LIST ? hdr{k}.join(",") : hdr{k};
-                return av.lwr().find("text/event-stream") != -1;
+                accept += http_get_list_field_elements({"accept": hdr{k}}, "accept");
             }
         }
-        return False;
+        if (!accept) {
+            return False;
+        }
+        *float sse = http_accept_quality(accept, "text/event-stream");
+        return exists sse && sse > http_accept_quality(accept, "application/json");
     }
 
     #! handles a single GraphQL request as a Server-Sent-Events stream (GraphQL-over-HTTP SSE)

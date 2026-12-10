@@ -9,6 +9,14 @@
 
 %exec-class MortalDerivedTypesTest
 
+#! the answer of the ticker of MortalDerivedTypesTest::progressWithoutHook() to a round
+hashdecl MortalDerivedTypesTickerAnswer {
+    #! True if the thread that pushed the round waited for the answer (always True for the first answer)
+    bool ok = True;
+    #! the number of builtin waits that the ticker had entered before it waits for the next round
+    int entries;
+}
+
 #! The derived types of a deleted Program are freed with the declarations they are built from (issue #6419)
 /** A derived type built on the declarations of a Program created with Program::constructor() (list<Foo>,
     list<list<Foo>>, hash<string, Box<Foo>>, code types) is mortal: it lives exactly as long as every declaration that
@@ -327,6 +335,9 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
             ticks.push(-1);
             thread_join(tid);
         }
+        # the waits that the ticker had entered before it waits for the first round
+        hash<MortalDerivedTypesTickerAnswer> first_answer = acks.get();
+        int ticker_waits = first_answer.entries;
         for (int i = 0; i < Generations; ++i) {
             {
                 list<auto> kept = make();
@@ -335,9 +346,12 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
             call_function("dbg_wait_bg_compile_idle");
             # each wait exit of either thread scans; a step of the free (the stage 1 pass of the declarations, the
             # snapshot of the group, its free) needs a scan in which every thread in Qore code has published the
-            # epoch of the step.  This thread publishes the current epoch only when it leaves a wait that it entered,
-            # so the ticker answers a round only once this thread waits for the answer; the rounds go on until the
-            # generation is freed, with a bound that only a free that makes no progress reaches
+            # epoch of the step.  A thread publishes the current epoch only when it leaves a wait that it entered (a
+            # Queue::get() that finds data does not wait), so both threads answer each round from a wait: this thread
+            # pushes a round only once the ticker waits for it, and the ticker answers a round only once this thread
+            # waits for the answer (issue #9144: a ticker that found the next round queued ran Qore code with its old
+            # epoch for any number of rounds).  The rounds go on until the generation is freed, with a bound that
+            # only a free that makes no progress reaches
             int rounds = 0;
             while (True) {
                 hash<auto> h = info();
@@ -347,8 +361,13 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
                 if (++rounds > MaxHandshakeRounds) {
                     break;
                 }
+                assertTrue(call_function("dbg_type_wait_entered", tid, ticker_waits + 1, WaitTimeoutMs),
+                    sprintf("generation %d round %d: the ticker waits for the round", i, rounds));
                 ticks.push(call_function("dbg_type_wait_entries", me));
-                assertTrue(acks.get(), sprintf("generation %d round %d: this thread waits for the answer", i, rounds));
+                hash<MortalDerivedTypesTickerAnswer> answer = acks.get();
+                assertTrue(answer.ok, sprintf("generation %d round %d: this thread waits for the answer", i,
+                    rounds));
+                ticker_waits = answer.entries;
             }
             assertLe(MaxHandshakeRounds, rounds, sprintf("generation %d is freed by the scans of the waits: %y", i, info()));
         }
@@ -360,15 +379,21 @@ list<auto> sub mk() { return (new Box<Foo>(new Foo()), cast<hash<Pair<int>>>({\"
     }
 
     #! answers each round of progressWithoutHook() once the thread that pushed it waits for the answer
-    /** a round gives the waits that the thread had entered before it pushed the round
+    /** a round gives the waits that the thread had entered before it pushed the round; each answer, and a first one
+        before the rounds, gives the waits that the ticker has entered, counted before it waits for the next round
+        (Queue::push() does not wait, so no wait comes between them)
     */
     static ticker(int tid, Queue ticks, Queue acks) {
+        int me = gettid();
+        acks.push(<MortalDerivedTypesTickerAnswer>{"entries": call_function("dbg_type_wait_entries", me)});
         while (True) {
             int entries = ticks.get();
             if (entries < 0) {
                 break;
             }
-            acks.push(call_function("dbg_type_wait_entered", tid, entries + 1, WaitTimeoutMs));
+            bool ok = call_function("dbg_type_wait_entered", tid, entries + 1, WaitTimeoutMs);
+            acks.push(<MortalDerivedTypesTickerAnswer>{"ok": ok,
+                "entries": call_function("dbg_type_wait_entries", me)});
         }
     }
 

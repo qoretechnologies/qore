@@ -2589,7 +2589,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
             ++i;
         }
         if (!digits || i != hex_len) {
-            QoreStringMaker desc("invalid chunk size line: %s", QoreString(str, len).c_str());
+            // the line that the server sent, without its CRLF, is given valid in the default encoding (qore#9064)
+            QoreStringMaker desc("invalid chunk size line: %s", qore_msg_text(std::string(str, len).c_str()).c_str());
             setError("HTTP1-RECV-ERROR", desc.c_str(), xsink);
             return nullptr;
         }
@@ -3940,13 +3941,28 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
     }
 
-    // For plain HTTP through a proxy, use absolute URL in request line
+    // the request target: origin-form (always with a leading '/'), the asterisk-form of OPTIONS or the authority-form
+    // of CONNECT (qore#9089)
+    std::string target_buf;
+    QoreHttpTargetForm target_form;
+    const char* target = qore_http_request_target(method, path, target_buf, target_form);
+    if (is_proxy_plain && target_form == QoreHttpTargetForm::Authority) {
+        // the authority-form target of a CONNECT request names the host of the tunnel that the proxy opens, which need
+        // not be the host of this connection; tunnels through a proxy are made by the connection itself (qore#9089)
+        action->deref(xsink);
+        xsink->raiseException("HTTP1-REQUEST-ERROR", "a CONNECT request cannot be sent on a connection to %s through "
+            "a plain HTTP proxy; the request was not sent", host_str.c_str());
+        return -1;
+    }
     if (is_proxy_plain) {
-        req->sprintf("%s http://%s%s HTTP/1.1\r\n",
-            method, host_str.c_str(), (path && *path) ? path : "/");
+        // for plain HTTP through a proxy, the absolute-form: the origin and the target, which starts with '/', so that
+        // it can never become part of the authority; the asterisk-form is sent as the origin alone (RFC 9112 section
+        // 3.2.4)
+        req->sprintf("%s http://%s%s HTTP/1.1\r\n", method, host_str.c_str(),
+            target_form == QoreHttpTargetForm::Asterisk ? "" : target);
     } else {
-        req->sprintf("%s %s HTTP/1.1\r\n",
-            method, (path && *path) ? path : "/");
+        // origin-form, asterisk-form, or the authority-form of CONNECT
+        req->sprintf("%s %s HTTP/1.1\r\n", method, *target ? target : "/");
     }
     if (!has_host_header) {
         req->sprintf("Host: %s\r\n", host_str.c_str());
@@ -4583,7 +4599,7 @@ int Http1ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
     @param max_streams maximum concurrent streams (should be 1 for HTTP/1.1)
     @return the stream ID assigned to this request
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequest(string method, string path,
@@ -4644,7 +4660,7 @@ int Http1ClientPollOperationBase::submitRequest(string method, string path,
 
     @since %Qore 3.0
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, string path,
@@ -4720,7 +4736,7 @@ int Http1ClientPollOperationBase::submitRequestWithNotifier(string method, strin
 
     @since %Qore 3.0
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequestStreaming(string method, string path,
@@ -4872,7 +4888,7 @@ nothing Http1ClientPollOperationBase::setTrailers(*hash<string, string> trailers
 
     @since %Qore 3.0
 
-    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
+    @throw HTTP1-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception, or a header name is not an HTTP token (only its length and the offset of its first byte that is not allowed are given), or the \c Host field is given more than once (in another case), as a list that does not have exactly one value other than NOTHING, or with a value that is empty or not text
 */
 int Http1ClientPollOperationBase::submitRequestSse(string method, string path,

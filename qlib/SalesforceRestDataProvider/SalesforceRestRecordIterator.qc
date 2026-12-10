@@ -67,7 +67,7 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
             # ensure that any error response body is included in the exception
             throw ex.err, ex.desc, {
                 "soql": soql,
-            } + ex.arg{"status_code", "body"};
+            } + get_exception_arg_hash(ex.arg){"status_code", "body"};
         }
     }
 

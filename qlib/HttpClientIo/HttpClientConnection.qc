@@ -483,6 +483,20 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return canAcceptStream();
     }
 
+    #! Returns @ref True if the connection takes no new request for good: it is closed, or it is closing
+    /** A connection is closing when it is draining (the server sent \c GOAWAY), or, for an HTTP/3 connection, when its
+        QUIC session has closed (the server or a timeout closed it), which marks the connection closed next.  A
+        connection that is closing never becomes usable again, so @ref tryReserveStream() fails for it.
+
+        Does not block
+
+        @since HttpClientIo 1.0
+    */
+    bool isClosing() {
+        int cs = getConnectionState();
+        return cs == HttpClientConnectionState::Closed || cs == HttpClientConnectionState::Draining;
+    }
+
     #! Atomically checks capacity and reserves a stream slot
     /** Returns True if a reservation was made, False if the connection is at
         capacity or not in a usable state.

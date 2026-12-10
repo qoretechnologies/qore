@@ -3206,6 +3206,76 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
     return 0;
 }
 
+// checks that an HTTP method is a token (RFC 9110 sections 5.6.2 and 9.1), as its bytes and as its text in UTF-8;
+// called after q_check_http_string(), so the string has no control character and can be converted to UTF-8
+// a method with a space or another character that is not in a token would be read as more than one field of the
+// request line, so that a lenient proxy could take a URL in it as the target (qore#9089)
+static int q_check_http_method_bytes(const char* str, size_t len, const char* err, ExceptionSink* xsink) {
+    const char* end = str + len;
+    const char* p = std::find_if_not(str, end, q_http_tchar);
+    if (len && p == end) {
+        return 0;
+    }
+    QoreStringNode* desc = new QoreStringNode("HTTP method \"");
+    q_append_escaped(*desc, str, len);
+    if (!len) {
+        desc->concat("\" is empty; an HTTP method is an HTTP token");
+    } else {
+        desc->sprintf("\" contains a character that cannot be in an HTTP token (\\x%02x) at byte offset %zu; "
+            "an HTTP method is an HTTP token, so that it cannot be read as more than one field of the request "
+            "line", static_cast<unsigned>(static_cast<unsigned char>(*p)), static_cast<size_t>(p - str));
+    }
+    xsink->raiseExceptionArg(err, EINVAL, desc);
+    return -1;
+}
+
+static int q_check_http_method_token(const QoreString& method, const char* err, ExceptionSink* xsink) {
+    if (q_check_http_method_bytes(method.c_str(), method.size(), err, xsink)) {
+        return -1;
+    }
+    if (method.getEncoding() == QCS_UTF8) {
+        return 0;
+    }
+    TempEncodingHelper utf8(&method, QCS_UTF8, xsink);
+    if (!utf8) {
+        return -1;
+    }
+    return q_check_http_method_bytes(utf8->c_str(), utf8->size(), err, xsink);
+}
+
+// whitespace in a target written as it is would end it in the request line, and a parser that splits the line at any
+// whitespace (RFC 9112 section 3) or from the right would take what follows it as the target (RFC 9112 section 3.2;
+// qore#9089); a control character would end the line or a field; the target is not given, as a query can carry
+// credentials
+static int q_check_http_target_bytes(const char* str, size_t len, const char* err, ExceptionSink* xsink) {
+    const char* end = str + len;
+    // a space, a horizontal tab, another control character, DEL, or NEL in UTF-8 (U+0085: C2 85), which some
+    // parsers read as a line end
+    const char* p = str;
+    for (; p < end; ++p) {
+        unsigned char c = static_cast<unsigned char>(*p);
+        if (c <= ' ' || c == 0x7f || (c == 0xc2 && (p + 1) < end && static_cast<unsigned char>(p[1]) == 0x85)) {
+            break;
+        }
+    }
+    if (p == end) {
+        return 0;
+    }
+    unsigned char c = static_cast<unsigned char>(*p);
+    xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP request target that is sent as it is "
+        "contains %s (byte offset %zu); it must be percent-encoded in a request target",
+        c == ' ' ? "a space" : (c == '\t' ? "a horizontal tab"
+            : (c == 0xc2 ? "the bytes C2 85 (NEL in UTF-8)" : "a control character")),
+        static_cast<size_t>(p - str)));
+    return -1;
+}
+
+int q_check_http_request_line_parts(const char* method, size_t method_len, const char* target, size_t target_len,
+        const char* err, ExceptionSink* xsink) {
+    return q_check_http_method_bytes(method, method_len, err, xsink)
+        || q_check_http_target_bytes(target, target_len, err, xsink) ? -1 : 0;
+}
+
 int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
         bool path_sent_as_is) {
@@ -3215,10 +3285,18 @@ int q_check_http_request(const QoreString* method, const QoreString* path, const
     if (method && q_check_http_string(*method, "HTTP method", "HTTP methods", method_err, false, xsink)) {
         return -1;
     }
+    if (method && q_check_http_method_token(*method, method_err, xsink)) {
+        return -1;
+    }
     if (path && (path_sent_as_is
             ? q_check_http_string(*path, "HTTP request target", "HTTP request targets", path_err, true, xsink)
             : q_check_secret_no_nul(path->c_str(), path->size(), "HTTP request target", "HTTP request targets",
                 path_err, xsink))) {
+        return -1;
+    }
+    // the other control characters, DEL and NEL were refused above, so for a UTF-8 target this refuses a space or a
+    // horizontal tab; a target in another encoding is sent as its bytes, so the bytes C2 85 are refused in it too
+    if (path && path_sent_as_is && q_check_http_target_bytes(path->c_str(), path->size(), path_err, xsink)) {
         return -1;
     }
     return q_check_http_header_values(headers, header_err, xsink);

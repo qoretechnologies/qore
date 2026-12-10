@@ -1052,14 +1052,19 @@ public class ConnectionSchemeCache {
             hash<auto> options, bool check_required = True) {
         hash<auto> orig_options = options;
         options = ConnectionSchemeCache::getDefaultOptionValues(scheme_info) + options;
+        # the names in the errors are written with getErrorName(), which does not write a name that is not valid in its
+        # encoding (qore#9006); the keys of the options provided in the errors of the required options are all known
+        # options here, the unknown ones were refused first
         if (options) {
             # check for unknown options
             *hash<auto> unknown_opts = options - (keys scheme_info.options);
             if (unknown_opts) {
                 # only the names of the options: their values can be credentials
-                throw "CONNECTION-OPTION-ERROR", sprintf("Connection %y (type %y) has unknown option%s %y (known "
-                    "options: %y)", conn_name, scheme_info.display_name, unknown_opts.size() == 1 ? "" : "s",
-                    keys unknown_opts, keys scheme_info.options);
+                throw "CONNECTION-OPTION-ERROR", sprintf("Connection %s (type %y) has unknown option%s %s (known "
+                    "options: %y)", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                    scheme_info.display_name, unknown_opts.size() == 1 ? "" : "s",
+                    DataProvider::AbstractDataProvider::getErrorNames(keys unknown_opts),
+                    keys scheme_info.options);
             }
             foreach hash<auto> i in (options.pairIterator()) {
                 hash<ConnectionOptionInfo> info = scheme_info.options{i.key};
@@ -1097,9 +1102,10 @@ public class ConnectionSchemeCache {
                             # the value of a sensitive option is never given, nor that of a string that is not valid
                             # in its encoding, which cannot be written as text (qore#8875)
                             throw "CONNECTION-OPTION-ERROR",
-                                sprintf("Connection %y (type %y) option %y was passed with %s, which is not a "
+                                sprintf("Connection %s (type %y) option %y was passed with %s, which is not a "
                                     "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" "
-                                    "or \"0\"", conn_name, scheme_info.display_name, i.key,
+                                    "or \"0\"", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                    scheme_info.display_name, i.key,
                                     info.sensitive || !i.value.isEncodingValid()
                                         ? "a string"
                                         : sprintf("string %y", i.value));
@@ -1114,8 +1120,9 @@ public class ConnectionSchemeCache {
                             # the value of a sensitive option is never given, nor that of a string that is not valid
                             # in its encoding, which cannot be written as text (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
-                                sprintf("Connection %y (type %y) option %y was passed with %s, which is not a date",
-                                    conn_name, scheme_info.display_name, i.key,
+                                sprintf("Connection %s (type %y) option %y was passed with %s, which is not a date",
+                                    DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                    scheme_info.display_name, i.key,
                                     info.sensitive
                                         ? "a string"
                                         : DataProvider::AbstractDataProvider::getErrorValueDesc("string", i.value));
@@ -1138,8 +1145,9 @@ public class ConnectionSchemeCache {
                         }
                         # The value and the underlying assignment diagnostic can contain credentials.
                         throw "CONNECTION-OPTION-ERROR",
-                            sprintf("Connection %y (type %y) option %y was passed with type %s; expecting %y",
-                                conn_name, scheme_info.display_name, i.key, i.value.fullType(), type);
+                            sprintf("Connection %s (type %y) option %y was passed with type %s; expecting %y",
+                                DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                scheme_info.display_name, i.key, i.value.fullType(), type);
                     }
                 }
                 if (info.subst_env_vars) {
@@ -1148,11 +1156,11 @@ public class ConnectionSchemeCache {
                 # verify against allowed values
                 if (info.allowed_values && !info.allowed_values_creatable) {
                     bool ok;
-                    # a string that is not valid in its encoding is no allowed value; comparing it would raise
-                    # ENCODING-CONVERSION-ERROR (qore#9006)
-                    foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
-                            ? () : info.allowed_values) {
-                        if (v.value == i.value) {
+                    # a value that cannot be compared with an allowed value is none of them (qore#9006), and the
+                    # error describes it without its value, which can be a credential; AbstractDataProvider::
+                    # checkOptions() compares and describes the same way with the same helpers
+                    foreach hash<AllowedValueInfo> v in (info.allowed_values) {
+                        if (DataProvider::AbstractDataProvider::isAllowedValue(i.value, v.value)) {
                             ok = True;
                             break;
                         }
@@ -1161,8 +1169,9 @@ public class ConnectionSchemeCache {
                         # the value of a sensitive option is never given, nor a string that is not valid in its
                         # encoding (qore#9006)
                         throw "CONNECTION-OPTION-ERROR",
-                            sprintf("Connection %y (type %y) option %y was passed with %s, but allowed values are: "
-                                "%y", conn_name, scheme_info.display_name, i.key,
+                            sprintf("Connection %s (type %y) option %y was passed with %s, but allowed values are: "
+                                "%y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                scheme_info.display_name, i.key,
                                 info.sensitive
                                     ? "a value that is not allowed"
                                     : DataProvider::AbstractDataProvider::getErrorValueDesc("value", i.value),
@@ -1173,9 +1182,8 @@ public class ConnectionSchemeCache {
                 if (info.element_allowed_values && !info.element_allowed_values_creatable) {
                     foreach auto val in (i.value) {
                         bool ok;
-                        foreach hash<AllowedValueInfo> v in (DataProvider::AbstractDataProvider::isEncodingInvalid(val)
-                                ? () : info.element_allowed_values) {
-                            if (v.value == val) {
+                        foreach hash<AllowedValueInfo> v in (info.element_allowed_values) {
+                            if (DataProvider::AbstractDataProvider::isAllowedValue(val, v.value)) {
                                 ok = True;
                                 break;
                             }
@@ -1184,8 +1192,9 @@ public class ConnectionSchemeCache {
                             # the value of a sensitive option is never given, nor a string that is not valid in its
                             # encoding (qore#9006)
                             throw "CONNECTION-OPTION-ERROR",
-                                sprintf("Connection %y (type %y) option %y was passed with %s, but allowed element "
-                                    "values are: %y", conn_name, scheme_info.display_name, i.key,
+                                sprintf("Connection %s (type %y) option %y was passed with %s, but allowed element "
+                                    "values are: %y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                                    scheme_info.display_name, i.key,
                                     info.sensitive ? "an element value that is not allowed"
                                         : DataProvider::AbstractDataProvider::getErrorValueDesc("element value", val),
                                     (map $1.value, info.element_allowed_values));
@@ -1221,11 +1230,13 @@ public class ConnectionSchemeCache {
             if (!ok) {
                 # only the names of the options provided: their values can be credentials
                 if (missing) {
-                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %y (type %y) missing required options %y; "
-                        "options provided: %y", conn_name, scheme_info.display_name, missing, keys orig_options);
+                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %s (type %y) missing required options %y; "
+                        "options provided: %y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                        scheme_info.display_name, missing, keys orig_options);
                 } else {
-                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %y (type %y) missing required options %s; "
-                        "options provided: %y", conn_name, scheme_info.display_name,
+                    throw "CONNECTION-OPTION-ERROR", sprintf("connection %s (type %y) missing required options %s; "
+                        "options provided: %y", DataProvider::AbstractDataProvider::getErrorName(conn_name),
+                        scheme_info.display_name,
                         (foldl $1 + " OR " + $2, (map sprintf("%y", $1), req_list)), keys orig_options);
                 }
             }

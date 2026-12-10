@@ -8453,9 +8453,10 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
     {
         qore_fs_security_private resolver;
         // with os_errno, an error of the operating system that resolving the path meets is returned in errno instead
-        // of an exception (the module API, qore#8548)
+        // of an exception (the module API, qore#8548); the path is resolved with a sink of its own in every case, as
+        // the caller's sink can hold an exception already, which is no failure of the resolution (qore#8669)
         ExceptionSink resolve_xsink;
-        ExceptionSink* rxsink = (os_errno || descriptor) ? &resolve_xsink : xsink;
+        ExceptionSink* rxsink = &resolve_xsink;
         QoreCanonFailure failure;
         if (entry) {
             // the entry itself: the directory holding it is resolved, its last component is not
@@ -8501,10 +8502,8 @@ static int q_pin_path_intern(QoreSandboxManager* sm, const char* name, int mode,
                 errno = failure.os_err;
                 return -2;
             }
-            // a denial (a descriptor without a path) is raised
+            // a denial (a descriptor without a path) or an error of the resolution is raised
             xsink->assimilate(resolve_xsink);
-        }
-        if (*xsink) {
             return -1;
         }
     }
