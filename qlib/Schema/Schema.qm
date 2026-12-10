@@ -42,7 +42,7 @@
 %requires json
 
 module Schema {
-    version = "1.9.0";
+    version = "1.10.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1035,6 +1035,11 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+
+    @section schema_v1_10_0 Schema Module v1.10.0
+    - code whose sandbox refuses SQL text gives a schema and migration steps as at the \c untrusted access level: the
+      SQL source of database objects and raw SQL migration steps raise \c DB-SANDBOX-ERROR, and the structured actions
+      still work (see @ref schema_upgrade_access; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section schema_v1_9_0 Schema Module v1.9.0
     - a data schema column written with the \c type shorthand can be a

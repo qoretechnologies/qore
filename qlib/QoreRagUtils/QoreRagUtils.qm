@@ -43,7 +43,7 @@
 %requires json
 
 module QoreRagUtils {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing a composable RAG abstraction layer";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -146,6 +146,11 @@ foreach hash<RetrievalHit> hit in (hits) {
     @endcode
 
     @section QoreRagUtilsRelnotes Release Notes
+
+    @subsection QoreRagUtilsv1_1 QoreRagUtils v1.1
+    - the \c where_sql filter of @ref QoreRagUtils::PgVectorRagProvider "PgVectorRagProvider" is SQL text of the
+      caller: code whose sandbox refuses SQL text raises \c DB-SANDBOX-ERROR unless the code of a library module gives
+      it (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @subsection QoreRagUtilsv1_0 QoreRagUtils v1.0
     - initial release

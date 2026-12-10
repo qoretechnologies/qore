@@ -37,7 +37,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.19";
+    version = "1.20";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -287,6 +287,11 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev120 PgsqlSqlUtilBase v1.20
+    - the source of a trigger function (@ref PgsqlSqlUtilBase::PgsqlTable::addTriggerFunction() "addTriggerFunction()")
+      is SQL text of the caller: code whose sandbox refuses SQL text, and a tenant on a connection that it was only
+      lent, raise \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
     - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,

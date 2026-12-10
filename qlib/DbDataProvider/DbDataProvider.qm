@@ -45,7 +45,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,12 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_6 DbDataProvider v2.6
+    - SQL text (the \c exec-sql child provider, the \c sql search option and an index expression) follows the owner
+      rule of the connection and the raw SQL policy of the caller's sandbox: code of a tenant gives it only through a
+      provider whose connection it may use, and code whose sandbox refuses SQL text gives none
+      (\c DB-SANDBOX-ERROR; see @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
     - the statement of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator", the database object
