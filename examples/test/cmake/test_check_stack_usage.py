@@ -1331,6 +1331,22 @@ class NoCodeOrSymbolTest(unittest.TestCase):
             self.assertEqual("OVERLOAD-CALL", results["K::f"][5][0], label)
             self.assertEqual("FOLDED", results["fw"][5][0], label)
 
+    def test_records_in_objects_with_and_without_readable_symbol_tables(self):
+        # records of a function in two object files: when the symbol table of one cannot be read (None, which
+        # --allow-no-symbols allows), the function may be in it, so its absence from the other is no NO-SYMBOL; when
+        # both are read and neither has it, it is
+        a, b = Path("a.cpp.su"), Path("b.cpp.su")
+        frames = frames_of("/src/a.cpp:1:1:int f(int)\t100\tstatic\n", a) + \
+            frames_of("/src/b.cpp:2:1:int f(double)\t200\tstatic\n", b)
+        other = csu.Symbol("g(int)", ".text", 0, 16, None)
+        for tables, expected in (({a: [other], b: None}, None), ({a: None, b: [other]}, None),
+                ({a: None, b: None}, None), ({a: [other], b: [other]}, "NO-SYMBOL"), ({a: [], b: []}, "NO-SYMBOL")):
+            with unittest.mock.patch.object(csu, "object_symbols", side_effect=lambda path, cache: tables[path]), \
+                    unittest.mock.patch.object(csu, "disassemble", return_value=[("ret", "", None)]):
+                result = csu.check([("f", 1000, 1)], frames)[0]
+            self.assertEqual(200, result[2], tables)
+            self.assertEqual(expected, result[5][0] if result[5] else None, (tables, result))
+
     def test_check_fails(self):
         # through the command line: the function that passes with its symbols fails without them; without the object
         # file, --allow-no-symbols checks the records only, as before
