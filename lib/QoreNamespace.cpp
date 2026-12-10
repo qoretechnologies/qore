@@ -4980,6 +4980,11 @@ int qore_root_ns_private::parseInit() {
     if (qore_ns_private::parseInit() && !err) {
         err = -1;
     }
+    // a redeclaration of a constant of another module must have its value, or the code of the parse would use another
+    // value than the one that it declares (qore#9159); compared once every constant of the parse is initialized
+    if (parseCheckConstantRedeclarationTree() && !err) {
+        err = -1;
+    }
     qore_ns_private::parseResolveAbstract();
 
     // the calls of methods that resolving the abstract methods can create are bound now (qore#7411)
@@ -5154,11 +5159,6 @@ int qore_ns_private::parseInitConstants() {
    if (constant.parseInit() && !err) {
        err = -1;
    }
-   // a redeclaration of a constant of another module must have its value, or the code of the parse would use another
-   // value than the one that it declares (qore#9159)
-   if (!pending_const_redecls.empty() && parseCheckConstantRedeclarations() && !err) {
-       err = -1;
-   }
    if (nsl.parseInitConstants() && !err) {
        err = -1;
    }
@@ -5206,25 +5206,102 @@ static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& 
 }
 
 //! Returns true if the values of a constant and of its redeclaration are the same
-/** A hard comparison (the same type and value), except that a float or a number that is not a number (\@nan\@) is the
-    same as another one, as the same declaration gives the same value (qore#9159)
+/** As the \c === operator compares them (the same type and value: the keys of a hash in any order, a date the same
+    instant in any time zone, a string the same characters in any encoding, 0.0 and -0.0 the same), except that a
+    float or a number that is not a number (\@nan\@) is the same as another one, also in a list or a hash, as the same
+    declaration gives the same value (qore#9159)
+
+    @param depth the nesting of the containers compared, which is bounded: deeper values are not the same
 */
-static bool q_same_constant_value(const QoreValue& l, const QoreValue& r) {
+static bool q_same_constant_value(const QoreValue& l, const QoreValue& r, unsigned depth = 0) {
     qore_type_t t = l.getType();
-    if (t == r.getType()) {
-        if (t == NT_FLOAT) {
+    if (t != r.getType()) {
+        return false;
+    }
+    switch (t) {
+        case NT_FLOAT: {
             double ld = l.getAsFloat();
             double rd = r.getAsFloat();
-            if (std::isnan(ld) && std::isnan(rd)) {
-                return true;
+            if (std::isnan(ld) || std::isnan(rd)) {
+                return std::isnan(ld) && std::isnan(rd);
             }
-        } else if (t == NT_NUMBER) {
-            if (l.get<const QoreNumberNode>()->nan() && r.get<const QoreNumberNode>()->nan()) {
-                return true;
-            }
+            break;
         }
+        case NT_NUMBER: {
+            bool ln = l.get<const QoreNumberNode>()->nan();
+            bool rn = r.get<const QoreNumberNode>()->nan();
+            if (ln || rn) {
+                return ln && rn;
+            }
+            break;
+        }
+        case NT_LIST: {
+            if (depth >= 256) {
+                return false;
+            }
+            const QoreListNode* ll = l.get<const QoreListNode>();
+            const QoreListNode* rl = r.get<const QoreListNode>();
+            if (ll->size() != rl->size()) {
+                return false;
+            }
+            for (size_t i = 0, e = ll->size(); i < e; ++i) {
+                if (!q_same_constant_value(ll->retrieveEntry(i), rl->retrieveEntry(i), depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case NT_HASH: {
+            if (depth >= 256) {
+                return false;
+            }
+            const QoreHashNode* lh = l.get<const QoreHashNode>();
+            const QoreHashNode* rh = r.get<const QoreHashNode>();
+            if (lh->size() != rh->size()) {
+                return false;
+            }
+            ConstHashIterator i(lh);
+            while (i.next()) {
+                bool exists;
+                QoreValue rv = rh->getKeyValueExistence(i.getKey(), exists);
+                if (!exists || !q_same_constant_value(i.get(), rv, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            break;
     }
     return l.isEqualHard(r);
+}
+
+static thread_local unsigned qore_redeclaration_fold_depth = 0;
+
+bool qore_parse_redeclaration_fold_active() {
+    return qore_redeclaration_fold_depth > 0;
+}
+
+QoreRedeclarationFoldHelper::QoreRedeclarationFoldHelper() {
+    ++qore_redeclaration_fold_depth;
+}
+
+QoreRedeclarationFoldHelper::~QoreRedeclarationFoldHelper() {
+    assert(qore_redeclaration_fold_depth);
+    --qore_redeclaration_fold_depth;
+}
+
+int qore_ns_private::parseCheckConstantRedeclarationTree() {
+    int err = 0;
+    if (!pending_const_redecls.empty() && parseCheckConstantRedeclarations()) {
+        err = -1;
+    }
+    for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseCheckConstantRedeclarationTree() && !err) {
+            err = -1;
+        }
+    }
+    return err;
 }
 
 int qore_ns_private::parseCheckConstantRedeclarations() {
@@ -5239,8 +5316,15 @@ int qore_ns_private::parseCheckConstantRedeclarations() {
             continue;
         }
         // the redeclaration is initialized in this namespace, as the namespace that the parse declared it in is
-        // deleted with the parse
-        if (redecl->parseInit(ClassNs(this))) {
+        // deleted with the parse; pure builtin calls on values in it are folded, to compare its value (its parse tree
+        // is dropped afterwards)
+        int init_err;
+        {
+            NamespaceParseContextHelper nspch(this);
+            QoreRedeclarationFoldHelper fold_helper;
+            init_err = redecl->parseInit(ClassNs(this));
+        }
+        if (init_err) {
             // the error has been raised
             err = -1;
             continue;
@@ -5269,8 +5353,7 @@ int qore_ns_private::parseCheckConstantRedeclarations() {
         parse_error(*redecl->loc, "constant \"%s\" has already been defined in namespace \"%s\" by module \"%s\"; %s "
             "cannot declare it again with %s", cname, nspath.c_str(), existing_module, by.c_str(),
             comparable ? "another value"
-                : "a value that cannot be compared at parse time (a value that is only known at run time, ex: the "
-                "value of a call of a user function)");
+                : "a value that cannot be compared at parse time");
         err = -1;
     }
     // the redeclarations are no longer needed

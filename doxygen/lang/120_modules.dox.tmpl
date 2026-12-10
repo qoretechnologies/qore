@@ -1462,14 +1462,19 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     another module that a @ref Qore::Program "Program" has, because it requires that module, with or without
     \c reexport, or because it inherited it, is kept in the same way when a module's source or code outside a module
     declares it again as public; the module does not export it, as it is not its own declaration.  A constant declared
-    again in this way must have the value of the other module's constant, and an enum its base type and its members
-    with their values in the same order: they are compared once the values of the parse are initialized, and a
-    redeclaration with another value is a parse error that names both modules; a value is the same if it has the
-    same type and is equal, and <tt>\@nan\@</tt> is the same as <tt>\@nan\@</tt>.  The value of the constant must be
-    known at parse time: an expression of literals, other constants, operators and builtin pseudo-methods that have
-    no side effects (such as \c val()) on such values is evaluated when it is parsed and compared; a redeclaration
-    whose value is only known at run time (ex: the value of a call of a user function) cannot be compared at parse
-    time and is a parse error, also when it would be the same value.  A class of another module declared again is a
+    again in this way must have the value of the other module's constant: they are compared once the constants of the
+    parse are initialized, and a redeclaration with another value is a parse error that names both modules.  The
+    values are compared as the \c === operator compares them (the same type and value: the keys of a hash in any
+    order, a date the same instant in any time zone, a string the same characters in any encoding, \c 0.0 and
+    \c -0.0 the same), except that <tt>\@nan\@</tt> is the same as <tt>\@nan\@</tt>, also in a list or a hash.  The
+    value of the redeclaration must be known at parse time: an expression of literals, other constants, operators and
+    builtin pseudo-methods that have no side effects (such as \c val()) on such values is evaluated for the
+    comparison (only the redeclaration, which is not used afterwards; no other constant is evaluated earlier than
+    before); a redeclaration whose value is not known at parse time (ex: a call of a function, or of a pseudo-method
+    that may raise an exception, such as \c find()) cannot be compared at parse time and is a parse error, also when it
+    would be the same value.  An enum declared again in this way must have the base type of the other module's enum and
+    its members with their values in the same order; it is compared when the namespace that declares it is merged, and
+    another enum is a parse error that names both modules.  A class of another module declared again is a
     parse error that names both modules, also when the declaration is the same, as in Qore 2.2.1: a class cannot be
     compared with another one (the same API can have other code), so a module uses the other module's class instead
     of declaring it again.  A hashdecl, typedef or function of another module that is declared again is a duplicate,

@@ -125,11 +125,12 @@ protected:
     //! initializes the call; see parseInitImpl(), which folds a pure call in the initializer of a constant
     DLLLOCAL int parseInitIntern(QoreValue& val, QoreParseContext& parse_context);
 
-    //! Folds the call to its value in the initializer of a constant when it is a pure builtin pseudo-method call
-    /** The receiver and the arguments must be values, and the variant that the call is resolved to a builtin variant
-        flagged as having no side effects and raising no exception (QCF_CONSTANT, or QCF_RET_VALUE_ONLY with
-        QCF_NO_DOMAIN_THROW), as the operators fold their operands that are values: the value of the constant is then
-        known when it is parsed, which a redeclaration of a constant of another module needs (qore#9159)
+    //! Folds the call to its value in the initializer of a redeclaration of another module's constant
+    /** Only while the redeclaration is initialized for its comparison (qore_parse_redeclaration_fold_active()), whose
+        parse tree is dropped afterwards.  The receiver and the arguments must be values, and the variant that the call
+        is resolved to a builtin variant flagged as having no side effects and raising no exception (QCF_CONSTANT, or
+        QCF_RET_VALUE_ONLY with QCF_NO_DOMAIN_THROW), as the operators fold their operands that are values: the value
+        of the redeclaration is then known when it is parsed, and can be compared (qore#9159)
 
         @param val the value of the node, replaced with the value of the call if it is folded
         @param parse_context the parse context, whose type is set to the type of the value if it is folded

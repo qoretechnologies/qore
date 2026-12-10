@@ -129,6 +129,22 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_api_redeclaration(const c
     return rv == QoreInheritedRedeclaration::DUPLICATE ? QoreInheritedRedeclaration::KEEP_IF_EQUAL : rv;
 }
 
+//! Returns true while the redeclaration of another module's constant is initialized for its comparison (qore#9159)
+/** A pure builtin pseudo-method call on values in its initializer is folded to its value then (see
+    QoreDotEvalOperatorNode::parseFoldPureCall()); the redeclaration is dropped after the comparison, so no parse tree
+    that is compiled or stored is changed
+*/
+DLLLOCAL bool qore_parse_redeclaration_fold_active();
+
+//! Marks the initialization of a redeclaration of another module's constant for its comparison (qore#9159)
+class QoreRedeclarationFoldHelper {
+public:
+    DLLLOCAL QoreRedeclarationFoldHelper();
+    DLLLOCAL ~QoreRedeclarationFoldHelper();
+    QoreRedeclarationFoldHelper(const QoreRedeclarationFoldHelper&) = delete;
+    QoreRedeclarationFoldHelper& operator=(const QoreRedeclarationFoldHelper&) = delete;
+};
+
 //! Makes room for one more element in a vector, growing its capacity geometrically
 /** Called before a change that must be recorded in the vector, so that the record cannot fail once the change is
     made (q_inherited_redeclaration(), qore#8948); a growth of one element at a time would copy the vector on each
@@ -963,11 +979,15 @@ public:
     //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace
     //! with the constants kept in their place, and raises a parse error for each with another value (qore#9159);
     //! releases the redeclarations
-    /** Called once the constants of the namespace are initialized
+    /** Called once all the constants of the parse are initialized (parseCheckConstantRedeclarationTree()), so that
+        initializing a redeclaration initializes no other constant
 
         @return 0 if every redeclaration has the value of its constant, -1 otherwise
     */
     DLLLOCAL int parseCheckConstantRedeclarations();
+
+    //! Calls parseCheckConstantRedeclarations() in this namespace and in its subnamespaces
+    DLLLOCAL int parseCheckConstantRedeclarationTree();
     DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false);
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);

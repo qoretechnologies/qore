@@ -409,9 +409,11 @@ bool QoreDotEvalOperatorNode::parseCallsHashMember(const QoreTypeInfo* receiver,
 
 int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     int err = parseInitIntern(val, parse_context);
-    // a pure builtin call on values in the initializer of a constant is folded to its value, as the operators fold
-    // operands that are values (qore#9159)
-    if (!err && (parse_context.pflag & PF_CONST_EXPRESSION) && val.getInternalNode() == this) {
+    // a pure builtin call on values is folded to its value only in the initializer of a redeclaration of another
+    // module's constant while it is compared with that constant: the redeclaration is dropped after the comparison,
+    // so no parse tree that is compiled or stored is changed (qore#9159)
+    if (!err && (parse_context.pflag & PF_CONST_EXPRESSION) && qore_parse_redeclaration_fold_active()
+        && val.getInternalNode() == this) {
         parseFoldPureCall(val, parse_context);
     }
     return err;
