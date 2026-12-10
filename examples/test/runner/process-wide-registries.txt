@@ -232,10 +232,10 @@ getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc C
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getScheme
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeEx
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeImpl
-gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::initPending
 reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::publishStableRegistrySnapshot
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted

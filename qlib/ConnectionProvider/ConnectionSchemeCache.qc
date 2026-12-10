@@ -460,7 +460,8 @@ public class ConnectionSchemeCache {
         /** A pending scheme stays in @ref initmap while its initialization runs, without the lock of the registry
             (see initPending()); every change of the scheme removes its entry (registerScheme(),
             registerPendingScheme(), deregisterScheme() and the other registrations), so that the end of the
-            initialization changes nothing for a scheme that was changed while it ran (qore#9062)
+            initialization changes nothing for a scheme that was changed while it ran, and the registrations of the
+            scheme that the initialization makes after the change are ignored (see endedRun(); qore#9062)
         */
         static hash<string, hash<auto>> running = {};
 
@@ -478,6 +479,10 @@ public class ConnectionSchemeCache {
     #! Registers a scheme for deferred initialization / initialization on demand
     /** @param scheme the scheme to register
         @param init the initialization code that will register the scheme
+
+        @note a registration of the scheme by the initialization of a pending scheme whose run a change of the scheme
+        ended (a deregistration, a registration or a new pending initialization while it ran) does nothing
+        (qore#9062)
     */
     static registerPendingScheme(string scheme, code init) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
@@ -497,6 +502,10 @@ public class ConnectionSchemeCache {
             lck.unlock();
         }
 
+        # an initialization of the scheme whose run a change of the scheme ended registers nothing for it (qore#9062)
+        if (ConnectionSchemeCache::endedRun(scheme)) {
+            return;
+        }
         if (cache{scheme}) {
             throw "SCHEMA-ERROR", sprintf("Scheme %y is already registered", scheme);
         }
@@ -513,7 +522,11 @@ public class ConnectionSchemeCache {
         initmap{scheme} = is_module_init_closure(init)
             ? auto sub () { return call_module_init_closure(init); }
             : init;
-        # an initialization of the scheme that runs now changes nothing when it ends: this one replaces it
+        # an initialization of the scheme that runs now changes nothing when it ends: this one replaces it; one that
+        # this thread runs leaves it to the next lookup (see initPending())
+        if (running{scheme}.tid === gettid().toString()) {
+            Priv::_scheme_self_replaced{scheme} = True;
+        }
         ConnectionSchemeCache::endRun(scheme);
         load_all = False;
         ++registry_revision;
@@ -524,7 +537,8 @@ public class ConnectionSchemeCache {
         @param entry the new connection provider entry
 
         @return True if the connection was reigstered, False if there is already a registered connection with this
-        scheme
+        scheme, or if it is registered by the initialization of a pending scheme whose run a change of the scheme
+        ended (a deregistration, a registration or a new pending initialization while it ran; qore#9062)
     */
     static bool registerScheme(string scheme, hash<ConnectionSchemeInfo> entry) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
@@ -545,7 +559,9 @@ public class ConnectionSchemeCache {
             lck.unlock();
         }
 
-        if (cache{scheme}) {
+        # an initialization of the scheme whose run a change of the scheme ended registers nothing for it: a host that
+        # changed the scheme while it ran keeps its change (qore#9062)
+        if (cache{scheme} || ConnectionSchemeCache::endedRun(scheme)) {
             return False;
         }
         remove initmap{scheme};
@@ -650,12 +666,26 @@ public class ConnectionSchemeCache {
         - if it raised an exception for any other caller (also code that is restricted by its parse options only), the
           pending initialization is consumed, as before
 
+        When a change of the scheme ended the run, the change stands: what the initialization registers for the scheme
+        after it is ignored (see endedRun()).  If the initialization returned and another thread replaced it with a new
+        pending initialization, the scheme is looked up again, once, so that the new initialization is run (or waited
+        for) in its place; a further replacement is left pending for the next lookup.  A new pending initialization
+        that the initialization's own thread registered (an initialization that registers itself again to retry
+        later, for example) is not run by the same lookup: the lookup returns unresolved, and the next lookup runs
+        it.  So a lookup runs at most two initializations of the scheme, and an initialization that always registers
+        itself again cannot keep a lookup running.
+
         A lookup of a scheme whose initialization another thread runs waits for it to end, unless it cannot wait
         without the risk of a deadlock: when the lock of the registry is held by its caller (\a may_unlock is
         @ref False), when the thread is loading a module (the initialization can need the lock of the module loader,
         which it holds), or when the thread that runs the initialization waits, directly or through others, for an
         initialization that this thread runs.  Then, and for a lookup of the scheme from its own initialization, the
-        initialization is not run, and the scheme is not resolved by it.
+        initialization is not run, and the scheme is not resolved by it.  The detection sees only the waits of the
+        registry and the module loader's thread itself: a lookup still waits when the initialization waits for
+        something that the waiting thread holds that the registry cannot see (a user lock, a Counter, another thread's
+        work), or when the thread that loads a module waits for the looking-up thread without the latter loading a
+        module itself (a module initialization that starts a thread and waits for it).  Such a lookup blocks as it
+        blocked on the lock of the registry before qore#9062, when the initialization ran with the lock held.
 
         The initializations that fail for a sandbox are not bounded: each lookup of the sandbox runs the host's
         initialization again, under the sandbox's own limits and policies.  A bound would let a sandbox use it up and
@@ -671,50 +701,97 @@ public class ConnectionSchemeCache {
     */
     private:internal static initPending(string scheme, bool may_unlock) {
         string tid = gettid().toString();
+        # True after the lookup followed a replacement of the scheme by another thread
+        bool followed = False;
         while (True) {
             if (!initmap{scheme}) {
                 return;
             }
             *hash<auto> r = running{scheme};
-            if (!r) {
-                break;
+            if (r) {
+                # a lookup of the scheme from its own initialization, or one that cannot wait
+                if (r.tid == tid || !may_unlock || get_module_context_path()
+                        || ConnectionSchemeCache::waitCycle(scheme, tid)) {
+                    return;
+                }
+                init_waits{tid} = scheme;
+                # cannot fail
+                on_exit remove init_waits{tid};
+                run_cond.wait(lck);
+                continue;
             }
-            # a lookup of the scheme from its own initialization, or one that cannot wait
-            if (r.tid == tid || !may_unlock || get_module_context_path()
-                    || ConnectionSchemeCache::waitCycle(scheme, tid)) {
+            # after a run that another thread's new pending initialization replaced, that initialization is looked up
+            # again, once: a lookup runs at most two initializations of the scheme
+            if (!ConnectionSchemeCache::runInit(scheme, tid, may_unlock) || followed) {
                 return;
             }
-            init_waits{tid} = scheme;
-            # cannot fail
-            on_exit remove init_waits{tid};
-            run_cond.wait(lck);
+            followed = True;
         }
-        code init = initmap{scheme};
-        bool sandboxed = SandboxManager::isSandboxed();
-        int token = ++run_seq;
-        running{scheme} = {"tid": tid, "token": token};
-        bool returned;
-        # runs with the lock held
-        on_exit {
-            if (running{scheme}.token === token) {
-                ConnectionSchemeCache::endRun(scheme);
-                if (returned || !sandboxed) {
-                    # the pending initialization is consumed
-                    remove initmap{scheme};
-                    ++registry_revision;
+    }
+
+    #! Runs the pending initialization of a scheme that no thread runs (see initPending())
+    /** While it runs, a registration of the scheme that its thread makes after a change of the scheme (a
+        deregistration, a registration or a new pending initialization) ended the run is ignored (see endedRun();
+        qore#9062)
+
+        @return @ref True if the initialization returned after a change of the scheme that its own thread did not make
+        with a new pending initialization ended the run (see initPending())
+
+        @throw any exception that the initialization raises
+
+        @note the lock of the registry must be held by the current thread
+    */
+    private:internal static bool runInit(string scheme, string tid, bool may_unlock) {
+        bool ended = False;
+        {
+            code init = initmap{scheme};
+            bool sandboxed = SandboxManager::isSandboxed();
+            int token = ++run_seq;
+            running{scheme} = {"tid": tid, "token": token};
+            *hash<string, int> runs = Priv::_scheme_runs;
+            Priv::_scheme_runs{scheme} = token;
+            bool returned = False;
+            # runs with the lock held
+            on_exit {
+                Priv::_scheme_runs = runs;
+                bool self_replaced = boolean(remove Priv::_scheme_self_replaced{scheme});
+                if (running{scheme}.token === token) {
+                    ConnectionSchemeCache::endRun(scheme);
+                    if (returned || !sandboxed) {
+                        # the pending initialization is consumed
+                        remove initmap{scheme};
+                        ++registry_revision;
+                    }
+                } else {
+                    # a new pending initialization that this thread registered is run by the next lookup
+                    ended = !self_replaced;
                 }
             }
+            if (may_unlock) {
+                lck.unlock();
+                # the lock is taken again on every path, also when the thread is cancelled or its program interrupted
+                # while the initialization runs: the cleanup above and the caller need it
+                on_exit defer_thread_cancel(sub () { lck.lock(); });
+                ConnectionSchemeCache::runPendingInit(init);
+            } else {
+                ConnectionSchemeCache::runPendingInit(init);
+            }
+            returned = True;
         }
-        if (may_unlock) {
-            lck.unlock();
-            # the lock is taken again on every path, also when the thread is cancelled or its program interrupted
-            # while the initialization runs: the cleanup above and the caller need it
-            on_exit defer_thread_cancel(sub () { lck.lock(); });
-            ConnectionSchemeCache::runPendingInit(init);
-        } else {
-            ConnectionSchemeCache::runPendingInit(init);
-        }
-        returned = True;
+        return ended;
+    }
+
+    #! Returns @ref True if the current thread runs the initialization of the scheme and a change of the scheme ended
+    #! the run (qore#9062)
+    /** A registration of the scheme that the initialization makes after that is ignored: a host that deregistered the
+        scheme, registered it or registered a new pending initialization for it while the initialization ran keeps
+        its change, in every order of the threads
+
+        @note the lock of the registry must be held by the current thread
+    */
+    private:internal static bool endedRun(string scheme) {
+        *int token = Priv::_scheme_runs{scheme};
+        return exists token && running{scheme}.token !== token;
     }
 
     #! Ends the run of the initialization of a pending scheme (see @ref running) and wakes the threads that wait for it
@@ -1123,6 +1200,11 @@ public class ConnectionSchemeCache {
             # (qore#7838)
             if (Priv::_trusted_scheme_init || DataProvider::mayRegisterShared()) {
                 if (rv = scheme_loader(scheme)) {
+                    # an initialization of the scheme whose run a change of the scheme ended registers nothing for it
+                    # (qore#9062)
+                    if (ConnectionSchemeCache::endedRun(scheme)) {
+                        return rv;
+                    }
                     cache{scheme} = rv;
                     remove initmap{scheme};
                     ConnectionSchemeCache::endRun(scheme);
@@ -1431,4 +1513,12 @@ thread_local *bool _trusted_scheme_init;
 #! True while the current thread runs a registration of code that a trusted (governed) sandbox governs detached from
 #! the sandbox (see ConnectionSchemeCache::runDetached())
 thread_local *bool _detached_scheme_registration;
+
+#! The runs of the initializations of pending schemes on the current thread: scheme -> token (see
+#! ConnectionSchemeCache::endedRun())
+thread_local *hash<string, int> _scheme_runs;
+
+#! The schemes whose run on the current thread a new pending initialization that the thread registered replaced (see
+#! ConnectionSchemeCache::initPending())
+thread_local *hash<string, bool> _scheme_self_replaced;
 }

@@ -1336,10 +1336,13 @@ authenticate();
       sandbox, so an initialization that looks up a scheme whose module is not loaded gets it only when trusted code
       runs it.  The initialization runs without the lock of the scheme registry, and the scheme stays pending while
       it runs: a lookup of the scheme by another thread waits for it to end, unless that thread is loading a module
-      or the wait could deadlock, and then does not resolve the scheme by it.  An initialization that fails for a
+      or the wait could deadlock, and then does not resolve the scheme by it.  A change of the scheme that the host
+      makes while the initialization runs (a deregistration, a registration or a new pending initialization) stands:
+      what the initialization registers for the scheme afterwards is ignored.  An initialization that fails for a
       sandboxed caller stays pending for the host and the other callers, unless the scheme was changed while it ran,
-      and leaves the revision of the registry unchanged; so each lookup of the sandbox runs it again.  Code that is restricted only by its parse options, with no sandbox manager, is not
-      a sandbox: the initializations that fail for it are not kept, as for any trusted code
+      and leaves the revision of the registry unchanged; so each lookup of the sandbox runs it again.  Code that is
+      restricted only by its parse options, with no sandbox manager, is not a sandbox: the initializations that fail
+      for it are not kept, as for any trusted code
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a
