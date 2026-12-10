@@ -36474,6 +36474,25 @@ static QoreValue f_dbg_release_detached_async_io_sockets(const QoreListNode* par
     return QoreValue();
 }
 
+//! Debug-only: makes the reconnect check of the calling thread show a fault (qore#8669)
+/** qore_dbi_check_reconnect() must refuse a reconnect whose check refuses without raising an exception, and one whose
+    check raises an exception, also when the check reports that the reconnect is allowed
+
+    @param fault 0: none; 1: the check refuses without raising an exception; 2: the check raises
+    \c DBG-RECONNECT-CHECK-FAULT and allows the reconnect
+*/
+static QoreValue f_dbg_ds_reconnect_check_fault(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 fault = get_param_value(params, 0).getAsBigInt();
+    if (fault < QDS_DBG_RECONNECT_CHECK_NONE || fault > QDS_DBG_RECONNECT_CHECK_ALLOW_WITH_EXCEPTION) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ds_reconnect_check_fault(): unknown fault %lld",
+            (long long)fault);
+        return QoreValue();
+    }
+    qore_ds_dbg_set_reconnect_check_fault((int)fault);
+    return QoreValue();
+}
+
 //! Debug-only: arm a one-shot connection abort for an exact mutation \c "op_id".
 /** A consumer of the datasource mutation observer cannot otherwise produce a structural
     LOST_CONNECTION outcome on a real driver: connection_aborted is settable only from inside a
@@ -50356,7 +50375,22 @@ static QoreValue f_dbg_pin_path(const QoreListNode* params, RuntimeConfig& rc, E
     int flags = get_param_value(params, 2).getAsBool() ? QORE_PIN_RESOLVE_LEAF_LINK : 0;
     flags |= (int)get_param_value(params, 3).getAsBigInt();
     errno = 0;
-    QorePinnedPath* pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    QorePinnedPath* pin;
+    if (get_param_value(params, 4).getAsBool()) {
+        // the path is pinned with a sink that holds an exception of the operation already, which must not decide
+        // it (qore#8669): a pinned path discards it; a refusal raises it, followed by the error of the pin
+        ExceptionSink pin_xsink;
+        pin_xsink.raiseException("DBG-PRIOR-ERROR", "an exception of the operation before the path was pinned");
+        pin = qore_pin_path(path.c_str(), mode, flags, &pin_xsink);
+        if (pin) {
+            pin_xsink.clear();
+        } else {
+            xsink->assimilate(pin_xsink);
+            return QoreValue();
+        }
+    } else {
+        pin = qore_pin_path(path.c_str(), mode, flags, xsink);
+    }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     if (!pin) {
         if (*xsink) {
@@ -56102,6 +56136,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_release_detached_async_io_sockets", f_dbg_release_detached_async_io_sockets,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_ds_reconnect_check_fault", f_dbg_ds_reconnect_check_fault,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fault");
     qns.addBuiltinVariant("dbg_ds_arm_connection_abort", f_dbg_ds_arm_connection_abort,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4,
         QC_ABSTRACTDATASOURCE->getTypeInfo(), QORE_PARAM_NO_ARG, "ds",
@@ -56669,9 +56705,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fs_swap_on_open", f_dbg_fs_swap_on_open, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "link", stringTypeInfo, QORE_PARAM_NO_ARG, "target",
         bigIntTypeInfo, QoreValue(0), "skip");
-    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 4,
+    qns.addBuiltinVariant("dbg_pin_path", f_dbg_pin_path, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 5,
         stringTypeInfo, QORE_PARAM_NO_ARG, "path", listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "mode", boolTypeInfo,
-        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags");
+        QoreValue(false), "resolve", bigIntTypeInfo, QoreValue(0), "raw_flags", boolTypeInfo, QoreValue(false),
+        "prior_error");
     qns.addBuiltinVariant("dbg_pinned_path_op", f_dbg_pinned_path_op, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo,
         3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "id", stringTypeInfo, QORE_PARAM_NO_ARG, "op", hashOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "args");

@@ -1091,7 +1091,28 @@ static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t
     return 0;
 }
 
+#ifdef DEBUG
+//! the fault of the reconnect check of the thread (qore_ds_dbg_reconnect_check_fault_e)
+static thread_local int qore_ds_dbg_reconnect_check_fault = QDS_DBG_RECONNECT_CHECK_NONE;
+
+void qore_ds_dbg_set_reconnect_check_fault(int fault) {
+    qore_ds_dbg_reconnect_check_fault = fault;
+}
+#endif
+
 int qore_ds_private::checkReconnect(ExceptionSink* xsink) const {
+#ifdef DEBUG
+    // a check that refuses without an exception, or that raises one and allows, which no check of the policies does;
+    // qore_dbi_check_reconnect() must refuse both (qore#8669)
+    if (qore_ds_dbg_reconnect_check_fault == QDS_DBG_RECONNECT_CHECK_SILENT_REFUSAL) {
+        return -1;
+    }
+    if (qore_ds_dbg_reconnect_check_fault == QDS_DBG_RECONNECT_CHECK_ALLOW_WITH_EXCEPTION) {
+        xsink->raiseException("DBG-RECONNECT-CHECK-FAULT", "the reconnect check raised an exception and allowed the "
+            "reconnect");
+        return 0;
+    }
+#endif
     // the code that chose the target may still choose one (qore#8320): a reconnect is decided as open() decides
     if (checkRawDatasourceChoosers(xsink)) {
         return -1;
@@ -1380,7 +1401,9 @@ int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
         check_xsink.outOfMemory();
         rc = -1;
     }
-    if (rc) {
+    // any exception of the check refuses the reconnect, also with a result that allows it: the driver must not
+    // reconnect with an error of the check pending
+    if (rc || check_xsink) {
         if (!check_xsink) {
             // a refusal is never silent
             check_xsink.raiseException("DATASOURCE-ACCESS-DENIED", "the reconnect of the %s connection was refused "
@@ -1388,10 +1411,6 @@ int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
         }
         xsink->assimilate(check_xsink);
         return -1;
-    }
-    // an allowed reconnect raises no exception; anything else raised is kept
-    if (check_xsink) {
-        xsink->assimilate(check_xsink);
     }
     return 0;
 }
