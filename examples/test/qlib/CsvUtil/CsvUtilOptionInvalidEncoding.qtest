@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires CsvUtil
+
+%exec-class CsvUtilOptionInvalidEncodingTest
+
+#! The option errors of the CSV writer and iterator for a name or a value that is not valid in its encoding (qore#9006)
+/** The text was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (a UTF-16 name cannot exist as a hash key)
+*/
+class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("CsvUtilOptionInvalidEncoding", "1.0") {
+        addTestCase("option names", \optionNames());
+        addTestCase("option values", \optionValues());
+        set_return_value(main());
+    }
+
+    optionNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("CSVFILEWRITER-ERROR", "writer: invalid key", getError(sub () {
+            new CsvFileWriter("/dev/null", {key: 1});
+        }), "^unknown option " + Name + " passed to CsvFileWriter::constructor\\(\\) \\(valid options: ");
+        checkException("CSVFILEWRITER-ERROR", "writer: valid key", getError(sub () {
+            new CsvFileWriter("/dev/null", {"zz": 1});
+        }), "^unknown option \"zz\" passed to CsvFileWriter::constructor\\(\\) \\(valid options: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "iterator: invalid key", getError(sub () {
+            new CsvDataIterator("a,b", {key: 1});
+        }), "^unknown option " + Name + " passed to AbstractCsvIterator::constructor\\(\\) \\(valid options: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "iterator: valid key", getError(sub () {
+            new CsvDataIterator("a,b", {"zz": 1});
+        }), "^unknown option \"zz\" passed to AbstractCsvIterator::constructor\\(\\) \\(valid options: ");
+    }
+
+    optionValues() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("CSVFILEWRITER-ERROR", "writer quote " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"quote": (str,)});
+            }), "^expecting a string value to option \"quote\"; got a list that holds " + Value
+                + " \\(type list\\) instead$");
+            checkException("CSVFILEWRITER-ERROR", "writer quote_types " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"quote_types": (str,)});
+            }), "^unknown type " + Value + " in option \"quote_types\" \\(known types: ");
+            checkException("CSVFILEWRITER-ERROR", "writer quote_types not a list " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"quote_types": {"a": str}});
+            }), "^expecting a list of type names for option \"quote_types\"; got a hash that holds " + Value
+                + " \\(type hash\\) instead$");
+        }
+        # valid values are given as before
+        checkException("CSVFILEWRITER-ERROR", "writer quote valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"quote": ("a",)});
+        }), "^expecting a string value to option \"quote\"; got \\[\"a\"\\] \\(type list\\) instead$");
+        checkException("CSVFILEWRITER-ERROR", "writer quote_types valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"quote_types": ("zz",)});
+        }), "^unknown type \"zz\" in option \"quote_types\" \\(known types: ");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

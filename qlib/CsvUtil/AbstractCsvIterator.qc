@@ -274,7 +274,7 @@ public namespace CsvUtil {
         private processCommonOptions(*hash<auto> opts, int C_OPTx) {
             foreach hash<auto> i in (opts.pairIterator()) {
                 if (!exists Options.(i.key) || ((Options.(i.key) & C_OPTx) == 0))
-                    throw errname, sprintf("unknown option %y passed to AbstractCsvIterator::constructor() (valid options: %y)", i.key, (select Options.keys(), (Options.$1 & C_OPTx) != 0));
+                    throw errname, sprintf("unknown option %s passed to AbstractCsvIterator::constructor() (valid options: %y)", DataProvider::AbstractDataProvider::getErrorName(i.key), (select Options.keys(), (Options.$1 & C_OPTx) != 0));
                 string key = i.key;
                 if (key == "date-format") {
                     key = "date_format";
@@ -291,7 +291,7 @@ public namespace CsvUtil {
                     case "eol":
                     case "number_format": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         if (key == "number_format") {
                             checkNumberFormat(i.value, "option \"number_format\"");
                         }
@@ -318,7 +318,7 @@ public namespace CsvUtil {
                         try {
                             headerLines = i.value;
                         } catch (hash<ExceptionInfo> ex) {
-                            throw errname, sprintf("expecting integer value or a value that can be converted to an integer for option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting integer value or a value that can be converted to an integer for option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         }
                         break;
                     }
