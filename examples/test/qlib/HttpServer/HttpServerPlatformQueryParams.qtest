@@ -555,6 +555,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a percent-encoded number sign in a value that is kept", \encodedNumberSignTest());
         addTestCase("a REST subclass of the tenant", \restSubClassTest());
         addTestCase("the masked path with the query log masking of the server", \maskedPathMaskingTest());
+        addTestCase("the masked path with the mask of log messages of the server", \maskedPathDataMaskTest());
         addTestCase("a URI header field with a query that cannot be decoded", \undecodableUriFieldTest());
         addTestCase("the parameters of an RPC call in the message body", \rpcBodyTest(), "json");
         addTestCase("the parameters of a YAML-RPC call in the message body", \rpcBodyTest(), "yaml");
@@ -581,9 +582,14 @@ l50Xb2GWQesIt9k5jF5IOw==
     private *hash<auto> call(AbstractHttpRequestHandler h, string proto, *hash<auto> extra_headers,
             string query = Query, *string target, string method = "GET", *string req_body, bool chunked = False,
             *hash<auto> server_opts) {
+        # "mask_code": the server's mask of log messages (HttpServer::setMaskCode())
+        *code mask_code = remove server_opts.mask_code;
         HttpServer server(cast<hash<HttpServerOptionInfo>>({"logger": new Logger("server", LoggerLevel::getLevelError())}
             + server_opts));
         on_exit server.stop();
+        if (mask_code) {
+            server.setMaskCode(mask_code);
+        }
         server.setHandler("probe", "^probe", NOTHING, h);
         hash<auto> headers = Headers + extra_headers;
         string path = target ?? ("/probe?" + query);
@@ -1380,6 +1386,75 @@ l50Xb2GWQesIt9k5jF5IOw==
         remove cx.query_log_mask;
         assertEq("/probe?q=V&tenant_ref=T", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path,
             "no masking: by default");
+    }
+
+    #! the masked path that the filter makes again when it removes a declared parameter is masked with the server's
+    #! mask of log messages, as the masked path of the server is: the same masked path as for the request without the
+    #! parameter (qore#9161)
+    maskedPathDataMaskTest() {
+        Program t = tenantProgram();
+        code zq = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), ("token",)); };
+        # a kept value that is decoded to text that the mask of log messages masks
+        string kept = "keep=x%20password%3Dabc";
+        HttpQueryLogMask mask();
+        string target = mask.maskTarget("/probe?" + kept);
+        hash<string, hash<auto>> cases = {
+            # the default: http_mask_data()
+            "default": {
+                "opts": {},
+                "expected": http_mask_data(decode_url(target)),
+            },
+            # mask code of the server
+            "mask code": {
+                "opts": {"mask_code": string sub (string msg) { return replace(msg, "abc", "<custom>"); }},
+                "expected": replace(decode_url(target), "abc", "<custom>"),
+            },
+            # mask code that cannot process the path: the path is not given unmasked
+            "mask code that throws": {
+                "opts": {"mask_code": string sub (string msg) { throw "MASK-ERROR", msg; }},
+                "expected": sprintf("<masked: request path of %d bytes>", decode_url(target).size()),
+            },
+        };
+        assertEq("/probe?keep=x password=<masked>...", cases."default".expected);
+        foreach hash<auto> c in (cases.pairIterator()) {
+            foreach string proto in (Protocols) {
+                *hash<auto> plain = call(t.callFunction("masked_path_handler", NOTHING), proto, NOTHING, kept,
+                    NOTHING, "GET", NOTHING, False, c.value.opts);
+                if (!plain) {
+                    continue;
+                }
+                assertEq(c.value.expected, plain.body.masked_path, sprintf("server: %s: %s", c.key, proto));
+                *hash<auto> rv = call(t.callFunction("masked_path_handler", zq()), proto, NOTHING,
+                    kept + "&token=SECRETQA", NOTHING, "GET", NOTHING, False, c.value.opts);
+                assertEq(200, rv.code, sprintf("filtered: %s: %s", c.key, proto));
+                assertEq(c.value.expected, rv.body.masked_path, sprintf("filtered: %s: %s", c.key, proto));
+            }
+        }
+        # the filter alone: the mask of the request context, or http_mask_data() without one; the mask is never given
+        hash<auto!> cx = {
+            "raw_path": "/probe?q=a%20password%3Dabc&zq=S",
+            "masked_path": "/probe?q=a password=<masked>...&zq=S",
+            "query_log_mask": {"mode": "name-masked", "names": ()},
+        };
+        hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{"platform_query_params": "zq"};
+        hash<auto> rv = AbstractStreamRequest::filterRequest(cx, {}, opts).cx;
+        assertEq("/probe?q=a password=<masked>...", rv.masked_path, "no mask: http_mask_data()");
+        cx.mask_data = string sub (string msg) { return replace(msg, "abc", "<c>"); };
+        rv = AbstractStreamRequest::filterRequest(cx, {}, opts).cx;
+        assertEq("/probe?q=a password=<c>", rv.masked_path, "mask of the context");
+        assertFalse(rv.hasKey("mask_data"), "the mask is not given");
+        opts.platform_context_keys = "mask_data";
+        assertFalse(AbstractStreamRequest::filterRequest(cx, {}, opts).cx.hasKey("mask_data"),
+            "the mask is not given as a platform context key");
+        remove opts.platform_context_keys;
+        cx.mask_data = "not code";
+        assertEq("/probe?q=a password=<masked>...", AbstractStreamRequest::filterRequest(cx, {}, opts).cx.masked_path,
+            "a mask that is not code: http_mask_data()");
+        # the shared function
+        assertEq("/a?b=c d", http_mask_request_path("/a?b=c%20d"));
+        assertEq("/a?b=%zz", http_mask_request_path("/a?b=%zz"), "kept encoded");
+        assertEq("<masked: request path of 3 bytes>", http_mask_request_path("/ab",
+            string sub (string msg) { throw "X"; }));
     }
 
     restSubClassTest() {

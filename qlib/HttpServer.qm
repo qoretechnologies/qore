@@ -504,6 +504,9 @@ log("started listener on %s", lh.desc);
       request target with a \c "#" is answered with 400 on every path, also by a handler that answers inline, as a
       request target has no fragment; the query parameters that a trusted authenticator declares are withheld from
       restricted code (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+    - the request context has the server's mask of log messages in its \c mask_data key (a call reference to
+      maskData()), with which the request filter masks the masked path that it makes again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @section http1_7 HttpServer 1.7
     - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of the
@@ -12489,23 +12492,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns a masked copy of the request path without changing handler-visible path semantics
-    private string maskRequestPath(string raw_path) {
-        # Mask sensitive query values before URL decoding so an encoded '&' in
-        # a token cannot become a separator and expose the rest of the value.
-        string path = serv.maskRequestTarget(raw_path);
-        try {
-            path = decode_url(path);
-        } catch () {
-            # Keep log masking best-effort; request validation happens on the handler-visible path.
-        }
-        # the mask code can be user code, which can raise an exception for a path that it cannot process (one that is
-        # not valid in its encoding, which a regular expression substitution refuses); the request is not refused for
-        # it, and the path is not given unmasked (qore#6553)
-        try {
-            return serv.maskData(path);
-        } catch () {
-            return sprintf("<masked: request path of %d bytes>", path.size());
-        }
+    /** Sensitive query values are masked before URL decoding so an encoded '&' in a token cannot become a separator
+        and expose the rest of the value; the decoded path is masked with the server's mask of log messages (see
+        http_mask_request_path())
+    */
+    private string maskRequestPath(string raw_path, code mask_data) {
+        return http_mask_request_path(serv.maskRequestTarget(raw_path), mask_data);
     }
 
     #! Returns the controller that owns this listener's connection tokens and session attempts
@@ -12795,10 +12787,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # Process path: decode URL-encoded characters in the resource path only
         setupRequestHead(\hdr, \cx, header_info);
+        # the server's mask of log messages, also for the masked path that the request filter makes again (qore#9161)
+        code mask_data = \serv.maskData();
         cx += {
             "orig_path": hdr.path,
-            "masked_path": maskRequestPath(cx.raw_path),
+            "masked_path": maskRequestPath(cx.raw_path, mask_data),
             "query_log_mask": serv.getRequestQueryLogMasking(),
+            "mask_data": mask_data,
         };
 
         # Remove leading / if present in path
@@ -13431,10 +13426,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # whether the request's INFO messages are logged is decided for each request
         cx = cx_listener;
         setupRequestHead(\req_hdr, \cx, conn_info.header_info);
+        # the server's mask of log messages, also for the masked path that the request filter makes again (qore#9161)
+        code mask_data = \serv.maskData();
         cx += {
             "orig_path": req_hdr.path,
-            "masked_path": maskRequestPath(cx.raw_path),
+            "masked_path": maskRequestPath(cx.raw_path, mask_data),
             "query_log_mask": serv.getRequestQueryLogMasking(),
+            "mask_data": mask_data,
         };
         if (req_hdr.path =~ /^\//) {
             splice req_hdr.path, 0, 1;

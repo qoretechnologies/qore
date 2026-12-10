@@ -121,6 +121,7 @@ module HttpServerUtil {
     |\c listener-id|int|a unique ID for the listener serving the request
     |\c listener-name|string|a unique name for the listener serving the request
     |\c logger|@ref Qore::Logger::LoggerInterface "LoggerInterface"|a @ref Qore::Logger::LoggerInterface "LoggerInterface" object for the HTTP server; not given to the code of a handler of restricted code
+    |\c mask_data|code|a call reference to @ref HttpServer::HttpServer::maskData() "HttpServer::maskData()" of the server: its mask of log messages, with which \c masked_path is masked; not given to the code of a handler of restricted code (since HttpServerUtil 1.7)
     |\c masked_path|string|the URI path after URL decoding the resource path and masking sensitive information; its query values are masked as the server's mode selects (see @ref httpserverutil_query_log_masking)
     |\c orig_path|string|the URI path in the request after URL decoding the resource path; the query string remains percent-encoded until parsed
     |\c peer-info|hash|information about the remote socket as returned by @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
@@ -284,7 +285,8 @@ list<string> types = http_split_list(accept);
       server refuses one with a \c "#").  \c masked_path, which is decoded as a whole, is not parsed: if parameters
       are removed, its query is made again from the filtered raw query, with its values masked as the server's
       query log masking selects (\c query_log_mask: its mode and its added names; see
-      @ref httpserverutil_query_log_masking).  The
+      @ref httpserverutil_query_log_masking), decoded and masked with the server's mask of log messages
+      (\c mask_data), as the server makes it for the request without the parameters.  The
       parameters that a trusted handler parses from the query
       (such as the arguments of a REST class and its \c body when it is the arguments of a request without a
       message body, the named parameters of an RPC method of a \c GET request, the parameters of a GraphQL
@@ -404,9 +406,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
       names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
       handler parses from the query for it, never from the message body; the masked path keeps the server's query
-      log masking (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
+      log masking and its mask of log messages (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
       added @ref HttpServer::AbstractStreamRequest::removeQueryParameters()
       "AbstractStreamRequest::removeQueryParameters()", which removes them from a URI or a path
+    - added @ref HttpServer::http_mask_request_path() "http_mask_request_path()" and the \c mask_data key of the
+      request context (see @ref httpserverutil_request_context)
 
     @section httputil1_6 HttpServerUtil 1.6
     - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
@@ -2681,6 +2685,35 @@ public string sub http_mask_data(string msg) {
     return msg;
 }
 
+#! Returns the masked path of a request target: its query values masked, decoded and masked as a log message
+/** The \c masked_path key of the request context (see @ref httpserverutil_request_context): the query values of the
+    target are masked (see @ref httpserverutil_query_log_masking), the target is URL-decoded (if it cannot be
+    decoded, it is kept encoded), and the result is masked with the mask of log messages of the server.  The mask code
+    can be user code, which can raise an exception for a path that it cannot process; the request is not refused for
+    it, and the path is not given unmasked (qore#6553).
+
+    @param target the request target with its query values masked
+    @param mask_data the mask of log messages (see @ref HttpServer::HttpServer::maskData() "HttpServer::maskData()");
+    without one, @ref http_mask_data()
+
+    @return the masked path
+
+    @since HttpServerUtil 1.7
+*/
+public string sub http_mask_request_path(string target, *code mask_data) {
+    string path = target;
+    try {
+        path = decode_url(path);
+    } catch () {
+        # kept encoded: request validation happens on the handler-visible path
+    }
+    try {
+        return mask_data ? mask_data(path) : http_mask_data(path);
+    } catch () {
+        return sprintf("<masked: request path of %d bytes>", path.size());
+    }
+}
+
 #! returns @ref True if the value of a key with the given name must not be logged
 /** Without regard to case, a key is sensitive if its name ends in \c pass, \c password, \c passwd, \c passphrase,
     \c pwd, \c secret, \c token, \c apikey, \c api_key, \c api-key, \c authorization, \c cookie, \c credential,
@@ -4624,7 +4657,7 @@ public class AbstractStreamRequest {
 
             @since HttpServerUtil 1.6
         */
-        const ServerContextKeys = ("auth", "client-cert", "listener", "logger", "peer-info-future",
+        const ServerContextKeys = ("auth", "client-cert", "listener", "logger", "mask_data", "peer-info-future",
             "persistent_session_attempt", "session_token", "sock_key", "socket", "socket-info", "uctx");
 
         #! The keys of the \c "peer-info" hash of the request context that the code serving the request gets
@@ -4956,7 +4989,7 @@ public class AbstractStreamRequest {
         }
         if (rv.masked_path.typeCode() == NT_STRING) {
             rv.masked_path = AbstractStreamRequest::removeMaskedPathCredentials(rv.masked_path, query_params,
-                \withheld, raw_target, cx.query_log_mask);
+                \withheld, raw_target, cx.query_log_mask, cx.mask_data);
         }
         if (rv.url.typeCode() == NT_HASH) {
             hash<auto> url = rv.url;
@@ -5196,51 +5229,37 @@ public class AbstractStreamRequest {
 
     #! removes the user information and the given query parameters from \c masked_path, which is decoded as a whole
     /** A path decoded as a whole is not parsed: a percent-encoded separator or \c "#" of a value that is kept is a
-        character of the decoded query.  If parameters are removed from the query of the raw target, the query of
-        the path is made again from the filtered raw query, with its values masked as the server's masking in the
-        \c query_log_mask key of the request context selects (its mode and its added names; without one, as by
-        default: @ref HttpQueryLogMasking::NameMasked; a masking that cannot be read masks every value) and decoded
-        as a whole; otherwise the path is kept as the server made it (qore#9161)
+        character of the decoded query.  If parameters are removed from the query of the raw target, the masked path
+        is made again from the filtered raw target as the server makes it (http_mask_request_path()): its query values
+        masked as the server's masking in the \c query_log_mask key of the request context selects (its mode and its
+        added names; without one, as by default: @ref HttpQueryLogMasking::NameMasked; a masking that cannot be read
+        masks every value), decoded, and masked with the server's mask of log messages in the \c mask_data key of
+        the request context (without one, @ref http_mask_data()); otherwise the path is kept as the server made it
+        (qore#9161)
     */
     private:internal static string removeMaskedPathCredentials(string masked, *HttpQueryParamFilter query_params,
-            reference<hash<string, bool>> withheld, *string raw_target, auto query_log_mask) {
+            reference<hash<string, bool>> withheld, *string raw_target, auto query_log_mask, auto mask_data) {
         int rq = raw_target ? raw_target.find("?") : -1;
         if (!query_params || rq < 0) {
             # no parameter to remove, or no query in the target: only the user information of an absolute URI
             return AbstractStreamRequest::removeUriCredentials(masked, query_params, \withheld, raw_target);
         }
         string raw_query = raw_target.substr(rq + 1);
-        string query = query_params.removeQueryParams(raw_query, \withheld);
-        int q = AbstractStreamRequest::getRawQueryBoundary(masked, raw_target);
-        if (query == "?" + raw_query && q >= 0) {
+        if (query_params.removeQueryParams(raw_query, \withheld) == "?" + raw_query
+                && AbstractStreamRequest::getRawQueryBoundary(masked, raw_target) >= 0) {
             # nothing is removed
             return AbstractStreamRequest::removeUriCredentials(masked, NOTHING, \withheld);
         }
-        string path;
-        if (q >= 0) {
-            path = masked.substr(0, q);
-        } else {
-            # the mask code of the server changed the query boundary: the path part is made from the raw target, so
-            # nothing that the mask code left is given
-            try {
-                path = decode_url(raw_target.substr(0, rq));
-            } catch () {
-                path = raw_target.substr(0, rq);
-            }
-        }
-        if (query.val()) {
-            query = AbstractStreamRequest::maskQuery(query, query_log_mask);
-            try {
-                query = decode_url(query);
-            } catch () {
-                # kept encoded, as the server keeps a masked path that it cannot decode
-            }
-        }
-        return AbstractStreamRequest::removeUriCredentials(path, NOTHING, \withheld) + query;
+        # the target that the server would have had without the parameters (and without user information), masked as
+        # the server masks a target
+        string target = AbstractStreamRequest::removeUriCredentials(raw_target, query_params, \withheld, raw_target);
+        return http_mask_request_path(AbstractStreamRequest::maskQuery(target, query_log_mask),
+            mask_data.callp() ? mask_data : NOTHING);
     }
 
-    #! returns a query (with its \c "?") with its values masked as the masking of a request context selects
-    /** @param query the query, with its \c "?"
+    #! returns a request target or a query (with its \c "?") with its query values masked as the masking of a request
+    #! context selects
+    /** @param query the request target, or the query with its \c "?"
         @param query_log_mask the \c query_log_mask key of the request context: the server's masking
 
         @return the query masked with the mode and the added names of the masking; without a masking, as by default
