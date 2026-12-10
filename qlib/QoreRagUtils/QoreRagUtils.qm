@@ -149,6 +149,9 @@ foreach hash<RetrievalHit> hit in (hits) {
 
     @subsection QoreRagUtilsv1_0 QoreRagUtils v1.0
     - initial release
+    - @ref QoreRagUtils::HttpGatewayReranker "HttpGatewayReranker" takes every TLS client option of its options, also
+      the client certificate and key, which were dropped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Public namespace for QoreRagUtils

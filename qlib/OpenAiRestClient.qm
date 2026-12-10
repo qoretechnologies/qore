@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires HttpClientStreamingIo
@@ -144,6 +144,10 @@ stream.close();
     @section OpenAiRestClientRelnotes Release Notes
 
     @subsection OpenAiRestClientv1_2 OpenAiRestClient v1.2
+    - the embedder takes the TLS client options of \c options.restclient_options of its configuration for its REST
+      clients (the CA certificates, the trust store, the pinned certificate, the client certificate and key, and an
+      explicit verification opt-out), which were dropped; the server is still verified unless they opt out
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the clients, connections and LLM providers verify the TLS certificate and host name of their server by default;
       \c ssl_verify_cert @ref False "False" opts out (see @ref openairestclient_tls_verification)
     - the OpenAI-compatible LLM providers make asynchronous chat calls, streamed or not, without holding a thread

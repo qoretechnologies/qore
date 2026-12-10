@@ -108,6 +108,11 @@ printf("%Y\n", ans.body);
 
     @subsection VoyageRestClientv1_0 VoyageRestClient v1.0
     - initial release
+    - the embedder and the reranker take the TLS client options of \c options.restclient_options of their
+      configuration for their REST clients (the CA certificates, the trust store, the pinned certificate, the client
+      certificate and key, and an explicit verification opt-out), which were dropped; the server is still verified
+      unless they opt out ; a client with them is not shared
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! the VoyageRestClient namespace contains all the objects in the VoyageRestClient module

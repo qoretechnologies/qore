@@ -272,6 +272,19 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed and tenant
       callers that do not own the connection (trusted library code is allowed;
       <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+    - a REST connection refuses an \c ssl_ca_file that holds a private key, no certificate in PEM format (the only
+      format that the TLS handshake loads from it), a malformed certificate, or more than 8 MiB when it is created,
+      with \c CONNECTION-OPTION-ERROR naming the option (see
+      @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"), where the file was found only at
+      the first TLS handshake (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives a client of another origin the
+      trust options of the client and no verification opt-out (\c ssl_verify_cert @ref False "False",
+      \c accept_all_certs @ref True "True" or a \c ssl_verify_mode without \c SSL_VERIFY_PEER), also for a client
+      without a pin: an opt-out applies only to the origin that it is given for, and the other server is verified,
+      whatever the process-wide TLS verification mode when the client has a pin or a verification setting; a client
+      that relied on its opt-out for another origin (a token endpoint, a second service of a provider, an upload host)
+      gives that origin's CA with \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a

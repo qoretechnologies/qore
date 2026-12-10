@@ -76,4 +76,7 @@ printf("Text: %s (confidence: %.0f%%)\n", result.text, result.confidence * 100);
 
     @subsection qoreocrutilsrelnotes_1_0 QoreOcrUtils Module Version 1.0
     - initial release
+    - the HTTP mode of @ref QoreOcrUtils::OcrEngine "OcrEngine" takes every TLS client option of \c tls_options, also
+      the client certificate and key, which were dropped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */

@@ -177,6 +177,9 @@ sse.observersReady();
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
     @subsection serversenteventclient_v1_1 Version 1.1
+    - the data provider of an SSE connection takes the connection's asynchronous client, with all the options of the
+      connection (its TLS options, headers, timeouts and proxy), where it created a client from a selection without
+      the TLS options (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" takes all the TLS client options
       of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions": the \c ssl_pinned_cert, \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store options of the client and of its connection were ignored

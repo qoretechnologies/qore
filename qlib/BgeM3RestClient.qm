@@ -141,6 +141,10 @@ printf("%Y\n", ans.body.dense);
 
     @subsection BgeM3RestClientv1_0 BgeM3RestClient v1.0
     - initial release
+    - the embedder takes the TLS client options of \c options.restclient_options of its configuration for its REST
+      clients (the CA certificates, the trust store, the pinned certificate, the client certificate and key, and an
+      explicit verification opt-out), which were dropped; the server is still verified unless they opt out
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! the BgeM3RestClient namespace contains all the objects in the BgeM3RestClient module

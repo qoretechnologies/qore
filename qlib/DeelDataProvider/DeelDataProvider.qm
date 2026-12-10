@@ -1659,6 +1659,10 @@ module DeelDataProvider {
 
     @subsection deeldataproviderv1_0 DeelDataProvider v1.0
     - initial release
+    - the REST client of the data providers takes the TLS client options of \c deelrestclient_options (the CA
+      certificates, the trust store, the pinned certificate and the client certificate and key), which were dropped,
+      and an option that turns off the verification of the server raises \c CONSTRUCTOR-ERROR naming the option, where
+      it was dropped (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Contains all public definitions in the DeelDataProvider module

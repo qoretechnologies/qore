@@ -180,6 +180,10 @@ printf("%y\n", result.extracted_data[0].data);
 
     @subsection UnstructuredRestClientv1_0 UnstructuredRestClient v1.0
     - initial release
+    - the chunker takes the TLS client options of \c options.restclient_options of its configuration for its REST
+      client (the CA certificates, the trust store, the pinned certificate, the client certificate and key, and an
+      explicit verification opt-out), which were dropped; the server is still verified unless they opt out
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 

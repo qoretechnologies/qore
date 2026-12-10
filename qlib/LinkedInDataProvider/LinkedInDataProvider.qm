@@ -475,6 +475,11 @@ Delighted to be working with @[Qore Technologies](urn:li:organization:2414183) o
 
     @subsection linkedindataproviderv1_0 LinkedInDataProvider v1.0
     - initial release
+    - the REST clients of the generic API call action and of media uploads take the TLS options of the provider's
+      client for their URL: its trust options, and its pin and a verification opt-out for its own origin only; an
+      upload client of another origin gets a copy of the shared connection manager without them, with which the upload
+      server is verified (see @ref linkedindataprovider_tls)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 public namespace LinkedInDataProvider {

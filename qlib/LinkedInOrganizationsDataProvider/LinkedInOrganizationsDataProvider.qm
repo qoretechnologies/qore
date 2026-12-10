@@ -494,6 +494,8 @@ module LinkedInOrganizationsDataProvider {
 
     @subsection linkedinorganizationsdataproviderv1_0 LinkedInOrganizationsDataProvider v1.0
     - initial release
+    - the REST client of the generic API call action takes the TLS options of the provider's client: its trust options
+      and its pin (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 public namespace LinkedInOrganizationsDataProvider {

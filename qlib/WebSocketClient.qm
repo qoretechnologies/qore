@@ -34,7 +34,7 @@
 
 %requires(reexport) WebSocketUtil >= 1.0
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 %requires(reexport) DataProvider
 %requires(reexport) Logger
 %requires AsyncSocketIo
@@ -382,6 +382,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - the client presents the client certificate and key of its TLS options (\c ssl_cert_path, \c ssl_cert_data,
+      \c ssl_key_path, \c ssl_key_data, and their DER and password forms), which were ignored; they are read when the
+      client is created (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the data provider of a WebSocket connection takes the connection's client, with all the options of the
+      connection, where it created a client from a selection without the TLS options
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
       scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
