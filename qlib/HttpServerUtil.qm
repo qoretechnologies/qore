@@ -293,7 +293,7 @@ list<string> types = http_split_list(accept);
       operation of a \c GET request, the query parameters of a template or of a ONE Record authorizer) are given to
       the code of a restricted %Program without them as well, and an MCP server never reads one as its session
       (@ref HttpServer::AbstractHttpRequestHandler::withholdQueryArguments() "withholdQueryArguments()",
-      @ref HttpServer::AbstractHttpRequestHandler::withholdTargetQueryArguments() "withholdTargetQueryArguments()",
+      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "withholdQueryOriginArguments()",
       @ref HttpServer::AbstractHttpRequestHandler::withholdQueryCredentials() "withholdQueryCredentials()"); a
       declared name is a query parameter: the message body is never rewritten, and a field of the body or a named
       parameter of an RPC call in the body that has a declared name is given as the client sent it.  The
@@ -419,7 +419,8 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       trusted code of its base class gets them with @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess";
       the request filter finds the query of the paths of a request with the target that the dispatch received,
       which the code of a handler cannot change, and makes the masked path again with the dispatch's own masking
-      of a target, once for each request
+      of a target, once for each request; added
+      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "AbstractHttpRequestHandler::withholdQueryOriginArguments()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @section httputil1_6 HttpServerUtil 1.6
@@ -8821,7 +8822,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         names are removed from the hash given, so it must hold only values from the query: a declared name is a
         query parameter, and the fields of the message body are the data of the request, which are given unchanged;
         a handler that merges the fields of the body or the path into the arguments uses
-        withholdTargetQueryArguments(), which removes only the arguments that came from the query.
+        withholdQueryOriginArguments(), which removes only the arguments that came from the query.
 
         @param args the arguments parsed from the query of the request
 
@@ -8848,18 +8849,20 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! credentials of the platform, for code that gets the request filtered (qore#9161)
     /** For a handler that merges the query parameters of the request target with values of other sources (the
         fields of the message body, the path) into the arguments that it gives code that gets the request filtered
-        (see @ref httpserverutil_request_credentials), such as RestHandler: an argument is removed if its name is that
-        of a parameter of the query of \a target (decoded, with the tokenizer of parse_uri_query():
-        parse_uri_query_params()) whose name is one that the trusted authenticators of the handler declared
+        (see @ref httpserverutil_request_credentials), such as RestHandler: an argument is removed if it came from the
+        query (its name is in \a query_names) and its name is one that the trusted authenticators of the handler
+        declared
         (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
-        compared without regard to case.  An argument of a declared name that the query does not have (from the
+        compared without regard to case.  An argument of a declared name that did not come from the query (from the
         message body, for example) is kept: a declared name is a query parameter, never a field of the body.
 
-        Without a target, or with a query that cannot be decoded, every argument of a declared name is removed, as the
-        arguments from the query cannot be told apart (fails closed).
+        The handler records the names of the arguments that it parsed from the query of the request target when it
+        parses them, so that the decision does not depend on a request context, which can be filtered already or
+        come from another request.  Without them (\a query_names is @ref nothing), every argument of a declared name
+        is removed, as the arguments from the query cannot be told apart (fails closed).
 
-        @param target the request target whose query the arguments were parsed from (\c cx.raw_path, or a path that
-        ends with the raw query, such as \c hdr.path)
+        @param query_names the names of the arguments that were parsed from the query of the request target, as keys
+        of \a args; @ref nothing if they are not known
         @param args the arguments of the request
 
         @return \a args without the arguments from the query that have a declared name
@@ -8869,7 +8872,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @since HttpServerUtil 1.7
     */
-    private final *hash<auto> withholdTargetQueryArguments(*string target, *hash<auto> args) {
+    private final *hash<auto> withholdQueryOriginArguments(*hash<string, bool> query_names, *hash<auto> args) {
         if (!args) {
             return args;
         }
@@ -8878,26 +8881,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             return args;
         }
         hash<string, bool> declared = map {$1.lwr(): True}, names;
-        # the names of the arguments from the query that are declared; NOTHING: every declared name (fails closed)
-        *hash<string, bool> from_query;
-        if (exists target) {
-            from_query = {};
-            int q = target.find("?");
-            if (q >= 0) {
-                try {
-                    foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(target.substr(q + 1))) {
-                        # a name with a NUL character cannot be a key of the arguments
-                        if (!param.name.contains(chr(0)) && declared{param.name.lwr()}) {
-                            from_query{param.name} = True;
-                        }
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    remove from_query;
-                }
-            }
-        }
         return (map {$1.key: $1.value}, args.pairIterator(),
-            !(declared{$1.key.lwr()} && (!exists from_query || from_query{$1.key}))) ?? {};
+            !(declared{$1.key.lwr()} && (!exists query_names || query_names{$1.key}))) ?? {};
     }
 
     #! Returns the names of the keys of the request context that the handler adds for the code that it calls, which
