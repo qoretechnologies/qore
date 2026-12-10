@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TLS handshakes with CA files and directories, trust stores and pinned certificates of the WebSocket client of the data provider of a WebSocket connection
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates of WebSocket clients
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -8,6 +8,10 @@
     without its TLS options, so that the client verified the server with the system's CA certificates only, and
     without the pin of the connection (qore#9124).  The provider now takes the connection's client, with every
     option of the connection.
+
+    WebSocketClient did not read the client certificate and key of its options, so that a server that asks for a
+    client certificate refused it, also when it was created directly (qore#9124); it now reads them when it is
+    created, as HTTPClient does.
 */
 
 %modern
@@ -29,6 +33,7 @@ class WebSocketDataProviderTlsOptionsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("WebSocket data provider TLS client options", "1.0") {
         addTestCase("connection data provider", \connectionDataProvider());
+        addTestCase("WebSocketClient", \client());
         set_return_value(main());
     }
 
@@ -61,10 +66,37 @@ class WebSocketDataProviderTlsOptionsTest inherits QUnit::Test {
         });
         m.invalid_err = "WEBSOCKET-ERROR|OPTION-ERROR";
         m.connection = True;
-        # not the client certificate, which WebSocketClient does not load from its options, also when it is created
-        # directly
+        m.run();
+    }
+
+    client() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "WebSocketClient", sub (string url, hash<auto> opts) {
+            WebSocketClient ws(sub (*data msg) {}, {"url": regex_subst(url, "^https:", "wss:")} + opts);
+            on_exit delete ws;
+            ws.connect();
+            if (!ws.isOpen()) {
+                throw "TEST-ERROR", "the client is not connected";
+            }
+            ws.disconnect();
+        });
+        # the options of a client created directly are not checked as a connection's are
         m.trust();
         m.pin();
-        m.invalid();
+        m.clientCertificate();
+        # the client certificate and key in DER format
+        string der_cert = s.pki.dir + "/ws-client.der";
+        string der_key = s.pki.dir + "/ws-client-key.der";
+        on_exit {
+            unlink(der_cert);
+            unlink(der_key);
+        }
+        if (system(sprintf("openssl x509 -in '%s' -outform der -out '%s' >/dev/null 2>&1", s.client_cert_file,
+                der_cert)) || system(sprintf("openssl pkey -in '%s' -outform der -out '%s' >/dev/null 2>&1",
+                s.client_key_file, der_key))) {
+            testSkip("openssl cannot write DER files");
+        }
+        m.accepted(s.mtls_url, {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file, "ssl_cert_path": der_cert,
+            "ssl_cert_der": True, "ssl_key_path": der_key, "ssl_key_der": True}, "client certificate in DER format");
     }
 }

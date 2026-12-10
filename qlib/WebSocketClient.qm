@@ -2017,6 +2017,12 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         */
         *HttpClientIo::HttpClientCreatorProof creator_proof;
 
+        #! the client certificate and its private key of the TLS options, as manager options
+        /** Read when the client is created, by the code that creates it, and given to every connection manager of the
+            client (\c client_cert and \c client_pk; qore#9124)
+        */
+        hash<auto> client_tls = {};
+
         #! HttpClientIo connection manager for fully async H2/H3 connections
         /** Created lazily when connecting via HTTP/2. Manages the H2 connection
             lifecycle, protocol negotiation, and async I/O controller registration.  Not visible to subclasses: a
@@ -2466,7 +2472,12 @@ WebSocketClient ws(\event(), {
         @ref Qore::SSLCertificate "SSLCertificate" object or a certificate in PEM format) pins the certificate of the
         server: the server is accepted if and only if its certificate is the pinned one, without verifying the
         certificate chain and the host name, and the pin takes precedence over the other TLS options (see
-        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert")
+        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert");
+        the client certificate (\c ssl_cert_data, or else \c ssl_cert_path, with \c ssl_cert_der for a DER file) and its
+        private key (\c ssl_key_data, or else \c ssl_key_path, with \c ssl_key_der and \c ssl_key_password) are read
+        when the client is created, by the code that creates it, and are presented to every server that asks for a
+        client certificate (see @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
+        "HttpConnection::getAsyncTlsManagerOptions()"; qore#9124)
         - \c asyncapi: the path or URL to an AsyncAPI schema file for message validation; only used if
           \a validator is not provided (see the @ref asyncapiintro "AsyncApi" module)
         - \c asyncapi_channel: the channel name to use for AsyncAPI validation; required if \a asyncapi or
@@ -2505,6 +2516,8 @@ WebSocketClient ws(\event(), {
             current thread's execution to another thread (default value: @ref Qore::thread_yield())
 
         @throw WEBSOCKET-ERROR unknown scheme, missing 'url' key in option hash; invalid option value
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid, when a client certificate or key is given; the
+        exception names the option but not its value
 
         @since
         - WebSocketClient 1.6 added the \c yield option
@@ -4325,6 +4338,14 @@ ws.setEventQueue();
         # += to keep "http_opts" "hash<auto>"
         http_opts += opts;
         url = getString(opts, "url", True);
+
+        # the client certificate and key are read now, by the code that creates the client, as HTTPClient reads them
+        # (qore#9124)
+        if (opts.ssl_cert_path.val() || opts.ssl_cert_data.val() || opts.ssl_key_path.val()
+                || opts.ssl_key_data.val()) {
+            hash<auto> tls_mgr_opts = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);
+            client_tls = tls_mgr_opts{("client_cert", "client_pk")};
+        }
 
         # the TLS options must be boolean values (a bool, an int or a boolean string); they are kept as bool
         # values, which the client's checks of an opt-out take (qore#8875)
@@ -6817,6 +6838,8 @@ ws.setEventQueue();
         # verification mode, and the CA and trust-store options are passed on; when none is given, the manager's
         # defaults apply
         mgr_opts += HttpClientIo::http_client_tls_manager_options(http_opts);
+        # the client certificate and key (qore#9124)
+        mgr_opts += client_tls;
         if (!exists http_opts.ssl_verify_mode && http_opts.ssl_verify_cert.typeCode() == NT_BOOLEAN
                 && !http_opts.ssl_verify_cert) {
             mgr_opts.accept_all_certs = True;
