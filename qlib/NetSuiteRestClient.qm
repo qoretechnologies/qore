@@ -368,8 +368,13 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
 
     #! Return OAuth2 options
     /** @return a hash of OAuth2 options
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant and does not own the connection
     */
     hash<auto> getOAuth2Options() {
+        # the caller of this override is the one that is checked, as the base class's getter would see this override,
+        # which is library code, as its caller (qore#9206)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         return RestConnection::getOAuth2Options() + {
             "oauth2_auth_url": getAuthUrl(),
             "oauth2_token_url": getTokenUrl(),

@@ -392,9 +392,14 @@ public class BillwerkRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @since %CdsRestClient 2.0
+    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant and does not own the connection
+
+        @since %CdsRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
+        # the caller of this override is the one that is checked, as the base class's getter would see this override,
+        # which is library code, as its caller (qore#9206)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};
