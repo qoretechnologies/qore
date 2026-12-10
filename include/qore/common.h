@@ -37,6 +37,12 @@
     provides type and other definitions for the Qore library
  */
 
+// include library configuration before visibility macros when compiling libqore so HAVE_GCC_VISIBILITY
+// is always defined before DLLEXPORT/DLLLOCAL/DLLEXPORT_BOUND regardless of header include order (qore#9149)
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
 #include <algorithm>
 #include <cinttypes>
 #include <cstdarg>
