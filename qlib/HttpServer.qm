@@ -25,8 +25,8 @@
 %requires qore >= 1.0
 # need mime definitions
 %requires Mime >= 1.0
-%requires Util >= 3.0
-%requires(reexport) HttpServerUtil >= 1.0
+%requires Util >= 3.1
+%requires(reexport) HttpServerUtil >= 1.7
 %requires FileLocationHandler
 %requires Logger
 %requires AsyncSocketIo
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.7";
+    version = "1.8";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -497,16 +497,29 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
-    @section http1_7 HttpServer 1.7
+    @section http1_8 HttpServer 1.8
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
       that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
-      request target with a \c "#" is answered with 400, as a request target has no fragment
+      request target with a \c "#" is answered with 400 on every path, also by a handler that answers inline, as a
+      request target has no fragment; the query parameters that a trusted authenticator declares are withheld from
+      restricted code (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+    - the request context has the server's mask of log messages in its \c mask_data key (a call reference to
+      maskData()), with which the request filter masks the masked path that it makes again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+    - the code of a handler of restricted code gets no value of the server in any of its methods (also
+      handleExpectHeader(), preprocessRequest(), the authenticator, and the start of a WebSocket connection); a
+      change that its code makes to the ID or the raw target (\c raw_path) of the request is not taken over; the
+      handler's own filter of the request uses the target that the server received and the server's own masking of a
+      target (maskRequestTarget(), maskData()), never for code that calls the public request filter; the server sets the message limit of the WebSocket decoder of an HTTP/2 or
+      HTTP/3 stream of such a handler itself
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
     - the socket of a request gives an exporter value of its TLS connection (or of its HTTP/3 session) with
       \c getTlsExporter(), with which a handler binds its own authentication to the connection (RFC 9266
       \c tls-exporter channel binding; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>)
+
+    @section http1_7 HttpServer 1.7
     - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of the
       handler once for each protocol upgrade (\c 101) or HTTP/2 or HTTP/3 extended \c CONNECT stream that it answered
       for but did not start
@@ -7486,8 +7499,17 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # handler runs for the request: the authentication of the request, the request filter and the end of the
             # request use that value, not the member again (code of the handler or of other threads can change it while
             # the request is served)
+            # with the request's target as received, which the handler's own filter of the request uses instead of the
+            # context's raw_path, which the code of the handler can change, and the server's own masking of a target
+            # (qore#9161)
             *object request_scope = handler && dispatch_capability
-                ? dispatch_capability.beginRequest(handler)
+                ? dispatch_capability.beginRequest(handler, {
+                    "id": cx.id,
+                    "raw_path": cx.raw_path,
+                    "mask_path": string sub (string target) {
+                        return http_mask_request_path(maskRequestTarget(target), \maskData());
+                    },
+                })
                 : NOTHING;
             on_exit delete request_scope;
 
@@ -8642,6 +8664,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     try {
                         hash<auto> resp_hdr = rv.hdr ?? {};
 
+                        # the context of a handler of restricted code has no code of the server, also not the
+                        # message limit of the stream's WebSocket decoder (qore#9161): the server sets the handler's
+                        # limit before it accepts the CONNECT, as WebSocketHandler::handleRequest() does for a
+                        # handler of a trusted class
+                        if (request_helper.restricted_handler && cx."header-info".is_websocket_connect
+                                && cx."header-info".set_websocket_message_limit
+                                && handler.hasCallableMethod("getMaxMessageSize")) {
+                            auto size = call_object_method(handler, "getMaxMessageSize");
+                            if (size.intp() && size > 0) {
+                                cx."header-info".set_websocket_message_limit(size.toInt());
+                            }
+                        }
+
                         if (is_http3) {
                             # HTTP/3 (RFC 9220): submit CONNECT response via QUIC session
                             int session_id = cx."header-info".session_id;
@@ -8682,10 +8717,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sock_cx."header-info".ws_end_hold = ends.hold;
                         sock_cx."header-info".ws_accept_end = sub () { holder.accept(); };
                         sock_cx."header-info".ws_submit = getHandlerPoolSubmitter();
+                        # a handler of restricted code: the code of the stream's I/O that the request filter
+                        # withheld, for the server's context of the stream (qore#9161)
+                        if (request_helper.restricted_handler) {
+                            foreach hash<auto> i in (cx."header-info".pairIterator()) {
+                                if (!sock_cx."header-info".hasKey(i.key)
+                                        && AbstractStreamRequest::isServerInfoValue(i.value, True)) {
+                                    sock_cx."header-info"{i.key} = i.value;
+                                }
+                            }
+                        }
                         # the handler is started: it is responsible for the stream from here on (qore#9111)
-                        if (sockhandler.start(listener.getID(), sock_cx, sock_hdr,
+                        if (startSocketHandler(handler, request_helper, sock_cx, bool sub (hash<auto> start_cx) {
+                            return sockhandler.start(listener.getID(), start_cx, sock_hdr,
                                 request_helper.startingHandler(handoffTestArg(request_helper.handler_sock
-                                    ?? http_handler_connection_socket(s))))) {
+                                    ?? http_handler_connection_socket(s))));
+                        })) {
                             request_helper.setDedicatedExternal();
                         }
                     } catch (hash<ExceptionInfo> ex) {
@@ -8919,15 +8966,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 # the handler is started: it is responsible for the connection from here on; a
                                 # WebSocketHandler whose startAsyncWebSocketForRequest() cannot start reports it
                                 # itself (qore#9111)
-                                ? call_object_method(handler, "startAsyncWebSocketForRequest", listener.getID(), ws_cx,
-                                    ws_hdr, request_helper.handler_sock,
-                                    request_helper.startingHandler(handoffTestArg(
-                                        new HttpServer::HttpWebSocketPollOperationHandle(ws_poll_op))))
-                                : sockhandler.start(listener.getID(), ws_cx, ws_hdr,
-                                    request_helper.startingHandler(handoffTestArg(
-                                        (cx."header-info".http2 || cx."header-info".http3)
-                                            ? (request_helper.handler_sock ?? http_handler_connection_socket(s))
-                                            : http_handler_connection_socket(s)))))
+                                ? startSocketHandler(handler, request_helper, ws_cx, auto sub (hash<auto> start_cx) {
+                                    return call_object_method(handler, "startAsyncWebSocketForRequest",
+                                        listener.getID(), start_cx, ws_hdr, request_helper.handler_sock,
+                                        request_helper.startingHandler(handoffTestArg(
+                                            new HttpServer::HttpWebSocketPollOperationHandle(ws_poll_op))));
+                                })
+                                : startSocketHandler(handler, request_helper, ws_cx, bool sub (hash<auto> start_cx) {
+                                    return sockhandler.start(listener.getID(), start_cx, ws_hdr,
+                                        request_helper.startingHandler(handoffTestArg(
+                                            (cx."header-info".http2 || cx."header-info".http3)
+                                                ? (request_helper.handler_sock ?? http_handler_connection_socket(s))
+                                                : http_handler_connection_socket(s))));
+                                }))
                             && holder.isAccepted();
                         if (externally_managed) {
                             # the connection stays open after the request returns
@@ -9059,6 +9110,39 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             "end": end,
             "hold": hold,
         };
+    }
+
+    #! Starts the handler of a dedicated connection or stream with the context of the connection
+    /** A handler of restricted code gets the context without the server's values, also in start(), which its
+        subclass can override, except its own object of the listener (the handler view, as before); the server's
+        context of the connection is made current for the trusted code of its base class (HttpServerValueAccess)
+        while \a start runs (qore#9161).  Without the server's capability, the handler is started without the
+        server's context (fails closed).
+
+        @param handler the handler
+        @param request_helper the request lifecycle helper
+        @param cx the server's context of the connection
+        @param start the code that starts the handler with the context that it gets
+
+        @return the return value of \a start
+    */
+    private:internal auto startSocketHandler(AbstractHttpRequestHandler handler, RequestHelper request_helper,
+            hash<auto> cx, code start) {
+        if (!request_helper.restricted_handler) {
+            return start(cx);
+        }
+        hash<auto> start_cx = AbstractStreamRequest::withholdServerValues(cx, True);
+        # the handler's own object of the listener (HttpListener::getHandlerView(): the methods of
+        # HttpListenerInterface for its own connections only; qore#6921), which the handler gets as before
+        if (cx.listener) {
+            start_cx.listener = cx.listener;
+        }
+        if (!dispatch_capability) {
+            return start(start_cx);
+        }
+        return dispatch_capability.startHandler(handler, cx, auto sub () {
+            return start(start_cx);
+        });
     }
 
     #! Returns code that runs code on a thread of the handler pool, with the dispatch context of the async target
@@ -12436,7 +12520,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @throw URL-ENCODING-ERROR the path cannot be decoded
 
-        @since HttpServer 1.7
+        @since HttpServer 1.8
     */
     static string decodeResourcePath(string path) {
         # an encoded "?" is encoded once more, so that decoding it gives "%3F": every step is one pass over the path
@@ -12507,23 +12591,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns a masked copy of the request path without changing handler-visible path semantics
-    private string maskRequestPath(string raw_path) {
-        # Mask sensitive query values before URL decoding so an encoded '&' in
-        # a token cannot become a separator and expose the rest of the value.
-        string path = serv.maskRequestTarget(raw_path);
-        try {
-            path = decode_url(path);
-        } catch () {
-            # Keep log masking best-effort; request validation happens on the handler-visible path.
-        }
-        # the mask code can be user code, which can raise an exception for a path that it cannot process (one that is
-        # not valid in its encoding, which a regular expression substitution refuses); the request is not refused for
-        # it, and the path is not given unmasked (qore#6553)
-        try {
-            return serv.maskData(path);
-        } catch () {
-            return sprintf("<masked: request path of %d bytes>", path.size());
-        }
+    /** Sensitive query values are masked before URL decoding so an encoded '&' in a token cannot become a separator
+        and expose the rest of the value; the decoded path is masked with the server's mask of log messages (see
+        http_mask_request_path())
+    */
+    private string maskRequestPath(string raw_path, code mask_data) {
+        return http_mask_request_path(serv.maskRequestTarget(raw_path), mask_data);
     }
 
     #! Returns the controller that owns this listener's connection tokens and session attempts
@@ -12813,10 +12886,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # Process path: decode URL-encoded characters in the resource path only
         setupRequestHead(\hdr, \cx, header_info);
+        # the server's mask of log messages, also for the masked path that the request filter makes again (qore#9161)
+        code mask_data = \serv.maskData();
         cx += {
             "orig_path": hdr.path,
-            "masked_path": maskRequestPath(cx.raw_path),
+            "masked_path": maskRequestPath(cx.raw_path, mask_data),
             "query_log_mask": serv.getRequestQueryLogMasking(),
+            "mask_data": mask_data,
         };
 
         # Remove leading / if present in path
@@ -13449,10 +13525,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # whether the request's INFO messages are logged is decided for each request
         cx = cx_listener;
         setupRequestHead(\req_hdr, \cx, conn_info.header_info);
+        # the server's mask of log messages, also for the masked path that the request filter makes again (qore#9161)
+        code mask_data = \serv.maskData();
         cx += {
             "orig_path": req_hdr.path,
-            "masked_path": maskRequestPath(cx.raw_path),
+            "masked_path": maskRequestPath(cx.raw_path, mask_data),
             "query_log_mask": serv.getRequestQueryLogMasking(),
+            "mask_data": mask_data,
         };
         if (req_hdr.path =~ /^\//) {
             splice req_hdr.path, 0, 1;
@@ -14320,7 +14399,9 @@ bool sub http_handler_wants_body_streaming(AbstractHttpRequestHandler handler, b
 #! Returns the raw value with the changes that a handler made to its copy without the credentials of the request
 /** A key whose value the handler did not change keeps its raw value (with the credentials), a key that the handler
     changed or added gets the handler's value, a key that the handler removed is removed, and a key that the copy
-    did not have (a credential that was withheld) keeps its raw value (qore#7303)
+    did not have (a credential or a value of the server that was withheld) keeps its raw value (qore#7303); the header
+    information (\c "header-info") that the handler changed is merged the same way, key by key, and the ID (\c id)
+    and the raw target (\c raw_path) of the request keep their raw values (qore#9161)
 
     @param raw the raw value
     @param filtered the copy that the handler got
@@ -14329,11 +14410,40 @@ bool sub http_handler_wants_body_streaming(AbstractHttpRequestHandler handler, b
 hash<auto> sub http_merge_handler_changes(hash<auto> raw, hash<auto> filtered, hash<auto> changed) {
     hash<auto> rv = {};
     foreach string key in (keys changed) {
-        rv{key} = (filtered.hasKey(key) && changed{key} === filtered{key}) ? raw{key} : changed{key};
+        if (filtered.hasKey(key) && changed{key} === filtered{key}) {
+            rv{key} = raw{key};
+        } else if (key == "header-info" && raw{key}.typeCode() == NT_HASH && filtered{key}.typeCode() == NT_HASH
+                && changed{key}.typeCode() == NT_HASH) {
+            # the header information that the handler changed keeps the server's values that its copy did not have
+            # (its code and the credentials of the raw header fields; qore#9161)
+            hash<auto> info = {};
+            foreach string k in (keys changed{key}) {
+                info{k} = (filtered{key}.hasKey(k) && changed{key}{k} === filtered{key}{k})
+                    ? raw{key}{k}
+                    : changed{key}{k};
+            }
+            foreach string k in (keys raw{key}) {
+                if (!filtered{key}.hasKey(k)) {
+                    info{k} = raw{key}{k};
+                }
+            }
+            rv{key} = info;
+        } else {
+            rv{key} = changed{key};
+        }
     }
     foreach string key in (keys raw) {
         if (!filtered.hasKey(key)) {
             rv{key} = raw{key};
+        }
+    }
+    # the ID and the raw target of the request are the server's: the code of a handler cannot change them, as
+    # they decide which request is filtered and where the query of its paths starts (qore#9161)
+    foreach string key in ("id", "raw_path") {
+        if (raw.hasKey(key)) {
+            rv{key} = raw{key};
+        } else {
+            remove rv{key};
         }
     }
     return rv;
