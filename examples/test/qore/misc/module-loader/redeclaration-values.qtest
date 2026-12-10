@@ -45,6 +45,15 @@ class RedeclarationValuesTest inherits QUnit::Test {
             # a value that is not a number is the same as another one (qore#9159)
             "FloatNaN": ("@nan@", "@nan@", "1.0"),
             "NumberNaN": ("@nan@n", "@nan@n", "1n"),
+            # also in a list or a hash
+            "NestedNaN": ("(@nan@, {\"a\": @nan@n})", "(@nan@, {\"a\": @nan@n})", "(@nan@, {\"a\": 1n})"),
+            # NULL is not NOTHING
+            "Null": ("NULL", "NULL", "NOTHING"),
+            # values compared as === compares them: the keys of a hash in any order, a date the same instant in any
+            # time zone, 0.0 and -0.0
+            "HashKeyOrder": ("{\"a\": 1, \"b\": 2}", "{\"b\": 2, \"a\": 1}", "{\"a\": 1, \"b\": 3}"),
+            "DateZone": ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00+01:00", "2026-01-01T00:00:01Z"),
+            "NegativeZero": ("0.0", "-0.0", "1.0"),
         };
 
         #! the enums: the declaration of the required module, of an equal redeclaration (or nothing if none is
@@ -87,6 +96,8 @@ class RedeclarationValuesTest inherits QUnit::Test {
             addEnumCases(name);
         }
         addTestCase("a constant redeclared with a value known only at run time is refused", \runtimeValue());
+        addTestCase("a constant with a pseudo-method that can raise an exception is not evaluated for the comparison",
+            \notPureMethod());
         addTestCase("a version constant built from constants with val() calls redeclared identically loads",
             \versionExpressionEqual());
         addTestCase("a version constant built from constants with val() calls redeclared with another value is "
@@ -260,6 +271,23 @@ class RedeclarationValuesTest inherits QUnit::Test {
         string prefix = "VersionExpressionLiteral";
         load_module(writeVersionModules(prefix, "\"6.1.2\""));
         assertEq("6.1.2", call_function(prefix + "Mod::value"));
+    }
+
+    #! A module declares a constant again whose initializer calls a pseudo-method that is not free of exceptions
+    /** <string>::find() is flagged RET_VALUE_ONLY but not NO_DOMAIN_THROW: it is not evaluated for the comparison, so
+        the identical redeclaration cannot be compared at parse time and is refused
+    */
+    private notPureMethod() {
+        string prefix = "NotPureMethod";
+        string ns = prefix + "Ns";
+        string base_path = writeBase(prefix, ns, "public const X = \"abc\".find(\"b\");");
+        string mod = prefix + "Mod";
+        string mod_path = writeModule(mod, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(mod)
+            + sprintf("public namespace %s {\n    public const X = \"abc\".find(\"b\");\n}\n", ns));
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("constant \"X\" has already been defined in namespace "
+            "\"::%s\" by module \"%sBase\"; module \"%s\" cannot declare it again with a value that cannot be "
+            "compared at parse time", ns, prefix, mod)), \load_module(), mod_path);
+        assertNothing(get_module_hash(){mod});
     }
 
     #! Code outside a module that requires a module and declares one of its constants, enums or classes again
