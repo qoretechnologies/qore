@@ -4885,6 +4885,14 @@ table.insert(row);
                 if (!cmd)
                     throw "INSERT-OPERATOR-ERROR", sprintf("%s: unknown insert operator %y: expecting one of: %y", getDesc(), iop, im.keys());
                 v = v.arg;
+                # the name of a sequence is written into the SQL, or read by the database as a name: code whose
+                # sandbox refuses SQL text gives only a name, with an optional schema (qore#9135); the row is always
+                # the caller's data, and the immediate caller here can be a driver module that overrides the insert,
+                # so no caller is exempt
+                if ((iop == IOP_SEQ || iop == IOP_SEQ_CURRVAL) && !SandboxManager::isCallerRawSqlAllowed()) {
+                    sqlutil_check_caller_sql_fragment(NOTHING, "sql_name", v, NOTHING,
+                        sprintf("the sequence name %y of insert operator %y for column %y", v, iop, key));
+                }
                 if (cmd.arg) {
                     string at = v.type();
                     switch (cmd.arg) {

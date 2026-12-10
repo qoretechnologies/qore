@@ -220,6 +220,33 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             (new AllOptionsDbDataProvider(ds)).createChildProvider(\"t_frdp_\" + suffix, fields(),
                 {\"indexes\": {\"ix_frdp_\" + suffix: value}});
             return;
+        # the sequence names of insert operators (t_seq: a table with an integer column)
+        case \"insert iop_seq\": {
+            string sql;
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            t.insert({\"id\": iop_seq(value)}, \\sql);
+            return sql;
+        }
+        case \"insert iop_seq_currval\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            t.insert({\"id\": iop_seq(\"s_fr\")});
+            string sql;
+            t.insert({\"id\": iop_seq_currval(value)}, \\sql);
+            return sql;
+        }
+        case \"getInsertArgs make_iop\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            return sprintf(\"%y\", t.getInsertArgs({\"id\": make_iop(IOP_SEQ, value)}));
+        }
+        case \"insertWithInfo operator hash\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            return t.insertWithInfo({\"id\": {\"_iop\": IOP_SEQ, \"arg\": value}}).sql;
+        }
+        case \"bulkInsert iop_seq\": {
+            AbstractTable t = AbstractTable::getTable(ds, \"t_seq\");
+            # rows with a list of values, with the operator in every row
+            return sprintf(\"%d\", t.bulkInsert({\"id\": iop_seq(value), \"v\": (1, 2)}));
+        }
         # the template of a recursive query, whose native types are the type names of casts
         case \"recursive cast\": {
             list<auto> l = map $1.lvl, (new Table(ds, \"t_data\")).getTable().selectRows({
@@ -369,6 +396,22 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         #! the entry points of index columns
         const IndexEntries = ("makeTable index column", "addIndex column", "getAddIndexSql column");
 
+        #! names that are only a name, with an optional schema
+        const ValidSqlNames = ("s", "S_1", "_s", "s$1", "a.b", "A_1.b$2", "_._");
+
+        #! names that are not only a name
+        const InvalidSqlNames = ("", "1s", "$s", "s.", ".s", "a.b.c", "a..b", "a b", " s", "s ", "\"s\"", "\"a\".s",
+            "[s]", "`s`", "s;", "s--", "s/**/", "s'", "x'); drop table t_data; --", "s\n", "s\t", "s-1", "s#",
+            "#s", "@s", "s(1)", "nextval('s')",
+            # a Cyrillic "ѕ"
+            "ѕ",
+            # a fullwidth semicolon
+            "s；drop");
+
+        #! the entry points of the sequence names of insert operators
+        const SequenceEntries = ("insert iop_seq", "insert iop_seq_currval", "getInsertArgs make_iop",
+            "insertWithInfo operator hash", "bulkInsert iop_seq");
+
         #! index expressions
         const IndexExpressions = ("(id + 1)", "lower(id)", "id desc", "id); drop table t_data; --");
     }
@@ -388,6 +431,7 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         addTestCase("native type grammar", \nativeTypeGrammarTest());
         addTestCase("native default grammar", \nativeDefaultGrammarTest());
         addTestCase("fragment kinds", \fragmentKindsTest());
+        addTestCase("name grammar", \sqlNameGrammarTest());
         foreach string name in (("sqlite", "pgsql")) {
             string db_name = name == "sqlite" ? "SQLite" : "PostgreSQL";
             addTestCase(db_name + ": native types", \nativeTypeTest(), name);
@@ -396,6 +440,7 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             addTestCase(db_name + ": temporary tables", \tempTableTest(), name);
             addTestCase(db_name + ": data provider indexes", \dataProviderTest(), name);
             addTestCase(db_name + ": the library's own description", \libraryDescriptionTest(), name);
+            addTestCase(db_name + ": sequence names", \sequenceNameTest(), name);
             addTestCase(db_name + ": library code that sets up a table from the database", \libraryCallerTest(), name);
         }
         addTestCase("PostgreSQL: partial indexes", \partialIndexTest(), "pgsql");
@@ -424,6 +469,9 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             Datasource ds(PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL));
             ds.exec("create table t_data (id integer)");
             ds.exec("insert into t_data values (1)");
+            ds.exec("create table t_seq (id integer, v integer)");
+            ds.exec("create sequence s_fr");
+            ds.exec("create sequence \"s fr\"");
             ds.commit();
             ds.close();
         }
@@ -553,7 +601,8 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
 
     #! the kinds of the fragments
     fragmentKindsTest() {
-        assertEq(("native_type", "default_value_native"), (map $1.key, SqlFragmentKinds.pairIterator(), $1.value));
+        assertEq(("native_type", "default_value_native", "sql_name"),
+            (map $1.key, SqlFragmentKinds.pairIterator(), $1.value));
         foreach string kind in (keys SqlFragmentKinds) {
             if (!SqlFragmentKinds{kind}) {
                 assertFalse(sqlutil_sql_fragment_is_structured(kind, "id", "pgsql"), kind);
@@ -565,6 +614,48 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
         sqlutil_check_caller_sql_fragment(NOTHING, "index_where", "1 = 1", NOTHING, "x");
         sqlutil_check_caller_sql_fragment(NOTHING, "native_type", "int; drop table t_data", NOTHING, "x");
         assertEq(NOTHING, sqlutil_check_caller_sql_fragment(NOTHING, "unknown", NOTHING, NOTHING, "x"));
+    }
+
+    #! the name grammar, without a sandbox
+    sqlNameGrammarTest() {
+        foreach string n in (ValidSqlNames) {
+            assertTrue(sqlutil_sql_name_is_structured(n), sprintf("%y", n));
+            assertTrue(sqlutil_sql_fragment_is_structured("sql_name", n), sprintf("kind: %y", n));
+        }
+        foreach string n in (InvalidSqlNames) {
+            assertFalse(sqlutil_sql_name_is_structured(n), sprintf("%y", n));
+            assertFalse(sqlutil_sql_fragment_is_structured("sql_name", n, "pgsql"), sprintf("kind: %y", n));
+        }
+        # not a string
+        map assertFalse(sqlutil_sql_name_is_structured($1), sprintf("%y", $1)), (1, NOTHING, ("s",), {"s": 1},
+            <73>);
+        # at most 256 characters
+        assertTrue(sqlutil_sql_name_is_structured(strmul("s", 256)));
+        assertFalse(sqlutil_sql_name_is_structured(strmul("s", 257)));
+        assertTrue(sqlutil_sql_name_is_structured(strmul("s", 127) + "." + strmul("s", 128)));
+        assertFalse(sqlutil_sql_name_is_structured(strmul("s", 128) + "." + strmul("s", 128)));
+    }
+
+    #! the sequence names of insert operators: a name is taken, any other is refused, also where the immediate caller
+    #! of SqlUtil is library code (on PostgreSQL, the driver module, which overrides the insert, and which writes the
+    #! SQL of a bulk insert itself); SQLite has no sequences: its tables do not have the operators, and the unknown
+    #! operator is refused first, as for the host
+    sequenceNameTest(string name) {
+        checkDb(name);
+        list<hash<auto>> cases = ();
+        foreach string entry in (SequenceEntries) {
+            list<string> valid = ("s_fr",);
+            list<string> invalid = ("\"s fr\"", "x'); drop table t_data; --", "s_fr; drop table t_data");
+            if (name == "pgsql") {
+                cases += map ("entry": entry, "value": $1, "ok": True), valid;
+                # the host takes a quoted name, which a tenant that gives no SQL text cannot give
+                cases += {"entry": entry, "value": "\"s fr\"", "ok": False, "host_ok": entry !~ /currval/};
+                cases += map ("entry": entry, "value": $1, "ok": False), invalid[1..];
+            } else {
+                cases += map ("entry": entry, "value": $1, "ok": True, "host_ok": False), valid + invalid;
+            }
+        }
+        check(name, cases);
     }
 
     #! native types: every value at the first entry point, one valid and one invalid value at the others
@@ -765,6 +856,7 @@ string sub add_field(AbstractDatasource ds, string table, string field) {
             Datasource ds(cs);
             ds.exec("create table t_data (id integer)");
             ds.exec("insert into t_data values (1)");
+            ds.exec("create table t_seq (id integer, v integer)");
             ds.commit();
             ds.close();
             return cs;

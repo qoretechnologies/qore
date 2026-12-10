@@ -550,7 +550,8 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
     - the library takes the SQL fragments of the structured keys of a description that it gives (the native type and
       the native default value of a column, an index expression, the predicate of a partial index, the SQL bounds of a
       partition, the driver block and the automatic policy of a partition strategy, the native column definitions of a
-      temporary table) only in a structured form (see @ref sqlutil_sandbox_sql_fragments)
+      temporary table) and the sequence names of the insert operators of a row only in a structured form (see
+      @ref sqlutil_sandbox_sql_fragments)
 
     The structured operations of the library are not affected: the selects, inserts, updates, deletes and upserts of a
     table, the creation, alignment and dropping of a table from its description, and the record operations of the data
@@ -589,6 +590,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     |the predicate of a partial index (the \c where index option of PostgreSQL)|none: an index without a predicate|\c "status = 0"
     |the SQL bounds of a partition (\c bound_from_sql, \c bound_to_sql, \c bound_sql, \c values_sql)|none: typed bounds (\c bound_from, \c bound_to) and values (\c values)|\c "date '2026-03-01'"
     |the \c driver block and the automatic policy (\c auto) of a partition strategy|none|any
+    |the name of a sequence given to @ref SqlUtil::iop_seq() "iop_seq()" or @ref SqlUtil::iop_seq_currval() "iop_seq_currval()" in a row to insert (checked by every caller, also a mapper or a bulk operation that inserts the row of the code)|a name (sqlutil_sql_name_is_structured()): letters, digits, underscores and dollar signs, not starting with a digit or a dollar sign, with an optional schema of the same form (\c "seq_id", \c "app.seq_id")|\c "\"my seq\"" (a quoted name), \c "x'); drop table t; --", \c "a.b.c", \c "1seq"
     |a native column definition of a temporary table (\c native_type, \c default_value_native or \c driver in a column given to \c createTempTable())|none: a column with its %Qore type (\c qore_type)|also a valid type name (\c "integer")
     |the predicate (\c where) and the driver block (\c driver) of an index of a @ref DbDataProvider::DbDataProvider "DbDataProvider" table description|none: an index of fields|any
 
@@ -798,8 +800,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - code whose sandbox refuses SQL text gives the SQL fragments of a structured description (native column types and
       default values, index expressions and predicates, partition bounds and strategy driver blocks, the native
-      columns of a temporary table) only in a structured form: added
+      columns of a temporary table) and the sequence names of insert operators only in a structured form: added
       @ref SqlUtil::sqlutil_native_type_is_structured() "sqlutil_native_type_is_structured()",
+      @ref SqlUtil::sqlutil_sql_name_is_structured() "sqlutil_sql_name_is_structured()",
       @ref SqlUtil::sqlutil_native_default_is_structured() "sqlutil_native_default_is_structured()",
       @ref SqlUtil::sqlutil_sql_fragment_is_structured() "sqlutil_sql_fragment_is_structured()",
       @ref SqlUtil::sqlutil_check_caller_sql_fragment() "sqlutil_check_caller_sql_fragment()",
@@ -10025,6 +10028,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     /** The value of a kind is @ref True "True" if the kind has a structured form, which code whose sandbox refuses SQL
         text still gives (see sqlutil_sql_fragment_is_structured() and @ref sqlutil_sandbox_sql_fragments):
         - \c "native_type": the native type of a column (sqlutil_native_type_is_structured())
+        - \c "sql_name": the name of a sequence given to @ref SqlUtil::iop_seq() "iop_seq()" or
+          @ref SqlUtil::iop_seq_currval() "iop_seq_currval()" (sqlutil_sql_name_is_structured())
         - \c "default_value_native": the default value of a column with \c default_value_native
           (sqlutil_native_default_is_structured())
 
@@ -10046,6 +10051,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     public const hash<string, bool> SqlFragmentKinds = {
         "native_type": True,
         "default_value_native": True,
+        "sql_name": True,
         "index_expression": False,
         "index_where": False,
         "index_driver": False,
@@ -10205,6 +10211,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
     # array brackets at the end of a type (PostgreSQL)
     const NativeTypeArrayRegex = "(?: ?\\[[0-9]*\\])+\\z";
+    # a name, with an optional schema
+    const SqlNameRegex = "\\A[A-Za-z_][A-Za-z0-9_$]*(?:\\.[A-Za-z_][A-Za-z0-9_$]*)?\\z";
 
     # a numeric literal
     const NativeDefaultNumberRegex = "\\A[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?\\z";
@@ -10379,13 +10387,31 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         return False;
     }
 
+    #! Returns @ref True if a name that the library writes into the SQL as it is, such as the name of a sequence, is only a name (for the library)
+    /** A name is accepted if it is a string of at most 256 characters that is a name of letters, digits, underscores
+        and dollar signs that does not start with a digit or a dollar sign, with an optional schema of the same form
+        before a dot (ex: \c "seq_id", \c "app.seq_id"); quoted names, spaces and any other character are refused
+
+        @param value the name
+
+        @return @ref True if \a value is only a name, with an optional schema
+
+        @see @ref sqlutil_sandbox_sql_fragments
+
+        @since %SqlUtil 3.11.0
+    */
+    public bool sub sqlutil_sql_name_is_structured(auto value) {
+        return value.typeCode() == NT_STRING && value.size() <= 256 && regex(value, SqlNameRegex);
+    }
+
     #! Returns @ref True if an SQL fragment of a structured description has a structured form (for the library)
     /** @param kind the kind of the fragment (see SqlFragmentKinds)
         @param value the value of the fragment
         @param driver the key of the driver's options, or @ref nothing for every driver
 
-        @return @ref True for a native type that sqlutil_native_type_is_structured() accepts and a native default
-        value that sqlutil_native_default_is_structured() accepts, @ref False for any other value and for the kinds
+        @return @ref True for a native type that sqlutil_native_type_is_structured() accepts, a native default
+        value that sqlutil_native_default_is_structured() accepts and a name that sqlutil_sql_name_is_structured()
+        accepts, @ref False for any other value and for the kinds
         without a structured form
 
         @throw SQL-FRAGMENT-ERROR \a kind is not a kind of SqlFragmentKinds
@@ -10396,6 +10422,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     */
     public bool sub sqlutil_sql_fragment_is_structured(string kind, auto value, *string driver) {
         switch (kind) {
+            case "sql_name":
+                return sqlutil_sql_name_is_structured(value);
             case "native_type":
                 return sqlutil_native_type_is_structured(value, driver);
             case "default_value_native":
@@ -10410,8 +10438,9 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
     #! Throws \c DB-SANDBOX-ERROR if an SQL fragment of a structured description may not be taken from the calling code (for the library)
     /** The library writes the SQL fragments of a structured description (see SqlFragmentKinds) into the DDL as they
-        are; where it takes a description from its caller (a column, an index or a partition, a partition strategy, a
-        temporary table), it calls this function for each fragment, with its immediate caller.  When the sandboxes of
+        are, and the name of a sequence of an insert operator into the SQL of the insert; where it takes a description
+        or an insert operator from its caller (a column, an index or a partition, a partition strategy, a temporary
+        table, a sequence), it calls this function for each fragment, with its immediate caller.  When the sandboxes of
         the calling code refuse it SQL text (@ref Qore::SandboxManager::isCallerRawSqlAllowed()
         "SandboxManager::isCallerRawSqlAllowed()"), a fragment that has no structured form
         (sqlutil_sql_fragment_is_structured()) is decided as SQL text by sqlutil_check_caller_sql_text(): the code of
@@ -10439,8 +10468,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         if (SandboxManager::isCallerRawSqlAllowed() || sqlutil_sql_fragment_is_structured(kind, value, driver)) {
             return;
         }
-        sqlutil_check_caller_sql_text(NOTHING, NOTHING, caller, sprintf("%s (SQL text that is written into the DDL "
-            "as it is)", what));
+        sqlutil_check_caller_sql_text(NOTHING, NOTHING, caller, sprintf("%s (SQL text that is written into the %s "
+            "as it is)", what, kind == "sql_name" ? "SQL" : "DDL"));
     }
 
     #! Returns @ref True if a method of the library that takes SQL text may take it from its caller (for the library)

@@ -5263,6 +5263,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 string iop = iop_val."_iop";
                 hash<auto> cmd = im{iop};
                 auto arg = iop_val.arg;
+                # the name of a sequence: code whose sandbox refuses SQL text gives only a name, as for
+                # AbstractTable::insert() (qore#9135)
+                if ((iop == IOP_SEQ || iop == IOP_SEQ_CURRVAL) && !SandboxManager::isCallerRawSqlAllowed()) {
+                    sqlutil_check_caller_sql_fragment(NOTHING, "sql_name", arg, NOTHING,
+                        sprintf("the sequence name %y of insert operator %y for column %y", arg, iop, i.key));
+                }
                 if (cmd.immediate) {
                     # only an identifier is given to the operator's code, as the SQL that it returns is inserted
                     # directly into the query, as for AbstractTable::insert(); the value must match the allowed
