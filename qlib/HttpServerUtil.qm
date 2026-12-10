@@ -285,13 +285,16 @@ list<string> types = http_split_list(accept);
       are removed, its query is made again from the filtered raw query, with its values masked as the server's
       query log masking selects (\c query_log_mask: its mode and its added names; see
       @ref httpserverutil_query_log_masking).  The
-      parameters that a trusted handler parses from the query or the body
-      (such as the arguments and the \c body of a REST class, the named parameters of an RPC method (also from the
-      message body), the parameters of a GraphQL
+      parameters that a trusted handler parses from the query
+      (such as the arguments of a REST class and its \c body when it is the arguments of a request without a
+      message body, the named parameters of an RPC method of a \c GET request, the parameters of a GraphQL
       operation of a \c GET request, the query parameters of a template or of a ONE Record authorizer) are given to
       the code of a restricted %Program without them as well, and an MCP server never reads one as its session
       (@ref HttpServer::AbstractHttpRequestHandler::withholdQueryArguments() "withholdQueryArguments()",
-      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryCredentials() "withholdQueryCredentials()").  The
+      @ref HttpServer::AbstractHttpRequestHandler::withholdTargetQueryArguments() "withholdTargetQueryArguments()",
+      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryCredentials() "withholdQueryCredentials()"); a
+      declared name is a query parameter: the message body is never rewritten, and a field of the body or a named
+      parameter of an RPC call in the body that has a declared name is given as the client sent it.  The
       parameters are removed from the query of the header fields whose value is a URI as well
       (@ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders": \c Referer, \c Content-Location,
       \c Destination); a credential that the request has in another form in the value of another header field is
@@ -8376,18 +8379,19 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
     #! Returns the arguments that a handler parsed from the query of a request without the query parameters that
     #! carry the credentials of the platform, for code that gets the request filtered (qore#9161)
-    /** A handler that parses arguments from the query string of the request target (such as the arguments of a REST
-        call or the parameters of an RPC call with the \c GET method) and gives them to code that gets the request
-        filtered (see @ref httpserverutil_request_credentials) gives that code the arguments that this method returns:
-        without the arguments whose names are those of the query parameters that the trusted authenticators of the
-        handler declared
+    /** A handler that parses arguments from the query string of the request target only (such as the parameters of
+        an RPC call with the \c GET method) and gives them to code that gets the request filtered (see
+        @ref httpserverutil_request_credentials) gives that code the arguments that this method returns: without the
+        arguments whose names are those of the query parameters that the trusted authenticators of the handler
+        declared
         (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
         compared without regard to case, as the request filter removes them from the paths of the request.  The
-        names are removed from the hash given, whatever its values came from: a handler that merges the fields of the
-        message body or the path into the arguments withholds those of the declared names as well (as RestHandler
-        does for its arguments and for a body that is a hash).
+        names are removed from the hash given, so it must hold only values from the query: a declared name is a
+        query parameter, and the fields of the message body are the data of the request, which are given unchanged;
+        a handler that merges the fields of the body or the path into the arguments uses
+        withholdTargetQueryArguments(), which removes only the arguments that came from the query.
 
-        @param args the arguments parsed from the request
+        @param args the arguments parsed from the query of the request
 
         @return \a args without the arguments of the declared names
 
@@ -8406,6 +8410,62 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         hash<string, bool> withheld = map {$1.lwr(): True}, names;
         return (map {$1.key: $1.value}, args.pairIterator(), !withheld{$1.key.lwr()}) ?? {};
+    }
+
+    #! Returns the arguments of a request without those that came from the query parameters that carry the
+    #! credentials of the platform, for code that gets the request filtered (qore#9161)
+    /** For a handler that merges the query parameters of the request target with values of other sources (the
+        fields of the message body, the path) into the arguments that it gives code that gets the request filtered
+        (see @ref httpserverutil_request_credentials), such as RestHandler: an argument is removed if its name is that
+        of a parameter of the query of \a target (decoded, with the tokenizer of parse_uri_query():
+        parse_uri_query_params()) whose name is one that the trusted authenticators of the handler declared
+        (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
+        compared without regard to case.  An argument of a declared name that the query does not have (from the
+        message body, for example) is kept: a declared name is a query parameter, never a field of the body.
+
+        Without a target, or with a query that cannot be decoded, every argument of a declared name is removed, as the
+        arguments from the query cannot be told apart (fails closed).
+
+        @param target the request target whose query the arguments were parsed from (\c cx.raw_path, or a path that
+        ends with the raw query, such as \c hdr.path)
+        @param args the arguments of the request
+
+        @return \a args without the arguments from the query that have a declared name
+
+        @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read (see
+        @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
+
+        @since HttpServerUtil 1.7
+    */
+    private final *hash<auto> withholdTargetQueryArguments(*string target, *hash<auto> args) {
+        if (!args) {
+            return args;
+        }
+        *softlist<string> names = getRequestFilterOptions().platform_query_params;
+        if (!names) {
+            return args;
+        }
+        hash<string, bool> declared = map {$1.lwr(): True}, names;
+        # the names of the arguments from the query that are declared; NOTHING: every declared name (fails closed)
+        *hash<string, bool> from_query;
+        if (exists target) {
+            from_query = {};
+            int q = target.find("?");
+            if (q >= 0) {
+                try {
+                    foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(target.substr(q + 1))) {
+                        # a name with a NUL character cannot be a key of the arguments
+                        if (!param.name.contains(chr(0)) && declared{param.name.lwr()}) {
+                            from_query{param.name} = True;
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    remove from_query;
+                }
+            }
+        }
+        return (map {$1.key: $1.value}, args.pairIterator(),
+            !(declared{$1.key.lwr()} && (!exists from_query || from_query{$1.key}))) ?? {};
     }
 
     #! Returns the names of the keys of the request context that the handler adds for the code that it calls, which

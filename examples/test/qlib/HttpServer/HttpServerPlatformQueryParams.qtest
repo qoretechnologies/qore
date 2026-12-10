@@ -265,6 +265,8 @@ class TenantPostRestClass inherits AbstractRestClass {
             'seen': sort(uniq(scan(cx.body) + scan(ah))),
             'args': sort(keys ah),
             'body': cx.body.typeCode() == NT_HASH ? sort(keys cx.body) : (),
+            'arg_token': ah.token,
+            'body_token': cx.body.typeCode() == NT_HASH ? cx.body.token : NOTHING,
         }));
         return RestHandler::makeResponse(200, 'ok');
     }
@@ -1424,18 +1426,19 @@ l50Xb2GWQesIt9k5jF5IOw==
             "text": "m",
             "help": "the method of the tenant",
         },);
-        # the named parameters of a call in the message body: the code of the tenant gets them without the declared
-        # names, as for a call with the GET method
-        hash<auto> call_body = {"method": "m", "params": {"keep": 1, "token": "SECRETQB", "TOKEN": "SECRETQC"}};
+        # the named parameters of a call in the message body are the data of the call, not query parameters: the
+        # code of the tenant gets them as the client sent them, also those with a declared name, while the declared
+        # query parameter of the request target is withheld (qore#9161)
+        hash<auto> call_body = {"method": "m", "params": {"keep": 1, "token": "SECRETBA", "TOKEN": "SECRETBB"}};
         string body = kind == "json"
             ? make_json(call_body + {"jsonrpc": "2.0", "id": 1})
-            : "method: m\nparams:\n  keep: 1\n  token: SECRETQB\n  TOKEN: SECRETQC\n";
+            : "method: m\nparams:\n  keep: 1\n  token: SECRETBA\n  TOKEN: SECRETBB\n";
         hash<auto> hdrs = {"Content-Type": kind == "json" ? MimeTypeJsonRpc : MimeTypeYamlRpc};
         foreach string proto in (Protocols) {
             AbstractHttpRequestHandler h = kind == "json"
                 ? new JsonRpcHandler(platformAuth(), methods, t.callFunction("rpc_log_code"))
                 : new YamlRpcHandler(platformAuth(), methods, t.callFunction("rpc_log_code"));
-            *hash<auto> rv = call(h, proto, hdrs, NOTHING, "/probe", "POST", body);
+            *hash<auto> rv = call(h, proto, hdrs, NOTHING, "/probe?token=SECRETQA&keep=1", "POST", body);
             if (!rv) {
                 continue;
             }
@@ -1444,16 +1447,19 @@ l50Xb2GWQesIt9k5jF5IOw==
             foreach string what in ("log", "method") {
                 *string msg = (select got, $1.find(what + " ") == 0)[0];
                 assertTrue(exists msg, sprintf("%s: %s: %s", kind, proto, what));
-                assertEq((), parse_json(msg.substr(what.size() + 1)).seen, sprintf("%s: %s: %s", kind, proto, what));
+                assertEq(("SECRETBA", "SECRETBB"), parse_json(msg.substr(what.size() + 1)).seen,
+                    sprintf("%s: %s: %s", kind, proto, what));
             }
         }
     }
 
     restBodyTest() {
         Program t = tenantProgram();
-        # one rule: a REST class of the tenant gets no argument and no body field with a declared name, whatever it
-        # came from (the query or the message body), also from a body read after the dispatch (chunked)
-        string body = make_json({"token": "SECRETQB", "Token": "SECRETQC", "keep": 1});
+        # a declared name is a query parameter: a REST class of the tenant gets no argument from a declared query
+        # parameter, and the message body as received, also its fields with a declared name, which are given in the
+        # arguments too: where the query parameter of a name was withheld, with the value of the body (also for a
+        # body read after the dispatch: chunked) (qore#9161)
+        string body = make_json({"token": "SECRETBA", "Token": "SECRETBB", "keep": 1});
         foreach bool chunked in (False, True) {
             foreach string proto in (Protocols) {
                 if (chunked && proto != "h1") {
@@ -1467,16 +1473,80 @@ l50Xb2GWQesIt9k5jF5IOw==
                     continue;
                 }
                 assertEq(200, rv.code, sprintf("%s: chunked %y", proto, chunked));
-                assertEq({"seen": (), "args": ("keep",), "body": ("keep",)},
-                    parse_json(t.callFunction("take", HangGuard)), sprintf("%s: chunked %y", proto, chunked));
+                assertEq({
+                    "seen": ("SECRETBA", "SECRETBB"),
+                    "args": ("Token", "keep", "token"),
+                    "body": ("Token", "keep", "token"),
+                    "arg_token": "SECRETBA",
+                    "body_token": "SECRETBA",
+                }, parse_json(t.callFunction("take", HangGuard)), sprintf("%s: chunked %y", proto, chunked));
             }
+        }
+        # a body field of a declared name without the query parameter: given in the body and in the arguments
+        foreach string proto in (Protocols) {
+            RestHandler rh(platformAuth());
+            rh.addClass(t.callFunction("post_rest_class"));
+            *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, "keep=2", NOTHING,
+                "POST", make_json({"token": "SECRETBA"}));
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, "no query parameter: " + proto);
+            assertEq({
+                "seen": ("SECRETBA",),
+                "args": ("keep", "token"),
+                "body": ("token",),
+                "arg_token": "SECRETBA",
+                "body_token": "SECRETBA",
+            }, parse_json(t.callFunction("take", HangGuard)), "no query parameter: " + proto);
+        }
+        # a request without a message body has its arguments as its body: without the declared query parameter
+        foreach string proto in (Protocols) {
+            RestHandler rh(platformAuth());
+            rh.addClass(t.callFunction("post_rest_class"));
+            *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson}, Query, NOTHING, "POST");
+            if (!rv) {
+                continue;
+            }
+            assertEq(200, rv.code, "no body: " + proto);
+            assertEq({"seen": (), "args": ("keep",), "body": ("keep",), "arg_token": NOTHING, "body_token": NOTHING},
+                parse_json(t.callFunction("take", HangGuard)), "no body: " + proto);
+        }
+        # an argument of the path of a declared name (from a trusted schema validator) is not a query parameter:
+        # given when the query does not have the name; where the query has it, it is withheld with the parameter
+        foreach hash<auto> i in ({"query": "keep=1", "seen": ("SECRETPA",), "args": ("keep", "token")},
+                {"query": Query, "seen": (), "args": ("keep",)}) {
+            foreach string proto in (Protocols) {
+                RestHandler rh(platformAuth(), new PathArgsValidator());
+                rh.addClass(t.callFunction("rest_class"));
+                *hash<auto> rv = call(rh, proto, {"Accept": MimeTypeJson}, i.query);
+                if (!rv) {
+                    continue;
+                }
+                assertEq(200, rv.code, sprintf("path argument: %s: %s", i.query, proto));
+                assertEq({"seen": i.seen, "args": i.args}, parse_json(t.callFunction("take", HangGuard)),
+                    sprintf("path argument: %s: %s", i.query, proto));
+            }
+        }
+        # a REST call that trusted code makes (handleExternalRequest()): the query of its path is the query
+        {
+            RestHandler rh(platformAuth());
+            rh.addClass(t.callFunction("post_rest_class"));
+            rh.handleExternalRequest("POST", "probe?token=SECRETQA&TOKEN=SECRETQB&keep=1", {"token": "SECRETBA"});
+            assertEq({
+                "seen": ("SECRETBA",),
+                "args": ("keep", "token"),
+                "body": ("token",),
+                "arg_token": "SECRETBA",
+                "body_token": "SECRETBA",
+            }, parse_json(t.callFunction("take", HangGuard)), "external");
         }
         # without a declaration, the body is given as received
         RestHandler open();
         open.addClass(t.callFunction("post_rest_class"));
         assertEq(200, call(open, "h1", {"Accept": MimeTypeJson, "Content-Type": MimeTypeJson}, "keep=1", NOTHING,
             "POST", body).code);
-        assertEq(("SECRETQB", "SECRETQC"), parse_json(t.callFunction("take", HangGuard)).seen, "no declaration");
+        assertEq(("SECRETBA", "SECRETBB"), parse_json(t.callFunction("take", HangGuard)).seen, "no declaration");
     }
 }
 
@@ -1525,6 +1595,16 @@ class ParentRestClass inherits AbstractRestClass {
 
     *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
         return name == "sub" ? sub_class : NOTHING;
+    }
+}
+
+#! a trusted schema validator that gives a path argument with a declared name
+class PathArgsValidator inherits NullRestSchemaValidator {
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        hash<RestRequestServerInfo> rv = NullRestSchemaValidator::parseRequestImpl(method, path, http_body, \headers);
+        rv.path_args = {"token": "SECRETPA"};
+        return rv;
     }
 }
 
