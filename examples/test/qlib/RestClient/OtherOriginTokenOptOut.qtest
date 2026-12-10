@@ -1,0 +1,267 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the OAuth2 token requests of REST clients to a token endpoint of another origin, with the verification opt-outs and the CA file of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A verification opt-out of a REST client applies only to the origin of the client: an OAuth2 token request to a
+    token endpoint of another origin verifies its server, so that the client secret is never sent to a server that
+    is not verified (qore#9124).  The blocking and the non-blocking token requests of RestClient and RestClientIo are
+    checked with a token endpoint whose certificate is issued by a CA of its own, which the process does not trust:
+    the request is refused without reaching the endpoint, and reaches it with the CA file of the endpoint.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class OtherOriginTokenOptOutTest
+
+#! The API server: answers every request
+class ApiHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The token endpoint (\c /token): counts the token requests that reach it; other paths are answered as by the API
+#! server
+class TokenHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path !~ /^\/?token/) {
+            return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+        }
+        hits.inc();
+        return makeResponse(200, make_json({"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}),
+            {"Content-Type": MimeTypeJson});
+    }
+}
+
+class OtherOriginTokenOptOutTest inherits QUnit::Test {
+    private {
+        #! the API server of the clients
+        *TlsClientOptionsServer api;
+        #! the token endpoint, on another origin, with a certificate of another CA
+        *TlsClientOptionsServer tok;
+        TokenHandler token_handler();
+    }
+
+    constructor() : QUnit::Test("other origin token opt-out", "1.0") {
+        addTestCase("RestClient: the blocking token request", \restClientBlocking());
+        addTestCase("RestClient: the non-blocking token request", \restClientPoll());
+        addTestCase("RestClientIo: the blocking token request", \restClientIoBlocking());
+        addTestCase("RestClientIo: the non-blocking token request", \restClientIoPoll());
+        addTestCase("RestClientIo: a shared manager bound to TLS credentials", \restClientIoBound());
+        addTestCase("a token endpoint on the origin of the client keeps the opt-out", \sameOrigin());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            api = new TlsClientOptionsServer(new ApiHandler(), MimeTypeJson);
+            tok = new TlsClientOptionsServer(token_handler, MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete api;
+        delete tok;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the OAuth2 options of a client of the API server with the token endpoint on another origin
+    private hash<auto> oauth2Options(*string token_url) {
+        return {
+            "url": api.url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "client-secret",
+            "oauth2_token_url": token_url ?? (tok.url + "/token"),
+        };
+    }
+
+    #! the verification opt-outs of RestClient (HTTPClient takes only ssl_verify_cert)
+    private list<hash<auto>> restClientOptOuts() {
+        return ({"ssl_verify_cert": False}, {"ssl_verify_cert": "no"});
+    }
+
+    #! the verification opt-outs of RestClientIo
+    private list<hash<auto>> restClientIoOptOuts() {
+        return (
+            {"ssl_verify_cert": False},
+            {"accept_all_certs": True},
+            {"ssl_verify_mode": SSL_VERIFY_NONE},
+        );
+    }
+
+    #! Checks that the token request fails in the TLS handshake with the token endpoint, which it does not reach
+    private refused(code call, string what) {
+        int hits = token_handler.hits.getCount();
+        # the failure is checked outside the try block, whose regular expression could match its message
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            string msg = sprintf("%s: %s: %s", what, ex.err, ex.desc);
+            assertRegex("certificate verify failed", ex.desc + " " + (ex.arg.desc ?? ""), msg);
+        }
+        assertFalse(reached, what + ": the token request was made to an unverified server");
+        assertEq(hits, token_handler.hits.getCount(), what + ": the token endpoint was not reached");
+    }
+
+    #! Checks that the token request reaches the token endpoint
+    private accepted(code call, string what) {
+        int hits = token_handler.hits.getCount();
+        call();
+        assertEq(hits + 1, token_handler.hits.getCount(), what + ": the token endpoint was reached");
+    }
+
+    private auto runPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        return op.getOutput();
+    }
+
+    restClientBlocking() {
+        checkPki();
+        foreach hash<auto> optout in (restClientOptOuts()) {
+            string what = sprintf("%y", optout);
+            {
+                RestClient rc(oauth2Options() + optout, True);
+                # premise: the opt-out applies to the client's own origin
+                rc.setToken("Bearer", "x");
+                assertEq(True, rc.get("/").body.ok, what + ": own origin");
+                refused(\rc.getNewToken(), what);
+                # the client's URL is unchanged
+                assertEq(api.url, rc.getURL(), what);
+            }
+            RestClient rc(oauth2Options() + optout + {"ssl_ca_file": tok.pki.ca_file}, True);
+            accepted(\rc.getNewToken(), what + " with the CA file of the token endpoint");
+            assertEq("tok", rc.getToken(), what);
+            assertEq(api.url, rc.getURL(), what);
+        }
+    }
+
+    restClientPoll() {
+        checkPki();
+        foreach hash<auto> optout in (restClientOptOuts()) {
+            string what = sprintf("%y", optout);
+            {
+                RestClient rc(oauth2Options() + optout, True);
+                refused(sub () { runPoll(rc.startOAuth2PollSendRecv()); }, what);
+            }
+            RestClient rc(oauth2Options() + optout + {"ssl_ca_file": tok.pki.ca_file}, True);
+            accepted(sub () {
+                hash<auto> out = runPoll(rc.startOAuth2PollSendRecv());
+                assertEq(200, out.code, what);
+            }, what + " with the CA file of the token endpoint");
+        }
+    }
+
+    restClientIoBlocking() {
+        checkPki();
+        foreach hash<auto> optout in (restClientIoOptOuts()) {
+            string what = sprintf("%y", optout);
+            {
+                RestClientIo rcio(oauth2Options() + optout + {"skip_login": True});
+                on_exit rcio.close();
+                refused(sub () { rcio.restGet("/api"); }, what);
+            }
+            RestClientIo rcio(oauth2Options() + optout + {"skip_login": True, "ssl_ca_file": tok.pki.ca_file});
+            on_exit rcio.close();
+            accepted(sub () { assertEq(True, rcio.restGet("/api").body.ok, what); },
+                what + " with the CA file of the token endpoint");
+        }
+    }
+
+    restClientIoPoll() {
+        checkPki();
+        foreach hash<auto> optout in (restClientIoOptOuts()) {
+            string what = sprintf("%y", optout);
+            code poll = auto sub (RestClientIo rcio) {
+                hash<auto> h = rcio.startOAuth2PollRefreshToken();
+                on_exit h.rcio.close();
+                hash<auto> r = h.rcio.doRequestRawAsyncWithNotifier("POST", h.path, h.headers, h.body,
+                    new EventNotifier());
+                return r.future.get();
+            };
+            {
+                RestClientIo rcio(oauth2Options() + optout + {"skip_login": True});
+                on_exit rcio.close();
+                refused(sub () { poll(rcio); }, what);
+            }
+            RestClientIo rcio(oauth2Options() + optout + {"skip_login": True, "ssl_ca_file": tok.pki.ca_file});
+            on_exit rcio.close();
+            accepted(sub () { poll(rcio); }, what + " with the CA file of the token endpoint");
+        }
+    }
+
+    restClientIoBound() {
+        checkPki();
+        foreach hash<auto> optout in (({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE})) {
+            string what = sprintf("%y", optout);
+            HttpClientConnectionManager bound(cast<hash<HttpClientConnectionManagerOptions>>({
+                "origin_tls_credentials": <HttpClientOriginTlsCredentials>{
+                    "url": api.url,
+                    "additional_origins": (tok.url,),
+                    "cert": new SSLCertificate(api.client_cert),
+                    "key": new SSLPrivateKey(api.client_key),
+                },
+            } + optout));
+            on_exit bound.closeAll();
+            RestClientIo rcio(oauth2Options() + {"skip_login": True}, bound);
+            int hits = token_handler.hits.getCount();
+            foreach hash<auto> c in ({"what": "blocking", "call": sub () { rcio.restGet("/api"); }},
+                    {"what": "non-blocking", "call": sub () { rcio.startOAuth2PollRefreshToken(); }}) {
+                string msg = what + ": " + c.what;
+                bool reached = False;
+                try {
+                    c.call();
+                    reached = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("OAUTH2-ERROR", ex.err, msg + ": " + ex.desc);
+                    assertRegex("unverified server", ex.desc, msg);
+                }
+                assertFalse(reached, msg + ": the token request was made through the manager's opt-out");
+            }
+            assertEq(hits, token_handler.hits.getCount(), what + ": the token endpoint was not reached");
+        }
+    }
+
+    sameOrigin() {
+        checkPki();
+        # the token endpoint on the origin of the client: the opt-out applies to it
+        foreach hash<auto> optout in (restClientOptOuts()) {
+            RestClient rc(oauth2Options(tok.url + "/token") + optout + {"url": tok.url}, True);
+            accepted(\rc.getNewToken(), sprintf("RestClient %y", optout));
+        }
+        foreach hash<auto> optout in (restClientIoOptOuts()) {
+            RestClientIo rcio(oauth2Options(tok.url + "/token") + optout + {"url": tok.url, "skip_login": True});
+            on_exit rcio.close();
+            accepted(sub () { rcio.restGet("/api"); }, sprintf("RestClientIo %y", optout));
+        }
+    }
+}

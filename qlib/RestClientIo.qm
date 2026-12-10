@@ -227,6 +227,11 @@ resp = rc.restGet("/api/data");
     - a verification opt-out of the client applies only to the origin of the original request of a redirect chain:
       the server of a redirect target of another origin is verified, in every request API
       (@ref restclientio_redirects; <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the blocking OAuth2 token request to a token endpoint of another origin is made as the non-blocking one, with
+      a client whose TLS options are those that @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
+      gives that origin, and a token request to another origin through a shared connection manager that is bound to
+      TLS credentials and turns off TLS verification is refused with \c OAUTH2-ERROR: the client secret is never sent
+      to a server that is not verified (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Main namespace for the RestClientIo module
@@ -4306,16 +4311,50 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Return a RestClientIo pointing at the token endpoint plus the request
             # parameters. The caller starts the connection async and submits the
             # request once the connection is ready — fully event-driven.
+            RestClientIo token_client = getOAuth2TokenClient(base_url_str,
+                has_alt_token_url && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+            return {
+                "rcio": token_client,
+                "path": req_path,
+                "headers": auth_hdr,
+                "body": body_str,
+            };
+        }
+
+        #! Returns the client of a token request to the given origin
+        /** @param base_url_str the origin of the token endpoint
+            @param signer_header the name of the header of the signature of the request, if any
+
+            @return the client of the token request: on the connection manager of this client if it is bound to TLS
+            credentials, or else on a manager of its own, with the TLS options of this client for the origin of the
+            token endpoint (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"), which gives
+            another origin the trust options of this client and verifies its server (qore#9124); it does not follow
+            redirects
+
+            @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the connection manager of this client is bound to TLS
+            credentials and the token endpoint is on an origin that they are not bound to
+            @throw OAUTH2-ERROR the connection manager of this client is bound to TLS credentials and turns off the
+            verification of the server's TLS certificate, and the token endpoint is on another origin than this client
+        */
+        private:internal RestClientIo getOAuth2TokenClient(string base_url_str, *string signer_header) {
             *HttpClientIo::HttpClientConnectionManager token_mgr;
             if (mgr.hasBoundTlsCredentials()) {
                 mgr.checkTlsCredentialOrigin(base_url_str);
+                # the verification opt-out of the manager applies only to the origin of this client: the client secret
+                # is not sent to a server of another origin that is not verified (qore#9124)
+                if (mgr.hasTlsVerificationOptOut() && !HttpRedirectFollower::isSameOrigin(url, base_url_str)) {
+                    throw "OAUTH2-ERROR", "the OAuth2 token endpoint is on another origin than the client, and the "
+                        "connection manager of the client, which is bound to TLS credentials, turns off the "
+                        "verification of the server's TLS certificate (accept_all_certs, or an ssl_verify_mode without "
+                        "SSL_VERIFY_PEER): the token request is not made to an unverified server";
+                }
                 token_mgr = mgr;
             }
             # the token endpoint is reached with the TLS verification and trust options of this client; without them,
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
-            if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
-                token_opts.sensitive_headers = (alt_token_signer_header,);
+            if (signer_header) {
+                token_opts.sensitive_headers = (signer_header,);
             }
             if (!token_mgr) {
                 # the pinned certificate is that of the client's server, the client's own or that of a shared
@@ -4339,12 +4378,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (token_mgr) {
                 token_client.setConnectionManagerOwner(mgr_owner);
             }
-            return {
-                "rcio": token_client,
-                "path": req_path,
-                "headers": auth_hdr,
-                "body": body_str,
-            };
+            return token_client;
         }
 
         #! Updates the stored OAuth2 token from a parsed token response
@@ -6112,7 +6146,20 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(has_alt_token_url
                 && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
             req_opts.max_redirects = 0;
-            hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
+            hash<auto> raw;
+            if (HttpRedirectFollower::isSameOrigin(url, base_url)) {
+                raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
+            } else {
+                # a token endpoint on another origin is reached as by the non-blocking token request, with a client
+                # whose TLS options are those of this client for that origin: the verification opt-out of this client
+                # does not apply to it, and the client secret is not sent to an unverified server (qore#9124)
+                RestClientIo token_client = getOAuth2TokenClient(base_url, has_alt_token_url && alt_token_signer
+                    && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+                # a client with a manager of its own closes its connections; one on the shared manager does nothing
+                on_exit token_client.close();
+                raw = token_client.getConnectionManager().request(base_url, "POST", req_path, hdr, body, NOTHING,
+                    True, req_opts);
+            }
 
             # Check for errors
             if (raw.status_code >= 300) {

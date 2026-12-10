@@ -242,6 +242,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     client: it fails with \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and can be started again when that request has
     ended, so that an event loop is never blocked for as long as another thread's request can take.
 
+    A verification opt-out of a client (\c ssl_verify_cert @ref False "False", and for
+    @ref restclientiointro "RestClientIo" also \c accept_all_certs or an \c ssl_verify_mode without
+    \c SSL_VERIFY_PEER) applies only to the origin of the client: the token requests to a token endpoint of another
+    origin, blocking and non-blocking, are made with a client of their own, with the TLS options that
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin (the trust options of
+    the client, and verification), so that the client secret is never sent to a server that is not verified; a
+    RestClientIo token request to another origin through a shared connection manager that is bound to TLS
+    credentials and turns off TLS verification is refused with \c OAUTH2-ERROR
+    (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -284,6 +294,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       whatever the process-wide TLS verification mode when the client has a pin or a verification setting; a client
       that relied on its opt-out for another origin (a token endpoint, a second service of a provider, an upload host)
       gives that origin's CA with \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the OAuth2 token requests of a client with \c ssl_verify_cert @ref False "False" (blocking and non-blocking)
+      to a token endpoint of another origin are made with a client of their own, with the TLS options that
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin, so that the client
+      secret is never sent to a server that is not verified
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
@@ -5762,9 +5777,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
+        # a token endpoint on another origin is reached with a client of its own if this client opts out of TLS
+        # verification, which does not apply to another origin (qore#9124)
+        *RestClient token_client;
         # check if the path is a URL
         if (path =~ /^https?:\/\//i) {
-            setURL(path);
+            token_client = getOtherOriginTokenClient(getURL(), path);
+            if (!token_client) {
+                setURL(path);
+            }
             path = "";
         }
 
@@ -5777,7 +5798,45 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "hdr": auth_hdr,
             });
         }
-        return startPollSendRecv("POST", path, request_body, auth_hdr);
+        return token_client
+            ? token_client.startPollSendRecv("POST", path, request_body, auth_hdr)
+            : startPollSendRecv("POST", path, request_body, auth_hdr);
+    }
+
+    #! Returns a client for a token request to another origin if this client opts out of TLS verification
+    /** The verification opt-out of this client (\c ssl_verify_cert @ref False "False") applies only to its own origin:
+        a token endpoint of another origin is reached with a client of its own, with the TLS options of this client for
+        that origin (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()": the trust options, and
+        verification), so that the client secret is never sent to a server that is not verified (qore#9124)
+
+        @param orig_url the URL of this client
+        @param token_url the URL of the token endpoint
+
+        @return a client for the token request, which does not follow redirects, or @ref nothing if the token endpoint
+        is on the origin of this client or this client does not opt out of TLS verification: the token request is
+        then made with this client
+    */
+    private:internal *RestClient getOtherOriginTokenClient(string orig_url, string token_url) {
+        if (!exists saved_opts.ssl_verify_cert || rest_tls_bool_option("ssl_verify_cert", saved_opts.ssl_verify_cert)
+                || HttpRedirectFollower::isSameOrigin(orig_url, token_url)) {
+            return;
+        }
+        # the TLS options of this client for the origin of the token endpoint
+        hash<auto> opts = rest_tls_options_for_url(saved_opts, orig_url, token_url) + {
+            "url": token_url,
+            "data": "url",
+            "max_redirects": 0,
+            "timeout": getTimeout(),
+            "connect_timeout": getConnectTimeout(),
+        };
+        if (*string proxy = getProxyURL()) {
+            opts.proxy = proxy;
+        }
+        if (sensitive_headers) {
+            opts.sensitive_headers = keys sensitive_headers;
+        }
+        # tls-options: none - the token endpoint of another origin, with the TLS options of rest_tls_options_for_url()
+        return new RestClient(opts, True);
     }
 
     #! Perform OAuth2 authentication
@@ -5842,6 +5901,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # use oauth2_alt_token_url if it's set
         string oauth2_token_url = oauth2_alt_token_url ?? self.oauth2_token_url;
         bool set_url = oauth2_token_url =~ /^https?:\/\//i;
+        # a token endpoint on another origin is reached with a client of its own if this client opts out of TLS
+        # verification, which does not apply to another origin (qore#9124)
+        *RestClient token_client = set_url ? getOtherOriginTokenClient(orig_url, oauth2_token_url) : NOTHING;
+        if (token_client) {
+            set_url = False;
+        }
         # set the full URL if the token URL is possibly on another server
         if (set_url) {
             setURL(oauth2_token_url);
@@ -5858,6 +5923,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         setSerialization("url");
 
         # make the authorization call
+        if (token_client) {
+            return gotOAuth2LoginInfo(doOAuth2LoginRequestIntern("/", login, \info, oauth2_token_url, token_client),
+                refresh);
+        }
         return gotOAuth2LoginInfo(doOAuth2LoginRequest(set_url ? "/" : oauth2_token_url, login, \info,
             set_url ? oauth2_token_url : NOTHING), refresh);
     }
@@ -5867,6 +5936,19 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private hash<auto> doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info,
             *string real_url) {
+        return doOAuth2LoginRequestIntern(url, login, \info, real_url);
+    }
+
+    #! Returns the deserialized response body of an OAuth2 authorization / token request, made with the given client
+    /** @param url the request path, or the URL of the token endpoint
+        @param login the form arguments of the request
+        @param info the information of the request and the response
+        @param real_url the URL of the token endpoint, for the log messages
+        @param token_client the client of a token endpoint of another origin (see getOtherOriginTokenClient()), or
+        @ref nothing to make the request with this client
+    */
+    private:internal hash<auto> doOAuth2LoginRequestIntern(string url, hash<auto> login,
+            *reference<hash<auto>> info, *string real_url, *RestClient token_client) {
         on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers are logged with their credentials redacted
@@ -5893,6 +5975,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 hdr.Authorization = "Basic " + sprintf("%s:", oauth2_client_secret).toBase64();
                 login -= ("client_id", "client_secret");
             }
+        }
+        if (token_client) {
+            return token_client.doRequestIntern("POST", url, login, \info, NOTHING, hdr, NOTHING,
+                as.alt_token_signer_header, as.alt_token_signer, True).body;
         }
         return RestClient::doRequestIntern("POST", url, login, \info, NOTHING, hdr, NOTHING,
             as.alt_token_signer_header, as.alt_token_signer, True).body;
