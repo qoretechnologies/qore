@@ -55222,6 +55222,101 @@ static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, Ru
     size_t pos = q_find_last_path_sep_windows(**path);
     return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
 }
+
+namespace {
+//! State for waiting on QoreVarInfo::evalInit() phase 2 (a thread contending on an in-progress static var init)
+struct QoreDbgStaticVarInitPhase2Wait {
+    std::mutex m;
+    std::condition_variable cv;
+    const void* target_var = nullptr;
+    bool armed = false;
+    bool reached = false;
+    bool cancelled = false;
+};
+
+// never destroyed: process teardown may still observe static init hooks (qore#8458)
+static QoreNeverDestroyed<QoreDbgStaticVarInitPhase2Wait> static_var_init_phase2_wait_storage;
+QoreDbgStaticVarInitPhase2Wait& static_var_init_phase2_wait = static_var_init_phase2_wait_storage.value;
+
+static void dbg_static_var_init_phase2_hook(const void* var, int phase) {
+    if (phase != 2) {
+        return;
+    }
+    std::lock_guard<std::mutex> lg(static_var_init_phase2_wait.m);
+    if (static_var_init_phase2_wait.armed && static_var_init_phase2_wait.target_var == var
+        && !static_var_init_phase2_wait.reached) {
+        static_var_init_phase2_wait.reached = true;
+        static_var_init_phase2_wait.cv.notify_all();
+    }
+}
+}
+
+//! Debug-only: arms a deterministic wait for phase 2 of QoreVarInfo::evalInit() on a specific class static variable
+/** Phase 2 fires after a contending thread has read init_runs and failed init_gate.tryEnter(), immediately before
+    blocking on init_gate.enter() (qore#7880, qore#8138, qore#9112).  DEBUG builds only.
+*/
+static QoreValue f_dbg_static_var_init_arm_wait(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreStringValueHelper class_name(get_param_value(params, 1));
+    QoreStringValueHelper var_name(get_param_value(params, 2));
+    const QoreClass* qc = pgm->findClass(class_name->c_str(), xsink);
+    if (*xsink || !qc) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-STATIC-VAR-INIT-ERROR", "class '%s' not found", class_name->c_str());
+        }
+        return QoreValue();
+    }
+    const void* target = qore_class_private::get(*qc)->vars.find(var_name->c_str());
+    if (!target) {
+        xsink->raiseException("DBG-STATIC-VAR-INIT-ERROR", "static variable '%s::%s' not found",
+            class_name->c_str(), var_name->c_str());
+        return QoreValue();
+    }
+    {
+        std::lock_guard<std::mutex> lg(static_var_init_phase2_wait.m);
+        static_var_init_phase2_wait.target_var = target;
+        static_var_init_phase2_wait.armed = true;
+        static_var_init_phase2_wait.reached = false;
+        static_var_init_phase2_wait.cancelled = false;
+    }
+    qore_static_var_init_hook.store(&dbg_static_var_init_phase2_hook, std::memory_order_release);
+    return QoreValue();
+}
+
+//! Debug-only: disarms the static variable init phase-2 wait and wakes any waiter; DEBUG builds only
+static QoreValue f_dbg_static_var_init_disarm_wait(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    void (*expected)(const void*, int) = &dbg_static_var_init_phase2_hook;
+    qore_static_var_init_hook.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    {
+        std::lock_guard<std::mutex> lg(static_var_init_phase2_wait.m);
+        static_var_init_phase2_wait.target_var = nullptr;
+        static_var_init_phase2_wait.armed = false;
+        static_var_init_phase2_wait.cancelled = true;
+    }
+    static_var_init_phase2_wait.cv.notify_all();
+    return QoreValue();
+}
+
+//! Debug-only: waits up to timeout_ms for phase 2 of the armed static variable init; returns True if reached; DEBUG only
+static QoreValue f_dbg_static_var_init_wait_phase2(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    std::unique_lock<std::mutex> ul(static_var_init_phase2_wait.m);
+    auto pred = [] {
+        return static_var_init_phase2_wait.reached || static_var_init_phase2_wait.cancelled
+            || !static_var_init_phase2_wait.armed;
+    };
+    if (timeout_ms <= 0) {
+        static_var_init_phase2_wait.cv.wait(ul, pred);
+    } else {
+        static_var_init_phase2_wait.cv.wait_for(ul, std::chrono::milliseconds(timeout_ms), pred);
+    }
+    return static_var_init_phase2_wait.reached;
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -57167,6 +57262,13 @@ void init_debug_functions(QoreNamespace& qns) {
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
+    qns.addBuiltinVariant("dbg_static_var_init_arm_wait", f_dbg_static_var_init_arm_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "class_name", stringTypeInfo, QORE_PARAM_NO_ARG, "var_name");
+    qns.addBuiltinVariant("dbg_static_var_init_disarm_wait", f_dbg_static_var_init_disarm_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_static_var_init_wait_phase2", f_dbg_static_var_init_wait_phase2, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
 #endif
 }
 
