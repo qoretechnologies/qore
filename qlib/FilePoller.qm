@@ -85,7 +85,7 @@ module FilePoller {
 %allow-weak-references
 
 %requires Util
-%requires DataProvider
+%requires DataProvider >= 3.14
 
 /** @mainpage FilePoller Module
 
@@ -192,6 +192,8 @@ module FilePoller {
     @section file_poller_relnotes FilePoller Release Notes
 
     @subsection file_poller_2_1 FilePoller v2.1
+    - the \c FILEPOLLER-CONSTRUCTOR-ERROR for an unknown option describes an option name that is not valid in its
+      encoding instead of giving its invalid bytes; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - a host can close a poller and know when its last file event has returned: each start is registered with the
       host's \c "register_producer_close" capability (see @ref filepoller_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
@@ -570,8 +572,8 @@ public class FilePoller {
                 }
 
                 default:
-                    throw "FILEPOLLER-CONSTRUCTOR-ERROR", sprintf("unknown option %y; known options: %y", h.key,
-                        Options);
+                    throw "FILEPOLLER-CONSTRUCTOR-ERROR", sprintf("unknown option %s; known options: %y",
+                        DataProvider::AbstractDataProvider::getErrorName(h.key), Options);
             }
         }
         if (cap) {

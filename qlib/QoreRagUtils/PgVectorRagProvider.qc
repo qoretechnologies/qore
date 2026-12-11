@@ -145,11 +145,16 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         ds = config.options.datasource;
 
         distance = config.options.distance ?? "cosine";
-        *string op = DistanceOps{distance};
+        # a name that is not valid in its encoding is no distance: looking it up would raise
+        # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate, and "%y" would write the bytes of an
+        # invalid UTF-8 string
+        bool valid_distance = distance.isEncodingValid();
+        *string op = valid_distance ? DistanceOps{distance} : NOTHING;
         if (!op) {
             throw "VECTOR-STORE-CONFIG-ERROR",
-                sprintf("PgVectorRagProvider 'options.distance' must be one of %y, got %y",
-                    keys DistanceOps, distance);
+                sprintf("PgVectorRagProvider 'options.distance' must be one of %y, got %s",
+                    keys DistanceOps, valid_distance ? sprintf("%y", distance)
+                        : "a string that is not valid in its encoding");
         }
         distance_op = op;
 

@@ -57,9 +57,10 @@ public namespace ReinjectedNoOriginFunctionNs {
 
     A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
     adds no export.  A Program does not export the classes, constants, enums, hashdecls, typedefs and functions that
-    it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A
-    declaration of another module, or a module's declaration that code outside a module makes again, is a duplicate,
-    and the parse fails.
+    it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A class,
+    constant or enum of another module, or a module's class, constant or enum that code outside a module makes
+    again, is kept as well, and the redeclaration adds no export (qore#9136); such a typedef is a duplicate, and the
+    parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -163,23 +164,22 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         });
         addTestCase("the run-time merge of a namespace keeps the marking of inherited constants",
             \runtimeMergeInherited());
-        addTestCase("another module that declares an inherited class is refused", sub () {
-            otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
-                "class 'C' has already been defined");
+        addTestCase("another module that declares an inherited class keeps it without an export", sub () {
+            otherModuleKept("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
+                "C::Origin");
         });
-        addTestCase("another module that declares an inherited constant is refused", sub () {
-            otherModuleDuplicate("Constant", "public const Origin = \"%s\";\n",
-                "constant \"Origin\" has already been defined");
+        addTestCase("another module that declares an inherited constant keeps it without an export", sub () {
+            otherModuleKept("Constant", "public const Origin = \"%s\";\n", "Origin");
         });
-        addTestCase("another module that declares an inherited enum is refused", sub () {
-            otherModuleDuplicate("Enum", "public enum Origin : string {\n    Value = \"%s\",\n}\n",
-                "enum 'Origin' has already been defined");
+        addTestCase("another module that declares an inherited enum keeps it without an export", sub () {
+            otherModuleKept("Enum", "public enum Origin : string {\n    Value = \"%s\",\n}\n", "Origin::Value");
         });
         addTestCase("another module that declares an inherited typedef is refused", sub () {
             otherModuleDuplicate("Typedef", "# origin %s\npublic typedef Origin = list<string>;\n",
                 "typedef 'Origin' has already been defined");
         });
-        addTestCase("code outside a module that declares inherited declarations is refused", \nonModuleDuplicate());
+        addTestCase("code outside a module that declares inherited declarations keeps them or is refused",
+            \nonModuleRedeclaration());
         addTestCase("a typedef that the Program's own source declared in an inherited namespace is a duplicate",
             \ownTypedefDuplicate());
         set_return_value(main());
@@ -353,6 +353,45 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
     }
 
     #! A module of another name declares a class, a constant or an enum that a Program inherited from a module
+    /** The inherited declaration is kept in place of the module's, which is dropped without an error, and the module
+        does not export it, as it is not its own declaration (qore#8948, qore#9136)
+
+        @param kind distinguishes the modules and namespaces of the case
+        @param decl the declaration, a format string that takes the origin of the declaration
+        @param expr the expression in the namespace that reads the origin
+    */
+    private otherModuleKept(string kind, string decl, string expr) {
+        string ns = "SharedDeclaration" + kind;
+        string first = "SharedOrigin" + kind + "A";
+        string second = "SharedOrigin" + kind + "B";
+        load_module(writeModule(first, moduleHeader(first)
+            + sprintf("public namespace %s {\n%s}\n", ns, sprintf(decl, "A"))));
+
+        string second_path = writeModule(second, moduleHeader(second)
+            + sprintf("public namespace %s {\n%s}\n", ns, sprintf(decl, "B"))
+            + sprintf("public namespace %s {\n"
+                "    public string sub origin() {\n"
+                "        string v = %s::%s;\n"
+                "        return v;\n"
+                "    }\n"
+                "}\n", second, ns, expr));
+        inheritingProgram().loadApplyToUserModule(second_path, True);
+        assertEq(second, get_module_hash(){second}.name);
+
+        # the module's code uses the inherited declaration of the other module
+        Program user(PO_NEW_STYLE | PO_NO_USER_API);
+        user.loadModule(second_path);
+        user.parse(sprintf("string sub origin() { return %s::origin(); }", second), "user");
+        assertEq("A", user.callFunction("origin"));
+
+        # the module does not export the other module's declaration
+        Program check(PO_NEW_STYLE | PO_NO_USER_API);
+        check.loadModule(second_path);
+        assertThrows("PARSE-EXCEPTION", "cannot find any namespace or class", \check.parse(),
+            (sprintf("string sub value() { string v = %s::%s; return v; }", ns, expr), "probe"));
+    }
+
+    #! A module of another name declares a typedef that a Program inherited from a module
     /** @param kind distinguishes the modules and namespaces of the case
         @param decl the declaration, a format string that takes the origin of the declaration
         @param error the expected parse error
@@ -371,15 +410,33 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         assertNothing(get_module_hash(){second});
     }
 
-    nonModuleDuplicate() {
+    nonModuleRedeclaration() {
         string api = "ReinjectedNonModuleApi";
         load_module(writeModule(api, apiSource(api)));
         checkInherited(api);
 
-        # code outside a module declares the inherited declarations of the module again: they are duplicates
+        # code outside a module declares the inherited class, constant and enum of the module again, with other
+        # values: the inherited ones are kept (qore#9136)
         Program container = inheritingProgram();
-        assertThrows("PARSE-EXCEPTION", "has already been defined", \container.parse(),
-            ("%new-style\n" + apiDeclarations(api), "redeclaration"));
+        container.parse(sprintf("%%new-style\n"
+            "public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 2;\n"
+            "        }\n"
+            "    }\n"
+            "    public const Answer = 43;\n"
+            "    public enum Level : int {\n"
+            "        Low = 3,\n"
+            "        High = 4,\n"
+            "    }\n"
+            "}\n"
+            "hash<auto> sub info() {\n"
+            "    int level = %s::Level::High;\n"
+            "    return {\"value\": %s::Api::Value, \"answer\": %s::Answer, \"level\": level};\n"
+            "}\n", api, api, api, api), "redeclaration");
+        assertEq({"value": 1, "answer": 42, "level": 2}, container.callFunction("info"));
+        # the typedef is a duplicate (qore#8975)
         # the module's typedef alone, in a Program of its own, so that the error is the typedef's (qore#8975)
         Program typedef_container = inheritingProgram();
         assertThrows("PARSE-EXCEPTION", sprintf("typedef 'Names' has already been defined in '::%s'", api),

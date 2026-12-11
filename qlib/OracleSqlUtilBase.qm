@@ -28,6 +28,9 @@
 # requires the SqlUtil module
 %requires(reexport) SqlUtil >= 1.9
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 # requires the Util module
 %requires Util >= 1.0
 
@@ -550,6 +553,16 @@ hash schema = (
       (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
     - the views of a schema description are aligned, with their comments (see @ref schema_views)
       (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
+    - the index option errors
+      (@ref OracleSqlUtilBase::OracleTable::checkIndexOptions() "OracleTable::checkIndexOptions()")
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns error of an upsert describes a column name that is not valid in its encoding instead of
+      giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
+      \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section oracle16 OracleSqlUtilBase v1.6
     - fixed a bug in the IN operator
@@ -6157,22 +6170,30 @@ group by p.index_name", schema.upr(), name.upr());
         a domain index parameter name is not a name, or its value is not a scalar value
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
         if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: the index method %y is not bitmap, btree, normal, reverse "
-                "or the name of a domain indextype", iname, opt.method);
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
+                "or the name of a domain indextype", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the domain index parameter %y is not a name", iname,
-                    i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the domain index parameter %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             # a value is one word: one with a space would add other parameters to the parameters string
             if (!exists i.value || i.value.typeCode() == NT_HASH || i.value.typeCode() == NT_LIST
-                    || i.value.typeCode() == NT_OBJECT || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %y of the domain index parameter %y is not "
-                    "one word", iname, i.value, i.key);
+                    || i.value.typeCode() == NT_OBJECT || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                    || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the domain index parameter %s is not "
+                    "one word", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
@@ -7332,7 +7353,8 @@ group by p.index_name", schema.upr(), name.upr());
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -7516,6 +7538,12 @@ group by p.index_name", schema.upr(), name.upr());
             if (!rh.key.val() || rh.key.typeCode() != NT_STRING)
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of output column", rh.key.type());
 
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *OracleColumn c = columns{rh.key};
             if (!c)
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" clause (valid columns: %y)", name, rh.key, columns.keys());

@@ -28,7 +28,7 @@
 %requires Util
 %requires ValueMask
 
-%requires(reexport) DataProvider >= 3.9
+%requires(reexport) DataProvider >= 3.14
 %requires(reexport) FileLocationHandler
 
 %requires yaml
@@ -232,6 +232,17 @@ module CsvUtil {
 
 
     @section csvutil_v1_13 Version 1.13
+    - the errors of all writers and iterators (@ref CsvUtil::AbstractCsvWriter "AbstractCsvWriter" and
+      @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator") for their options and field descriptions describe an
+      option or field name, a time zone, a number format, a mask, a field type, a header or another value that is
+      not valid in its encoding instead of giving its invalid bytes or raising \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of the iterators for a value, a record or a header read from the data, and of the writers for a
+      value or a column given to them, describe a string that is not valid in its encoding instead of giving its
+      invalid bytes; the writers' error for a \c "*number" value that is not a number names its column, and the
+      error for a \c "datamap" option that is not a hash names the option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the constructors of @ref CsvUtil::CsvFileIterator "CsvFileIterator" and
       @ref CsvUtil::CsvFileWriter "CsvFileWriter" are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain:
       code restricted from the file system cannot create them

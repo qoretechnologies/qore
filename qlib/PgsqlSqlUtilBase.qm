@@ -27,6 +27,9 @@
 
 # requires the SqlUtil module
 %requires SqlUtil >= 3.10
+
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
 %requires json
 
 # don't use "$" signs for variables and class members, assume local variable scope
@@ -584,6 +587,21 @@ $function$
       (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
     - the views of a schema description are aligned, their queries compared as PostgreSQL keeps them, with their
       comments (see @ref schema_views) (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
+    - the index option errors
+      (@ref PgsqlSqlUtilBase::PgsqlTable::checkIndexOptions() "PgsqlTable::checkIndexOptions()", and the
+      \c include option of an index) describe an index name that is not valid in its encoding, and raise
+      \c INDEX-OPTION-ERROR for a storage parameter name, an access method, an operator class or an \c include
+      column that is not valid in its encoding and describe it, where they gave its invalid bytes or raised
+      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; a string storage parameter value that is not valid in
+      its encoding is accepted there and still raises \c VALUE-ERROR or \c ENCODING-CONVERSION-ERROR when the SQL
+      is made
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns errors of an upsert, the errors of a row of list values whose lists have different
+      lengths and the sort and null placement errors of an index describe a column name or a row that is not valid
+      in its encoding instead of giving its invalid bytes, and a \c returning column name that is not valid in its
+      encoding raises the \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised
+      \c ENCODING-CONVERSION-ERROR); the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section pgsqlsqlutilbasev18 PgsqlSqlUtilBase v1.8
     - updated to support \c jdbc and \c odbc drivers as well as the native \c pgsql driver
@@ -1641,13 +1659,15 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
         foreach string col in (order.keys()) {
             order{col} = order{col}.lwr();
             if (!columns.hasKey(col) || (order{col} != "asc" && order{col} != "desc")) {
-                throw "INDEX-OPTION-ERROR", sprintf("Invalid index sort direction for %y", col);
+                throw "INDEX-OPTION-ERROR", sprintf("Invalid index sort direction for %s",
+                    DataProvider::AbstractDataProvider::getErrorName(col));
             }
         }
         foreach string col in (nulls.keys()) {
             nulls{col} = nulls{col}.lwr();
             if (!columns.hasKey(col) || (nulls{col} != "first" && nulls{col} != "last")) {
-                throw "INDEX-OPTION-ERROR", sprintf("Invalid index null placement for %y", col);
+                throw "INDEX-OPTION-ERROR", sprintf("Invalid index null placement for %s",
+                    DataProvider::AbstractDataProvider::getErrorName(col));
             }
         }
         if ((order || nulls) && method && method.lwr() != "btree") {
@@ -5259,9 +5279,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 }
                 iop_cols{i.key} = check_v;
             } else {
+                # not reached for an unknown column: hasArrayColumnValue() looked it up, which raised KEY-ERROR
                 if (!columns.hasKey(i.key)) {
-                    throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)",
-                        getDesc(), i.key, columns.keys());
+                    throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
+                        getDesc(), DataProvider::AbstractDataProvider::getErrorName(i.key), columns.keys());
                 }
                 regular_cols{i.key} = v;
             }
@@ -5381,6 +5402,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of "
                     "output column", rh.key.type());
             }
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *PgsqlColumn c = columns{rh.key};
             if (!c) {
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" clause (valid "
@@ -5453,7 +5480,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys example_row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced "
-                    "in the row data: %y", getDesc(), keys invalid_cols);
+                    "in the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -5472,9 +5500,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         foreach string k in (keys example_row) {
             all_col_names += getColumnSqlName(k);
             *AbstractColumn col = columns{k};
+            # not reached for an unknown column: the lookup raises KEY-ERROR
             if (!col) {
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)",
-                    getDesc(), k, columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
             string ntype = col.getNativeTypeString();
             # cast individual elements to the target type in SELECT
@@ -5608,9 +5637,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # SET columns
         foreach string k in (keys example_set) {
             *AbstractColumn col = columns{k};
+            # not reached for an unknown column: the lookup raises KEY-ERROR
             if (!col) {
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)",
-                    getDesc(), k, columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
@@ -5623,9 +5653,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         list<string> where_clauses = ();
         foreach string k in (keys example_cond) {
             *AbstractColumn col = columns{k};
+            # not reached for an unknown column: the lookup raises KEY-ERROR
             if (!col) {
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)",
-                    getDesc(), k, columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
@@ -5723,8 +5754,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (rows == -1) {
                 rows = size;
             } else if (rows != size) {
-                throw "BULK-INSERT-ERROR", sprintf("%s column %y has %d values, expected %d",
-                    getDesc(), row.key, size, rows);
+                throw "BULK-INSERT-ERROR", sprintf("%s column %s has %d values, expected %d",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(row.key), size, rows);
             }
         }
         return rows == -1 ? 0 : rows;
@@ -5892,8 +5923,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 size = i.value.size();
             } else if (i.value.size() != size) {
                 throw "INSERT-ERROR", sprintf("%s: the lists of a row of list values (bulk DML) must have the same "
-                    "length; column %y has %d element%s, the first list %d: %y", getDesc(), i.key, i.value.size(),
-                    i.value.size() == 1 ? "" : "s", size, row);
+                    "length; column %s has %d element%s, the first list %d: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key), i.value.size(),
+                    i.value.size() == 1 ? "" : "s", size,
+                    DataProvider::AbstractDataProvider::getErrorValue(row));
             }
         }
     }
@@ -5917,7 +5950,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -7353,13 +7387,20 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         value is not a number, a boolean or a string, or an operator class is not an operator class name
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING || !regex(opt.method, PgsqlIndexOptionNameRegex))) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: the access method %y is not a name", iname, opt.method);
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
+        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
+                || !regex(opt.method, PgsqlIndexOptionNameRegex))) {
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: the access method %s is not a name", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, PgsqlIndexOptionNameRegex)) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the storage parameter %y is not a name", iname,
-                    i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, PgsqlIndexOptionNameRegex)) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the storage parameter %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             switch (i.value.typeCode()) {
                 case NT_INT:
@@ -7369,14 +7410,17 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 case NT_STRING:
                     break;
                 default:
-                    throw "INDEX-OPTION-ERROR", sprintf("index %y: the value of the storage parameter %y is not a "
-                        "number, a boolean or a string (got type %y)", iname, i.key, i.value.type());
+                    throw "INDEX-OPTION-ERROR", sprintf("index %s: the value of the storage parameter %s is not a "
+                        "number, a boolean or a string (got type %y)", name,
+                        DataProvider::AbstractDataProvider::getErrorName(i.key), i.value.type());
             }
         }
         foreach hash<auto> i in (opt.opclass.pairIterator()) {
-            if (i.value.typeCode() != NT_STRING || !regex(i.value, PgsqlOpclassRegex)) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the operator class %y of %y is not an operator class "
-                    "name", iname, i.value, i.key);
+            if (i.value.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                    || !regex(i.value, PgsqlOpclassRegex)) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the operator class %s of %s is not an operator class "
+                    "name", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
@@ -7384,8 +7428,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private AbstractIndex addIndexImpl(string iname, bool enabled, hash ch, *hash opt) {
         PgsqlTable::checkIndexOptions(iname, opt);
         foreach auto col in (opt.include) {
-            if (col.typeCode() != NT_STRING || !columns.hasKey(col)) {
-                throw "INDEX-OPTION-ERROR", sprintf("Unknown INCLUDE column %y", col);
+            # a column name that is not valid in its encoding is not looked up, which raises for a UTF-16 string,
+            # and is described without its bytes (qore#9006)
+            if (col.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(col)
+                    || !columns.hasKey(col)) {
+                throw "INDEX-OPTION-ERROR", sprintf("Unknown INCLUDE column %s",
+                    DataProvider::AbstractDataProvider::getErrorValue(col));
             }
         }
         if (opt.include || opt.nulls_not_distinct) {

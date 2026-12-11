@@ -1,0 +1,47 @@
+# Frame budgets (bytes) for arm64-apple-darwin with AppleClang 17.0.0.17000013 of the functions on the per-call path
+# of interpreted code, checked by tools/check-stack-usage.py in a build configured with -DQORE_STACK_USAGE_REPORT=ON
+# (issue #5852); made with "tools/check-stack-usage.py --make-budgets" from the frames of a Release build of a single
+# compilation unit, plus a margin of max(32 bytes, 5% of the frame rounded up to a multiple of 16 bytes)
+# (QoreIRInterpreter::execute 160 bytes).  See tools/stack-usage-budgets.txt for what a budget means and how to change
+# one.
+
+@compiler AppleClang
+@compiler-version 17.0.0.17000013
+@build-type release
+@build-type-flags -O3 -DNDEBUG
+@cxx-flags -fno-strict-aliasing -std=c++20
+@hardening __SSP__=1
+@ipo 0
+@target arm64-apple-darwin
+
+# made from the "stack-usage-frame: " lines of the test-macos job 281534 (pipeline 77936, batch/pr-eb-20261210 at
+# 9deca29e06): AppleClang 17.0.0.17000013 (the image qore-test-base-macos:develop, Homebrew, LLVM 23 for the JIT) on
+# macOS (Darwin 24.6.0, arm64-apple-darwin24.6.0), Release build of a single compilation unit configured as
+# test-macos.sh does (-DCMAKE_BUILD_TYPE=release -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1
+# -DQORE_STACK_USAGE_REPORT=ON, SINGLE_COMPILATION_UNIT_CHUNKS 1); see
+# stack-usage-budgets-arm64-apple-darwin-clang21.txt for what a budget means and how a file of another major version
+# is made
+3904 QoreIRInterpreter::execute
+784 tryExecuteInterpreterInlineIRFunction
+768 tryExecuteInterpreterInlineIRStaticMethod
+80 evalAndRef
+96 AbstractQoreNode::eval
+224 AbstractMethodCallNode::exec
+224 AbstractMethodCallNode::execByNameTmpArgsDispatchEntry
+912 NormalMethodFunction::evalMethodTmpArgs
+912 StaticMethodFunction::evalMethodTmpArgs
+928 qore_method_private::evalNormalVariant
+48 UserMethodVariant::evalMethod
+416 UserVariantBase::eval
+480 UserClosureVariant::evalClosure
+352 UserVariantBase::evalTiered
+176 UserVariantBase::evalIntern
+1008 QoreFunction::evalFunction
+992 QoreFunction::evalFunctionTmpArgs
+32 UserFunctionVariant::evalFunction
+112 FunctionCallNode::evalImpl
+176 StaticMethodCallNode::evalImpl
+128 StatementBlock::execIntern
+112 StatementBlock::execImpl
+336 AbstractStatement::exec
+144 ReturnStatement::execImpl

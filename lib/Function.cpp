@@ -1835,7 +1835,7 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         qore_report_flag_violation(dbg_variant, xsink, name);
     }
 #endif
-    if (restore_foreign_call_ref_frame) [[unlikely]] {
+    if (call_ref_foreign && restore_stack) [[unlikely]] {
         qore_leave_foreign_call_reference_frame(old_foreign_call_ref_frame);
     }
     if (restore_stack) {
@@ -2495,11 +2495,13 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     }
     restore_stack = true;
     // the frame of a call that library code made for a call reference that other code created (qore#9172), of Qore
-    // code or of a builtin: the frame of a builtin method that the reference names (a reference to Datasource::exec())
-    // records the Program of the library code that runs the reference, which did not make the call (qore#9135)
+    // code or of a builtin function or method: the frame of a builtin that the reference names (a reference to
+    // Datasource::exec()) records the Program of the library code that runs the reference, which did not make the
+    // call (qore#9135); the destructor restores the previous frame when call_ref_foreign and restore_stack are set.
+    // call_ref_po, which shares its storage, is read only by the variant search, which is done before the frame is
+    // pushed
     if (call_ref_foreign) [[unlikely]] {
         old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
-        restore_foreign_call_ref_frame = true;
     }
 }
 
@@ -3793,6 +3795,14 @@ int UserSignature::resolve() {
     int err = resolveTypes();
     UserSignatureTypeParamContextHelper type_param_context(this);
 
+    // the default values of a function or method run with its call, not with the code that makes it parse them on
+    // demand, such as a member initialization expression, whose use of an object they are not; those of a closure are
+    // parsed with its code (qore#8987)
+    std::optional<QoreParseObjectUseRecorderHide> object_use_hide;
+    if (!closure) {
+        object_use_hide.emplace();
+    }
+
     // now resolve default args
     for (unsigned i = 0; i < parseTypeList.size(); ++i) {
         // initialize default arguments
@@ -4469,11 +4479,6 @@ struct qore_no_named_positions {
         return false;
     }
 };
-
-// true for a call with positional arguments, whose arguments are at their own positions
-static constexpr bool qore_named_position_filled(const qore_no_named_positions&, size_t) {
-    return true;
-}
 
 // true if an argument of a named call is bound to the parameter position
 static bool qore_named_position_filled(const std::vector<size_t>& source_to_param, size_t pi) {

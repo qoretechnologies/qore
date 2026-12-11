@@ -679,8 +679,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<auto> req_headers;
         req_headers += opts.headers;
         req_headers += headers;
-        return new HttpRequestPollOperation(url, method, path, body,
-            opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger);
+        try {
+            return new HttpRequestPollOperation(url, method, path, body,
+                opts{keys ConnectionScheme.options} + {"url": url}, req_headers, logger);
+        } catch (hash<ExceptionInfo> ex) {
+            # as getImpl(): a file that the operation reads is refused by the calling code's policy (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns options for creating a new connection
@@ -880,12 +886,28 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         return exists key_data ? new SSLPrivateKey(key_data, opts.ssl_key_password) : NOTHING;
     }
 
-    #! Loads string data through FileLocationHandler without introducing a static module dependency
+    #! Loads string data through FileLocationHandler without introducing a static module dependency; raises an error without the path if the file system policy of the sandboxed calling code refuses the file
+    /** Every client and polling operation of the HTTP family (the ping and the polling operations of the HTTP, REST,
+        DataStream, WebSocket and SSE connections) gets its manager from getAsyncConnectionManager(), which reads the
+        certificate and key files here under the calling code's policy: the refusal is converted here, where it is
+        raised, so that no connection class can miss it (qore#9177)
+
+        @throw FILESYSTEM-ACCESS-DENIED the calling code is sandboxed and its file system policy refuses the file or
+        it cannot be read; the error
+        does not name the path
+    */
     private static string getAsyncSslFileData(string location) {
-        load_module("FileLocationHandler");
-        Class c = Class::forName("FileLocationHandler");
-        StaticMethod m = c.getStaticMethod("getTextFileFromLocation");
-        return m.call(location);
+        try {
+            load_module("FileLocationHandler");
+            Class c = Class::forName("FileLocationHandler");
+            StaticMethod m = c.getStaticMethod("getTextFileFromLocation");
+            return m.call(location);
+        } catch (hash<ExceptionInfo> ex) {
+            if (*hash<ExceptionInfo> refusal = AbstractConnection::getCallerFileRefusalOf(ex)) {
+                throw refusal.err, refusal.desc, refusal.arg;
+            }
+            rethrow;
+        }
     }
 
     #! Rejects Kerberos/SPNEGO authentication for raw HTTPClient paths

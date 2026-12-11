@@ -1319,7 +1319,14 @@ public class DataStreamConnection inherits RestClient::RestConnection {
         @return a @ref DataStreamClient object
     */
     private DataStreamClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DataStreamClient(getConnectionOptions(), !connect);
+        try {
+            return new DataStreamClient(getConnectionOptions(), !connect);
+        } catch (hash<ExceptionInfo> ex) {
+            # a file that the client reads is refused by the calling code's file system policy: the error does not
+            # name it, wherever the client is created (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

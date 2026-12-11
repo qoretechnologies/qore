@@ -2349,8 +2349,8 @@ authenticate();
     must therefore create them in the host's context, or before restricted code can look them up.
 
     The \c ConnectionProvider module declares the functional domains of its own code (\c NETWORK, \c FILESYSTEM,
-    \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL and
-    \c THREAD_CLASS), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
+    \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL,
+    \c THREAD_CLASS and \c MODULE), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
     \c REFLECTION; see @ref util_3_0), and checks the caller where its code would use one of them for it: the
     clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
     are given only to code that may use their domain itself, or that the host lent the connection, in whose methods
@@ -2360,6 +2360,19 @@ authenticate();
     code acting for such code lends nothing, even with a connection that the host lent it (\c PERMISSION-DENIED, see
     @ref ConnectionProvider::AbstractConnection::checkCallerClientDomains()
     "AbstractConnection::checkCallerClientDomains()").
+
+    The \c MODULE domain is declared (also by the \c DiscordRestClient and \c GoogleRestClient modules) because the
+    module code loads the data provider modules of the subtypes of a connection when a caller first asks for its
+    information or its subtypes, and code that the host lent the connection to may be restricted from loading modules
+    (\c PO_NO_MODULES): the module code loads them in its own context (qore#9178).  That code can therefore make the process load those modules, by names that are
+    constants of the module code (the data provider, file poller, FTP poller and file location modules of the
+    connections' subtypes), and reaches the code of those subtypes that a caller restricted from loading modules
+    could not reach before (the \c "path" option error of the \c "filepoller" subtype of a file connection, for
+    example; it does not name the connection's directory to code restricted from external information).  It chooses
+    no module name: the schemes of the connection provider modules are loaded only by the host (see
+    @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache"), and the provider modules that a
+    connection lookup loads for such code are the host's list (the \c QORE_CONNECTION_PROVIDERS environment variable
+    of the process).
 
     Library code that reads or writes a local path or file location that its caller gives checks the caller in the
     same way, before it uses the path or makes any other call for it: a path given in a request (the field of a data
@@ -2696,7 +2709,18 @@ authenticate();
       of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the
       exceptions chained to them) relative to its root directory, and names the root directory in none of them, and a
       @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
-      in its URL methods, its information and its ping results and does not name it in its errors (see
+      in its URL methods, its information and its ping results and does not name it in its errors, the errors of
+      its @ref ConnectionProvider::AbstractConnection::getDataProvider() "getDataProvider()" and the status of its
+      information (which shows code restricted from external information a status without the directory), and the
+      connections that read files (the certificate and key files of the HTTP, REST and DataStream connections) do not
+      name a file that the file system policy of the code that they were lent to refuses in the errors of
+      @ref ConnectionProvider::AbstractConnection::get() "get()",
+      @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()",
+      @ref ConnectionProvider::AbstractConnection::ping() "ping()" and the poll operations (the polling ping also
+      of a connection with ping options, and of a REST connection of any module, whose client the module creates), and
+      a refusal (also the \c ILLEGAL-FILESYSTEM-ACCESS of code restricted from the file system domain, with or without a
+      sandbox, and a file of the host that cannot be read, whose error is an error of denial that does not name it)
+      changes neither the status, whether the connection is up, nor the time of its last check (see
       @ref filedataprovider_root_lock)
 
     The host grants this information as it grants ambient data, with a policy barrier or a capability, and an object
@@ -2723,6 +2747,10 @@ authenticate();
       @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "getFileLocationRedirect()", which the
       file location handlers use to reach the file, and the @ref Qore::Dir "Dir" object of its
       @ref ConnectionProvider::AbstractConnection::get() "get()"
+    - the options of the connections that read files name them, whatever the calling code: the \c ssl_cert_path and
+      \c ssl_key_path options of an HTTP, REST or DataStream connection are in the \c opts of the information, of the
+      configuration hash and of the ping results, and the public members \c opts and \c orig_opts hold them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>)
 
     @since %Qore 3.0
 

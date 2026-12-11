@@ -1,0 +1,377 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SqlUtilOptionKeyInvalidEncodingTest
+
+#! The option errors of the select and the create options of a table for a name that is not valid in its encoding
+#! (qore#9006)
+/** The name was written with "%y", which put the invalid bytes of a UTF-8 name in the message and, for an omission
+    option, raised ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+    }
+
+    private {
+        *Datasource ds;
+        *SqlUtil::Table table;
+        # a table without a primary key
+        *SqlUtil::Table nopk;
+    }
+
+    constructor() : QUnit::Test("SqlUtilOptionKeyInvalidEncoding", "1.0") {
+        addTestCase("select, recursive and omission options", \options());
+        addTestCase("option names and values of the options hashes", \optionHashes());
+        addTestCase("column types", \columnTypes());
+        addTestCase("key, constraint and index names and columns", \keyNames());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        ds = new Datasource("sqlite3:x@:memory:");
+        ds.exec("create table oki_t (id integer not null primary key, name varchar(20))");
+        table = new SqlUtil::Table(ds, "oki_t");
+        ds.exec("create table oki_nopk (name varchar(20))");
+        nopk = new SqlUtil::Table(ds, "oki_nopk");
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    options() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("SELECT-ERROR", "set operand keys", getError(sub () {
+            t.getSelectSql({"union": {"table": t, key: 1}});
+        }), "the \"union\" select option has a hash with unknown keys \\[" + Name + "\\]; expecting ");
+        checkException("SELECT-ERROR", "set operand keys valid", getError(sub () {
+            t.getSelectSql({"union": {"table": t, "zz": 1}});
+        }), "the \"union\" select option has a hash with unknown keys \\[\"zz\"\\]; expecting ");
+        checkException("RECURSIVE-QUERY-ERROR", "recursive keys", getError(sub () {
+            t.getSelectSql({"recursive": {key: 1}});
+        }), "the \"recursive\" select option has unknown key\\(s\\) \\[" + Name + "\\]; known keys: ");
+        checkException("RECURSIVE-QUERY-ERROR", "recursive keys valid", getError(sub () {
+            t.getSelectSql({"recursive": {"zz": 1}});
+        }), "the \"recursive\" select option has unknown key\\(s\\) \\[\"zz\"\\]; known keys: ");
+        # the keys of the anchor or the step of a recursive query, as of a set operand above
+        checkException("RECURSIVE-QUERY-ERROR", "recursive member keys", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"table": t, key: 1},
+                "step": {}}});
+        }), "the \"anchor\" key of the \"recursive\" select option has a hash with unknown keys \\[" + Name
+            + "\\]; expecting ");
+        checkException("RECURSIVE-QUERY-ERROR", "recursive member keys valid", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"table": t, "zz": 1},
+                "step": {}}});
+        }), "the \"anchor\" key of the \"recursive\" select option has a hash with unknown keys \\[\"zz\"\\]; "
+            "expecting ");
+        # the values of the "recursive" select option
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RECURSIVE-QUERY-ERROR", "recursive columns " + e, getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": str}});
+            }), "the \"columns\" key of the \"recursive\" select option must give the list of the columns of the "
+                "common table expression; got " + Value + " instead$");
+            checkException("RECURSIVE-QUERY-ERROR", "recursive max_depth " + e, getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "max_depth": str}});
+            }), "the \"max_depth\" key of the \"recursive\" select option must be an integer that is not negative; "
+                "got " + Value + " instead$");
+            checkException("RECURSIVE-QUERY-ERROR", "recursive union " + e, getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "union": str}});
+            }), "the \"union\" key of the \"recursive\" select option must be \"all\" or \"distinct\"; got "
+                + Value + " instead$");
+        }
+        checkException("RECURSIVE-QUERY-ERROR", "recursive union valid", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "union": "zz"}});
+        }), "the \"union\" key of the \"recursive\" select option must be \"all\" or \"distinct\"; got \"zz\" "
+            "instead$");
+        # the "columns" option of the anchor or the step of a recursive query
+        foreach string str in (invalidStrings()) {
+            checkException("RECURSIVE-QUERY-ERROR", "recursive anchor columns " + str.encoding(), getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"columns": ("id", str)},
+                    "step": {}}});
+            }), "the \"anchor\" of the recursive query must give a list of 1 column\\(s\\) in its \"columns\" option, "
+                "one for each column of the common table expression; got a list that holds a string that is not valid "
+                "in its encoding instead$");
+        }
+        checkException("RECURSIVE-QUERY-ERROR", "recursive anchor columns valid", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"columns": ("id", "name")},
+                "step": {}}});
+        }), "got \\[\"id\", \"name\"\\] instead$");
+        # the columns of an inserted row, and the target columns of an insert-select
+        checkException("COLUMN-ERROR", "insert column", getError(sub () {
+            t.insert({"id": 1, key: "x"});
+        }), "column " + Name + " is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        checkException("COLUMN-ERROR", "insert column valid", getError(sub () {
+            t.insert({"id": 1, "zz": "x"});
+        }), "column \"zz\" is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        foreach string str in (invalidStrings()) {
+            checkException("COLUMN-ERROR", "insert-select column " + str.encoding(), getError(sub () {
+                t.insertFromSelect(("id", str), t);
+            }), "column " + Name + " is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        }
+        checkException("COLUMN-ERROR", "insert-select column valid", getError(sub () {
+            t.insertFromSelect(("id", "zz"), t);
+        }), "column \"zz\" is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        # the lists of a bulk upsert of different lengths: the row is written
+        checkException("UPSERT-ERROR", "bulk upsert lists", getError(sub () {
+            t.upsert({"id": (1, 2), "name": (key,)});
+        }), "column \"name\" has 1 element, the first value 2: a hash that holds a string that is not valid in its "
+            "encoding$");
+        checkException("UPSERT-ERROR", "bulk upsert lists valid", getError(sub () {
+            t.upsert({"id": (1, 2), "name": ("a",)});
+        }), "column \"name\" has 1 element, the first value 2: \\{id: \\[1, 2\\], name: \\[\"a\"\\]\\}$");
+        # the columns of an upsert: the upsert_columns option, and the columns of the row data
+        checkException("UPSERT-ERROR", "upsert_columns", getError(sub () {
+            t.getUpsertClosure({"id": 1, "name": "a"}, AbstractTable::UpsertAuto, {"upsert_columns": (key,)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[" + Name
+            + "\\]$");
+        checkException("UPSERT-ERROR", "upsert_columns valid", getError(sub () {
+            t.getUpsertClosure({"id": 1, "name": "a"}, AbstractTable::UpsertAuto, {"upsert_columns": ("zz",)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[\"zz\"\\]$");
+        checkException("COLUMN-ERROR", "upsert row columns", getError(sub () {
+            t.getUpsertClosure({"id": 1, key: "a"});
+        }), "upsert row references invalid columns: \\[" + Name + "\\] \\(valid columns: ");
+        checkException("COLUMN-ERROR", "upsert row columns valid", getError(sub () {
+            t.getUpsertClosure({"id": 1, "zz": "a"});
+        }), "upsert row references invalid columns: \\[\"zz\"\\] \\(valid columns: ");
+        foreach string str in (invalidStrings()) {
+            checkException("CREATE-TABLE-ERROR", "omission " + str.encoding(), getError(sub () {
+                t.getCreateSql({"omit": (str,)});
+            }), "omission option " + Name + " is unknown; known omission options: ");
+        }
+        checkException("CREATE-TABLE-ERROR", "omission valid", getError(sub () {
+            t.getCreateSql({"omit": ("zz",)});
+        }), "omission option \"zz\" is unknown; known omission options: ");
+    }
+
+    optionHashes() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("OPTION-ERROR", "unknown key", getError(sub () {
+            t.getDropSql({key: 1});
+        }), "unknown key " + Name + "; valid keys for ");
+        checkException("OPTION-ERROR", "unknown key valid", getError(sub () {
+            t.getDropSql({"zz": 1});
+        }), "unknown key \"zz\"; valid keys for ");
+        foreach string str in (invalidStrings()) {
+            checkException("OPTION-ERROR", "value " + str.encoding(), getError(sub () {
+                t.getDropSql({"cascade": str});
+            }), "key \"cascade\" has type \"string\", expecting \"boolean\" \\(value: a string that is not valid in "
+                "its encoding\\)");
+            checkException("COLUMN-ERROR", "column option hash " + str.encoding(), getError(sub () {
+                t.getAddColumnSql("zz", {"x": str});
+            }), "no native_type or qore_type keys in column option hash: a hash that holds a string that is not valid in "
+                "its encoding");
+        }
+        checkException("OPTION-ERROR", "value valid", getError(sub () {
+            t.getDropSql({"cascade": "zz"});
+        }), "key \"cascade\" has type \"string\", expecting \"boolean\" \\(value: \"zz\"\\)");
+    }
+
+    #! a native or a qore type that is not valid in its encoding raised INVALID-ENCODING or ENCODING-CONVERSION-ERROR
+    #! when it was looked up in a type map, before the error about the type (qore#9006)
+    columnTypes() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        foreach string str in (invalidStrings()) {
+            checkException("COLUMN-ERROR", "native type " + str.encoding(), getError(sub () {
+                t.getAddColumnSql("zz", {"native_type": str});
+            }), "column \"zz\": the native type is not valid in its encoding \\(valid values: ");
+            checkException("COLUMN-ERROR", "native type with a qore type " + str.encoding(), getError(sub () {
+                t.getAddColumnSql("zz", {"native_type": str, "qore_type": "string"});
+            }), "column \"zz\": the native type is not valid in its encoding \\(valid values: ");
+            checkException("COLUMN-ERROR", "qore type " + str.encoding(), getError(sub () {
+                t.getAddColumnSql("zz", {"qore_type": str});
+            }), "column \"zz\": qore type a string that is not valid in its encoding cannot be mapped to a column "
+                "type \\(valid values: ");
+            # an "or nothing" type: the leading "*" is not removed from a string that is not valid in its encoding
+            string ornothing = convert_encoding("*", str.encoding()) + str;
+            checkException("COLUMN-ERROR", "or nothing qore type " + str.encoding(), getError(sub () {
+                t.getAddColumnSql("zz", {"qore_type": ornothing});
+            }), "column \"zz\": qore type a string that is not valid in its encoding cannot be mapped to a column "
+                "type \\(valid values: ");
+        }
+        # a column name that is not valid in its encoding: matching it to write it into SQL raised INVALID-ENCODING
+        # (invalid UTF-8), and looking it up raised ENCODING-CONVERSION-ERROR (UTF-16) before the error, which wrote
+        # it with "%y"
+        string NameError = "column a name that is not valid in its encoding: the column name is not valid in its "
+            "encoding$";
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            foreach hash<auto> c in (
+                    {"label": "add", "err": "COLUMN-ERROR",
+                        "code": sub () { t.getAddColumnSql(str, {"qore_type": "string", "size": 10}); }},
+                    {"label": "add, unknown type", "err": "COLUMN-ERROR",
+                        "code": sub () { t.getAddColumnSql(str, {"qore_type": "zz"}); }},
+                    {"label": "modify", "err": "COLUMN-ERROR",
+                        "code": sub () { t.getModifyColumnSql(str, {"qore_type": "string", "size": 10}); }},
+                    {"label": "rename from", "err": "COLUMN-ERROR",
+                        "code": sub () { t.getRenameColumnSql(str, "x"); }},
+                    {"label": "rename to", "err": "COLUMN-ERROR",
+                        "code": sub () { t.getRenameColumnSql("name", str); }},
+                    {"label": "drop", "err": "COLUMN-ERROR",
+                        "code": sub () { t.getDropColumnSql(str); }},
+                    {"label": "index", "err": "INDEX-ERROR",
+                        "code": sub () { t.getAddIndexSql("oki_ix", False, (str,)); }},
+                    {"label": "unique constraint", "err": "PRIMARY-KEY-ERROR",
+                        "code": sub () { t.getAddUniqueConstraintSql("oki_uk", (str,)); }},
+                    {"label": "foreign constraint", "err": "FOREIGN-CONSTRAINT-ERROR",
+                        "code": sub () { t.getAddForeignConstraintSql("oki_fk", (str,), "oki_t"); }},
+                    ) {
+                checkException(c.err, "column name: " + c.label + " " + e, getError(c.code), NameError);
+            }
+        }
+        # valid column names are given as before
+        checkException("COLUMN-ERROR", "column name valid: drop", getError(sub () { t.getDropColumnSql("zz9"); }),
+            "column \"zz9\": no such column");
+        assertEq(Type::String, t.getRenameColumnSql("name", "name2").type());
+        checkException("COLUMN-ERROR", "qore type valid", getError(sub () {
+            t.getAddColumnSql("zz", {"qore_type": "zz"});
+        }), "column \"zz\": qore type \"zz\" cannot be mapped to a column type \\(valid values: ");
+        # valid types are accepted as before
+        assertEq(Type::List, t.getAddColumnSql("v1", {"qore_type": "*string", "size": 10}).type());
+        assertEq(Type::List, t.getAddColumnSql("v2", {"native_type": "integer"}).type());
+    }
+
+    keyNames() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            # the name of a key, constraint or index: the context of a column-name error was formatted with "%y" for
+            # every column, which put invalid UTF-8 bytes in the message and raised ENCODING-CONVERSION-ERROR for UTF-16
+            # with a valid column; writing an invalid UTF-8 name into SQL raised INVALID-ENCODING
+            foreach string col in ("name", str) {
+                string ce = col == "name" ? "valid column" : "invalid column";
+                checkException("INDEX-ERROR", "index name " + ce + " " + e, getError(sub () {
+                    t.getAddIndexSql(str, False, (col,));
+                }), ": the index name is not valid in its encoding$");
+                checkException("UNIQUE-CONSTRAINT-ERROR", "unique constraint name " + ce + " " + e, getError(sub () {
+                    t.getAddUniqueConstraintSql(str, (col,));
+                }), ": the unique constraint name is not valid in its encoding$");
+                checkException("PRIMARY-KEY-ERROR", "primary key name " + ce + " " + e, getError(sub () {
+                    nopk.getAddPrimaryKeySql(str, (col,));
+                }), ": the primary key name is not valid in its encoding$");
+                checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint name " + ce + " " + e,
+                    getError(sub () {
+                    t.getAddForeignConstraintSql(str, (col,), "oki_t");
+                }), ": the foreign constraint name is not valid in its encoding$");
+                checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint target table " + ce + " " + e,
+                    getError(sub () {
+                    t.getAddForeignConstraintSql("oki_fk", (col,), str);
+                }), ": the target table name is not valid in its encoding$");
+            }
+            # a target column of a foreign constraint: looking it up raised ENCODING-CONVERSION-ERROR (UTF-16), and the
+            # error wrote invalid UTF-8 with "%y"
+            checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint target column " + e, getError(sub () {
+                t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", (str,));
+            }), "add foreign constraint \"oki_fk\" target column " + Name + ": the target column name is not valid "
+                "in its encoding$");
+            # a referential action: converting it to upper case raised INVALID-ENCODING
+            foreach string act in ("on_delete", "on_update") {
+                checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint " + act + " " + e, getError(sub () {
+                    t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", NOTHING, {act: str});
+                }), "^invalid " + act + " referential action " + Value + "; expecting one of: ");
+            }
+            # a column that is not a string: its value was written with "%y"
+            string ListValue = "\\(value: a list that holds a string that is not valid in its encoding\\)$";
+            checkException("INDEX-ERROR", "index list column " + e, getError(sub () {
+                t.getAddIndexSql("oki_ix", False, ((str,),));
+            }), ListValue);
+            checkException("PRIMARY-KEY-ERROR", "unique constraint list column " + e, getError(sub () {
+                t.getAddUniqueConstraintSql("oki_uk", ((str,),));
+            }), ListValue);
+            checkException("PRIMARY-KEY-ERROR", "primary key list column " + e, getError(sub () {
+                nopk.getAddPrimaryKeySql("oki_pk", ((str,),));
+            }), ListValue);
+            checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint list column " + e, getError(sub () {
+                t.getAddForeignConstraintSql("oki_fk", ((str,),), "oki_t");
+            }), ListValue);
+            checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint list target column " + e,
+                getError(sub () {
+                t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", ((str,),));
+            }), ListValue);
+        }
+        # valid names, actions and columns are given as before
+        checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint on_delete valid", getError(sub () {
+            t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", NOTHING, {"on_delete": "zz"});
+        }), "^invalid on_delete referential action \"zz\"; expecting one of: ");
+        assertEq("SET NULL", SqlUtil::normalize_fk_action("set_null", "on_delete"));
+        assertEq("CASCADE", SqlUtil::normalize_fk_action("cascade", "on_update"));
+        checkException("PRIMARY-KEY-ERROR", "primary key valid", getError(sub () {
+            t.getAddPrimaryKeySql("oki_pk", ("name",));
+        }), "add primary key \"oki_pk\": already has primary key \"PRIMARY\" with columns: ");
+        checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint target column valid", getError(sub () {
+            t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", ("zz",));
+        }), "target \"oki_t\": target table has no column named \"zz\"$");
+        checkException("INDEX-ERROR", "index list column valid", getError(sub () {
+            t.getAddIndexSql("oki_ix", False, (("a",),));
+        }), "\\(value: \\[\"a\"\\]\\)$");
+        assertRegex("^create index oki_ix ", t.getAddIndexSql("oki_ix", False, ("name",)));
+        assertRegex("^create unique index oki_uk ", t.getAddUniqueConstraintSql("oki_uk", ("name",)));
+        # a valid primary key reaches the driver, which cannot add one to an existing SQLite table
+        checkException("UNSUPPORTED", "primary key valid without a key", getError(sub () {
+            nopk.getAddPrimaryKeySql("oki_pk", ("name",));
+        }), "cannot add the primary key \\(name\\) to table \"oki_nopk\"");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

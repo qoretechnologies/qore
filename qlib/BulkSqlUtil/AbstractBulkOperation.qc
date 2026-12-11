@@ -451,8 +451,8 @@ on_error ds.rollback();
                         break;
                     case NT_STRING:
                         if (opts.bulk_load != "auto") {
-                            throw "BULK-SQL-OPERATION-ERROR", sprintf("invalid bulk_load option %y; expected False, "
-                                "True, or \"auto\"", opts.bulk_load);
+                            throw "BULK-SQL-OPERATION-ERROR", sprintf("invalid bulk_load option %s; expected False, "
+                                "True, or \"auto\"", DataProvider::AbstractDataProvider::getErrorValue(opts.bulk_load));
                         }
                         bulk_load_mode = "auto";
                         break;
@@ -658,8 +658,13 @@ on_error ds.rollback();
             *hash<string, bool> missing = expected - keys actual;
             *hash<string, bool> extra = actual - keys expected;
             if (missing || extra) {
+                # the field names come from the data and are described if they are not valid in their encoding
+                # (qore#9006)
                 throw "BULK-SQL-OPERATION-ERROR", sprintf("record %d/%d has a different field set; missing fields: "
-                    "%y; extra fields: %y; expected fields: %y", row, rows, keys missing, keys extra, expected_keys);
+                    "%s; extra fields: %s; expected fields: %s", row, rows,
+                    DataProvider::AbstractDataProvider::getErrorNames(keys missing ?? ()),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys extra ?? ()),
+                    DataProvider::AbstractDataProvider::getErrorNames(expected_keys));
             }
         }
 
@@ -675,8 +680,8 @@ on_error ds.rollback();
                 if (!exists rows) {
                     rows = column_rows;
                 } else if (column_rows != rows) {
-                    throw "BULK-SQL-OPERATION-ERROR", sprintf("field %y has %d values but the record block has %d "
-                        "records", column.key, column_rows, rows);
+                    throw "BULK-SQL-OPERATION-ERROR", sprintf("field %s has %d values but the record block has %d "
+                        "records", DataProvider::AbstractDataProvider::getErrorName(column.key), column_rows, rows);
                 }
             }
             return rows;

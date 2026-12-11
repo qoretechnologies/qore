@@ -1878,6 +1878,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
+    - the \c TYPE-OPTION-ERROR of @ref DataProvider::AbstractDataProviderType::setOptions() "setOptions()" for an option
+      of the wrong type now shows a plain value, as
+      @ref DataProvider::AbstractDataProviderType::setOption() "setOption()" does (a string that is not valid in its
+      encoding is described), and hides a list, a hash or an object, which can hold a credential; its message had a
+      place for the value and was given none (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+
+    - @ref DataProvider::AbstractDataProvider::evalGenericExpression() "AbstractDataProvider::evalGenericExpression()"
+      names an operator that is not valid in its encoding as
+      @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()" writes it, and raises its
+      \c INVALID-OPERATION error for it, where it gave the invalid bytes of UTF-8 or raised
+      \c ENCODING-CONVERSION-ERROR for UTF-16; @ref DataProvider::DpqlActionSession "DpqlActionSession" describes an
+      unsupported \c token_format or \c field_format that is not valid in its encoding the same way
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
       denial exceptions (such as \c FILESYSTEM-ACCESS-DENIED, \c NETWORK-ACCESS-DENIED, and
@@ -1928,7 +1942,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       "no operation" and "expression is unknown" errors for an expression name, and the option errors of
       @ref DataProvider::AbstractDataProviderType::setOption() "AbstractDataProviderType::setOption()" (the option
       key and the value of a type mismatch, which is never given for a list, a hash or an object, as it may be a
-      credential) use it, where they gave the invalid bytes of UTF-8, or raised \c ENCODING-CONVERSION-ERROR for UTF-16
+      credential) use it, where they gave the invalid bytes of UTF-8, or raised \c ENCODING-CONVERSION-ERROR for UTF-16.
       \c HashDataType and the file type name an unsupported field of a value that is not valid in its encoding the same
       way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)

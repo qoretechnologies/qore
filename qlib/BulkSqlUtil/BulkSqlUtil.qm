@@ -35,6 +35,9 @@
 # use SqlUtil
 %requires(reexport) SqlUtil
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 module BulkSqlUtil {
     version = "1.6";
     desc = "user module performing bulk DML operations with SqlUtil";
@@ -145,6 +148,12 @@ module BulkSqlUtil {
     - added @ref BulkSqlUtil::AbstractBulkOperation::queueData() "AbstractBulkOperation::queueData()" support for
       @ref Qore::SQL::ColumnarResult "ColumnarResult", hash-of-\c buffer<T> column blocks, and \c DataFrame input
       for bulk insert and upsert operations
+    - the errors of the \c "upsert_strategy" and \c "bulk_load" options describe a value that is not valid in its
+      encoding instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the error of a record with a different field set describes a field name that is not valid in its encoding
+      instead of giving its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection bulksqlutil_v1_3_1 BulkSqlUtil v1.3.1
     - fixed a bug executing bulk upsert operations with constant data

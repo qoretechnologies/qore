@@ -9,6 +9,9 @@
 
 %requires DataProvider
 
+# the file that DataProvider was loaded from, which the parent compares with that of a plain child
+printf("file: %s\n", get_module_hash().DataProvider.filename);
+
 #! Supplies the same UTF-8 test values before and after the change to source literal encoding (#6816)
 string sub t(string literal) {
     return binary_to_string(binary(literal), "UTF-8");

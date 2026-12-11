@@ -213,8 +213,25 @@ QoreParseInitializerTarget* QoreParseInitializerTarget::swapCurrent(QoreParseIni
     return rv;
 }
 
+//! the recorder of the use of an object of the member initialization expression being parsed in the current variable
+//! block of the thread (qore#8987)
+static thread_local QoreParseObjectUseRecorder* parse_object_use_recorder = nullptr;
+
+void QoreParseObjectUseRecorder::parseUse() {
+    if (parse_object_use_recorder) {
+        parse_object_use_recorder->use = true;
+    }
+}
+
+QoreParseObjectUseRecorder* QoreParseObjectUseRecorder::swapCurrent(QoreParseObjectUseRecorder* recorder) {
+    QoreParseObjectUseRecorder* rv = parse_object_use_recorder;
+    parse_object_use_recorder = recorder;
+    return rv;
+}
+
 VariableBlockHelper::VariableBlockHelper() : closure_parse_env(thread_get_closure_parse_env()),
-        initializer_targets(QoreParseInitializerTarget::swapCurrent(nullptr)) {
+        initializer_targets(QoreParseInitializerTarget::swapCurrent(nullptr)),
+        object_use_recorder(QoreParseObjectUseRecorder::swapCurrent(nullptr)) {
    new VNode(0);
    thread_set_closure_parse_env(nullptr);
    //printd(5, "VariableBlockHelper::VariableBlockHelper() this=%p pushed %p\n", this, 0);
@@ -238,6 +255,7 @@ DeclarationParseScopeHelper::~DeclarationParseScopeHelper() {
 }
 
 VariableBlockHelper::~VariableBlockHelper() {
+   QoreParseObjectUseRecorder::swapCurrent(object_use_recorder);
    QoreParseInitializerTarget::swapCurrent(initializer_targets);
    thread_set_closure_parse_env(closure_parse_env);
    std::unique_ptr<VNode> vnode(getVStack());
@@ -934,6 +952,10 @@ LocalVar* find_local_var(const char* name, bool& in_closure, bool include_top_le
 
         if (!strcmp(vnode->getName(), name)) {
             //printd(5, "find_local_var() %s in_closure: %d\n", name, in_closure);
+            // a reference to self needs an object (qore#8987)
+            if (vnode->lvar->isSelf()) {
+                QoreParseObjectUseRecorder::parseUse();
+            }
             in_closure = !capture_envs.empty();
             for (ClosureParseEnvironment* ce : capture_envs) {
                 ce->add(vnode->lvar);

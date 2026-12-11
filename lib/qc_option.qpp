@@ -116,6 +116,9 @@
 #define QORE_CONST_HAVE_ZSTD 1
 #define QORE_CONST_HAVE_LZ4 1
 
+// TLS certificate pinning is always available (qore#8723)
+#define QORE_CONST_HAVE_SSL_PINNED_CERT 1
+
 #ifdef HAVE_PWD_H
 #define QORE_CONST_HAVE_PWD_H 1
 #else
@@ -310,6 +313,18 @@ const HAVE_ZSTD = bool(QORE_CONST_HAVE_ZSTD);
     @since %Qore 3.0
  */
 const HAVE_LZ4 = bool(QORE_CONST_HAVE_LZ4);
+
+//! Indicates if TLS certificate pinning is available
+/** Always @ref True "True": @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate)
+    "Socket::setSslPinnedCertificate()" and the \c ssl_pinned_cert option of
+    @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and WebSocket clients and
+    connections accept a TLS server only if its certificate is the pinned one.  Code that must fail closed without
+    certificate pinning can test the \c HAVE_SSL_PINNED_CERT parse define with @ref ifdef "%ifdef" or
+    @ref ifndef "%ifndef".
+
+    @since %Qore 3.0
+ */
+const HAVE_SSL_PINNED_CERT = bool(QORE_CONST_HAVE_SSL_PINNED_CERT);
 
 //! Indicates if the %Qore library supports the is_executable() function
 /** @note Currently this function is only available when running on UNIX or UNIX-like platforms

@@ -36,6 +36,7 @@
 
 %requires Util >= 3.0
 %requires Mime >= 1.7
+%requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 1.10
@@ -272,6 +273,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
       credential request and the cache key parts that they give, for clients that cache tokens
+    - the \c RESTCLIENT-ERROR for an unknown \c content_encoding, send encoding, data serialization or
+      \c oauth2_pkce option or incomplete custom token options, the \c OAUTH2-ERROR for missing OAuth2 grant
+      options or an unknown grant type, the \c OAUTH2-SEALED-ERROR of
+      @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials", the
+      \c NEGOTIATE-AUTH-ERROR for an unknown \c negotiate_delegation_mode and the errors of an unknown custom token
+      auth method or location describe a string or an option name that is not valid in its encoding instead of giving
+      its invalid bytes (UTF-8) or raising \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
       empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
       \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
@@ -2114,7 +2123,9 @@ public final class SealedOAuth2Credentials {
                 throw "OAUTH2-SEALED-ERROR", sprintf("option %y is required and must be a non-empty string", k);
             }
         }
-        if (opts.token_url !~ /^https:\/\/[^\/?#]+/i) {
+        # a URL that is not valid in its encoding is refused before the match, which would raise
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.token_url)
+                || opts.token_url !~ /^https:\/\/[^\/?#]+/i) {
             # not the value, which can be anything
             throw "OAUTH2-SEALED-ERROR", "the token URL must be an absolute \"https\" URL";
         }
@@ -2126,8 +2137,11 @@ public final class SealedOAuth2Credentials {
             throw "OAUTH2-SEALED-ERROR", "at least one grant type is required";
         }
         foreach auto g in (gl) {
-            if (g.typeCode() != NT_STRING || !RestClient::OAuth2GrantOptions{g} && g != "refresh_token") {
-                throw "OAUTH2-SEALED-ERROR", sprintf("invalid grant type %y; known grant types: %y", g,
+            # a grant type that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+            if (g.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(g)
+                    || (!RestClient::OAuth2GrantOptions{g} && g != "refresh_token")) {
+                throw "OAUTH2-SEALED-ERROR", sprintf("invalid grant type %s; known grant types: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(g),
                     keys RestClient::OAuth2GrantOptions + ("refresh_token",));
             }
             grant_types{g} = True;
@@ -2965,9 +2979,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (opts.content_encoding) {
             if (!opts.send_encoding) {
                 setSendEncoding(opts.content_encoding);
-            } else if (!EncodingSupport.(opts.content_encoding)) {
-                throw "RESTCLIENT-ERROR", sprintf("content encoding option %y is unknown; valid options: %y",
-                    opts.content_encoding, keys EncodingSupport);
+            } else if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.content_encoding)
+                    || !EncodingSupport.(opts.content_encoding)) {
+                # an option that is not valid in its encoding is described, not written (qore#9006)
+                throw "RESTCLIENT-ERROR", sprintf("content encoding option %s is unknown; valid options: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(opts.content_encoding), keys EncodingSupport);
             }
             # the caller's headers may be narrowed (e.g. hash<string, int>), and adding the string header would throw
             hash<auto!> hdrs = opts.headers ?? {};
@@ -3067,9 +3083,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             } else if (opts.oauth2_pkce === False || (opts.oauth2_pkce == "0")) {
                 oauth2_pkce = "none";
             } else {
-                if (!PkceValueSet{opts.oauth2_pkce}) {
-                    throw "RESTCLIENT-ERROR", sprintf("Invalid 'oauth2_pkce' option value %y; valid values: %y",
-                        opts.oauth2_pkce, keys PkceValueSet);
+                # a value that is not a string is not looked up (a list would be a slice), nor is a value that is
+                # not valid in its encoding, which would raise for a UTF-16 string
+                if (opts.oauth2_pkce.typeCode() != NT_STRING
+                        || DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
+                        || !PkceValueSet{opts.oauth2_pkce}) {
+                    throw "RESTCLIENT-ERROR", sprintf("Invalid 'oauth2_pkce' option value %s; valid values: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce), keys PkceValueSet);
                 }
                 oauth2_pkce = opts.oauth2_pkce;
             }
@@ -3093,8 +3113,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if ((*hash<auto> custom_token_opts = opts{keys CustomTokenOptions})) {
             if (custom_token_opts.size() != CustomTokenOptions.size()) {
                 throw "RESTCLIENT-ERROR", sprintf("Custom token options are not all set; all of must be set; have "
-                    "options: %y missing options: %y", custom_token_opts, CustomTokenOptions -
-                    keys custom_token_opts);
+                    "options: %s missing options: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(custom_token_opts),
+                    CustomTokenOptions - keys custom_token_opts);
             }
 
             if (custom_token_opts.custom_token_auth == "body-user-pass") {
@@ -3218,9 +3239,9 @@ rest.setSerialization("yaml");
         - @ref RestClient::RestClient::DataSerializationOptions for valid options
     */
     setSerialization(string data = "auto") {
-        if (!DataSerializationOptions{data})
-            throw "RESTCLIENT-ERROR", sprintf("data serialization option %y is unknown; valid options: %y", data,
-                DataSerializationOptions.keys());
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(data) || !DataSerializationOptions{data})
+            throw "RESTCLIENT-ERROR", sprintf("data serialization option %s is unknown; valid options: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(data), DataSerializationOptions.keys());
 
         if (data == "auto" && DataSerializationSupport) {
             delete sct;
@@ -3257,9 +3278,9 @@ rest.setSendEncoding("gzip");
         if (enc == "auto") {
             seh = EncodingSupport.firstValue();
         } else {
-            if (!EncodingSupport{enc}) {
-                throw "RESTCLIENT-ERROR", sprintf("send content encoding option %y is unknown; valid options: %y",
-                    enc, keys EncodingSupport);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(enc) || !EncodingSupport{enc}) {
+                throw "RESTCLIENT-ERROR", sprintf("send content encoding option %s is unknown; valid options: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(enc), keys EncodingSupport);
             }
             seh = EncodingSupport{enc};
         }
@@ -4829,8 +4850,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 break;
 
             default:
-                throw "REST-CUSTOM-TOKEN-ERROR", sprintf("Invalid custom token auth method: %y",
-                    custom_token_auth);
+                throw "REST-CUSTOM-TOKEN-ERROR", sprintf("Invalid custom token auth method: %s",
+                    DataProvider::AbstractDataProvider::getErrorValue(custom_token_auth));
         }
         return body;
     }
@@ -4890,8 +4911,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     resp.body.fullType());
             }
         } else {
-            throw "REST-TOKEN-ERROR", sprintf("Invalid / unknown custom token location: %y",
-                custom_token_location);
+            throw "REST-TOKEN-ERROR", sprintf("Invalid / unknown custom token location: %s",
+                DataProvider::AbstractDataProvider::getErrorValue(custom_token_location));
         }
         hash<auto> rv = {
             "token_type": "Bearer",
@@ -5306,10 +5327,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (opts.negotiate_delegation_mode) {
             hash<auto> allowed_modes = map {$1.value: True},
                 ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues;
-            if (!allowed_modes{opts.negotiate_delegation_mode}) {
+            # a mode that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.negotiate_delegation_mode)
+                    || !allowed_modes{opts.negotiate_delegation_mode}) {
                 throw "NEGOTIATE-AUTH-ERROR",
-                    sprintf("invalid negotiate_delegation_mode %y; valid values: %y",
-                        opts.negotiate_delegation_mode,
+                    sprintf("invalid negotiate_delegation_mode %s; valid values: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(opts.negotiate_delegation_mode),
                         map $1.value, ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues);
             }
             negotiate_delegation_mode = opts.negotiate_delegation_mode;
@@ -5559,7 +5582,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     "%s is set", opt), {"grant_type": grant_type, "option": opt};
             }
             throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y requires option %y, but this option is not set or "
-                "is empty; options provided: %y", grant_type, opt, keys opts),
+                "is empty; options provided: %s", grant_type, opt,
+                DataProvider::AbstractDataProvider::getErrorNames(keys opts)),
                 {"grant_type": grant_type, "option": opt};
         }
         if (check_types) {
@@ -5592,10 +5616,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     static *list<string> getMissingOAuth2GrantOptions(string grant_type, hash<auto> opts,
             *hash<string, bool> satisfied) {
-        *list<string> req_opts = OAuth2GrantOptions{grant_type};
+        # a grant type that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+        *list<string> req_opts = DataProvider::AbstractDataProvider::isEncodingInvalid(grant_type)
+            ? NOTHING
+            : OAuth2GrantOptions{grant_type};
         if (!req_opts) {
-            throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %y is unknown; known grant types: %y", grant_type,
-                keys OAuth2GrantOptions);
+            throw "OAUTH2-ERROR", sprintf("OAuth2 grant type %s is unknown; known grant types: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(grant_type), keys OAuth2GrantOptions);
         }
         if (grant_type == "password") {
             req_opts += ("username", "password");
@@ -7361,9 +7388,15 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             new_opts.validator = new NullRestSchemaValidator(logger);
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
-        # options (qore#7327)
-        return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
-            .getImpl(False, new_opts)));
+        # options (qore#7327); a class of the connection family that overrides getImpl() creates it with the calling
+        # code's file system policy, whose refusal is converted here, for every class (qore#9177)
+        try {
+            return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
+                .getImpl(False, new_opts)));
+        } catch (hash<ExceptionInfo> ex) {
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! gets options
@@ -8305,16 +8338,24 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
         hash<auto> opts = getConnectionOptions(rtopts);
-        hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
-        RestClient rc = credentials.cert || credentials.key
-            ? new RestClient(opts, !connect, credentials)
-            : new RestClient(opts, !connect);
-        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's that
-        # it was created for (qore#7864)
-        if (isRestrictedBorrower()) {
-            rc.setSecretOwner(getCreatorProgramId());
+        try {
+            hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
+            RestClient rc = credentials.cert || credentials.key
+                ? new RestClient(opts, !connect, credentials)
+                : new RestClient(opts, !connect);
+            # the tokens, headers and options of the client are the connection creator's, not the restricted
+            # borrower's that it was created for (qore#7864)
+            if (isRestrictedBorrower()) {
+                rc.setSecretOwner(getCreatorProgramId());
+            }
+            return rc;
+        } catch (hash<ExceptionInfo> ex) {
+            # a file that the client reads (a certificate, a key) is refused by the calling code's file system policy:
+            # the error does not name it, wherever the client is created: get(), getAsync(), the ping and the polling
+            # operations of the connection (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
         }
-        return rc;
     }
 
     #! Returns an async-I/O-capable REST client supporting HTTP/1.x, HTTP/2, and HTTP/3

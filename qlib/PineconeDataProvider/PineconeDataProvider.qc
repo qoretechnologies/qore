@@ -176,8 +176,8 @@ public class PineconeDataProvider inherits DataProvider::AbstractDataProvider {
         # available while the object is being constructed
         list<string> unknown = (map $1, keys options, !exists ConstructorOptions{$1}) ?? ();
         if (unknown) {
-            throw "CONSTRUCTOR-ERROR", sprintf("unknown option(s) %y; known options: %y", unknown,
-                keys ConstructorOptions);
+            throw "CONSTRUCTOR-ERROR", sprintf("unknown option(s) %s; known options: %y",
+                DataProvider::AbstractDataProvider::getErrorNames(unknown), keys ConstructorOptions);
         }
         if (options.restclient) {
             return options.restclient;
