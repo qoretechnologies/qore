@@ -27,6 +27,7 @@
 %requires CdsRestClient
 %requires ConfluenceRestClient
 %requires ../../TlsClientOptionsFixture.qm
+%requires ../../TestInterpreter.qm
 %exec-class ServiceDiscoveryTrustTest
 
 #! The discovery server: answers the requests of both discovery services and counts them
@@ -129,6 +130,8 @@ class ServiceDiscoveryTrustTest inherits QUnit::Test {
     constructor() : QUnit::Test("service discovery trust", "1.0") {
         addTestCase("the discovery functions verify the service with the trust options", \functionTest());
         addTestCase("the clients and connections give their trust options to the discovery", \wiringTest());
+        addTestCase("the discovery without CA options verifies the service with the default trust",
+            \defaultTrustTest());
         set_return_value(main());
     }
 
@@ -217,6 +220,27 @@ class ServiceDiscoveryTrustTest inherits QUnit::Test {
                 refused(sub () { call({"ssl_verify_cert": False}); }, i.key + ": Tolerant: opt-out");
             }
         }
+    }
+
+    #! without CA options, the discovery service is verified with the default trust of the process: a child process
+    #! whose default trust (SSL_CERT_FILE) is the CA of the discovery server reaches it, also with a verification
+    #! opt-out, which is not used
+    defaultTrustTest() {
+        checkPki();
+        string child = get_script_dir() + DirSep + "ServiceDiscoveryTrustChild.q";
+        # the default trust of the child process is the CA of the discovery server
+        string cmd = sprintf("SSL_CERT_FILE='%s' '%s' '%s' '%s' 2>/dev/null", disco.pki.ca_file,
+            TestInterpreter::qore_interpreter(), child, disco.url);
+        int hits = handler.hits.getCount();
+        string out = backquote(cmd);
+        hash<auto> rv = parse_json(trim(out));
+        foreach string call in ("CDS", "Confluence") {
+            foreach string opts in ("none", "opt-out") {
+                string key = call + ": " + opts;
+                assertTrue(exists rv{key}.url, sprintf("%s: %y", key, rv{key}));
+            }
+        }
+        assertEq(hits + 4, handler.hits.getCount(), "the discovery server was reached by the child process");
     }
 
     #! the clients and connections discover with their own trust options: the discovery succeeds with the CA file of
