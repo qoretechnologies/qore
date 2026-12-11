@@ -68,6 +68,10 @@ public:
     so creates it.  A variable whose storage is not a LocalVarValue (the slot of an IR-only local in the IR
     interpreter, the cache of a local in native code) holding a reference reads it with this function.
 
+    An object that the referenced variable gives through a weak reference (borrowed, the weak-borrow mark) is held by
+    the statement with a weak reference of its own (QoreStatementTempScope::holdWeakRead()), after the reference has
+    been resolved: other code can assign the referenced variable during the statement (qore#8997).
+
     @param ref the reference held by the variable
     @param needs_deref set to false if the value returned is borrowed, as for LocalVarValue::eval()
     @param xsink for exceptions

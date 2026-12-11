@@ -139,7 +139,8 @@ public:
 
     //! gives the innermost scope of the thread a weak reference of its own to an object read through a weak reference
     /** A variable that holds a weak reference, or a reference to one, gives the object borrowed
-        (VarRefNode::evalImpl() tells it by the weak-borrow mark, qore_last_weak_object_borrow_tls): a later part of
+        (VarRefNode::evalImpl() and qore_local_reference_eval() tell it by the weak-borrow mark,
+        qore_last_weak_object_borrow_tls, with qore_peek_weak_object_borrow()): a later part of
         the statement that assigns the variable another value - through a closure, if it is closure-bound, or through
         a reference to it - releases the weak reference, and with it the object if nothing else refers to it, while an
         earlier part of the statement still uses it.  The scope then holds a weak reference to the object
@@ -147,8 +148,8 @@ public:
         keep it alive), but its memory stays valid, so a deleted object is used instead of freed memory (qore#8997).
         Nothing is done if there is no scope.
 
-        @param site the variable reference read; a read again by the same variable reference in the same scope, for
-        a later element of a map, replaces the previous weak reference, which is released
+        @param site the variable reference read, or the reference read through; a read again by the same site in the
+        same scope, for a later element of a map, replaces the previous weak reference, which is released
         @param obj the object read
         @param xsink for exceptions raised by the destructor of a value replaced
     */
@@ -222,6 +223,24 @@ private:
     DLLLOCAL QoreStatementTempScope(const QoreStatementTempScope&) = delete;
     DLLLOCAL QoreStatementTempScope& operator=(const QoreStatementTempScope&) = delete;
 };
+
+//! returns the object if @p v, a borrowed value read from a variable, is the object most recently weak-borrowed on
+//! this thread; the mark is kept
+/** Only a value of type NT_OBJECT can match (see qore_last_weak_object_borrow_tls in QoreLibIntern.h).  Only a node
+    can be the mark, so the tag of the value is tested before the thread-local mark is loaded, and a read of any other
+    value costs one compare; the type of the node is still tested, as the mark can be stale.  Used by the reads that
+    hold a weak-borrowed object for the statement (QoreStatementTempScope::holdWeakRead()): VarRefNode::evalImpl() and
+    qore_local_reference_eval()
+*/
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreObject* qore_peek_weak_object_borrow(const QoreValue& v) {
+    if (v.isPlainPointer()) {
+        const QoreObject* mark = qore_last_weak_object_borrow_tls;
+        if (mark && v.getPtr() == mark && v.getPtr()->getType() == NT_OBJECT) [[unlikely]] {
+            return const_cast<QoreObject*>(mark);
+        }
+    }
+    return nullptr;
+}
 
 //! returns the object if @p v is the object most recently weak-borrowed on this thread, and consumes the mark
 /** Only a value of type NT_OBJECT can match (see qore_last_weak_object_borrow_tls in QoreLibIntern.h); the caller

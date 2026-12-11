@@ -146,9 +146,10 @@ gets a reference of its own while it is iterated, as the operand of `map` does.
 
 The left operand is held only while its operator runs; an object that a variable reads through a weak reference is held
 by the statement as well (`QoreStatementTempScope::holdWeakRead()`), as a weak reference, when the read gives it
-borrowed (`VarRefNode::evalImpl()` tells it by the weak-borrow mark) and other code can assign the variable during the
-statement: a closure-bound variable (also a local that a reference was taken to), or the variable that a reference held
-by a local refers to; a global or thread-local variable gives a reference of its own.  A closure or a reference can
+borrowed (`qore_peek_weak_object_borrow()` tells it by the weak-borrow mark) and other code can assign the variable
+during the statement: a closure-bound variable (also a local that a reference was taken to; `VarRefNode::evalImpl()`),
+or the variable that a reference held by a local refers to (`qore_local_reference_eval()`, after the reference has been
+resolved, as the temp scope is suspended while it is); a global or thread-local variable gives a reference of its own.  A closure or a reference can
 assign such a variable in a part of the statement that is evaluated after the operator that read it has returned its
 operand, as in `(w ?? 0) + r` where reading `r` runs a closure that assigns `w`.  The weak reference of a local that no
 other code can reach stays in the variable, and keeps the memory of the object valid, unless the statement itself
