@@ -259,7 +259,7 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config = RestConnection::fixedEndpointConfig(config, DefaultUrl);
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         return config;
     }
 

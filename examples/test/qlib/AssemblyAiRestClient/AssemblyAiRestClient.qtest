@@ -158,7 +158,7 @@ public class AssemblyAiRestClientTest inherits QUnit::Test {
 
     private connectionTest() {
         AssemblyAiRestConnection connection("fixture", "Fixture connection",
-            "assemblyai://localhost", {"monitor": False}, {"apikey": "fixture", "region": "eu"});
+            "assemblyai://x", {"monitor": False}, {"apikey": "fixture", "region": "eu"});
         AssemblyAiRestConnection from_hash({"name": "fixture", "desc": "Fixture connection",
             "url": "assemblyai://api.eu.assemblyai.com", "opts": {"apikey": "fixture"}});
         assertEq("AssemblyAI", connection.getAppName());

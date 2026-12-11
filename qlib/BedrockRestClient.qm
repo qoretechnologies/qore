@@ -98,7 +98,7 @@ module BedrockRestClient {
     request includes the message of the error response, such as the reason that the model rejected it.
 
     Bedrock connections belong to the AWS Bedrock app of the BedrockDataProvider module; their runtime endpoint is
-    derived from the configured AWS region, and the connection ping verifies the credentials by listing the
+    that of the configured AWS region unless the connection's URL names a host of its own (a gateway), and the connection ping verifies the credentials by listing the
     foundation models, without inference.
 
     SigV4 signing, region detection, and the standard AWS credential
@@ -183,6 +183,10 @@ hash<ChatResponse> r = p.chat((
     @section bedrockrestclientrelnotes Release Notes
 
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
+    - a connection uses the host that its URL names (a gateway or a local server); the runtime endpoint of
+      \c aws_region is used for a placeholder URL only (no host, \c "x" or the Bedrock endpoint of any region), and an
+      \c aws_region that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - a structured-output schema (an OpenAI \c response_format json_schema,
       @ref QoreLlmUtils::LlmRequestOptions::output_schema "LlmRequestOptions::output_schema" or the schema of
       \c complete()) is enforced: natively with Converse \c outputConfig.textFormat for the models in
@@ -525,7 +529,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
             "desc": "A connection to [AWS Bedrock](https://aws.amazon.com/bedrock/) "
                 "for chat, embeddings, and model-management actions through "
                 "SigV4-signed REST calls.\n\n"
-                "The runtime endpoint is derived from `aws_region`. Authentication "
+                "The runtime endpoint is that of `aws_region` unless the URL names a host. Authentication "
                 "uses explicit access keys when supplied, otherwise the standard "
                 "AWS environment, ECS task-role, or IMDSv2 credential chain. An "
                 "optional role ARN applies STS AssumeRole after resolving the base "
@@ -604,16 +608,20 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
     #! Creates a Bedrock connection
     /** @param name connection name
         @param description connection description
-        @param url ignored; the endpoint is derived from <tt>options.aws_region</tt>
+        @param url the URL of the endpoint, as given (a gateway, a local server); the runtime endpoint of
+        <tt>options.aws_region</tt> is used in place of a placeholder: the URL of the Bedrock endpoint of any region (a
+        platform gives the class's default URL) or the host \c "x"
         @param attributes connection attributes
         @param options connection options
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option, or an \c aws_region that is not the name of
+        an AWS region
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : AwsRestClient::AwsRestConnection(name, description,
-                BedrockRestConnection::getRuntimeUrl(options.aws_region), attributes,
+                BedrockRestConnection::getEndpointUrl(name, url, options.aws_region), attributes,
                 options) {
     }
 
@@ -672,6 +680,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         @return a persistent <tt>bedrock</tt> connection URL
     */
     static string getRuntimeUrl(*string region) {
+        AwsRestClient::AwsRestClientBase::checkRegionName(region);
         return sprintf("bedrock://" + BedrockRuntimeHostPattern,
             region.val() ? region : DefaultRegion);
     }
@@ -704,10 +713,41 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
             + RestClient::rest_tls_options_for_url(opts, runtime_url, control_url) + {"url": control_url};
     }
 
+    #! Returns the URL that the connection uses: its own, or the runtime endpoint of the region for a placeholder
+    /** The URL of a connection that names a host (a gateway, a local server) is used as it is.  The region selects the
+        endpoint only when the URL is a placeholder of a platform: no host, the host \c "x", or the host of the Bedrock
+        runtime endpoint of any region (a platform gives the class's default URL, which is that of \c us-east-1, also
+        to a connection of another region, and keeps it when the region changes)
+
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed
+        @throw CONNECTION-OPTION-ERROR the region is not the name of an AWS region
+    */
+    private static string getEndpointUrl(string name, *string url, *string region) {
+        return BedrockRestConnection::getConfig({"name": name, "url": url, "opts": {"aws_region": region}}).url;
+    }
+
     #! Normalizes a saved connection configuration
     private static hash<auto> getConfig(hash<auto> config) {
         hash<auto> opts = config.opts ?? {};
-        return RestConnection::fixedEndpointConfig(config, BedrockRestConnection::getRuntimeUrl(opts.aws_region)) + {
+        string endpoint = BedrockRestConnection::getRuntimeUrl(opts.aws_region);
+        # the endpoint of another region is the stored default or an earlier selection: the region decides
+        list<string> alternates;
+        *string url = config.url;
+        if (url.val()) {
+            *hash<auto> uh;
+            try {
+                uh = parse_url(url);
+            } catch (hash<ExceptionInfo> ex) {
+                # endpointConfig() raises the error, without the URL
+            }
+            *list<*string> m = uh.host.val() ? (uh.host =~ x/^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/) : NOTHING;
+            if (m[0].val() && (!exists uh.port || uh.port == 443)
+                && (!uh.protocol.val() || uh.protocol == "bedrock" || uh.protocol == "https")
+                && AwsRestClient::AwsRestClientBase::isRegionName(m[0])) {
+                alternates += url;
+            }
+        }
+        return RestConnection::endpointConfig(config, endpoint, alternates) + {
             "opts": opts,
         };
     }
@@ -753,7 +793,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
-            string runtime_url = BedrockRestConnection::getRuntimeUrl(opts.aws_region);
+            # a URL that names a host of its own is kept; the endpoint of the region replaces a placeholder
+            string runtime_url = BedrockRestConnection::getEndpointUrl(name, url, opts.aws_region);
             if (url != runtime_url) {
                 doUpdateOptions(self, {"url": runtime_url});
             }

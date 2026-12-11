@@ -263,11 +263,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
-    - added @ref RestClient::RestConnection::fixedEndpointConfig() "RestConnection::fixedEndpointConfig()", which the
-      connections to the fixed endpoint of a hosted service (the AI providers with a public API, such as DeepSeek,
-      Mistral, Groq, Fireworks, Together, Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl and Bedrock) use:
-      a configuration whose URL names another host or port than the endpoint raises \c CONNECTION-URL-ERROR in place
-      of connecting to the public endpoint in silence (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - added @ref RestClient::RestConnection::endpointConfig() "RestConnection::endpointConfig()", which the connections
+      to a hosted service (the AI providers with a public API, such as DeepSeek, Mistral, Groq, Fireworks, Together,
+      Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl and Bedrock) use: the host, port and scheme of the
+      URL of a configuration are used (a gateway or a local server), and only a platform's placeholder URL selects the
+      service's own endpoint, in place of the URL being ignored in silence
+      (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
       @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed and tenant
@@ -8723,37 +8724,36 @@ public class RestConnection inherits AbstractRestConnection {
     constructor(hash<auto> config, *hash<auto> attr) : AbstractRestConnection(config, attr) {
     }
 
-    #! returns the configuration of a connection to the fixed endpoint of a service
-    /** A connection class whose service has one endpoint (a hosted API) sets the \c "url" of the configuration that
-        its configuration constructor passes on to this class to that endpoint, and calls this method to do it, so
-        that the connection never dials another host than the one that its URL names.
+    #! returns the configuration of a connection to a hosted service, with the endpoint that the URL selects
+    /** A connection class whose service has a public endpoint (a hosted API) calls this method from its configuration
+        constructor, so that the connection uses the host that its URL names (a gateway or a proxy of the service, a
+        local server) and the public endpoint only where the URL is a placeholder of a platform.
 
-        The URL of the configuration is accepted when it
+        The URL of the configuration is a placeholder, and the connection uses \c endpoint in its place, when it
         - is not given or has no host,
-        - has the placeholder host \c "x" that a platform gives a connection whose class has no default URL, or the
-          legacy placeholder \c "localhost" without a port (a \c localhost URL with a port is a real target and is
-          refused), or
-        - has the host and the port of \c endpoint (the port of an \c https URL is \c 443 and that of an \c http
-          URL \c 80 when it has none; the scheme, the path and the user info do not matter, as a platform gives the
-          class's own default URL with the scheme of the connection)
+        - has the host \c "x" that a platform gives a connection whose class has no default URL, or
+        - has the host and the port of \c endpoint or of one of the \a placeholders (the port of an \c https URL is
+          \c 443 and that of an \c http URL \c 80 when it has none; the scheme, the path and the user info do not
+          matter, as a platform gives the class's own default URL with the scheme of the connection)
+
+        Every other URL is used as it is, with its scheme, host, port and path: \c "localhost", with or without a port,
+        is a host like any other, as is the host of a public endpoint with another port.
 
         @param config the configuration given to the configuration constructor
-        @param endpoint the URL of the endpoint that the connection uses, as the connection's \c "url" should be
-        (a service with an endpoint for each region, such as \c "https://api.eu.example.com" for the EU region, gives
-        the endpoint of the region that its options select)
+        @param endpoint the URL of the endpoint that the connection uses when the URL is a placeholder (a service with
+        an endpoint for each region, such as \c "https://api.eu.example.com" for the EU region, gives the endpoint of
+        the region that its options select, also when the URL is the class's default URL, which names another region)
+        @param placeholders the URLs that are placeholders too: the class's default URL and the endpoints of the other
+        regions, which a platform stores before it selects the region
 
-        @param alternates the URLs of the other endpoints of the service that the URL may name (a platform stores
-        the default endpoint and the option that selects a region later), which the connection does not use
+        @return the configuration with the \c "url" of \c endpoint for a placeholder, and otherwise as it was given
 
-        @return the configuration with the \c "url" of \c endpoint
-
-        @throw CONNECTION-URL-ERROR the URL has another host or port than the endpoint, which the connection cannot
-        dial: it raises an error in place of using the public endpoint in silence; the message names the host and the
-        port, and never the user info or the password of the URL
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
+        password
 
         @since %RestClient 2.7
     */
-    static hash<auto> fixedEndpointConfig(hash<auto> config, string endpoint, *list<string> alternates) {
+    static hash<auto> endpointConfig(hash<auto> config, string endpoint, *list<string> placeholders) {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL would throw
         hash<auto!> rv = config;
         *string url = rv.url;
@@ -8765,28 +8765,23 @@ public class RestConnection inherits AbstractRestConnection {
                 # the message of the exception of parse_url() can hold the URL, with a password
                 throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", rv.name);
             }
-            if (uh.host.val() && uh.host != "x" && !(uh.host == "localhost" && !exists uh.port)) {
+            if (uh.host.val() && uh.host != "x") {
                 hash<auto> eh = parse_url(endpoint);
                 int port = uh.port ?? RestConnection::getUrlDefaultPort(uh.protocol, eh);
-                bool found;
                 list<string> urls = (endpoint,);
-                if (alternates) {
-                    urls += alternates;
+                if (placeholders) {
+                    urls += placeholders;
                 }
-                foreach string accepted in (urls) {
-                    hash<auto> ah = parse_url(accepted);
+                foreach string known in (urls) {
+                    hash<auto> ah = parse_url(known);
                     if (uh.host.lwr() == ah.host.lwr()
                         && port == (ah.port ?? RestConnection::getUrlDefaultPort(ah.protocol, ah))) {
-                        found = True;
-                        break;
+                        rv.url = endpoint;
+                        return rv;
                     }
                 }
-                if (!found) {
-                    throw "CONNECTION-URL-ERROR", sprintf("the connection %y can only use the endpoint %s:%d, "
-                        "but its URL has the host %y and the port %d; the host and the port of the URL are not used "
-                        "by this type of connection", rv.name, eh.host,
-                        eh.port ?? RestConnection::getUrlDefaultPort(eh.protocol, eh), uh.host, port);
-                }
+                # the URL names a host of its own
+                return rv;
             }
         }
         rv.url = endpoint;
@@ -8803,6 +8798,22 @@ public class RestConnection inherits AbstractRestConnection {
             return 443;
         }
         return endpoint.protocol == "http" ? 80 : 443;
+    }
+
+    #! returns the host of a URL, or @ref NOTHING if it has none or cannot be parsed
+    /** unlike parse_url(), it never raises an error, whose message can hold the URL and a password in it; the error of a
+        URL that cannot be parsed is that of endpointConfig()
+
+        @since %RestClient 2.7
+    */
+    static *string getUrlHost(*string url) {
+        if (!url.val()) {
+            return;
+        }
+        try {
+            return parse_url(url).host;
+        } catch (hash<ExceptionInfo> ex) {
+        }
     }
 
     #! returns the underlying connection object

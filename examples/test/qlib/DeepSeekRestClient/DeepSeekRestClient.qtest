@@ -98,7 +98,7 @@ public class DeepSeekRestClientTest inherits QUnit::Test {
 
     private connectionConfigTest() {
         DeepSeekRestClient::DeepSeekRestConnection conn({
-            "name": "test", "desc": "automatic connection", "url": "deepseek://localhost",
+            "name": "test", "desc": "automatic connection", "url": "deepseek://x",
             "opts": {"apikey": "test-key"},
         });
         assertEq("DeepSeek", conn.getAppName());
@@ -111,7 +111,7 @@ public class DeepSeekRestClientTest inherits QUnit::Test {
         });
         assertEq("v1", DeepSeekRestClient::DeepSeekRestConnection::ConnectionScheme.options.api.allowed_values[0].value);
         assertEq("beta", DeepSeekRestClient::DeepSeekRestConnection::ConnectionScheme.options.api.allowed_values[1].value);
-        DeepSeekRestClient::DeepSeekRestConnection legacy("legacy", "old automatic URL", "deepseek://localhost", {},
+        DeepSeekRestClient::DeepSeekRestConnection legacy("legacy", "old automatic URL (host x)", "deepseek://x", {},
             {"apikey": "test-key"});
         *hash<auto> updated;
         legacy.setUpdateOptionsCode(sub (hash<auto> options) { updated = options; });

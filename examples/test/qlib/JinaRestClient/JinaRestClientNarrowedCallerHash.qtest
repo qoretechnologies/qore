@@ -37,10 +37,10 @@ class JinaRestClientNarrowedCallerHashTest inherits QUnit::Test {
     }
     stringConfig() {
         # every value is a string, so the configuration is a hash<string, string>, which cannot take an options hash
-        assertEq("hash<string, string>", mk({"name": "test", "url": "https://x"}).fullType());
+        assertEq("hash<string, string>", mk({"name": "test", "url": "https://example.invalid"}).fullType());
         # the missing API key is reported, not a type error from adding the options
         assertThrows("CONNECTION-OPTION-ERROR", "apikey", sub () {
-            JinaRestConnection c({"name": "test", "url": "https://x"});
+            JinaRestConnection c({"name": "test", "url": "https://example.invalid"});
         });
     }
     nonStringOptions() {
@@ -48,10 +48,10 @@ class JinaRestClientNarrowedCallerHashTest inherits QUnit::Test {
         assertEq("hash<string, int>", mk({"timeout": 30}).fullType());
         # the missing API key is reported, not a type error from adding the options
         assertThrows("CONNECTION-OPTION-ERROR", "apikey", sub () {
-            JinaRestConnection c("test", "test connection", "https://x", {}, {"timeout": 30});
+            JinaRestConnection c("test", "test connection", "https://example.invalid", {}, {"timeout": 30});
         });
         assertThrows("CONNECTION-OPTION-ERROR", "apikey", sub () {
-            JinaRestConnection c({"name": "test", "url": "https://x", "opts": {"timeout": 30}});
+            JinaRestConnection c({"name": "test", "url": "https://example.invalid", "opts": {"timeout": 30}});
         });
     }
 }

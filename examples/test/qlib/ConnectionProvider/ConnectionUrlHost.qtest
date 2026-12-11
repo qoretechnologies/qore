@@ -9,10 +9,13 @@
 %requires QUnit
 %requires ConnectionProvider
 %requires RestClient
+%requires AwsRestClient
+%requires BedrockRestClient
 
 %exec-class ConnectionUrlHostTest
 
-#! a connection to an AI provider honours the host and the port of its URL or refuses it; it never dials another host
+#! a connection to an AI provider uses the host, the port and the scheme of its URL; only a placeholder URL of a platform
+#! selects the service's own endpoint
 /** A connection created from a configuration hash (how a platform creates the connections that it stores) to the
     fixed endpoint of a hosted API used to replace its URL with the public endpoint: a URL for a gateway, a proxy or a
     test server was dropped in silence, and the connection reached the public API (data egress and billing).  Every
@@ -29,9 +32,12 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             "GroqRestClient", "GrokRestClient", "HuggingFaceRestClient", "JinaRestClient", "MistralRestClient",
             "OllamaRestClient", "OpenAiRestClient", "PerplexityRestClient", "SGLangRestClient",
             "TogetherRestClient", "VertexAiRestClient", "VoyageRestClient",
+            # the modules of vector stores and document services, which a platform also creates by URL
+            "AwsTextractRestClient", "AzureDocumentIntelligenceRestClient", "ChromaRestClient", "MilvusRestClient",
+            "PineconeRestClient", "WeaviateRestClient",
         );
 
-        #! the schemes of the AI provider connections of fixed endpoints, which refuse a URL for another host
+        #! the schemes of the AI provider connections of hosted services with a public endpoint
         const FixedEndpointSchemes = (
             "assemblyai", "bedrock", "cohere", "deepgram", "deepseek", "elevenlabs", "firecrawlrest", "fireworks",
             "groq", "jina", "mistral", "together",
@@ -53,6 +59,8 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         #! options that a scheme needs besides its required options
         const ExtraOptions = {
             "azure-openai": {"api_key": "placeholder", "azure_deployment": "d"},
+            "bedrock": {"aws_keyid": "placeholder", "aws_secret": "placeholder"},
+            "aws-textract": {"aws_keyid": "placeholder", "aws_secret": "placeholder", "aws_region": "us-east-1"},
         };
 
         #! the address that the URLs of the test name; it is the test's own listener
@@ -66,17 +74,21 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         #! all the schemes that name a service connection created by the test; scheme -> true
         hash<string, bool> all_schemes = {};
 
+        #! the error of the last connection attempt of dials(), for the message of a failure
+        string last_dial_error;
+
         #! the modules that could not be loaded; name -> error
         hash<string, string> load_errors = {};
     }
 
     constructor() : Test("ConnectionUrlHost Test", "1.0") {
         addTestCase("AI modules are found", \moduleTest());
-        addTestCase("AI connections honour the URL host or refuse it", \aiSchemesTest());
-        addTestCase("fixed endpoint connections refuse another host", \fixedEndpointTest());
-        addTestCase("fixed endpoint connections keep the platform's URLs", \platformUrlTest());
-        addTestCase("fixed endpoint connections of regions", \regionTest());
-        addTestCase("the refusal does not leak the URL's credentials", \credentialsTest());
+        addTestCase("AI connections use the host of their URL", \aiSchemesTest());
+        addTestCase("hosted service connections use the host that their URL names", \fixedEndpointTest());
+        addTestCase("hosted service connections map a platform's placeholder to the endpoint", \platformUrlTest());
+        addTestCase("hosted service connections of regions", \regionTest());
+        addTestCase("Bedrock: the region selects the endpoint and is validated", \bedrockRegionTest());
+        addTestCase("a URL that cannot be parsed raises the connection's error", \unparsableUrlTest());
         addTestCase("no other connection starts to ignore the host", \otherServicesTest());
         addTestCase("the helper's rules", \helperTest());
         set_return_value(main());
@@ -129,10 +141,9 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         assertTrue(inlist("openai", ai_schemes));
     }
 
-    #! every AI scheme dials the listener named by its URL or refuses the URL when the connection is created
+    #! every AI scheme dials the listener named by its URL
     aiSchemesTest() {
         int dialed = 0;
-        int refused = 0;
         foreach string scheme in (ai_schemes) {
             hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
             Socket listener();
@@ -141,47 +152,49 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             on_exit listener.close();
             int port = listener.getSocketInfo().port;
             string url = sprintf("%s://%s:%d", scheme, Host, port);
-            object conn;
-            try {
-                conn = createConnection(info, url);
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("CONNECTION-URL-ERROR", ex.err, scheme + ": " + ex.desc);
-                assertRegex("host \"127\\.0\\.0\\.1\"", ex.desc, scheme);
-                assertRegex("port " + port.toString(), ex.desc, scheme);
-                ++refused;
-                continue;
-            }
+            object conn = createConnection(info, url);
             hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
             assertEq(Host, uh.host, scheme + ": the connection does not use the host of its URL");
             assertEq(port, uh.port, scheme + ": the connection does not use the port of its URL");
-            assertTrue(dials(conn, listener), scheme + ": the connection does not dial the listener");
+            assertTrue(dials(conn, listener), scheme + ": the connection does not dial the listener: " + last_dial_error);
             ++dialed;
         }
-        # both outcomes occur: the providers of fixed endpoints refuse, the others dial
-        assertGt(8, dialed);
-        assertEq(FixedEndpointSchemes.size(), refused);
+        assertEq(ai_schemes.size(), dialed);
+        assertGt(10, ai_schemes.size());
     }
 
-    #! the schemes of fixed endpoints: any other host, any other port, an IP address, a host that contains the endpoint
+    #! the schemes of hosted services use the host, the port and the scheme of a URL that names a host
     fixedEndpointTest() {
         foreach string scheme in (FixedEndpointSchemes) {
             hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
             string endpoint = getEndpoint(info, scheme);
             hash<auto> eh = parse_url(endpoint);
-            foreach string url in (
-                scheme + "://203.0.113.10",
-                scheme + "://203.0.113.10:443",
-                scheme + "://" + eh.host + ".example.org",
-                scheme + "://example." + eh.host,
-                scheme + "://" + eh.host + ":8443",
-                scheme + "://localhost:9",
-                "http://" + eh.host,
+            foreach hash<auto> c in (
+                {"url": scheme + "://203.0.113.10", "host": "203.0.113.10"},
+                {"url": scheme + "://203.0.113.10:443", "host": "203.0.113.10", "port": 443},
+                {"url": scheme + "://gateway.example.org:8443", "host": "gateway.example.org", "port": 8443},
+                {"url": scheme + "://" + eh.host + ".example.org", "host": eh.host + ".example.org"},
+                {"url": scheme + "://example." + eh.host, "host": "example." + eh.host},
+                # the host of the public endpoint at another port is a host of its own
+                {"url": scheme + "://" + eh.host + ":8443", "host": eh.host, "port": 8443},
+                # localhost, with or without a port, is a host like any other
+                {"url": scheme + "://localhost:9", "host": "localhost", "port": 9},
+                {"url": scheme + "://localhost", "host": "localhost"},
+                {"url": scheme + "://[::1]:9", "host": "::1", "port": 9},
+                {"url": "http://" + eh.host, "host": eh.host, "protocol": "http"},
+                {"url": "http://gateway.example.org:8080/v1/base", "host": "gateway.example.org", "port": 8080,
+                 "protocol": "http", "path": "/v1/base"},
             ) {
-                try {
-                    createConnection(info, url);
-                    assertTrue(False, sprintf("%s: %y was accepted", scheme, url));
-                } catch (hash<ExceptionInfo> ex) {
-                    assertEq("CONNECTION-URL-ERROR", ex.err, sprintf("%s %y: %s", scheme, url, ex.desc));
+                object conn = createConnection(info, c.url);
+                hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
+                string w = sprintf("%s %y", scheme, c.url);
+                assertEq(c.host, uh.host, w);
+                assertEq(c.port, uh.port, w);
+                if (c.protocol) {
+                    assertEq(c.protocol, uh.protocol, w);
+                }
+                if (c.path) {
+                    assertEq(c.path, uh.path, w);
                 }
             }
         }
@@ -197,8 +210,6 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                 endpoint,
                 # the platform's placeholder for a class that has no default URL
                 scheme + "://x",
-                # the legacy placeholder of platforms: localhost without a port
-                scheme + "://localhost",
                 # the upper case host of a URL and the default port written out
                 scheme + "://" + eh.host.upr() + ":443",
                 # the connection's own scheme with the endpoint's host
@@ -232,9 +243,10 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         assertEq("api.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
         conn = createConnection(info, "assemblyai://api.assemblyai.com", {"region": "eu"});
         assertEq("api.eu.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
-        assertThrows("CONNECTION-URL-ERROR", sub () {
-            createConnection(info, "assemblyai://203.0.113.10", {"region": "eu"});
-        });
+        # a URL that names another host is used, whatever the region
+        conn = createConnection(info, "assemblyai://gateway.example.org:8443", {"region": "eu"});
+        assertEq("gateway.example.org", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
+        assertEq(8443, parse_url(getEffectiveUrl(conn, info, "assemblyai")).port);
 
         # ElevenLabs
         info = ConnectionSchemeCache::getSchemeEx("elevenlabs");
@@ -246,25 +258,105 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             parse_url(getEffectiveUrl(conn, info, "elevenlabs")).host);
         conn = createConnection(info, "elevenlabs://api.elevenlabs.io", {"region": "eu"});
         assertEq(eu_host, parse_url(getEffectiveUrl(conn, info, "elevenlabs")).host);
-        assertThrows("CONNECTION-URL-ERROR", sub () {
-            createConnection(info, "elevenlabs://" + eu_host + ":8443", {"region": "eu"});
-        });
+        conn = createConnection(info, "elevenlabs://" + eu_host + ":8443", {"region": "eu"});
+        assertEq(8443, parse_url(getEffectiveUrl(conn, info, "elevenlabs")).port);
+        conn = createConnection(info, "elevenlabs://gateway.example.org", {"region": "eu"});
+        assertEq("gateway.example.org", parse_url(getEffectiveUrl(conn, info, "elevenlabs")).host);
     }
 
-    #! the message names the host and the port of the URL, never its user info
-    credentialsTest() {
-        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx("deepseek");
+    #! Bedrock: the region selects the endpoint of a placeholder, a URL with a host is used, and an AWS region that is
+    #! not a plain name is refused
+    bedrockRegionTest() {
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx("bedrock");
+        # a platform gives the class's default URL (us-east-1) to a connection of any region, and keeps it when the
+        # region changes
+        foreach string region in ("us-east-1", "eu-west-1", "ap-southeast-2", "us-gov-west-1") {
+            foreach string url in ("bedrock://bedrock-runtime.us-east-1.amazonaws.com", "bedrock://x",
+                    "bedrock://bedrock-runtime." + region + ".amazonaws.com",
+                    "https://bedrock-runtime.eu-central-1.amazonaws.com:443") {
+                object conn = createConnection(info, url, {"aws_region": region});
+                assertEq(sprintf("bedrock-runtime.%s.amazonaws.com", region),
+                    parse_url(getEffectiveUrl(conn, info, "bedrock")).host, region + " " + url);
+            }
+        }
+        # a URL that names another host or port is used: a gateway, a local server, a private endpoint
+        foreach hash<auto> c in (
+            {"url": "bedrock://gateway.example.com", "host": "gateway.example.com"},
+            {"url": "bedrock://bedrock-runtime.us-east-1.amazonaws.com:8443",
+             "host": "bedrock-runtime.us-east-1.amazonaws.com", "port": 8443},
+            {"url": "bedrock://bedrock-runtime.us-east-1.amazonaws.com.evil.example",
+             "host": "bedrock-runtime.us-east-1.amazonaws.com.evil.example"},
+            {"url": "bedrock://bedrock-runtime.x.amazonaws.com", "host": "bedrock-runtime.x.amazonaws.com"},
+            {"url": "bedrock://localhost:8080", "host": "localhost", "port": 8080},
+            {"url": "bedrock://localhost", "host": "localhost"},
+        ) {
+            foreach string region in ("us-east-1", "eu-west-1") {
+                object conn = createConnection(info, c.url, {"aws_region": region});
+                hash<auto> uh = parse_url(getEffectiveUrl(conn, info, "bedrock"));
+                assertEq(c.host, uh.host, c.url + " " + region);
+                assertEq(c.port, uh.port, c.url + " " + region);
+            }
+        }
+        # a region that names another host (the signed request, with its session token, would be sent to it)
+        foreach string region in ("localhost:8080/#", "evil.example.com/#", "us-east-1.evil.example", "US-EAST-1",
+                "x", "us-east-1\n", "localhost", strmul("a", 40) + "-east-1") {
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                createConnection(info, "bedrock://x", {"aws_region": r});
+            }, region);
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                createConnection(info, "bedrock://gateway.example.com", {"aws_region": r});
+            }, region);
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                new BedrockRestConnection("b", "", "bedrock://x", {"monitor": False}, {"aws_region": r});
+            }, region);
+        }
+        # the positional constructor uses its URL, as the configuration constructor does
+        BedrockRestConnection gw("b", "", "https://gateway.example.com:8443/base", {"monitor": False},
+            {"aws_region": "us-east-1"});
+        hash<auto> uh = parse_url(getEffectiveUrl(gw, info, "bedrock"));
+        assertEq("gateway.example.com", uh.host);
+        assertEq(8443, uh.port);
+        BedrockRestConnection bc("b", "", BedrockRestConnection::DefaultUrl, {"monitor": False},
+            {"aws_region": "eu-central-1"});
+        assertEq("bedrock-runtime.eu-central-1.amazonaws.com", parse_url(getEffectiveUrl(bc, info, "bedrock")).host);
+        # a connection with an update callback has a URL that needs no update: its own, or the endpoint of its region
+        foreach string url in ("https://gateway.example.com:8443/base", BedrockRestConnection::DefaultUrl) {
+            BedrockRestConnection uc("b", "", url, {"monitor": False}, {"aws_region": "eu-central-1"});
+            hash<auto> updates;
+            uc.setUpdateOptionsCode(sub (hash<auto> opts) {
+                updates += opts;
+            });
+            assertEq(NOTHING, updates.url, url);
+        }
+        # the S3 connection builds its endpoint from the region in the same way
+        assertEq("s3://s3.eu-west-1.amazonaws.com", AwsS3RestConnection::getRegionUrl("eu-west-1"));
+        foreach string region in ("localhost:8080/#", "evil.example.com/#", "x") {
+            assertThrows("CONNECTION-OPTION-ERROR", \AwsS3RestConnection::getRegionUrl(), region);
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                new AwsS3RestConnection("s", "", "s3://x", {"monitor": False}, {"aws_region": r});
+            }, region);
+        }
+        # no message repeats the region
         try {
-            createConnection(info, "deepseek://user:s3cr3t-pass@203.0.113.10:8443/path?key=s3cr3t-key");
-            assertTrue(False, "the URL was accepted");
+            AwsRestClientBase::checkRegionName("secret.example.com/#", "c");
+            assertTrue(False);
         } catch (hash<ExceptionInfo> ex) {
-            assertEq("CONNECTION-URL-ERROR", ex.err);
-            assertRegex("203\\.0\\.113\\.10", ex.desc);
-            assertRegex("8443", ex.desc);
-            assertRegex("api\\.deepseek\\.com", ex.desc);
-            assertFalse(ex.desc =~ /s3cr3t/, ex.desc);
-            assertFalse(ex.desc =~ /user/, ex.desc);
-            assertFalse(ex.arg.toString() =~ /s3cr3t/);
+            assertEq("CONNECTION-OPTION-ERROR", ex.err);
+            assertFalse(ex.desc =~ /secret/);
+        }
+    }
+
+    #! the error of a URL that cannot be parsed is the connection's, and does not repeat it
+    unparsableUrlTest() {
+        foreach string scheme in ("assemblyai", "deepseek", "elevenlabs", "bedrock") {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            try {
+                createConnection(info, scheme + "://user:s3cr3tpass@[bad host/");
+                assertTrue(False, scheme);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-URL-ERROR", ex.err, scheme + ": " + ex.err + ": " + ex.desc);
+                assertFalse(ex.desc =~ /s3cr3tpass/, scheme);
+            }
         }
     }
 
@@ -300,42 +392,45 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
     #! the helper of the connection classes
     helperTest() {
         string endpoint = "https://api.example.org";
-        hash<auto> rv = RestConnection::fixedEndpointConfig({"name": "c"}, endpoint);
+        hash<auto> rv = RestConnection::endpointConfig({"name": "c"}, endpoint);
         assertEq(endpoint, rv.url);
         assertEq("c", rv.name);
+        # placeholders: no URL, no host, the host "x", the host of the endpoint or of a placeholder
         foreach string url in (
-            "", "svc://x", "svc://localhost", "svc://api.example.org", "https://API.EXAMPLE.ORG", "svc://api.example.org:443",
-            "https://api.example.org:443/v1?a=b", "https://user:pw@api.example.org",
+            "", "svc://x", "svc://api.example.org", "https://API.EXAMPLE.ORG", "svc://api.example.org:443",
+            "https://api.example.org:443/v1?a=b", "https://user:pw@api.example.org", "svc:///path",
         ) {
-            assertEq(endpoint, RestConnection::fixedEndpointConfig({"name": "c", "url": url}, endpoint).url, url);
+            assertEq(endpoint, RestConnection::endpointConfig({"name": "c", "url": url}, endpoint).url, url);
         }
+        assertEq(endpoint, RestConnection::endpointConfig({"name": "c", "url": "svc://other.example.org"}, endpoint,
+            ("https://other.example.org",)).url);
+        # every other URL is used as it is
         foreach string url in (
             "svc://example.org", "svc://api.example.org:80", "http://api.example.org", "svc://api.example.org:8443",
-            "svc://localhost:443", "svc://127.0.0.1:443", "svc://x.api.example.org", "svc://api.example.org.x",
+            "svc://localhost:443", "svc://localhost", "svc://127.0.0.1:443", "svc://x.api.example.org",
+            "svc://api.example.org.x", "https://u:p@gateway.example.org:8443/base?a=b",
         ) {
-            try {
-                RestConnection::fixedEndpointConfig({"name": "c", "url": url}, endpoint);
-                assertTrue(False, url);
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("CONNECTION-URL-ERROR", ex.err, url);
-            }
+            assertEq(url, RestConnection::endpointConfig({"name": "c", "url": url}, endpoint).url, url);
         }
         # an http endpoint has the port 80 by default
-        assertEq("http://h.example.org", RestConnection::fixedEndpointConfig({"url": "svc://h.example.org:80"},
+        assertEq("http://h.example.org", RestConnection::endpointConfig({"url": "svc://h.example.org:80"},
             "http://h.example.org").url);
-        assertThrows("CONNECTION-URL-ERROR", sub () {
-            RestConnection::fixedEndpointConfig({"url": "svc://h.example.org:443"}, "http://h.example.org");
-        });
+        assertEq("svc://h.example.org:443", RestConnection::endpointConfig({"url": "svc://h.example.org:443"},
+            "http://h.example.org").url);
         # a narrowed configuration hash is accepted
         hash<string, string> narrow = {"name": "c", "url": "svc://x"};
-        assertEq(endpoint, RestConnection::fixedEndpointConfig(narrow, endpoint).url);
-        # an URL that cannot be parsed does not put itself in the message
+        assertEq(endpoint, RestConnection::endpointConfig(narrow, endpoint).url);
+        # a URL that cannot be parsed raises an error that does not put the URL in the message
         try {
-            RestConnection::fixedEndpointConfig({"name": "c", "url": "http://u:p4ss@[::1"}, endpoint);
+            RestConnection::endpointConfig({"name": "c", "url": "http://u:p4ss@[::1"}, endpoint);
+            assertTrue(False, "the URL that cannot be parsed was accepted");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("CONNECTION-URL-ERROR", ex.err);
             assertFalse(ex.desc =~ /p4ss/, ex.desc);
         }
+        assertEq("api.example.org", RestConnection::getUrlHost("https://api.example.org/x"));
+        assertEq(NOTHING, RestConnection::getUrlHost("http://u:p4ss@[::1"));
+        assertEq(NOTHING, RestConnection::getUrlHost(NOTHING));
     }
 
     #! returns the URL that a platform generates for the scheme's connection
@@ -379,7 +474,8 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             try {
                 # the client connects and fails when the listener closes the connection
                 conn.get(False).connect();
-            } catch () {
+            } catch (hash<ExceptionInfo> ex) {
+                last_dial_error = sprintf("%s: %s", ex.err, ex.desc);
             }
         }();
         # the connection arrives in the listener's backlog, whichever way the client fails afterwards

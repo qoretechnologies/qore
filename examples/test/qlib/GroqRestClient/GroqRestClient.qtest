@@ -73,7 +73,7 @@ public class GroqRestClientTest inherits QUnit::Test {
 
     private connectionConfigTest() {
         GroqRestClient::GroqRestConnection conn({
-            "name": "test", "desc": "automatic connection", "url": "groq://localhost",
+            "name": "test", "desc": "automatic connection", "url": "groq://x",
             "opts": {"apikey": "test-key"},
         });
         assertEq("Groq", conn.getAppName());
@@ -85,7 +85,7 @@ public class GroqRestClientTest inherits QUnit::Test {
             new GroqRestClient::GroqRestConnection("missing", "missing credentials");
         });
         assertEq("v1", GroqRestClient::GroqRestConnection::ConnectionScheme.options.api.allowed_values[0].value);
-        GroqRestClient::GroqRestConnection legacy("legacy", "old automatic URL", "groq://localhost", {},
+        GroqRestClient::GroqRestConnection legacy("legacy", "old automatic URL (host x)", "groq://x", {},
             {"apikey": "test-key"});
         *hash<auto> updated;
         legacy.setUpdateOptionsCode(sub (hash<auto> options) { updated = options; });

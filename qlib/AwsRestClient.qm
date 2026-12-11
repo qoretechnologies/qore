@@ -41,7 +41,7 @@
 %requires AwsEventStream >= 1.1
 
 module AwsRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -130,6 +130,12 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_5 AwsRestClient v1.5
+    - the region of an @ref AwsRestClient::AwsS3RestConnection "AwsS3RestConnection" is checked: an \c aws_region
+      that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR, as it would build the host that
+      the signed requests go to (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection awsrestclientv1_4 AwsRestClient v1.4
     - the clients and connections verify the TLS certificate and host name of their server by default, and the STS
@@ -1062,6 +1068,39 @@ public class AwsRestClientBase {
             # the canonical "missing required option" error fires
         }
         return opts;
+    }
+
+    #! Returns @ref True if the string has the form of the name of an AWS region (ex: \c "us-east-1", \c "us-gov-west-1")
+    /** A region is built into the host name of the endpoint that signed requests, with the key and the session token, are
+        sent to, so a region that is not a plain name (\c "localhost:8080/#", a domain) would send them to another host
+
+        @param region the region to check
+
+        @return @ref True if the region has the form of a name of an AWS region
+
+        @since AwsRestClient 1.5 (qore#9236)
+    */
+    static bool isRegionName(string region) {
+        return region.size() <= 32 && regex(region, "^[a-z]{2,5}(-[a-z]+)+-[0-9]{1,2}\\z");
+    }
+
+    #! Returns the region if it has the form of the name of an AWS region, and raises an error if it does not
+    /** @param region the region to check, which may not be set
+        @param conn_name the name of the connection, for the error
+
+        @return the region
+
+        @throw CONNECTION-OPTION-ERROR the region does not have the form of the name of an AWS region; the message does not
+        repeat it
+
+        @since AwsRestClient 1.5 (qore#9236)
+    */
+    static *string checkRegionName(*string region, *string conn_name) {
+        if (region.val() && !AwsRestClientBase::isRegionName(region)) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("%sthe option \"aws_region\" is not the name of an AWS region "
+                "(ex: \"us-east-1\")", conn_name.val() ? sprintf("connection %y: ", conn_name) : "");
+        }
+        return region;
     }
 
     #! Returns the AWS region of the environment (\c AWS_REGION, else \c AWS_DEFAULT_REGION), or @ref NOTHING
@@ -2888,6 +2927,7 @@ public class AwsS3RestConnection inherits AwsS3RestConnectionBase {
         @return the endpoint URL for the region
     */
     static string getRegionUrl(*string region) {
+        AwsRestClientBase::checkRegionName(region);
         return region.val()
             ? sprintf("s3://s3.%s.amazonaws.com", region)
             : DefaultUrl;

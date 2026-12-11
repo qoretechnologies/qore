@@ -671,14 +671,14 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
         hash<auto!> config = config0;
         *hash<auto!> opts = config.opts;
         string region = opts.region
-            ?? (parse_url(config.url ?? DefaultUrl).host == "api.eu.assemblyai.com" ? "eu" : "us");
+            ?? (RestConnection::getUrlHost(config.url) == "api.eu.assemblyai.com" ? "eu" : "us");
         if (region != "us" && region != "eu") {
             throw "ASSEMBLYAI-CONFIG-ERROR", "region must be 'us' or 'eu'";
         }
         opts.region = region;
         config.opts = opts;
         # a URL for a host other than the endpoint of the region is refused
-        return RestConnection::fixedEndpointConfig(config,
+        return RestConnection::endpointConfig(config,
             region == "eu" ? "assemblyai://api.eu.assemblyai.com" : DefaultUrl,
             ("assemblyai://api.eu.assemblyai.com", DefaultUrl));
     }
