@@ -41,7 +41,7 @@ SUITE_SCRIPTS = {
     DOCKER / "test-alpine.sh": ['run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build"', "./run_tests.sh"],
     DOCKER / "test-macos.sh": [
         "test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link",
-        "test_loaded_libqore.LoadedLibqoreTest", 'run-mongodb-cpp-tests.sh "${BUILD_DIR}"', "./run_tests.sh",
+        "test_loaded_libqore.LoadedLibqoreTest", 'run-mongodb-cpp-tests.sh" "${BUILD_DIR}"', "./run_tests.sh",
     ],
     DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner", "test_call_allocations.py"],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],

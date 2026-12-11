@@ -118,16 +118,26 @@ class RunMongodbCppTestsTest(unittest.TestCase):
         build = (DOCKER / "build.sh").read_text()
         self.assertRegex(build, r'run-mongodb-cpp-tests\.sh" --build "\$\{QORE_SRC_DIR\}/build"')
         self.assertLess(build.index("run-mongodb-cpp-tests.sh\" --build"), build.index('find . -name "*.o" -delete'))
+        # every call names the script by its absolute path: a script calls it from the build directory too (where
+        # a relative path does not exist, and set -e ends the job)
+        for script in ("build.sh", "test-alpine.sh", "test-ubuntu.sh", "test-macos.sh"):
+            text = (DOCKER / script).read_text()
+            calls = [line for line in text.splitlines()
+                     if "run-mongodb-cpp-tests.sh" in line and not line.lstrip().startswith("#")]
+            self.assertTrue(calls, f"{script} calls run-mongodb-cpp-tests.sh")
+            for line in calls:
+                self.assertIn('"${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh"', line,
+                              f"{script}: a call of run-mongodb-cpp-tests.sh by a relative path: {line.strip()}")
         for script in ("test-alpine.sh", "test-ubuntu.sh", "test-macos.sh"):
             text = (DOCKER / script).read_text()
             # the suite only runs the tests
             self.assertRegex(text, r'qore_ci_suite "mongodb module C\+\+ tests"[^\n]*(\\\n[^\n]*)*'
-                             r'run-mongodb-cpp-tests\.sh"? "\$\{(QORE_SRC_DIR\}/build|BUILD_DIR)\}?"\n', script)
+                             r'run-mongodb-cpp-tests\.sh" "\$\{(QORE_SRC_DIR\}/build|BUILD_DIR)\}?"\n', script)
             # every tree that the script builds itself gets the tests
             builds = len(re.findall(r"^\s*make -j\$\{MAKE_JOBS\}\n\s*(#[^\n]*\n\s*)?[^\n]*run-mongodb-cpp-tests\.sh\"? "
                                     r"--build", text, re.M))
             if script == "test-macos.sh":
-                self.assertIn('run-mongodb-cpp-tests.sh --build "${BUILD_DIR}"', text)
+                self.assertIn('run-mongodb-cpp-tests.sh" --build "${BUILD_DIR}"', text)
             else:
                 self.assertEqual(2, builds, f"{script}: the debug builds of the script build the tests")
         for spec in ("qore.spec-multi", "qore.spec-fedora", "qore.spec-opensuse"):

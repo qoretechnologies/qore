@@ -813,7 +813,12 @@ void sandboxedHosts() {
         std::unique_ptr<mongoc_uri_t, ParsedUriDeleter> allowed(QoreMongoErrorMask::parseClientUri(str, {allow},
             mask, &xsink));
         if (unix_socket) {
-            require(!allowed && xsink, std::string("a Unix domain socket is allowed under a sandbox: ") + str);
+            require(!allowed, std::string("a Unix domain socket is allowed under a sandbox: ") + str);
+            QoreStringDataHelper uerr(xsink.getExceptionErr());
+            QoreStringDataHelper udesc(xsink.getExceptionDesc());
+            require(uerr && std::string(uerr.c_str(), uerr.size()) == "NETWORK-ACCESS-DENIED" && udesc
+                && std::string(udesc.c_str(), udesc.size()) == QORE_MONGO_DENIED_HOST,
+                std::string("the refusal of a Unix domain socket is not the fixed text: ") + str);
             xsink.clear();
             require(qore_mongo_registered_mask_count() == before, std::string("a mask is registered: ") + str);
         } else {

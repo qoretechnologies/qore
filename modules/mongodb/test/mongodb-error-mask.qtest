@@ -995,6 +995,22 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             assertEq("NETWORK-ACCESS-DENIED", ex.err, uri + ": a client of a denied host is created");
             assertEq(DeniedHostDesc, ex.desc, uri + ": the refusal is not the fixed text");
         }
+
+        # a sandbox that allows the TCP host: the client of the TCP host alone is created, and a Unix domain socket
+        # with it is still refused
+        Program pgm2(PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm2.parse("%requires mongodb\n" + code, "denied_host_test_2");
+        SandboxManager sm2();
+        sm2.setNetworkDefaultPolicy(False);
+        sm2.addNetworkAllowedHost("127.0.0.1");
+        sm2.addNetworkAllowedIPRange("127.0.0.0/8");
+        sm2.addNetworkAllowedPort(1);
+        pgm2.setSandboxManager(sm2);
+        assertNothing(pgm2.callFunction("make_client", "mongodb://u:e@127.0.0.1:1/"),
+            "a client of an allowed TCP host is refused");
+        *hash<ExceptionInfo> ex = pgm2.callFunction("make_client", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/");
+        assertEq("NETWORK-ACCESS-DENIED", ex.err, "a Unix domain socket with an allowed TCP host is not refused");
+        assertEq(DeniedHostDesc, ex.desc, "the refusal of a Unix domain socket is not the fixed text");
     }
 
     #! S1: the driver's log messages about one client are masked with its own credentials only: another client's
