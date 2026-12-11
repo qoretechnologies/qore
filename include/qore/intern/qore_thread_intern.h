@@ -2049,6 +2049,14 @@ public:
         qore_get_provenance_origin_restrictions()
     */
     QoreParseOptions origin_restrictions;
+    //! true if the own code of a library module created the call reference or closure and recorded all of its
+    //! @ref origin_restrictions for its caller (qore#9229)
+    /** The restrictions then count for the code that the reference runs and for the code called from it until a
+        Program that is not a module's is entered: the code of that Program decides for itself, as on a direct call
+        from library code (see qore_get_calling_code_restrictions_intern()).  Not copied with the context
+        (copyGoverning()): a copy counts all of its origin restrictions (fails closed)
+    */
+    bool library_origin = false;
     //! true for the builtin origin of an object (qore_object_private::builtin_origin, QoreBuiltinOriginFrame): it counts
     //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
     //! since (the object's own user methods that the builtin method calls back) (qore#7039)

@@ -419,6 +419,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/closure-host-code.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-aot-dependency-choice.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",

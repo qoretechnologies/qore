@@ -1,0 +1,191 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes of its own binary started without an execution mode, whose restricted Programs set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires reflection
+
+%exec-class ClosureHostCodeTest
+
+#! The host's code that a closure or call reference of library code reaches decides for itself (qore#9229)
+/** A closure or call reference that the code of a library module creates while it serves a restricted caller
+    records the caller's restrictions: they count for the closure's own body and for the code of the restricted
+    %Program, but not for the code of the host (a %Program that is not a module's) that the closure calls, which is
+    checked under the host's own options exactly as when the module's code calls it directly.  The host's callback
+    here asks whether it is denied a domain that the caller is restricted from
+    (SandboxManager::isCallerDomainDeniedAtEntry()) and calls a module API that declares the domain, which it may
+    call; the caller's own calls of the API, through the module's code, the body of the module's closure (also after
+    the host's code returned, and when the host calls the closure itself) and the caller's own callbacks, are still
+    refused, and a call reference that the caller created itself keeps its restrictions for the host's code that it
+    reaches.  A call reference that a builtin creates when the module's code calls it through reflection is not the
+    module's own code (the reflection call runs with its caller's restrictions as an override that is not the
+    module's): for a caller restricted without a sandbox, its restrictions count for the host's code that it reaches;
+    for a sandboxed caller, the module's code keeps its own override for the reflection call, and the reference is the
+    module's.
+
+    The callers are restricted with \c PO_NO_PROCESS_CONTROL, without a sandbox, with a sandbox that the host trusts
+    (\c QSEL_CODE_SAFETY) and with the sandbox of a tenant (\c QSEL_TENANT_ISOLATION); an unrestricted caller is the
+    control.  Each case runs in a child process of its own, which loads the module from a directory of the module
+    path (so that it is library code), in the AST, IR, JIT and tiered execution modes.
+*/
+class ClosureHostCodeTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string fixture_dir;
+        string child;
+        #! the directory of the reflection module, which the module of the child requires
+        string reflection_dir;
+
+        TmpDir tmp("qore-closure-host-code-");
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Callers = ("restricted", "sandboxed", "tenant");
+
+        #! the cases in which the host's code runs: directly, and through what the module created for its caller
+        const HostCases = ("direct", "closure", "ref", "nested", "kept_host");
+
+        #! the error of the restricted caller's code that calls the API
+        const Refused = "INVALID-FUNCTION-ACCESS: parse options do not allow access to function 'reg()'; functional "
+            "domain: PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)";
+
+        #! the output of a restricted caller: the host's code is not denied the domain and registers in each way it is
+        #! reached, also when the host calls the module's closure itself; the body of the module's closure (also after
+        #! the host's code has returned, and when the host calls it) and the caller's own code are refused; a call
+        #! reference that the caller created itself keeps its restrictions for the code that it reaches, also the
+        #! host's
+        #! the result of the host's code reached through a call reference that a builtin created when the module called
+        #! it through reflection, by caller: it is not the module's own code, so the restrictions of a caller without a
+        #! sandbox count for the host's code that it reaches
+        const ReflRef = {
+            "restricted": "host denied=True INVALID-FUNCTION-ACCESS",
+            "sandboxed": "host denied=False registered",
+            "tenant": "host denied=False registered",
+        };
+
+        const ExpectedRestricted = "direct: host denied=False registered
+closure: host denied=False registered
+ref: host denied=False registered
+nested: host denied=False registered
+closure_body: " + Refused + "
+closure_after_host: " + Refused + "
+refl_ref: REFL_REF
+own_direct: " + Refused + "
+own_closure: " + Refused + "
+caller_ref: host denied=True INVALID-FUNCTION-ACCESS
+kept_reg: " + Refused + "
+kept_host: host denied=False registered
+";
+
+        #! the output of an unrestricted caller
+        const ExpectedUnrestricted = "direct: host denied=False registered
+closure: host denied=False registered
+ref: host denied=False registered
+nested: host denied=False registered
+closure_body: registered
+closure_after_host: registered
+refl_ref: host denied=False registered
+own_direct: registered
+own_closure: registered
+caller_ref: host denied=False registered
+kept_reg: registered
+kept_host: host denied=False registered
+";
+    }
+
+    constructor() : QUnit::Test("ClosureHostCodeTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        fixture_dir = normalize_dir(get_script_dir()) + "/closure-host-code";
+        child = fixture_dir + "/closure-host-code-child.q";
+        reflection_dir = dirname(get_module_hash().reflection.filename);
+
+        addTestCase("the host's code reached through the module's closures of a restricted caller",
+            \testRestricted());
+        addTestCase("the host's code reached through the module's closures of a sandboxed caller",
+            \testSandboxed());
+        addTestCase("the host's code reached through the module's closures of a tenant", \testTenant());
+        addTestCase("the module's closures of an unrestricted caller", \testUnrestricted());
+        set_return_value(main());
+    }
+
+    testRestricted() {
+        checkRestricted("restricted");
+    }
+
+    testSandboxed() {
+        checkRestricted("sandboxed");
+    }
+
+    testTenant() {
+        checkRestricted("tenant");
+    }
+
+    testUnrestricted() {
+        foreach string mode in (Modes) {
+            string err;
+            string out = run(mode, "unrestricted", \err);
+            assertEq(ExpectedUnrestricted, out, label(mode, "unrestricted", out, err));
+        }
+    }
+
+    private checkRestricted(string caller) {
+        foreach string mode in (Modes) {
+            string err;
+            string out = run(mode, caller, \err);
+            string l = label(mode, caller, out, err);
+            # a direct call and the calls through the module's closures and call references give the same result
+            hash<string, string> results = parse(out);
+            foreach string c in (HostCases) {
+                assertEq(results.direct, results{c}, sprintf("%s: %s", l, c));
+            }
+            assertEq(replace(ExpectedRestricted, "REFL_REF", ReflRef{caller}), out, l);
+        }
+    }
+
+    #! returns the results of the child's output by case
+    private static hash<string, string> parse(string out) {
+        hash<string, string> rv = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> m = line.regexExtract("^([a-z_]+): (.*)$");
+            if (m) {
+                rv{m[0]} = m[1];
+            }
+        }
+        return rv;
+    }
+
+    private string label(string mode, string caller, string out, string err) {
+        string l = sprintf("%s, %s", caller, mode);
+        if (!out.val() || err.val()) {
+            l += "; stderr: " + err.substr(0, 4000);
+        }
+        return l;
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! runs the child and returns its standard output; its standard error is returned in \a err
+    private string run(string mode, string caller, reference<string> err) {
+        string err_path = sprintf("%s/%s-%s.err", tmp.path, caller, mode);
+        string cmd = sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR=%s %s -b --enable-debug %s %s %s 2>%s",
+            shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(fixture_dir + "/lib" + PathSep + reflection_dir), shellQuote(qore_bin), shellQuote(child), mode, caller,
+            shellQuote(err_path));
+        string out = backquote(cmd);
+        err = ReadOnlyFile::readTextFile(err_path) ?? "";
+        return out;
+    }
+}

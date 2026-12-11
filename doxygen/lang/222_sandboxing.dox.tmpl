@@ -2161,6 +2161,19 @@ authenticate();
     module, where the calling code is not looked up (see @ref sandbox_module_init): a declared domain that their code
     calls is refused as it would be for their creator (\c INVALID-FUNCTION-ACCESS).
 
+    @anchor sandbox_library_closure_host_code
+    The restrictions that the code of a library module records for its caller with a closure or call reference that
+    it creates count for the code that the closure runs (its own body and the module code that it calls) and for the
+    code of the restricted %Program that it calls back, but not for the code of another %Program that is not a
+    module's (the host's) that it calls: the host's code is checked against its own options, exactly as when the
+    module's code calls it directly, also in the module code that the host's code calls in turn.  Library code can
+    therefore wrap a call of the host's code that uses a domain that its caller is restricted from in a closure of its
+    own (a callback of @ref Qore::defer_thread_cancel() "defer_thread_cancel()", for example).  The caller's
+    restrictions still count for the closure's body after the host's code returns, and the restrictions recorded with
+    a closure or call reference that the restricted code created, or with an object, count as before, as they do for a
+    call reference that a builtin function creates when the module's code calls it through reflection for a caller
+    restricted without a sandbox, which is not the module's own code (issue #9229).
+
     @anchor sandbox_lent_objects
     Objects that the host lends are grants: an object of a class of a module (a library module or one loaded by its
     path, or of a class that inherits one) that the host's code creates, while no restriction applies to that code (a restriction of

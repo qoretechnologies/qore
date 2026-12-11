@@ -1,0 +1,117 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# a library module of closure-host-code.qtest: module code that calls the host's code directly and through call
+# references and closures that it creates for its caller (qore#9229)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires reflection
+
+module Q9229HostMod {
+    version = "1.0";
+    desc = "test module for qore#9229";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL";
+}
+
+#! the module's API
+public namespace Q9229HostMod {
+#! the host's callback, which the host sets before restricted code runs
+our *code host_cb;
+
+#! closures that the module created for its caller and keeps for the host, which calls them itself
+our *hash<string, code> kept;
+
+#! a registration API that declares the domain that the restricted callers are restricted from
+public string sub reg() [dom=PROCESS_CONTROL] {
+    return "registered";
+}
+
+#! sets the host's callback
+public sub set_host_cb(code c) {
+    host_cb = c;
+}
+
+#! calls the host's callback directly
+public string sub call_direct() {
+    return host_cb();
+}
+
+#! calls the host's callback through a closure that the module creates for its caller
+public string sub call_closure() {
+    code c = string sub () { return host_cb(); };
+    return c();
+}
+
+#! calls the host's callback through a call reference to its own code that the module creates for its caller
+public string sub call_ref() {
+    code c = \call_direct();
+    return c();
+}
+
+#! calls the host's callback through a call reference that a builtin creates when the module's code calls it through
+#! reflection: the reflection call runs with its caller's restrictions as an override that is not the module's (see
+#! @ref Qore::Reflection::Function::call()), so the reference is not created by the module's own code; for a caller
+#! that is not sandboxed, its restrictions count for all of the code that it reaches, also the host's
+public string sub call_refl_ref() {
+    code c = Function::forName("get_call_reference").call("Q9229HostMod::call_direct");
+    return c();
+}
+
+#! calls the host's callback through a closure created in a closure that the module creates for its caller
+public string sub call_nested_closure() {
+    code outer = string sub () {
+        code inner = string sub () { return host_cb(); };
+        return inner();
+    };
+    return outer();
+}
+
+#! the body of a closure that the module creates for its caller calls the API that declares the domain
+public string sub closure_body() {
+    code c = string sub () { return reg(); };
+    return c();
+}
+
+#! the body of a closure that the module creates for its caller calls the API after the host's code has returned
+public string sub closure_after_host() {
+    code c = string sub () {
+        host_cb();
+        return reg();
+    };
+    return c();
+}
+
+#! creates closures for the caller and keeps them for the host: one calls the API that declares the domain, the
+#! other the host's callback
+public sub keep() {
+    kept = {
+        "reg": string sub () { return reg(); },
+        "host": string sub () { return host_cb(); },
+    };
+}
+
+#! returns a closure that keep() created
+public code sub get_kept(string name) {
+    return kept{name};
+}
+
+#! calls the API that declares the domain for the caller
+public string sub call_reg() {
+    return reg();
+}
+
+#! calls the caller's callback directly
+public string sub cb_direct(code cb) {
+    return cb();
+}
+
+#! calls the caller's callback through a closure that the module creates for its caller
+public string sub cb_closure(code cb) {
+    code c = string sub () { return cb(); };
+    return c();
+}
+}
