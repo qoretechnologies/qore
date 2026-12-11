@@ -1672,6 +1672,12 @@ protected:
             int warning_mask = QP_WARN_MODULES, qore_binary_module_desc_t mod_desc_func = nullptr,
             QoreProgram* path_pgm = nullptr, bool* not_found = nullptr);
 
+    DLLLOCAL QoreAbstractModule* loadModuleInternBody(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
+            QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version,
+            const char* src, QoreProgram* mpgm, unsigned load_opt,
+            int warning_mask, qore_binary_module_desc_t mod_desc_func,
+            QoreProgram* path_pgm, bool* not_found);
+
     //! Loads a binary module from the given path
     /** An AOT module compiled when a module requested with %try-module was unavailable is stale if the module
         can be loaded now: if \a source_available is true, an \c AOT-MODULE-STALE exception is raised, so the
