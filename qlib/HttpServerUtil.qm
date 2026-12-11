@@ -24,7 +24,7 @@
 
 %requires qore >= 1.0
 %requires Mime >= 1.0
-%requires(reexport) Util >= 1.0
+%requires(reexport) Util >= 3.1
 %requires Logger
 %requires FileLocationHandler
 %requires(reexport) HttpUtil
@@ -40,7 +40,7 @@
 %modern
 
 module HttpServerUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -117,10 +117,11 @@ module HttpServerUtil {
     |\c hdr|hash|the request headers, as returned by @ref Qore::Socket::readHTTPHeader() "Socket::readHTTPHeader()" for an HTTP/1.x request, except for the \c content-type key; see @ref httpserverutil_request_headers
     |\c id|int|the ID for this socket connection; note that socket connections may be reused by proxies, so this ID cannot be used to identify the peer
     |\c handler_name|string|the name of the handler serving the request
-    |\c header-info|hash|a hash of information as returned from the output \a info argument to @ref Qore::Socket::readHTTPHeader() "Socket::readHTTPHeader()"; its \c accept-encoding key is a hash of the supported content encodings that the client accepts in the order of preference of the server (by weight, then by the cost of compression), and its \c accept-encoding-weights key gives the weight (\c q value) of each of them; for an HTTP/1.x request, its \c charset key gives the \c charset parameter of the request \c Content-Type, if any (see @ref httpserverutil_request_headers); its \c body_reader key is the @ref HttpServer::Http1BodyReader "Http1BodyReader" of an HTTP/1.x body with a \c Content-Length that a stream handler wants as a stream (see @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "AbstractHttpRequestHandler::wantsBodyStreaming()")
+    |\c header-info|hash|a hash of information as returned from the output \a info argument to @ref Qore::Socket::readHTTPHeader() "Socket::readHTTPHeader()"; its \c accept-encoding key is a hash of the supported content encodings that the client accepts in the order of preference of the server (by weight, then by the cost of compression), and its \c accept-encoding-weights key gives the weight (\c q value) of each of them; for an HTTP/1.x request, its \c charset key gives the \c charset parameter of the request \c Content-Type, if any (see @ref httpserverutil_request_headers); its \c body_reader key is the @ref HttpServer::Http1BodyReader "Http1BodyReader" of an HTTP/1.x body with a \c Content-Length that a stream handler wants as a stream (see @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "AbstractHttpRequestHandler::wantsBodyStreaming()"); the code of a handler of restricted code gets it without the code of the server's I/O that the server adds (such as \c io_wake and \c send_stream_data; see @ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()")
     |\c listener-id|int|a unique ID for the listener serving the request
     |\c listener-name|string|a unique name for the listener serving the request
     |\c logger|@ref Qore::Logger::LoggerInterface "LoggerInterface"|a @ref Qore::Logger::LoggerInterface "LoggerInterface" object for the HTTP server; not given to the code of a handler of restricted code
+    |\c mask_data|code|a call reference to @ref HttpServer::HttpServer::maskData() "HttpServer::maskData()" of the server: its mask of log messages, with which \c masked_path is masked; not given to the code of a handler of restricted code (since HttpServerUtil 1.7), as no object or code of the server (see @ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()")
     |\c masked_path|string|the URI path after URL decoding the resource path and masking sensitive information; its query values are masked as the server's mode selects (see @ref httpserverutil_query_log_masking)
     |\c orig_path|string|the URI path in the request after URL decoding the resource path; the query string remains percent-encoded until parsed
     |\c peer-info|hash|information about the remote socket as returned by @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
@@ -282,14 +283,20 @@ list<string> types = http_split_list(accept);
       first \c "?" (the server keeps a percent-encoded \c "?" of the path encoded in the decoded paths); a query
       that cannot be decoded is removed as a whole, and a \c "#" is data (a request target has no fragment; the
       server refuses one with a \c "#").  \c masked_path, which is decoded as a whole, is not parsed: if parameters
-      are removed, its query is made again from the filtered raw query, with its values masked as by default.  The
-      parameters that a trusted handler parses from the query or the body
-      (such as the arguments and the \c body of a REST class, the named parameters of an RPC method (also from the
-      message body), the parameters of a GraphQL
+      are removed, its query is made again from the filtered raw query, with its values masked as the server's
+      query log masking selects (\c query_log_mask: its mode and its added names; see
+      @ref httpserverutil_query_log_masking), decoded and masked with the server's mask of log messages
+      (\c mask_data), as the server makes it for the request without the parameters.  The
+      parameters that a trusted handler parses from the query
+      (such as the arguments of a REST class and its \c body when it is the arguments of a request without a
+      message body, the named parameters of an RPC method of a \c GET request, the parameters of a GraphQL
       operation of a \c GET request, the query parameters of a template or of a ONE Record authorizer) are given to
       the code of a restricted %Program without them as well, and an MCP server never reads one as its session
       (@ref HttpServer::AbstractHttpRequestHandler::withholdQueryArguments() "withholdQueryArguments()",
-      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryCredentials() "withholdQueryCredentials()").  The
+      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "withholdQueryOriginArguments()",
+      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryCredentials() "withholdQueryCredentials()"); a
+      declared name is a query parameter: the message body is never rewritten, and a field of the body or a named
+      parameter of an RPC call in the body that has a declared name is given as the client sent it.  The
       parameters are removed from the query of the header fields whose value is a URI as well
       (@ref HttpServer::AbstractStreamRequest::UriHeaders "UriHeaders": \c Referer, \c Content-Location,
       \c Destination); a credential that the request has in another form in the value of another header field is
@@ -394,13 +401,32 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
 
-    @section httputil1_6 HttpServerUtil 1.6
+    @section httputil1_7 HttpServerUtil 1.7
     - added @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams()
       "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
-      names are removed from the request that the code of a restricted %Program gets (see
-      @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
+      names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
+      handler parses from the query for it, never from the message body; the masked path keeps the server's query
+      log masking and its mask of log messages (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
       added @ref HttpServer::AbstractStreamRequest::removeQueryParameters()
       "AbstractStreamRequest::removeQueryParameters()", which removes them from a URI or a path
+    - added @ref HttpServer::http_mask_request_path() "http_mask_request_path()" and the \c mask_data key of the
+      request context (see @ref httpserverutil_request_context)
+    - the code of a handler of restricted code gets no value of the server in its request context: no object or
+      code of the server (its mask of log messages, its listener, the code of its I/O in \c "header-info"), with
+      one definition that the request filter shares
+      (@ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()",
+      @ref HttpServer::AbstractStreamRequest::HandlerStateKeys "AbstractStreamRequest::HandlerStateKeys"); the
+      trusted code of its base class gets them with @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess";
+      the request handler's own filter of a request that the server dispatches to it finds the query of the paths
+      with the target that the dispatch received, which the code of a handler cannot change, always removes the
+      query parameters that the handler's trusted authenticators declared from it, and makes the masked path again
+      with the dispatch's own masking of a target, once for each request; the public
+      @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()" works on the
+      request context that it is given alone (its own \c raw_path), as before; added
+      @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "AbstractHttpRequestHandler::withholdQueryOriginArguments()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+
+    @section httputil1_6 HttpServerUtil 1.6
     - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
       "AbstractHttpRequestHandler::upgradeAbandoned()",
       called once for a protocol upgrade or dedicated connection that the handler answered for but that was never
@@ -812,17 +838,48 @@ class HttpPlatformAuthentication {
 
     #! Returns the raw value with the changes that a handler made to its copy without the credentials of the request
     /** A key whose value the handler did not change keeps its raw value, a key that it changed or added gets its
-        value, a key that it removed is removed, and a key that its copy did not have (a credential that was withheld)
-        keeps its raw value
+        value, a key that it removed is removed, and a key that its copy did not have (a credential or a value of the
+        server that was withheld) keeps its raw value; the header information (\c "header-info") that it changed is
+        merged the same way, key by key; the ID (\c id) and the raw target (\c raw_path) of the request keep their
+        raw values (qore#9161)
     */
     static hash<auto> merge(hash<auto> raw, hash<auto> filtered, hash<auto> changed) {
         hash<auto> rv = {};
         foreach string key in (keys changed) {
-            rv{key} = (filtered.hasKey(key) && changed{key} === filtered{key}) ? raw{key} : changed{key};
+            if (filtered.hasKey(key) && changed{key} === filtered{key}) {
+                rv{key} = raw{key};
+            } else if (key == "header-info" && raw{key}.typeCode() == NT_HASH && filtered{key}.typeCode() == NT_HASH
+                    && changed{key}.typeCode() == NT_HASH) {
+                # the header information that the handler changed keeps the server's values that its copy did not have
+                # (its code and the credentials of the raw header fields; qore#9161)
+                hash<auto> info = {};
+                foreach string k in (keys changed{key}) {
+                    info{k} = (filtered{key}.hasKey(k) && changed{key}{k} === filtered{key}{k})
+                        ? raw{key}{k}
+                        : changed{key}{k};
+                }
+                foreach string k in (keys raw{key}) {
+                    if (!filtered{key}.hasKey(k)) {
+                        info{k} = raw{key}{k};
+                    }
+                }
+                rv{key} = info;
+            } else {
+                rv{key} = changed{key};
+            }
         }
         foreach string key in (keys raw) {
             if (!filtered.hasKey(key)) {
                 rv{key} = raw{key};
+            }
+        }
+        # the ID and the raw target of the request are the server's: the code of a handler cannot change them, as
+        # they decide which request is filtered and where the query of its paths starts (qore#9161)
+        foreach string key in ("id", "raw_path") {
+            if (raw.hasKey(key)) {
+                rv{key} = raw{key};
+            } else {
+                remove rv{key};
             }
         }
         return rv;
@@ -2677,6 +2734,38 @@ public string sub http_mask_data(string msg) {
     return msg;
 }
 
+#! Returns the masked path of a request target: its query values masked, decoded and masked as a log message
+/** The \c masked_path key of the request context (see @ref httpserverutil_request_context): the query values of the
+    target are masked (see @ref httpserverutil_query_log_masking), the target is URL-decoded (if it cannot be
+    decoded, it is kept encoded), and the result is masked with the mask of log messages of the server.  The mask code
+    can be user code, which can raise an exception for a path that it cannot process, or return a value that is not a
+    string; the request is not refused for it, and the path is not given unmasked (qore#6553): the result is then
+    \c "<masked: request path of N bytes>".
+
+    @param target the request target with its query values masked
+    @param mask_data the mask of log messages (see @ref HttpServer::HttpServer::maskData() "HttpServer::maskData()");
+    without one, @ref http_mask_data()
+
+    @return the masked path
+
+    @since HttpServerUtil 1.7
+*/
+public string sub http_mask_request_path(string target, *code mask_data) {
+    string path = target;
+    try {
+        path = decode_url(path);
+    } catch () {
+        # kept encoded: request validation happens on the handler-visible path
+    }
+    try {
+        # a result of mask code that is not a string fails here, inside the try: the path is never given unmasked
+        string rv = mask_data ? mask_data(path) : http_mask_data(path);
+        return rv;
+    } catch () {
+        return sprintf("<masked: request path of %d bytes>", path.size());
+    }
+}
+
 #! returns @ref True if the value of a key with the given name must not be logged
 /** Without regard to case, a key is sensitive if its name ends in \c pass, \c password, \c passwd, \c passphrase,
     \c pwd, \c secret, \c token, \c apikey, \c api_key, \c api-key, \c authorization, \c cookie, \c credential,
@@ -3366,7 +3455,7 @@ public class AbstractAuthenticator {
         @return the names of the query parameters that carry credentials that the platform's authentication reads; by
         default none
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     *list<string> getPlatformCredentialQueryParams() {
     }
@@ -3981,8 +4070,10 @@ class HttpRawRequestScope {
             keep_handlers = cast<list<AbstractHttpRequestHandler>>(());
             keep_handlers += handler;
         }
+        # the handler that the request is dispatched to: the trusted code of its class gets the server's values of
+        # the request with HttpServerValueAccess, matched by handler identity and request ID (qore#9161)
         http_raw_requests += ({"cx": cx, "hdr": hdr, "s": s, "keep_for": keep_for, "keep_handlers": keep_handlers,
-            "token": token, "state": state},);
+            "handler": handler, "token": token, "state": state},);
         active = True;
     }
 
@@ -4211,6 +4302,126 @@ class HttpRawRequestScope {
     }
 }
 
+#! the contexts of the connections that AbstractHttpSocketHandlerInterface::start() starts for a handler of
+#! restricted code on the thread, with the server's values; the innermost last (qore#9161)
+thread_local *list<hash<auto>> http_server_contexts;
+
+#! the type codes of plain data, which holds no object or code: a value of another type is examined (qore#9161)
+/** The server examines every value of a request context for each method of a handler of restricted code that it
+    calls (AbstractStreamRequest::withholdServerValues()), so the values of plain data are told apart with one
+    expression and not examined further
+*/
+const HttpPlainDataTypes = map {$1.toString(): True}, (NT_NOTHING, NT_INT, NT_FLOAT, NT_STRING, NT_DATE,
+    NT_BOOLEAN, NT_NULL, NT_BINARY, NT_NUMBER);
+
+#! The server's values of a request context for the trusted code of the class of a handler of restricted code
+#! (qore#9161)
+/** Not public.  The code of a handler of restricted code gets the request context without the server's values (see
+    AbstractStreamRequest::withholdServerValues()); the trusted code of its class (such as the WebSocketHandler and
+    ConnectHandler modules) gets them with HttpServerValueAccess::getContext(): the context that
+    AbstractHttpSocketHandlerInterface::start() starts the connection with, while it runs the handler's startImpl(),
+    or the raw request that the HTTP server's dispatch makes current while the handler serves it.
+*/
+class HttpServerContextScope {
+    #! runs the code with the context of the connection current on the thread for the handler
+    static auto run(object handler, hash<auto> cx, code c) {
+        # the context that the server made current for the request is kept: start() runs with it when the server
+        # starts the handler with the context without its values
+        if (exists cx.id) {
+            foreach hash<auto> h in (http_server_contexts ?? ()) {
+                if (h.handler === handler && h.cx.id === cx.id) {
+                    return c();
+                }
+            }
+        }
+        http_server_contexts += ({"handler": handler, "cx": cx},);
+        # a nested call removes its own entry on every path out of it
+        on_exit pop http_server_contexts;
+        return c();
+    }
+
+    #! returns the context with the server's values of the request or connection of the handler; the context as
+    #! given if the handler's class is trusted, or no such context is current on the thread
+    /** Only through HttpServerValueAccess, which only trusted code holds
+    */
+    static hash<auto> get(object handler, hash<auto> cx) {
+        if (!HttpRawRequestScope::isRestricted(handler)) {
+            return cx;
+        }
+        *hash<auto> scx;
+        if (exists cx.id) {
+            foreach hash<auto> h in (reverse(http_server_contexts ?? ())) {
+                if (h.handler === handler && h.cx.id === cx.id) {
+                    scx = h.cx;
+                    break;
+                }
+            }
+            # the raw request of this handler's own request: matched by handler identity and request ID, as the
+            # contexts of the connections; a raw request without a handler is no handler's (fails closed)
+            if (!scx) {
+                *hash<auto> raw = HttpRawRequestScope::current();
+                if (raw.handler === handler && raw.cx.id === cx.id) {
+                    scx = raw.cx;
+                }
+            }
+        }
+        return scx ?? cx;
+    }
+}
+
+#! The access of the trusted code of a module to the server's values of the requests of handlers of restricted code
+#! (qore#9161)
+/** The code of a handler whose class is of a restricted %Program
+    (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") gets the request
+    context without the server's values (see
+    @ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()"):
+    its objects, its mask of log messages and the code of its I/O in \c "header-info" (such as
+    \c io_wake, \c send_stream_data, \c register_stream_listener and the \c ws_* code of a WebSocket connection).
+    Every method of such a handler runs as restricted code, also a method of a trusted base class, so the trusted
+    code of a base class (such as @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" and
+    \c ConnectHandler) gets the values with an object of this class, which it claims with claim() when its module is
+    initialized and keeps in a \c private:internal static member, which the code of a subclass cannot read.
+
+    getContext() gives the context that
+    @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "AbstractHttpSocketHandlerInterface::start()" starts
+    the connection of the handler with, while it runs the handler's startImpl(), or the raw request that the HTTP
+    server's dispatch makes current while the handler serves it.
+
+    @since HttpServerUtil 1.7
+*/
+public final class HttpServerValueAccess {
+    #! only claim() creates an object of the class
+    private:internal constructor() {
+    }
+
+    #! Returns the access to the server's values of the requests of handlers of restricted code
+    /** For the initialization of the static members of a trusted module, which keeps it in a
+        \c private:internal static member and never gives it to other code
+
+        @throw HTTP-SERVER-ERROR the caller is sandboxed or acts for sandboxed code (fails closed: also if this cannot
+        be decided)
+    */
+    static HttpServerValueAccess claim() {
+        if (HttpRawRequestScope::callerIsSandboxed()) {
+            throw "HTTP-SERVER-ERROR", "the access to the server's values of requests cannot be claimed by sandboxed "
+                "code";
+        }
+        return new HttpServerValueAccess();
+    }
+
+    #! Returns the request context with the server's values of the request or the connection of the handler
+    /** @param handler the handler that serves the request
+        @param cx the request context that the handler's code got
+
+        @return the request context with the server's values; \a cx itself for a handler of a trusted class, or if no
+        context with the server's values of the request or connection of the handler with the same ID is current on
+        the thread
+    */
+    hash<auto> getContext(AbstractHttpRequestHandler handler, hash<auto> cx) {
+        return HttpServerContextScope::get(handler, cx);
+    }
+}
+
 #! The capability of a dispatch of requests to make the raw request of a request current (qore#6843)
 /** Not public: AbstractHttpRequestHandler::claimServerDispatch() gives it to the initialization of the HttpServer
     module only, and AbstractHttpRequestHandler::claimHostDispatch() to the trusted code of a host that dispatches
@@ -4329,16 +4540,51 @@ class HttpServerDispatchCapability {
         dispatch creates it before any code of the handler runs for the request, and keeps it until the request ends
         (see HttpRequestAuthScope).
 
+        The dispatch also gives the request's target as it received it (qore#9161): the handler's own filter of the
+        request (AbstractHttpRequestHandler::filterRequestForDispatch()) then finds the query parameters of the paths
+        of the request with this target, never with the \c raw_path of a request context, which the code of a handler
+        can change, and makes the masked path again with the dispatch's own masking of a target.  The public request
+        filter (AbstractStreamRequest::filterRequest()) never uses it: the target holds the credentials of the request.
+
         @param handler the handler that the request is dispatched to
+        @param request the request's target: \c id: the ID of the request (the \c id key of its context), \c raw_path:
+        the raw request target as received, \c mask_path: the code that makes the masked path of a raw target as the
+        dispatch makes \c masked_path (<tt>string sub (string raw_target)</tt>)
 
         @return an object with the method \c endRequest(), which is of a class that is not public
     */
-    object beginRequest(AbstractHttpRequestHandler handler) {
+    object beginRequest(AbstractHttpRequestHandler handler, *hash<auto> request) {
         # a host's capability that trusted code exposes by mistake gives sandboxed code no scope
         if (!path && HttpRawRequestScope::callerIsSandboxed()) {
             throw "HTTP-SERVER-ERROR", "sandboxed code cannot start a request";
         }
-        return new HttpRequestAuthScope(handler);
+        return new HttpRequestAuthScope(handler, request);
+    }
+
+    #! Starts a handler of a dedicated connection with the server's context of the connection current
+    /** The server gives the start() of a handler of restricted code the context without the server's values (see
+        @ref AbstractStreamRequest::withholdServerValues()), as a subclass can override start(); the trusted code of
+        the handler's base class gets the server's context with @ref HttpServerValueAccess while \a start runs
+        (qore#9161).  Like enter(), the capability of the HTTP server works on the thread of every listener, also of
+        a listener that sandboxed code added, whose threads a sandbox governs; the capability of a host refuses
+        sandboxed callers.
+
+        @param handler the handler that is started
+        @param cx the server's context of the connection, with its values
+        @param start the code that starts the handler
+
+        @return the return value of \a start
+
+        @throw HTTP-SERVER-ERROR the capability of a host is used by sandboxed code (fails closed: also if this cannot
+        be decided)
+    */
+    auto startHandler(AbstractHttpRequestHandler handler, hash<auto> cx, code start) {
+        # a host's capability that trusted code exposes by mistake gives sandboxed code no context; the server's
+        # capability also starts the handlers of a listener that sandboxed code added
+        if (!path && HttpRawRequestScope::callerIsSandboxed()) {
+            throw "HTTP-SERVER-ERROR", "sandboxed code cannot start a handler with the server's context";
+        }
+        return HttpServerContextScope::run(handler, cx, start);
     }
 
     #! Registers a class of the sockets of a request alone that the host gives the handlers that it calls
@@ -4620,8 +4866,17 @@ public class AbstractStreamRequest {
 
             @since HttpServerUtil 1.6
         */
-        const ServerContextKeys = ("auth", "client-cert", "listener", "logger", "peer-info-future",
+        const ServerContextKeys = ("auth", "client-cert", "listener", "logger", "mask_data", "peer-info-future",
             "persistent_session_attempt", "session_token", "sock_key", "socket", "socket-info", "uctx");
+
+        #! The keys of @ref ServerContextKeys that are the state of the handler that serves the request, which the
+        #! code of a handler of restricted code gets for its own requests
+        /** The session token (\c session_token, \c sock_key), the address of the listener (\c socket,
+            \c "socket-info") and the user thread context (\c uctx); see withholdServerValues()
+
+            @since HttpServerUtil 1.7
+        */
+        const HandlerStateKeys = ("session_token", "sock_key", "socket", "socket-info", "uctx");
 
         #! The keys of the \c "peer-info" hash of the request context that the code serving the request gets
         /** The address of the client, for logging and rate limits; an allowlist
@@ -4661,7 +4916,7 @@ public class AbstractStreamRequest {
             page was requested with; \c Content-Location and the WebDAV \c Destination field of a request are URIs
             as well
 
-            @since HttpServerUtil 1.6
+            @since HttpServerUtil 1.7
         */
         const UriHeaders = ("content-location", "destination", "referer");
 
@@ -4839,6 +5094,119 @@ public class AbstractStreamRequest {
         return body;
     }
 
+    #! Returns @ref True if the value of a key of a request context is the server's: a value that the code of a
+    private:internal {
+        #! the keys of ServerContextKeys and HandlerStateKeys, for a lookup for each key of a request context
+        const ServerContextKeySet = map {$1: True}, ServerContextKeys;
+        const HandlerStateKeySet = map {$1: True}, HandlerStateKeys;
+        #! the keys of ServerContextKeys that the code of the handler that serves the request does not get
+        const ServerOnlyContextKeys = select ServerContextKeys, !inlist($1, HandlerStateKeys);
+    }
+
+    #! restricted %Program never gets (qore#7303, qore#9161)
+    /** The one definition of the server's values of a request context, which the request filter (filterRequest())
+        and the context of the code of a handler of restricted code
+        (@ref HttpServer::AbstractHttpRequestHandler::withholdCredentialsForDispatch() "AbstractHttpRequestHandler::withholdCredentialsForDispatch()")
+        both withhold (see withholdServerValues()): a key of @ref ServerContextKeys (the objects of the server and its
+        mask of log messages, \c mask_data), and any value that is or holds an object or code (a closure or call
+        reference) at any depth.  The handler's own state (@ref HandlerStateKeys) is not the server's for the code of
+        the handler itself (\a handler_state).
+
+        The values of the \c "header-info" and \c "peer-info" hashes of the context are checked with
+        isServerInfoValue().
+
+        @param key the key of the request context
+        @param value its value
+        @param handler_state @ref True for the code of the handler that serves the request, which keeps the handler's
+        own state (@ref HandlerStateKeys)
+
+        @return @ref True if the code of a restricted %Program does not get the value
+
+        @since HttpServerUtil 1.7
+    */
+    static bool isServerValue(string key, auto value, bool handler_state = False) {
+        if (handler_state && HandlerStateKeySet{key}) {
+            return False;
+        }
+        if (ServerContextKeySet{key}) {
+            return True;
+        }
+        # a container is examined only if it is one: each request filters every key of its context
+        int t = value.typeCode();
+        return t == NT_OBJECT || value.callp()
+            || ((t == NT_HASH || t == NT_LIST) && AbstractHttpRequestHandler::holdsObjectOrCode(value));
+    }
+
+    #! Returns @ref True if a value of the \c "header-info" or \c "peer-info" hash of a request context is the
+    #! server's: a value that the code of a restricted %Program never gets (qore#7303, qore#9161)
+    /** The server's code (a closure or call reference at any depth: the code of the server's I/O, such as
+        \c io_wake, \c send_stream_data, \c watch_response_send, \c register_stream_listener,
+        \c register_sse_close_notify, \c set_websocket_message_limit and the \c ws_* code of a WebSocket
+        connection); for other code than the handler's own (\a handler_state), also any object.  The handler's own
+        code keeps the objects of its own request in \c "header-info": the socket of its request (\c sock), the
+        reader of its body (\c body_reader), the queue of the data of its stream (\c stream_data_queue) and the
+        handle of the poll operation of its WebSocket connection (\c ws_poll_op), which act on the request alone.
+
+        @param value the value of a key of the \c "header-info" or \c "peer-info" hash
+        @param handler_state @ref True for the code of the handler that serves the request
+
+        @return @ref True if the code of a restricted %Program does not get the value
+
+        @since HttpServerUtil 1.7
+    */
+    static bool isServerInfoValue(auto value, bool handler_state = False) {
+        int t = value.typeCode();
+        if (value.callp() || (!handler_state && t == NT_OBJECT)) {
+            return True;
+        }
+        if (t != NT_HASH && t != NT_LIST) {
+            return False;
+        }
+        return handler_state
+            ? AbstractHttpRequestHandler::holdsCode(value)
+            : AbstractHttpRequestHandler::holdsObjectOrCode(value);
+    }
+
+    #! Returns a request context without the server's values: what the code of a restricted %Program gets of it
+    /** Removes each value that isServerValue() and isServerInfoValue() decide is the server's: the one definition
+        that the request filter (filterRequest()) and the context of the code of a handler of restricted code
+        (@ref HttpServer::AbstractHttpRequestHandler::withholdCredentialsForDispatch() "AbstractHttpRequestHandler::withholdCredentialsForDispatch()",
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::start() "AbstractHttpSocketHandlerInterface::start()")
+        share, so that a value that the server adds to the context is withheld from every code of a restricted
+        %Program by construction (qore#7303, qore#9161).  It does not remove the credentials of the request: see
+        filterRequest().
+
+        @param cx the request context
+        @param handler_state @ref True for the code of the handler that serves the request, which keeps the handler's
+        own state (@ref HandlerStateKeys) and the objects of its own request in \c "header-info"
+
+        @return \a cx without the server's values
+
+        @since HttpServerUtil 1.7
+    */
+    static hash<auto> withholdServerValues(hash<auto> cx, bool handler_state = False) {
+        # the decisions of isServerValue() and isServerInfoValue(); the server makes this copy for each method of a
+        # handler of restricted code that it calls for a request, so only the values that are not plain data are
+        # examined further
+        hash<auto> rv = cx - (handler_state ? ServerOnlyContextKeys : ServerContextKeys);
+        foreach string key in (select keys rv, !HttpPlainDataTypes{rv{$1}.typeCode()}) {
+            auto v = rv{key};
+            if ((key == "header-info" || key == "peer-info") && v.typeCode() == NT_HASH) {
+                hash<auto> info = v;
+                foreach string k in (select keys v, !HttpPlainDataTypes{v{$1}.typeCode()}) {
+                    if (AbstractStreamRequest::isServerInfoValue(v{k}, handler_state)) {
+                        remove info{k};
+                    }
+                }
+                rv{key} = info;
+            } else if (!(handler_state && HandlerStateKeySet{key})
+                    && AbstractHttpRequestHandler::holdsObjectOrCode(v)) {
+                remove rv{key};
+            }
+        }
+        return rv;
+    }
+
     #! Returns the request without the server's objects and the credentials of the request
     /** The one filter of the credentials of a request (see @ref httpserverutil_request_credentials): the request
         handler applies it before the code that serves a request gets the request (see
@@ -4855,6 +5223,13 @@ public class AbstractStreamRequest {
         - the user information of the request URI and the query parameters of \a opts.platform_query_params are
           removed from the request URI, the paths of the request context and the paths of the header fields
 
+        The query parameters are found with the query boundary of the context's own \c raw_path, and a masked path
+        made again is masked as the context's \c query_log_mask and \c mask_data select: the filter works on the
+        context that it is given alone.  The request handler's own filtering of a request that the server dispatches
+        to it (AbstractHttpRequestHandler::withholdCredentialsForDispatch() and the other methods of the handler that
+        filter a request for the code that it calls) uses the target that the dispatch received instead, which no
+        code of a handler can change (qore#9161).
+
         @param cx the request context
         @param hdr the request header fields
         @param opts the options of the platform and the handler; without them, every credential is withheld
@@ -4865,6 +5240,26 @@ public class AbstractStreamRequest {
     */
     static hash<HttpFilteredRequestInfo> filterRequest(hash<auto> cx, hash<auto> hdr,
             *hash<HttpRequestFilterOptions> opts) {
+        return AbstractStreamRequest::filterRequestImpl(cx, hdr, opts);
+    }
+
+    #! @cond nodoc
+    #! the request filter of the request handler's own dispatch paths, with the target that the dispatch received
+    /** Only the code of the module can call it: an object of the class of the target (HttpRequestTarget) is never
+        given to other code (qore#9161).  The caller passes the options of the handler for the request: the query
+        parameters that the handler's trusted authenticators declared are always among those removed (see
+        AbstractHttpRequestHandler::filterRequestForDispatch())
+    */
+    static hash<HttpFilteredRequestInfo> filterRequestForTarget(HttpRequestTarget target, hash<auto> cx,
+            hash<auto> hdr, hash<HttpRequestFilterOptions> opts) {
+        return AbstractStreamRequest::filterRequestImpl(cx, hdr, opts, target);
+    }
+    #! @endcond
+
+    #! the request filter (see filterRequest()); with the target that the dispatch received when the request
+    #! handler's own dispatch paths give it, else with the context's own raw_path
+    private:internal static hash<HttpFilteredRequestInfo> filterRequestImpl(hash<auto> cx, hash<auto> hdr,
+            *hash<HttpRequestFilterOptions> opts, *HttpRequestTarget request_target) {
         # the header fields withheld: lower-case names
         hash<string, bool> withheld_headers = map {$1: True}, keys CredentialHeaders;
         hash<string, bool> platform_headers;
@@ -4891,30 +5286,36 @@ public class AbstractStreamRequest {
         hash<string, bool> withheld = {};
         # the raw request target, whose query the decoded paths end with: the query parameters are found with the
         # query boundary of the raw target, as a percent-encoded "?" in the path decodes to a "?" (qore#9161)
-        *string raw_target = cx.raw_path.typeCode() == NT_STRING ? cx.raw_path : NOTHING;
+        # the target that the dispatch of the request received, which no code of a handler can change, only when the
+        # request handler's own dispatch paths give it (never looked up from the context, which any code can make:
+        # the target holds the declared credentials); otherwise the context's own raw_path (qore#9161)
+        *string raw_target = request_target
+            ? request_target.raw_path
+            : (cx.raw_path.typeCode() == NT_STRING ? cx.raw_path : NOTHING);
 
-        # the request context: plain data only, never an object or code (qore#7303); the header information and the
-        # peer information are checked for the keys that are given of them
-        hash<auto> rv = {};
-        foreach string key in (ContextKeys) {
-            if (cx.hasKey(key) && (((key == "header-info" || key == "peer-info") && cx{key}.typeCode() == NT_HASH)
-                    || !AbstractHttpRequestHandler::holdsObjectOrCode(cx{key}))) {
-                rv{key} = cx{key};
+        # the request context: plain data only, never the server's values (isServerValue(): an object or code;
+        # qore#7303, qore#9161); the header information and the peer information are checked for the keys that are
+        # given of them
+        # only the values that are not plain data are examined further (the filter runs for each method of a handler
+        # of restricted code that the server calls)
+        hash<auto> rv = cx{ContextKeys} - ServerContextKeys;
+        foreach string key in (select keys rv, !HttpPlainDataTypes{rv{$1}.typeCode()}) {
+            if (!((key == "header-info" || key == "peer-info") && rv{key}.typeCode() == NT_HASH)
+                    && AbstractStreamRequest::isServerValue(key, rv{key})) {
+                remove rv{key};
             }
         }
-        # the platform's authorization context: data only, never the server's objects or what is filtered here
+        # the platform's authorization context: data only, never the server's values or what is filtered here
         foreach string key in (opts.platform_context_keys) {
-            if (cx.hasKey(key) && !rv.hasKey(key) && !inlist(key, ServerContextKeys)
-                    && !AbstractHttpRequestHandler::holdsObjectOrCode(cx{key})) {
+            if (cx.hasKey(key) && !rv.hasKey(key) && !AbstractStreamRequest::isServerValue(key, cx{key})) {
                 rv{key} = cx{key};
             }
         }
         if (cx."header-info".typeCode() == NT_HASH) {
-            hash<auto> info = {};
-            foreach string key in (HeaderInfoKeys) {
-                if (cx."header-info".hasKey(key)
-                        && !AbstractHttpRequestHandler::holdsObjectOrCode(cx."header-info"{key})) {
-                    info{key} = cx."header-info"{key};
+            hash<auto> info = cx."header-info"{HeaderInfoKeys};
+            foreach string key in (select keys info, !HttpPlainDataTypes{info{$1}.typeCode()}) {
+                if (AbstractStreamRequest::isServerInfoValue(info{key})) {
+                    remove info{key};
                 }
             }
             if (info."headers-raw".typeCode() == NT_HASH) {
@@ -4928,10 +5329,10 @@ public class AbstractStreamRequest {
             rv."header-info" = info;
         }
         if (rv."peer-info".typeCode() == NT_HASH) {
-            hash<auto> peer = {};
-            foreach string key in (PeerInfoKeys) {
-                if (rv."peer-info".hasKey(key) && !AbstractHttpRequestHandler::holdsObjectOrCode(rv."peer-info"{key})) {
-                    peer{key} = rv."peer-info"{key};
+            hash<auto> peer = rv."peer-info"{PeerInfoKeys};
+            foreach string key in (select keys peer, !HttpPlainDataTypes{peer{$1}.typeCode()}) {
+                if (AbstractStreamRequest::isServerInfoValue(peer{key})) {
+                    remove peer{key};
                 }
             }
             rv."peer-info" = peer;
@@ -4952,7 +5353,7 @@ public class AbstractStreamRequest {
         }
         if (rv.masked_path.typeCode() == NT_STRING) {
             rv.masked_path = AbstractStreamRequest::removeMaskedPathCredentials(rv.masked_path, query_params,
-                \withheld, raw_target);
+                \withheld, raw_target, cx.query_log_mask, cx.mask_data, request_target);
         }
         if (rv.url.typeCode() == NT_HASH) {
             hash<auto> url = rv.url;
@@ -5149,7 +5550,7 @@ public class AbstractStreamRequest {
 
         @return \a uri without the query parameters of \a names and the user information of an absolute URI
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     static string removeQueryParameters(string uri, *softlist<string> names, *string raw_target) {
         hash<string, bool> withheld = {};
@@ -5192,46 +5593,77 @@ public class AbstractStreamRequest {
 
     #! removes the user information and the given query parameters from \c masked_path, which is decoded as a whole
     /** A path decoded as a whole is not parsed: a percent-encoded separator or \c "#" of a value that is kept is a
-        character of the decoded query.  If parameters are removed from the query of the raw target, the query of
-        the path is made again from the filtered raw query, with its values masked as by default
-        (@ref HttpQueryLogMasking::NameMasked) and decoded as a whole; otherwise the path is kept as the server made
-        it (qore#9161)
+        character of the decoded query.  If parameters are removed from the query of the raw target, the masked path
+        is made again from the filtered raw target as the server makes it (http_mask_request_path()): its query values
+        masked as the server's masking in the \c query_log_mask key of the request context selects (its mode and its
+        added names; without one, as by default: @ref HttpQueryLogMasking::NameMasked; a masking that cannot be read
+        masks every value), decoded, and masked with the server's mask of log messages in the \c mask_data key of
+        the request context (without one, @ref http_mask_data()); otherwise the path is kept as the server made it
+        (qore#9161)
     */
     private:internal static string removeMaskedPathCredentials(string masked, *HttpQueryParamFilter query_params,
-            reference<hash<string, bool>> withheld, *string raw_target) {
+            reference<hash<string, bool>> withheld, *string raw_target, auto query_log_mask, auto mask_data,
+            *HttpRequestTarget request_target) {
         int rq = raw_target ? raw_target.find("?") : -1;
         if (!query_params || rq < 0) {
             # no parameter to remove, or no query in the target: only the user information of an absolute URI
             return AbstractStreamRequest::removeUriCredentials(masked, query_params, \withheld, raw_target);
         }
         string raw_query = raw_target.substr(rq + 1);
-        string query = query_params.removeQueryParams(raw_query, \withheld);
-        int q = AbstractStreamRequest::getRawQueryBoundary(masked, raw_target);
-        if (query == "?" + raw_query && q >= 0) {
+        if (query_params.removeQueryParams(raw_query, \withheld) == "?" + raw_query
+                && AbstractStreamRequest::getRawQueryBoundary(masked, raw_target) >= 0) {
             # nothing is removed
             return AbstractStreamRequest::removeUriCredentials(masked, NOTHING, \withheld);
         }
-        string path;
-        if (q >= 0) {
-            path = masked.substr(0, q);
-        } else {
-            # the mask code of the server changed the query boundary: the path part is made from the raw target, so
-            # nothing that the mask code left is given
-            try {
-                path = decode_url(raw_target.substr(0, rq));
-            } catch () {
-                path = raw_target.substr(0, rq);
+        # the target that the server would have had without the parameters (and without user information), masked as
+        # the server masks a target
+        string target = AbstractStreamRequest::removeUriCredentials(raw_target, query_params, \withheld, raw_target);
+        # the dispatch's own masking of a target (the server's maskRequestTarget() and maskData()), once for each
+        # target of the request (qore#9161)
+        if (request_target.mask_path) {
+            AutoLock al(request_target.lck);
+            *string rv = request_target.masked{target};
+            if (!exists rv) {
+                rv = request_target.masked{target} = AbstractStreamRequest::maskPathWith(request_target.mask_path,
+                    target);
             }
+            return rv;
         }
-        if (query.val()) {
-            query = mask_sensitive_url_query_values(query);
-            try {
-                query = decode_url(query);
-            } catch () {
-                # kept encoded, as the server keeps a masked path that it cannot decode
-            }
+        return http_mask_request_path(AbstractStreamRequest::maskQuery(target, query_log_mask),
+            mask_data.callp() ? mask_data : NOTHING);
+    }
+
+    #! returns the masked path of a raw target made with the code of the dispatch; never the target unmasked
+    private:internal static string maskPathWith(code mask_path, string target) {
+        try {
+            string rv = mask_path(target);
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("<masked: request target of %d bytes>", target.size());
         }
-        return AbstractStreamRequest::removeUriCredentials(path, NOTHING, \withheld) + query;
+    }
+
+    #! returns a request target or a query (with its \c "?") with its query values masked as the masking of a request
+    #! context selects
+    /** @param query the request target, or the query with its \c "?"
+        @param query_log_mask the \c query_log_mask key of the request context: the server's masking
+
+        @return the query masked with the mode and the added names of the masking; without a masking, as by default
+        (@ref HttpQueryLogMasking::NameMasked); a masking that cannot be read masks every value (as
+        AbstractHttpRequestHandler::maskQueryArgs() does)
+    */
+    private:internal static string maskQuery(string query, auto query_log_mask) {
+        if (!exists query_log_mask) {
+            return mask_sensitive_url_query_values(query);
+        }
+        try {
+            hash<auto> mask = query_log_mask;
+            return mask_sensitive_url_query_values_intern(query,
+                exists mask.mode ? http_query_log_masking_from_context(mask.mode) : HttpQueryLogMasking::NameMasked,
+                http_query_log_mask_context_names(mask));
+        } catch () {
+            return mask_sensitive_url_query_values(query, HttpQueryLogMasking::MaskAll);
+        }
     }
 
     #! returns the offset of the "?" before the query in a URI or path where the raw request target has it, or -1
@@ -5240,12 +5672,11 @@ public class AbstractStreamRequest {
         starts with the decoded path part of the target, then the "?"
     */
     private:internal static int getRawQueryBoundary(string uri, *string raw_target) {
-        if (!raw_target) {
-            return -1;
-        }
-        int rq = raw_target.find("?");
+        int rq = raw_target ? raw_target.find("?") : -1;
         if (rq < 0) {
-            return -1;
+            # a raw target without a query gives no boundary: a "?" of the path is the query's (fails closed;
+            # qore#9161)
+            return uri.find("?");
         }
         string raw_query = raw_target.substr(rq);
         int ql = raw_query.length();
@@ -6575,6 +7006,34 @@ hashdecl HttpAuthenticatorTrustInfo {
 /** Not public: only HttpRequestAuthScope changes it; see there */
 thread_local *list<hash<auto>> http_request_auths;
 
+#! The target of a request as the dispatch received it, for the handler's own filter of the request (qore#9161)
+/** Not public: kept by the scope of the request (HttpRequestAuthScope) from before any code of the handler runs, so
+    that the code of a handler, which can change the request context, cannot change where the filter finds the query
+    parameters of the paths of the request.  It holds the credentials of the request: an object of the class is never
+    given to code outside of the module; only AbstractHttpRequestHandler::filterRequestForDispatch() looks it up, and
+    passes it to AbstractStreamRequest::filterRequestForTarget()
+*/
+class HttpRequestTarget {
+    public {
+        #! the ID of the request
+        auto id;
+        #! the raw request target as received
+        string raw_path;
+        #! the code that makes the masked path of a raw target as the dispatch makes \c masked_path
+        *code mask_path;
+        #! the masked paths made for the request: the mask code runs once for each set of removed parameters
+        hash<string, string> masked = {};
+        #! protects \c masked
+        Mutex lck();
+    }
+
+    constructor(auto id, string raw_path, *code mask_path) {
+        self.id = id;
+        self.raw_path = raw_path;
+        self.mask_path = mask_path;
+    }
+}
+
 #! The authenticator that a handler has when a request starts, for the thread that serves the request
 /** Not public: only the dispatch of the HTTP server, or of a host, can create one, with the capability that it holds
     (HttpServerDispatchCapability::beginRequest()); no other code can create or look up a scope, so restricted code
@@ -6608,10 +7067,40 @@ class HttpRequestAuthScope {
         static bool invalidated = False;
     }
 
-    #! Creates the scope on this thread: reads the handler's authenticator once
-    constructor(AbstractHttpRequestHandler handler) {
+    #! Creates the scope on this thread: reads the handler's authenticator once, and keeps the request's target
+    constructor(AbstractHttpRequestHandler handler, *hash<auto> request) {
         configured = handler.auth;
-        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state};
+        *HttpRequestTarget target;
+        if (exists request.id && request.raw_path.typeCode() == NT_STRING) {
+            target = new HttpRequestTarget(request.id, request.raw_path,
+                request.mask_path.callp() ? request.mask_path : NOTHING);
+        }
+        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state,
+            "target": target};
+    }
+
+    #! Returns the target of the request of the handler with the ID of the request context that is dispatched on this
+    #! thread, and the authenticator that the request started with, if any
+    /** The innermost scope of the thread of the handler with a target of the request with the same ID (qore#9161):
+        only the handler's own dispatch paths look it up (see
+        AbstractHttpRequestHandler::filterRequestForDispatch()), and they filter the target with the handler's own
+        options for the request, never with options that other code gives
+
+        @return a hash with the keys \c target and \c authenticator (which can be no value, or a deleted object), or
+        no value if no request of the handler with the ID has a scope with a target on this thread
+    */
+    static *hash<auto> getTarget(AbstractHttpRequestHandler handler, hash<auto> cx) {
+        if (!exists cx.id) {
+            return;
+        }
+        HttpRequestAuthScope::dropInvalid();
+        for (int i = elements http_request_auths - 1; i >= 0; --i) {
+            hash<auto> h = http_request_auths[i];
+            *HttpRequestTarget t = h.target;
+            if (t && h.handler === handler && t.id === cx.id) {
+                return {"target": t, "authenticator": h.authenticator};
+            }
+        }
     }
 
     #! Removes the scope
@@ -6680,6 +7169,11 @@ class HttpRequestAuthScope {
     @see AbstractStreamRequest for information about HTTP stream request handlers
   */
 public class AbstractHttpRequestHandler {
+    private:internal {
+        #! the keys of the request context that withholdCredentialsForDispatch() takes from the request filter
+        const FilteredContextKeys = ("hdr", "trailers", "masked_path", "orig_path", "raw_path", "url");
+    }
+
     public {
         #! the optional AbstractAuthenticator for requests to this handler
         /** @ref nothing: no authentication is required; a request to a handler whose authenticator was deleted fails
@@ -7473,7 +7967,7 @@ public class AbstractHttpRequestHandler {
         # the credentials that the trusted authenticators of the handler declared stay withheld from it, also when
         # restricted code replaced the trusted authenticator (qore#9161): the platform reads them, never this code
         hash<auto> declared = platformDeclaration(authenticator);
-        hash<HttpFilteredRequestInfo> filtered = AbstractStreamRequest::filterRequest(cx, hdr,
+        hash<HttpFilteredRequestInfo> filtered = filterRequestForDispatch(cx, hdr,
             <HttpRequestFilterOptions>{
                 # the authenticator consumes the credentials: none was consumed before it
                 "platform_authenticated": False,
@@ -7964,7 +8458,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.6
     */
     private final hash<HttpFilteredRequestInfo> withholdRequestCredentials(hash<auto> cx, hash<auto> hdr) {
-        return AbstractStreamRequest::filterRequest(cx, hdr, getRequestFilterOptions());
+        return filterRequestForDispatch(cx, hdr, getRequestFilterOptions());
     }
 
     #! Returns @ref True if the code of this handler is restricted by a sandbox (qore#7303)
@@ -8164,15 +8658,22 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()", with the
         options of this handler): the credential header fields (also in \c cx.hdr), the credential trailer fields,
         those of the raw header fields and of the request URI in \c cx."header-info", the user information of the URL
-        and the credential query parameters of the paths, and the raw \c Authorization value (\c cx.auth).  The objects
-        of the server are withheld too, as the request filter withholds them (see
-        @ref HttpServer::AbstractStreamRequest::ServerContextKeys "ServerContextKeys"): the server's logger
-        (\c cx.logger), the listener (\c cx.listener), the future of the peer information (\c cx."peer-info-future")
-        and the peer's certificate (\c cx."client-cert").  The rest of the context is the handler's, as before: the
-        stream of its request (\c cx."header-info"), the address of the listener (\c cx.socket, \c cx."socket-info"),
-        its session (\c cx.session_token, \c cx.sock_key) and its user thread context (\c cx.uctx), which the
-        server keeps apart for each handler; the code that the handler dispatches the request to gets it filtered
-        further by the code of this class (see withholdRequestCredentials()).
+        and the credential query parameters of the paths, and the raw \c Authorization value (\c cx.auth).  The values
+        of the server are withheld too, with the definition that the request filter uses (see
+        @ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()"):
+        the server's objects and code (@ref HttpServer::AbstractStreamRequest::ServerContextKeys "ServerContextKeys":
+        the server's logger (\c cx.logger), the listener (\c cx.listener), the future of the peer information
+        (\c cx."peer-info-future"), the peer's certificate (\c cx."client-cert") and the server's mask of log messages
+        (\c cx.mask_data)), any other value that is or holds an object or code, and the code of the server's I/O in
+        \c cx."header-info" (such as \c io_wake and \c send_stream_data), which the trusted code of the handler's
+        class gets with @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess" (since HttpServerUtil 1.7;
+        qore#9161).  The rest of the context is the
+        handler's, as before: the stream of its request (\c cx."header-info", with the objects of its own request),
+        the address of the listener (\c cx.socket, \c cx."socket-info"), its session (\c cx.session_token,
+        \c cx.sock_key) and its user thread context (\c cx.uctx), which the server keeps apart for each handler (see
+        @ref HttpServer::AbstractStreamRequest::HandlerStateKeys "HandlerStateKeys"); the code that the handler
+        dispatches the request to gets it filtered further by the code of this class (see
+        withholdRequestCredentials()).
 
         It returns only a copy of the request that it is given, so it is not restricted.
 
@@ -8198,13 +8699,13 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             *hash<auto> platform_changes) {
         # the filter of the authenticator that authenticated the request, if any (authenticateRestrictedRequest())
         hash<HttpFilteredRequestInfo> filtered = platform_changes.filter_options
-            ? AbstractStreamRequest::filterRequest(cx, hdr,
+            ? filterRequestForDispatch(cx, hdr,
                 cast<hash<HttpRequestFilterOptions>>(platform_changes.filter_options))
             : filterRequestForHandler(cx, hdr);
         # the raw Authorization value
         hash<auto> rcx = cx - "auth";
         # the parts of the context that hold the credentials of the request, as the filter has them
-        foreach string key in ("hdr", "trailers", "masked_path", "orig_path", "raw_path", "url") {
+        foreach string key in (FilteredContextKeys) {
             if (filtered.cx.hasKey(key)) {
                 rcx{key} = filtered.cx{key};
             } else {
@@ -8229,9 +8730,15 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         map rcx{$1.key} = $1.value, platform_changes.changed.pairIterator();
         # the raw Authorization value is never given back, also not as a value from before the authentication
         remove rcx.auth;
-        # the objects of the server and of its host, as the request filter withholds them; the handler's own request
-        # (its socket, the socket's information and its session key) stays (qore#7303)
-        remove rcx{"logger", "listener", "peer-info-future", "client-cert", "persistent_session_attempt"};
+        # the server's values, as the request filter withholds them (the one definition of
+        # AbstractStreamRequest::withholdServerValues()): its objects, its mask of log messages and the code of its
+        # I/O in the header information; the handler's own state (its session, the address of the listener and its
+        # user thread context) and the objects of its own request stay (qore#7303, qore#9161)
+        # the parts that the filter gave are not examined again, as the filter withholds the server's values with the
+        # same definition (unless the trusted authenticator changed them)
+        list<string> from_filter = select FilteredContextKeys, filtered.cx.hasKey($1)
+            && !platform_changes.changed.hasKey($1);
+        rcx = AbstractStreamRequest::withholdServerValues(rcx - from_filter, True) + rcx{from_filter};
         return <HttpFilteredRequestInfo>{
             "cx": rcx,
             "hdr": filtered.hdr,
@@ -8244,7 +8751,35 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     /** @since HttpServerUtil 1.6
     */
     private final hash<HttpFilteredRequestInfo> filterRequestForHandler(hash<auto> cx, hash<auto> hdr) {
-        return AbstractStreamRequest::filterRequest(cx, hdr, getRequestFilterOptions());
+        return filterRequestForDispatch(cx, hdr, getRequestFilterOptions());
+    }
+
+    #! Returns the request filtered with the given options: with the target that the dispatch of the request of this
+    #! handler received, if one is current on the thread (qore#9161)
+    /** The request filter finds the query parameters of the paths of a request that the server dispatches to this
+        handler with the target that the dispatch received (see HttpServerDispatchCapability::beginRequest()), which
+        no code of the handler can change; without one (a context that other code made, or a dispatch that keeps no
+        target), with the context's own \c raw_path, as AbstractStreamRequest::filterRequest() does.
+
+        The target holds the credentials of the request, so it is looked up only here, for this handler's own
+        request with the ID of the context, and the query parameters that the trusted authenticators of the handler
+        declared (see platformDeclaration()) are always removed from it, whatever options the caller gives: code that
+        calls a method of the handler with a context of its own that has the ID of its request and options of its own
+        gets nothing of the target that the handler's own filter does not give.  The public
+        AbstractStreamRequest::filterRequest() never uses the target.
+    */
+    private:internal hash<HttpFilteredRequestInfo> filterRequestForDispatch(hash<auto> cx, hash<auto> hdr,
+            hash<HttpRequestFilterOptions> opts) {
+        *hash<auto> request = HttpRequestAuthScope::getTarget(self, cx);
+        if (!request) {
+            return AbstractStreamRequest::filterRequest(cx, hdr, opts);
+        }
+        # the query parameters that the trusted authenticators of the handler declared for the request are removed
+        # from the server's target in any case (fails closed: a declaration that cannot be read refuses the request)
+        if (*list<string> declared = platformDeclaration(request.authenticator).query_params) {
+            opts.platform_query_params = (opts.platform_query_params ?? ()) + declared;
+        }
+        return AbstractStreamRequest::filterRequestForTarget(request.target, cx, hdr, opts);
     }
 
     #! Returns the request context for code that the handler calls: without the credentials of the request for the
@@ -8317,13 +8852,12 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         if (withheld_headers) {
             opts.platform_headers = (opts.platform_headers ?? ()) + withheld_headers;
         }
-        hash<HttpFilteredRequestInfo> rv = AbstractStreamRequest::filterRequest(cx, hdr, opts);
+        hash<HttpFilteredRequestInfo> rv = filterRequestForDispatch(cx, hdr, opts);
         # the keys that the handler adds for the code that it calls: plain data only, never the request keys or the
         # server's objects
         foreach string key in (getDispatchContextKeys()) {
             if (cx.hasKey(key) && !rv.cx.hasKey(key) && !inlist(key, AbstractStreamRequest::ContextKeys)
-                    && !inlist(key, AbstractStreamRequest::ServerContextKeys)
-                    && !AbstractHttpRequestHandler::holdsObjectOrCode(cx{key})) {
+                    && !AbstractStreamRequest::isServerValue(key, cx{key})) {
                 rv.cx{key} = cx{key};
             }
         }
@@ -8346,7 +8880,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     private final string withholdQueryCredentials(hash<auto> cx, string path) {
         return AbstractStreamRequest::removeQueryParameters(path, getRequestFilterOptions().platform_query_params,
@@ -8355,25 +8889,26 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
     #! Returns the arguments that a handler parsed from the query of a request without the query parameters that
     #! carry the credentials of the platform, for code that gets the request filtered (qore#9161)
-    /** A handler that parses arguments from the query string of the request target (such as the arguments of a REST
-        call or the parameters of an RPC call with the \c GET method) and gives them to code that gets the request
-        filtered (see @ref httpserverutil_request_credentials) gives that code the arguments that this method returns:
-        without the arguments whose names are those of the query parameters that the trusted authenticators of the
-        handler declared
+    /** A handler that parses arguments from the query string of the request target only (such as the parameters of
+        an RPC call with the \c GET method) and gives them to code that gets the request filtered (see
+        @ref httpserverutil_request_credentials) gives that code the arguments that this method returns: without the
+        arguments whose names are those of the query parameters that the trusted authenticators of the handler
+        declared
         (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
         compared without regard to case, as the request filter removes them from the paths of the request.  The
-        names are removed from the hash given, whatever its values came from: a handler that merges the fields of the
-        message body or the path into the arguments withholds those of the declared names as well (as RestHandler
-        does for its arguments and for a body that is a hash).
+        names are removed from the hash given, so it must hold only values from the query: a declared name is a
+        query parameter, and the fields of the message body are the data of the request, which are given unchanged;
+        a handler that merges the fields of the body or the path into the arguments uses
+        withholdQueryOriginArguments(), which removes only the arguments that came from the query.
 
-        @param args the arguments parsed from the request
+        @param args the arguments parsed from the query of the request
 
         @return \a args without the arguments of the declared names
 
         @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read (see
         @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
 
-        @since HttpServerUtil 1.6
+        @since HttpServerUtil 1.7
     */
     private final *hash<auto> withholdQueryArguments(*hash<auto> args) {
         if (!args) {
@@ -8385,6 +8920,46 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         hash<string, bool> withheld = map {$1.lwr(): True}, names;
         return (map {$1.key: $1.value}, args.pairIterator(), !withheld{$1.key.lwr()}) ?? {};
+    }
+
+    #! Returns the arguments of a request without those that came from the query parameters that carry the
+    #! credentials of the platform, for code that gets the request filtered (qore#9161)
+    /** For a handler that merges the query parameters of the request target with values of other sources (the
+        fields of the message body, the path) into the arguments that it gives code that gets the request filtered
+        (see @ref httpserverutil_request_credentials), such as RestHandler: an argument is removed if it came from the
+        query (its name is in \a query_names) and its name is one that the trusted authenticators of the handler
+        declared
+        (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
+        compared without regard to case.  An argument of a declared name that did not come from the query (from the
+        message body, for example) is kept: a declared name is a query parameter, never a field of the body.
+
+        The handler records the names of the arguments that it parsed from the query of the request target when it
+        parses them, so that the decision does not depend on a request context, which can be filtered already or
+        come from another request.  Without them (\a query_names is @ref nothing), every argument of a declared name
+        is removed, as the arguments from the query cannot be told apart (fails closed).
+
+        @param query_names the names of the arguments that were parsed from the query of the request target, as keys
+        of \a args; @ref nothing if they are not known
+        @param args the arguments of the request
+
+        @return \a args without the arguments from the query that have a declared name
+
+        @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read (see
+        @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
+
+        @since HttpServerUtil 1.7
+    */
+    private final *hash<auto> withholdQueryOriginArguments(*hash<string, bool> query_names, *hash<auto> args) {
+        if (!args) {
+            return args;
+        }
+        *softlist<string> names = getRequestFilterOptions().platform_query_params;
+        if (!names) {
+            return args;
+        }
+        hash<string, bool> declared = map {$1.lwr(): True}, names;
+        return (map {$1.key: $1.value}, args.pairIterator(),
+            !(declared{$1.key.lwr()} && (!exists query_names || query_names{$1.key}))) ?? {};
     }
 
     #! Returns the names of the keys of the request context that the handler adds for the code that it calls, which
@@ -8466,24 +9041,47 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.6
     */
     static bool holdsObjectOrCode(auto v) {
-        if (v.typeCode() == NT_OBJECT || v.callp()) {
+        int t = v.typeCode();
+        if (t == NT_OBJECT || v.callp()) {
             return True;
         }
-        switch (v.typeCode()) {
-            case NT_HASH:
-                foreach string k in (keys v) {
-                    if (AbstractHttpRequestHandler::holdsObjectOrCode(v{k})) {
-                        return True;
-                    }
-                }
-                break;
-            case NT_LIST:
-                foreach auto e in (v) {
-                    if (AbstractHttpRequestHandler::holdsObjectOrCode(e)) {
-                        return True;
-                    }
-                }
-                break;
+        if (t != NT_HASH && t != NT_LIST) {
+            return False;
+        }
+        # only the values that are not plain data are examined further: the server examines every value of a request
+        # context for each method of a handler of restricted code that it calls (qore#9161)
+        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{$1.typeCode()}) {
+            if (AbstractHttpRequestHandler::holdsObjectOrCode(e)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if the value is code (a closure or call reference), or a hash or list that holds code at any
+    #! depth (qore#9161)
+    /** The server's code in the request context, which the code of a handler of restricted code does not get (see
+        @ref HttpServer::AbstractStreamRequest::isServerInfoValue() "AbstractStreamRequest::isServerInfoValue()");
+        objects are not examined: a call reference to a method is code
+
+        @param v the value
+
+        @return @ref True if the value is or holds code
+
+        @since HttpServerUtil 1.7
+    */
+    static bool holdsCode(auto v) {
+        if (v.callp()) {
+            return True;
+        }
+        int t = v.typeCode();
+        if (t != NT_HASH && t != NT_LIST) {
+            return False;
+        }
+        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{$1.typeCode()}) {
+            if (AbstractHttpRequestHandler::holdsCode(e)) {
+                return True;
+            }
         }
         return False;
     }
@@ -9715,10 +10313,21 @@ public class AbstractHttpSocketHandlerInterface {
         connection's own stream only, as the client's other streams share the socket; over HTTP/3 the socket is that
         of the connection's own stream, whose @ref Qore::Socket::shutdown() "shutdown()" and
         @ref Qore::Socket::close() "close()" end the stream.
+
+        The listener is taken from the server's context of the connection that start() runs with, if any, else
+        from \a cx (since HttpServerUtil 1.7; qore#9161).
+
+        @throw REQUEST-ERROR neither \a cx nor the server's context of the connection has a listener
     */
     code setExternallyManaged(softstring lid, hash<auto> cx, Socket s) {
-        # get local vars that will be bound in the closure
-        HttpServer::HttpListenerInterface listener = cx.listener;
+        # get local vars that will be bound in the closure; the startImpl() of a handler of restricted code gets the
+        # context without its listener, which is taken from the server's context of the connection (see start();
+        # qore#9161)
+        *HttpServer::HttpListenerInterface listener = HttpServerContextScope::get(self, cx).listener;
+        if (!listener) {
+            throw "REQUEST-ERROR", sprintf("the context of connection %y has no listener, and no context of the server "
+                "is current for it", cx.id);
+        }
         string cid = cx.id.toString();
         # the stream of a connection over HTTP/2, decided by the transport
         *int h2_stream_id = (!s.isQuic() && s.isHttp2()) ? cx."header-info".stream_id : NOTHING;
@@ -9757,6 +10366,17 @@ public class AbstractHttpSocketHandlerInterface {
     #! called from the HTTP server after the handleRequest() method indicates that a dedicated connection should be established
     /** This method should not return until the connection is closed or the stop() method is called
 
+        The startImpl() of a handler of restricted code
+        (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()") gets the
+        context without the server's values (the code of its I/O in \c "header-info", such as the \c ws_* code of a
+        WebSocket connection, and its mask of log messages; see
+        @ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()"),
+        with the listener of the connection as the context has it (the HTTP server gives a handler its own object of
+        the listener, see @ref HttpServer::HttpListenerInterface "HttpListenerInterface"); the trusted code of the handler's class gets them with
+        @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess" while startImpl() runs (since HttpServerUtil 1.7;
+        qore#9161).  The HTTP server calls this method of such a handler with that context too, as a subclass can
+        override it, and makes its own context of the connection current for it
+
         @param lid the listener ID
         @param cx the call context hash; see @ref httpserverutil_request_context for information about this value
         @param hdr a hash of headers in the request
@@ -9784,10 +10404,30 @@ public class AbstractHttpSocketHandlerInterface {
         if (h2_ws_debug_handler) {
             string handler_name = cx.handler_name ?? "<unknown>";
             int stream_id = cx."header-info".stream_id;
-            cx.listener.log("HTTP/2 WS startImpl dispatch: cid %y stream_id %d handler %y", cx.id, stream_id,
-                handler_name);
+            *HttpListenerInterface listener = HttpServerContextScope::get(self, cx).listener;
+            if (listener) {
+                listener.log("HTTP/2 WS startImpl dispatch: cid %y stream_id %d handler %y", cx.id, stream_id,
+                    handler_name);
+            }
         }
-        externally_managed = startImpl(lid, cx, hdr, s);
+        # the startImpl() of a handler of restricted code gets the context without the server's values (the code of
+        # its I/O, such as the ws_* code of a WebSocket connection, and its mask of log messages; see
+        # AbstractStreamRequest::withholdServerValues()); the trusted code of the handler's class gets them with
+        # HttpServerValueAccess while startImpl() runs (qore#9161); the context that the server made current for the
+        # connection stays current (HttpServerDispatchCapability::startHandler())
+        if (HttpRawRequestScope::isRestricted(self)) {
+            hash<auto> rcx = AbstractStreamRequest::withholdServerValues(cx, True);
+            # the handler's own object of the listener of the connection (the server gives its handler view:
+            # HttpListener::getHandlerView(); qore#6921)
+            if (cx.listener) {
+                rcx.listener = cx.listener;
+            }
+            externally_managed = HttpServerContextScope::run(self, cx, bool sub () {
+                return startImpl(lid, rcx, hdr, s);
+            });
+        } else {
+            externally_managed = startImpl(lid, cx, hdr, s);
+        }
         return externally_managed;
     }
 

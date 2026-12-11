@@ -1,0 +1,959 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the connections that the checkout scan of HttpClientConnectionManager::getConnection() takes out of
+    the pool are closed and recorded on every path out of the scan (qore#9128): when the scan returns a connection
+    that freed a stream after the first scan, and when it raises the error of a full pool.  Before, the connections
+    were closed only when the scan went on to create a connection; on the other paths they left the pool open, were
+    missing from the recent closes of getStats(), and only closeAll() closed them.
+
+    A connection that starts draining with no streams after the first scan is made with the creation-claimed hook,
+    which runs between the two scans: the connection's own stream reservation is released after it is set to
+    draining.
+
+    Also tests that an error that the logger raises around a connection that getConnection() hands out with a stream
+    reserved for its caller (its first scan, its pinned path, the cleanup of the checkout scan) does not fail the
+    acquisition, and that a cancellation, interrupt or sandbox limit ends it with the reservation released once (the
+    HTTP/2 cases hold a second reservation, which a second release would free: one for each place that releases on a
+    stop error: the checkout cleanup, the report of its error, the first scan's log and eviction, and the pinned
+    path's log).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientCheckoutEvictionsTest
+
+#! Answers every request with 200
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! A logger that keeps its messages and raises an error for the message of a close of a connection evicted at checkout,
+#! when told to
+class FailingLog inherits Logger {
+    private {
+        #! pattern -> the error raised for a message that matches it
+        hash<string, string> rules();
+        #! pattern -> the code called for a message that matches it, once
+        hash<string, code> callbacks();
+        int raised = 0;
+        list<string> messages = ();
+        Mutex m();
+    }
+
+    #! The pattern of the message of a close of a connection evicted at checkout
+    const CheckoutClose = "^HttpClientConnectionManager: closing .*: it was evicted at checkout";
+
+    constructor() : Logger("checkout-evictions", LoggerLevel::getLevelDebug()) {
+    }
+
+    #! Sets the error raised for the message of a close of a connection evicted at checkout; none removes every rule
+    setError(*string err) {
+        AutoLock al(m);
+        rules = err ? {CheckoutClose: err} : {};
+    }
+
+    #! Adds a rule: the error raised for the messages that match the pattern
+    addRule(string pattern, string err) {
+        AutoLock al(m);
+        rules{pattern} = err;
+    }
+
+    #! Adds a callback: the code called, outside the logger's lock, for the first message that matches the pattern
+    addCallback(string pattern, code callback) {
+        AutoLock al(m);
+        callbacks{pattern} = callback;
+    }
+
+    #! Returns how many times the error was raised
+    int getRaised() {
+        AutoLock al(m);
+        return raised;
+    }
+
+    log(int level, string message, ...) {
+        check(argv ? vsprintf(message, argv) : message);
+    }
+
+    log(LoggerLevel level, string message, ...) {
+        check(argv ? vsprintf(message, argv) : message);
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> getMatching(string pattern) {
+        AutoLock al(m);
+        return select messages, regex($1, pattern);
+    }
+
+    private check(string formatted) {
+        *code callback;
+        {
+            AutoLock al(m);
+            foreach hash<auto> i in (callbacks.pairIterator()) {
+                if (regex(formatted, i.key)) {
+                    callback = remove callbacks{i.key};
+                    break;
+                }
+            }
+        }
+        if (callback) {
+            callback();
+        }
+        AutoLock al(m);
+        push messages, formatted;
+        foreach hash<auto> i in (rules.pairIterator()) {
+            if (regex(formatted, i.key)) {
+                ++raised;
+                throw i.value, "the test logger refuses the message: " + formatted;
+            }
+        }
+    }
+}
+
+public class HttpClientCheckoutEvictionsTest inherits QUnit::Test {
+    public {
+        #! The reason recorded for a connection that the checkout scan evicts
+        const CheckoutReason = "it was evicted at checkout (closed, failed, idle or too old)";
+    }
+
+    private {
+        HttpServer server;
+        string url;
+        #! a TLS endpoint, for HTTP/2 connections (several streams on one connection)
+        string tls_url;
+    }
+
+    constructor() : Test("HttpClientCheckoutEvictionsTest", "1.0") {
+        addTestCase("a connection evicted by the checkout scan that returns a pooled connection is closed",
+            \reusableReturnTest());
+        addTestCase("a connection evicted by the checkout scan that raises the error of a full pool is closed",
+            \fullPoolErrorTest());
+        addTestCase("an error of the log of the checkout cleanup does not fail the request that gets a pooled connection",
+            \cleanupLogErrorTest());
+        addTestCase("an interrupt raised by the log of the checkout cleanup ends the request and releases its stream",
+            \cleanupLogInterruptTest());
+        addTestCase("the error of a full pool comes before an interrupt raised by the log of the checkout cleanup",
+            \cleanupLogInterruptFullPoolTest());
+        addTestCase("an interrupt raised for a message logged under the lock of the checkout scan is discarded, and the "
+            "request gets the returned connection", \deferredLogInterruptTest());
+        addTestCase("an interrupt raised for the report of a failed checkout cleanup releases the stream of the "
+            "returned connection", \reportInterruptTest());
+        addTestCase("a non-stop error raised for the report of a failed checkout cleanup does not end the request",
+            \reportErrorTest());
+        addTestCase("a cancellation of the thread during the checkout cleanup leaves no evicted connection open",
+            \cleanupCancelTest());
+        addTestCase("an error of the log of the first scan does not fail the request; an interrupt releases its stream",
+            \firstScanLogTest());
+        addTestCase("an interrupt raised by the eviction of the first scan releases the stream of the found connection",
+            \firstScanEvictionTest());
+        addTestCase("an error of the eviction of the first scan does not fail the request", \firstScanEvictionErrorTest());
+        addTestCase("an interrupt raised by the log of the pinned connection releases its stream", \pinnedLogTest());
+        addTestCase("an interrupt raised by the checkout cleanup releases only the stream reserved for the request on an "
+            "HTTP/2 connection", \http2SingleReleaseTest());
+        addTestCase("an interrupt raised by the log of the first scan releases only the stream reserved for the request "
+            "on an HTTP/2 connection", \http2FirstScanSingleReleaseTest());
+        addTestCase("an interrupt raised for the report of a failed checkout cleanup releases only the stream reserved for "
+            "the request on an HTTP/2 connection", \http2ReportSingleReleaseTest());
+        addTestCase("an interrupt raised by the eviction of the first scan releases only the stream reserved for the "
+            "request on an HTTP/2 connection", \http2FirstScanEvictionSingleReleaseTest());
+        addTestCase("an interrupt raised by the log of the pinned path releases only the stream reserved for the request "
+            "on an HTTP/2 connection", \http2PinnedSingleReleaseTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("ok", new OkHandler());
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        tls_url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            setCreationClaimedHook();
+        }
+    }
+
+    #! The checkout scan evicts a connection that started draining after the first scan and returns another one
+    /** Two HTTP/1.1 connections, each with its one stream reserved by the test, so the first scan of a request finds
+        none to use and the request claims the creation of a connection; between the scans, the first connection is
+        set to draining and its reservation is released (it is evicted at checkout), and the reservation of the
+        second one is released (the checkout scan returns it)
+    */
+    reusableReturnTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        # both connections are leased before they are released, so that the second lease makes a new connection
+        HttpClientConnection draining = mgr.leaseConnection(url);
+        HttpClientConnection other = mgr.leaseConnection(url);
+        mgr.releaseConnection(draining);
+        mgr.releaseConnection(other);
+        assertTrue(draining.waitForReady(60s), "the first connection is ready");
+        assertTrue(other.waitForReady(60s), "the second connection is ready");
+        assertNeq(draining.getConnectionId(), other.getConnectionId(), "two connections");
+        assertTrue(draining.tryReserveStream(), "the stream of the first connection is reserved");
+        assertTrue(other.tryReserveStream(), "the stream of the second connection is reserved");
+
+        int hook_calls = 0;
+        setCreationClaimedHook(sub (string key) {
+            if (hook_calls++) {
+                return;
+            }
+            draining.setDraining();
+            draining.releaseStreamReservation();
+            other.releaseStreamReservation();
+        });
+        on_exit setCreationClaimedHook();
+
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the request");
+        assertEq(1, hook_calls, "the request claimed the creation of a connection after its first scan");
+        checkEvicted(mgr, draining);
+        assertEq((other.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the request used the second connection, which stays in the pool");
+    }
+
+    #! The checkout scan evicts a connection that started draining after the first scan and raises the full pool's error
+    /** With \c max_connections_per_host 1: a draining connection with its stream reserved, which the limit does not
+        count, and an open connection with its stream reserved; between the scans of a lease, the reservation of the
+        draining connection is released (it is evicted at checkout), and the open connection, at the limit and without
+        a free stream, gives \c HTTPCLIENT-CAPACITY-ERROR
+    */
+    fullPoolErrorTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        HttpClientConnectionManager mgr = getManager(1);
+        on_exit mgr.closeAll();
+
+        HttpClientConnection draining = newPooledConnection(mgr);
+        assertTrue(draining.tryReserveStream(), "the stream of the first connection is reserved");
+        draining.setDraining();
+        HttpClientConnection other = newPooledConnection(mgr);
+        assertNeq(draining.getConnectionId(), other.getConnectionId(), "two connections");
+        assertTrue(other.tryReserveStream(), "the stream of the second connection is reserved");
+        on_exit other.releaseStreamReservation();
+
+        int hook_calls = 0;
+        setCreationClaimedHook(sub (string key) {
+            if (hook_calls++) {
+                return;
+            }
+            draining.releaseStreamReservation();
+        });
+        on_exit setCreationClaimedHook();
+
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", \mgr.leaseConnection(), url, "the lease at the limit");
+        assertEq(1, hook_calls, "the lease claimed the creation of a connection after its first scan");
+        checkEvicted(mgr, draining);
+        assertEq((other.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the open connection stays in the pool");
+    }
+
+    #! A logger error in the cleanup of a checkout scan that returns a connection is reported, and the request goes on
+    /** The close of the evicted connection is recorded before it is logged, and the connection is closed; the
+        connection that the scan returns takes the request, and its stream is released when the request ends
+    */
+    cleanupLogErrorTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> pair = getReservedPair(mgr);
+        on_exit setCreationClaimedHook();
+        HttpClientConnection draining = pair[0];
+        HttpClientConnection other = pair[1];
+
+        log.setError("TEST-LOGGER-ERROR");
+        hash<auto> resp;
+        try {
+            resp = mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            fail("the request raised " + get_exception_string(ex));
+            return;
+        }
+        log.setError();
+        assertEq(200, resp.status_code, "the request");
+        assertEq(1, log.getRaised(), "the logger raised its error for the close of the evicted connection");
+        assertEq(1, log.getMatching("^HttpClientConnectionManager: the log of a connection evicted at checkout "
+            "failed; connection " + other.getConnectionId() + " is used: TEST-LOGGER-ERROR").size(),
+            "the error of the cleanup is reported");
+        checkEvicted(mgr, draining);
+        assertEq(0, other.getOutstandingStreamCount(), "no stream of the returned connection is left reserved");
+        assertEq((other.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the returned connection stays in the pool");
+    }
+
+    #! An interrupt raised by the logger in the cleanup of a checkout scan that returns a connection ends the request
+    /** The stream that the scan reserved on the connection that it returns is released, so that the connection takes
+        the next request
+    */
+    cleanupLogInterruptTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> pair = getReservedPair(mgr);
+        on_exit setCreationClaimedHook();
+        HttpClientConnection draining = pair[0];
+        HttpClientConnection other = pair[1];
+
+        log.setError("PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(1, log.getRaised(), "the logger raised the interrupt for the close of the evicted connection");
+        checkEvicted(mgr, draining);
+        assertEq(0, other.getOutstandingStreamCount(), "the stream reserved on the returned connection was released");
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the next request");
+        assertEq((other.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the next request used the same connection");
+    }
+
+    #! The error of a full pool is raised before an interrupt that the logger raises in the cleanup of the checkout scan
+    cleanupLogInterruptFullPoolTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(1, log);
+        on_exit mgr.closeAll();
+
+        HttpClientConnection draining = newPooledConnection(mgr);
+        assertTrue(draining.tryReserveStream(), "the stream of the first connection is reserved");
+        draining.setDraining();
+        HttpClientConnection other = newPooledConnection(mgr);
+        assertNeq(draining.getConnectionId(), other.getConnectionId(), "two connections");
+        assertTrue(other.tryReserveStream(), "the stream of the second connection is reserved");
+        on_exit other.releaseStreamReservation();
+
+        int hook_calls = 0;
+        setCreationClaimedHook(sub (string key) {
+            if (hook_calls++) {
+                return;
+            }
+            draining.releaseStreamReservation();
+        });
+        on_exit setCreationClaimedHook();
+
+        log.setError("PROGRAM-INTERRUPTED");
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", \mgr.leaseConnection(), url, "the lease at the limit");
+        log.setError();
+        assertEq(1, log.getRaised(), "the logger raised the interrupt for the close of the evicted connection");
+        checkEvicted(mgr, draining);
+    }
+
+    #! An interrupt raised for a message logged under the pool's lock in the checkout scan does not end the request
+    /** The message of the eviction is logged under the lock and passed on when the lock is released, which discards
+        every exception of the logger (qore#8913): the request gets the connection that the scan returns, the evicted
+        connection is closed and recorded, and no stream stays reserved
+    */
+    deferredLogInterruptTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> pair = getReservedPair(mgr);
+        on_exit setCreationClaimedHook();
+        HttpClientConnection draining = pair[0];
+        HttpClientConnection other = pair[1];
+
+        log.addRule("^HttpClientConnectionManager: evicting unavailable connection .* at checkout",
+            "PROGRAM-INTERRUPTED");
+        hash<auto> resp;
+        try {
+            resp = mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            fail("the request raised " + get_exception_string(ex));
+            return;
+        }
+        log.setError();
+        assertEq(200, resp.status_code, "the request");
+        assertEq(1, log.getRaised(), "the logger raised the interrupt for the message of the eviction");
+        checkEvicted(mgr, draining);
+        assertEq(0, other.getOutstandingStreamCount(), "no stream is left reserved on the returned connection");
+        assertEq((other.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the request used the returned connection, which stays in the pool");
+    }
+
+    #! A cancellation of the request's thread before the checkout cleanup leaves no evicted connection open
+    /** The delivery of the message of the eviction, logged under the pool's lock and passed on when the lock is
+        released, has another thread cancel the request's thread (and waits for it, with the cancellation deferred);
+        the cleanup that follows records and closes the evicted connection with the cancellation deferred over its
+        whole loop, as a loop statement is a cancellation point: before, the first check of the loop raised
+        \c THREAD-CANCELLED, and the evicted connection, out of the pool, stayed open and unrecorded.  The request ends
+        with \c THREAD-CANCELLED at a later cancellation point, and no stream stays reserved
+    */
+    cleanupCancelTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> pair = getReservedPair(mgr);
+        on_exit setCreationClaimedHook();
+        HttpClientConnection draining = pair[0];
+        HttpClientConnection other = pair[1];
+
+        Counter done(1);
+        int req_tid;
+        *hash<auto> resp;
+        *hash<ExceptionInfo> req_ex;
+        int cancels = 0;
+        log.addCallback("^HttpClientConnectionManager: evicting unavailable connection .* at checkout", sub () {
+            # another thread cancels the request's thread, synchronously: the wait is made with the cancellation
+            # deferred, so that it is not ended by the cancellation that it waits for
+            Counter cancelled(1);
+            int tid = req_tid;
+            background sub () {
+                on_exit cancelled.dec();
+                if (cancel_thread(tid, "a test of the checkout cleanup")) {
+                    ++cancels;
+                }
+            }();
+            defer_thread_cancel(sub () { cancelled.waitForZero(30s); });
+        });
+        background sub () {
+            on_exit done.dec();
+            req_tid = gettid();
+            try {
+                resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                req_ex = ex;
+            }
+        }();
+        if (done.waitForZero(60s)) {
+            fail("the request did not end");
+            return;
+        }
+        assertEq(1, cancels, "the request's thread was cancelled from the delivery of the eviction's message");
+        assertEq("THREAD-CANCELLED", req_ex.err, "the request: " + (req_ex ? get_exception_string(req_ex)
+            : sprintf("returned %y", resp.status_code)));
+        checkEvicted(mgr, draining);
+        assertEq(0, other.getOutstandingStreamCount(), "no stream is left reserved on the returned connection");
+    }
+
+    #! A non-stop error raised for the report of an error of the checkout cleanup does not end the request
+    reportErrorTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> pair = getReservedPair(mgr);
+        on_exit setCreationClaimedHook();
+        HttpClientConnection draining = pair[0];
+        HttpClientConnection other = pair[1];
+
+        log.setError("TEST-LOGGER-ERROR");
+        log.addRule("^HttpClientConnectionManager: the log of a connection evicted at checkout failed",
+            "TEST-REPORT-ERROR");
+        hash<auto> resp;
+        try {
+            resp = mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            fail("the request raised " + get_exception_string(ex));
+            return;
+        }
+        log.setError();
+        assertEq(200, resp.status_code, "the request");
+        assertEq(2, log.getRaised(), "the logger raised its errors for the close and for the report");
+        checkEvicted(mgr, draining);
+        assertEq(0, other.getOutstandingStreamCount(), "no stream is left reserved on the returned connection");
+    }
+
+    #! An interrupt raised for the report of an error of the checkout cleanup ends the request
+    reportInterruptTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> pair = getReservedPair(mgr);
+        on_exit setCreationClaimedHook();
+        HttpClientConnection draining = pair[0];
+        HttpClientConnection other = pair[1];
+
+        log.setError("TEST-LOGGER-ERROR");
+        log.addRule("^HttpClientConnectionManager: the log of a connection evicted at checkout failed",
+            "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(2, log.getRaised(), "the logger raised its error for the close and the interrupt for the report");
+        checkEvicted(mgr, draining);
+        assertEq(0, other.getOutstandingStreamCount(), "the stream reserved on the returned connection was released");
+    }
+
+    #! An error of the log of the connection that the first scan finds does not fail the request; an interrupt does
+    firstScanLogTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        HttpClientConnection conn = newPooledConnection(mgr);
+        string reusing = "^HttpClientConnectionManager: reusing .* connection " + conn.getConnectionId() + " ";
+
+        log.addRule(reusing, "TEST-LOGGER-ERROR");
+        hash<auto> resp;
+        try {
+            resp = mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            fail("the request raised " + get_exception_string(ex));
+            return;
+        }
+        log.setError();
+        assertEq(200, resp.status_code, "the request with a failing log");
+        assertEq(1, log.getMatching("^HttpClientConnectionManager: the log of its acquisition failed; connection "
+            + conn.getConnectionId() + " is used: TEST-LOGGER-ERROR").size(), "the error of the log is reported");
+        assertEq(0, conn.getOutstandingStreamCount(), "no stream is left reserved after the request");
+
+        log.addRule(reusing, "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (url, "GET", "/"), "the request with an interrupt");
+        log.setError();
+        assertEq(0, conn.getOutstandingStreamCount(), "the stream reserved on the found connection was released");
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the next request");
+        assertEq((conn.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)), "one connection");
+    }
+
+    #! An interrupt raised by the eviction of a dead connection that the first scan found releases the found one
+    firstScanEvictionTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        # two connections in the pool, in this order: the first is found, the second one is closed (dead)
+        list<HttpClientConnection> conns = getLiveAndDead(mgr);
+        HttpClientConnection first = conns[0];
+        HttpClientConnection dead = conns[1];
+
+        # the close of the eviction is logged with the connection's first close reason ("closed")
+        log.addRule("^HttpClientConnectionManager: closing .* connection " + dead.getConnectionId() + " with ",
+            "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(0, first.getOutstandingStreamCount(), "the stream reserved on the found connection was released");
+        assertEq((first.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the dead connection was evicted");
+        assertEq(1, (select mgr.getStats().recent_closes, $1.connection_id == dead.getConnectionId()).size(),
+            "the eviction of the dead connection is recorded");
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the next request");
+    }
+
+    #! An error of the eviction of a dead connection that the first scan found does not fail the request
+    /** The error is reported to the manager's logger, and the found connection takes the request
+    */
+    firstScanEvictionErrorTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        list<HttpClientConnection> conns = getLiveAndDead(mgr);
+        HttpClientConnection first = conns[0];
+        HttpClientConnection dead = conns[1];
+
+        # the close of the eviction is logged with the connection's first close reason ("closed")
+        log.addRule("^HttpClientConnectionManager: closing .* connection " + dead.getConnectionId() + " with ",
+            "TEST-LOGGER-ERROR");
+        hash<auto> resp;
+        try {
+            resp = mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex) {
+            fail("the request raised " + get_exception_string(ex));
+            return;
+        }
+        log.setError();
+        assertEq(200, resp.status_code, "the request");
+        assertEq(1, log.getMatching("^HttpClientConnectionManager: the eviction of a dead connection failed; connection "
+            + first.getConnectionId() + " is used: TEST-LOGGER-ERROR").size(), "the error of the eviction is reported");
+        assertEq(0, first.getOutstandingStreamCount(), "no stream is left reserved after the request");
+        assertTrue(dead.isClosed(), "the dead connection is closed");
+        assertEq((first.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the dead connection was evicted");
+    }
+
+    #! An interrupt raised by the checkout cleanup releases the stream reserved for the request once
+    /** Two HTTP/2 connections with two streams each (\c max_streams_per_connection 2), all reserved by the test, so the
+        first scan of the request finds none; between the scans, the first connection is set to draining and its
+        reservations are released (it is evicted at checkout), and one reservation of the second one is released (the
+        checkout scan returns it, reserving that stream for the request).  The logger raises an interrupt for the close
+        of the evicted connection: the stream reserved for the request is released, and the test's other reservation on
+        the connection is kept: a second release would free it (the count of a connection with one stream stops at 0,
+        so this needs a connection with several)
+    */
+    http2SingleReleaseTest() {
+        http2CheckoutSingleRelease(sub (FailingLog log) {
+            log.setError("PROGRAM-INTERRUPTED");
+        }, 1);
+    }
+
+    #! An interrupt raised for the report of a non-stop error of the checkout cleanup releases the stream once
+    /** As http2SingleReleaseTest(), with the logger raising a non-stop error for the close of the evicted connection
+        and an interrupt for the report of that error
+    */
+    http2ReportSingleReleaseTest() {
+        http2CheckoutSingleRelease(sub (FailingLog log) {
+            log.setError("TEST-LOGGER-ERROR");
+            log.addRule("^HttpClientConnectionManager: the log of a connection evicted at checkout failed",
+                "PROGRAM-INTERRUPTED");
+        }, 2);
+    }
+
+    #! Makes a request whose checkout scan returns an HTTP/2 connection on which the test holds a second reservation
+    /** @param setup_log sets up the rules of the logger, with which the request raises \c PROGRAM-INTERRUPTED
+        @param raised the number of errors that the logger raises
+    */
+    private http2CheckoutSingleRelease(code setup_log, int raised) {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "logger": log,
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 60s,
+            "max_streams_per_connection": 2,
+            "idle_timeout": 600s,
+        });
+        on_exit mgr.closeAll();
+
+        # both connections are leased before they are released, so that the second lease makes a new connection
+        HttpClientConnection draining = mgr.leaseConnection(tls_url);
+        HttpClientConnection other = mgr.leaseConnection(tls_url);
+        mgr.releaseConnection(draining);
+        mgr.releaseConnection(other);
+        assertTrue(draining.waitForReady(60s), "the first connection is ready");
+        assertTrue(other.waitForReady(60s), "the second connection is ready");
+        assertEq("h2", other.getProtocol(), "an HTTP/2 connection");
+        assertNeq(draining.getConnectionId(), other.getConnectionId(), "two connections");
+        for (int i = 0; i < 2; ++i) {
+            assertTrue(draining.tryReserveStream(), "a stream of the first connection is reserved");
+            assertTrue(other.tryReserveStream(), "a stream of the second connection is reserved");
+        }
+        assertFalse(other.tryReserveStream(), "the second connection has no free stream");
+        # the test's remaining reservation on the second connection is released when the case ends
+        bool other_held = True;
+        on_exit if (other_held) {
+            other.releaseStreamReservation();
+        }
+
+        int hook_calls = 0;
+        setCreationClaimedHook(sub (string key) {
+            if (hook_calls++) {
+                return;
+            }
+            draining.setDraining();
+            draining.releaseStreamReservation();
+            draining.releaseStreamReservation();
+            other.releaseStreamReservation();
+        });
+        on_exit setCreationClaimedHook();
+
+        setup_log(log);
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (tls_url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(raised, log.getRaised(), "the logger raised its errors");
+        assertEq(1, hook_calls, "the request claimed the creation of a connection after its first scan");
+        assertTrue(draining.isClosed(), "the evicted connection is closed");
+        assertEq(1, other.getOutstandingStreamCount(), "only the test's reservation is left on the returned connection");
+        other_held = False;
+        other.releaseStreamReservation();
+        assertEq(0, other.getOutstandingStreamCount(), "no stream is reserved on the returned connection");
+    }
+
+    #! An interrupt raised by the log of the first scan releases the stream reserved for the request once
+    /** One HTTP/2 connection with two streams (\c max_streams_per_connection 2), one of them reserved by the test: the
+        first scan of the request reserves the other one and finds the connection; the logger raises an interrupt for
+        the scan's log: the stream reserved for the request is released, and the test's reservation is kept (a second
+        release would free it)
+    */
+    http2FirstScanSingleReleaseTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getHttp2Manager(log);
+        on_exit mgr.closeAll();
+        HttpClientConnection conn = mgr.leaseConnection(tls_url);
+        mgr.releaseConnection(conn);
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        assertEq("h2", conn.getProtocol(), "an HTTP/2 connection");
+        assertTrue(conn.tryReserveStream(), "a stream of the connection is reserved by the test");
+        bool held = True;
+        on_exit if (held) {
+            conn.releaseStreamReservation();
+        }
+
+        log.addRule("^HttpClientConnectionManager: reusing .* connection " + conn.getConnectionId() + " ",
+            "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (tls_url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(1, log.getRaised(), "the logger raised the interrupt for the log of the first scan");
+        assertEq(1, conn.getOutstandingStreamCount(), "only the test's reservation is left on the connection");
+        held = False;
+        conn.releaseStreamReservation();
+        assertEq(0, conn.getOutstandingStreamCount(), "no stream is reserved on the connection");
+    }
+
+    #! An interrupt raised by the eviction of the first scan releases the stream reserved for the request once
+    /** Two HTTP/2 connections (two streams each) in the pool, in this order: the first one, with one stream reserved by
+        the test, which the first scan finds, and a closed one, which it evicts; the logger raises an interrupt for the
+        close of the evicted one: the stream reserved for the request is released, and the test's reservation is kept
+        (a second release would free it)
+    */
+    http2FirstScanEvictionSingleReleaseTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getHttp2Manager(log);
+        on_exit mgr.closeAll();
+        HttpClientConnection first = mgr.leaseConnection(tls_url);
+        HttpClientConnection dead = mgr.leaseConnection(tls_url);
+        mgr.releaseConnection(first);
+        mgr.releaseConnection(dead);
+        assertTrue(first.waitForReady(60s), "the first connection is ready");
+        assertEq("h2", first.getProtocol(), "an HTTP/2 connection");
+        assertNeq(first.getConnectionId(), dead.getConnectionId(), "two connections");
+        dead.close();
+        assertTrue(first.tryReserveStream(), "a stream of the first connection is reserved by the test");
+        bool held = True;
+        on_exit if (held) {
+            first.releaseStreamReservation();
+        }
+
+        # the close of the eviction is logged with the connection's first close reason ("closed")
+        log.addRule("^HttpClientConnectionManager: closing .* connection " + dead.getConnectionId() + " with ",
+            "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (tls_url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(1, log.getRaised(), "the logger raised the interrupt for the close of the evicted connection");
+        assertTrue(dead.isClosed(), "the dead connection is closed");
+        assertEq((first.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(tls_url)),
+            "the dead connection was evicted");
+        assertEq(1, first.getOutstandingStreamCount(), "only the test's reservation is left on the found connection");
+        held = False;
+        first.releaseStreamReservation();
+        assertEq(0, first.getOutstandingStreamCount(), "no stream is reserved on the found connection");
+    }
+
+    #! An interrupt raised by the log of the pinned path releases the stream reserved for the request once
+    /** The pinned HTTP/2 connection of a persistent session with two streams, one of them reserved by the test: the
+        pinned path reserves the other one; the logger raises an interrupt for its log: the stream reserved for the
+        request is released, and the test's reservation is kept (a second release would free it)
+    */
+    http2PinnedSingleReleaseTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getHttp2Manager(log);
+        on_exit mgr.closeAll();
+        HttpClientConnection pinned = mgr.leaseConnection(tls_url);
+        assertTrue(pinned.waitForReady(60s), "the leased connection is ready");
+        assertEq("h2", pinned.getProtocol(), "an HTTP/2 connection");
+        mgr.pinConnection(pinned);
+        on_exit {
+            mgr.unpinConnection();
+            mgr.releaseConnection(pinned);
+        }
+        assertTrue(pinned.tryReserveStream(), "a stream of the pinned connection is reserved by the test");
+        bool held = True;
+        on_exit if (held) {
+            pinned.releaseStreamReservation();
+        }
+        int before = pinned.getOutstandingStreamCount();
+
+        log.addRule("^HttpClientConnectionManager: using pinned persistent", "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (tls_url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(1, log.getRaised(), "the logger raised the interrupt for the log of the pinned path");
+        assertEq(before, pinned.getOutstandingStreamCount(), "only the test's reservation is left on the connection");
+        held = False;
+        pinned.releaseStreamReservation();
+        assertEq(before - 1, pinned.getOutstandingStreamCount(), "the test's reservation was released");
+    }
+
+    #! Returns a manager of HTTP/2 connections with two streams each to the TLS endpoint
+    private HttpClientConnectionManager getHttp2Manager(Logger log) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "logger": log,
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 60s,
+            "max_streams_per_connection": 2,
+            "idle_timeout": 600s,
+        });
+    }
+
+    #! Returns a pooled connection that is ready and a pooled connection after it that is closed
+    private list<HttpClientConnection> getLiveAndDead(HttpClientConnectionManager mgr) {
+        HttpClientConnection first = mgr.leaseConnection(url);
+        HttpClientConnection dead = mgr.leaseConnection(url);
+        mgr.releaseConnection(first);
+        mgr.releaseConnection(dead);
+        assertTrue(first.waitForReady(60s), "the first connection is ready");
+        assertNeq(first.getConnectionId(), dead.getConnectionId(), "two connections");
+        dead.close();
+        return (first, dead);
+    }
+
+    #! An interrupt raised by the log of the pinned connection of a persistent session releases its stream
+    pinnedLogTest() {
+        if (!server) {
+            testSkip("the test server was not started");
+            return;
+        }
+        FailingLog log();
+        HttpClientConnectionManager mgr = getManager(0, log);
+        on_exit mgr.closeAll();
+        HttpClientConnection pinned = mgr.leaseConnection(url);
+        assertTrue(pinned.waitForReady(60s), "the leased connection is ready");
+        mgr.pinConnection(pinned);
+        on_exit {
+            mgr.unpinConnection();
+            mgr.releaseConnection(pinned);
+        }
+        int before = pinned.getOutstandingStreamCount();
+
+        log.addRule("^HttpClientConnectionManager: using pinned persistent", "PROGRAM-INTERRUPTED");
+        assertThrows("PROGRAM-INTERRUPTED", \mgr.request(), (url, "GET", "/"), "the request");
+        log.setError();
+        assertEq(before, pinned.getOutstandingStreamCount(),
+            "the stream reserved on the pinned connection was released");
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the next request");
+    }
+
+    #! Returns two pooled HTTP/1.1 connections, each with its one stream reserved; between the scans of the next request
+    #! that claims a creation, the first is set to draining with its reservation released, and the second one's
+    #! reservation is released
+    private list<HttpClientConnection> getReservedPair(HttpClientConnectionManager mgr) {
+        # both connections are leased before they are released, so that the second lease makes a new connection
+        HttpClientConnection draining = mgr.leaseConnection(url);
+        HttpClientConnection other = mgr.leaseConnection(url);
+        mgr.releaseConnection(draining);
+        mgr.releaseConnection(other);
+        assertTrue(draining.waitForReady(60s), "the first connection is ready");
+        assertTrue(other.waitForReady(60s), "the second connection is ready");
+        assertNeq(draining.getConnectionId(), other.getConnectionId(), "two connections");
+        assertTrue(draining.tryReserveStream(), "the stream of the first connection is reserved");
+        assertTrue(other.tryReserveStream(), "the stream of the second connection is reserved");
+        int hook_calls = 0;
+        setCreationClaimedHook(sub (string key) {
+            if (hook_calls++) {
+                return;
+            }
+            draining.setDraining();
+            draining.releaseStreamReservation();
+            other.releaseStreamReservation();
+        });
+        return (draining, other);
+    }
+
+    #! Checks that a connection was closed, recorded as evicted at checkout, and left the pool
+    private checkEvicted(HttpClientConnectionManager mgr, HttpClientConnection conn) {
+        assertTrue(conn.isClosed(), "the evicted connection is closed");
+        list<hash<auto>> closes = select mgr.getStats().recent_closes, $1.connection_id == conn.getConnectionId();
+        assertEq((CheckoutReason,), (map $1.reason, closes), "the close of the evicted connection is recorded");
+        assertEq((), (select mgr.getConnectionInfo(url), $1.connection_id == conn.getConnectionId()),
+            "the evicted connection left the pool");
+    }
+
+    #! Returns a new connection that is in the pool, ready and not leased
+    private HttpClientConnection newPooledConnection(HttpClientConnectionManager mgr) {
+        HttpClientConnection conn = mgr.leaseConnection(url);
+        mgr.releaseConnection(conn);
+        assertTrue(conn.waitForReady(60s), "the connection is ready");
+        return conn;
+    }
+
+    private HttpClientConnectionManager getManager(int max_connections = 0, *Logger log) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "logger": log,
+            "connect_timeout": 10s,
+            "request_timeout": 60s,
+            "max_connections_per_host": max_connections,
+            # the connections are not closed for their idle time while a case runs
+            "idle_timeout": 600s,
+        });
+    }
+
+    private bool checkPrerequisites() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the creation-claimed hook of HttpClientConnectionManager");
+            return False;
+        }
+        return True;
+    }
+
+    private static setCreationClaimedHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook", hook);
+    }
+}

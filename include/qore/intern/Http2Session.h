@@ -2090,7 +2090,7 @@ DLLLOCAL inline QoreHashNode* httpMultiHeadersToQoreHash(
         if (lowercase) {
             name.reserve(h.first.size());
             for (unsigned char ch : h.first) {
-                name.push_back(qore_tolower(ch));
+                name.push_back(qore_ascii_tolower(ch));
             }
         } else {
             name = h.first;
@@ -2104,7 +2104,7 @@ DLLLOCAL inline QoreHashNode* httpMultiHeadersToQoreHash(
             // Single value: store as plain string
             // a field value that is not valid UTF-8 is obs-text, given in ISO-8859-1 (qore#6554)
             headers->setKeyValue(name.c_str(), qore_http_field_value_string(vals[0].data(), vals[0].size()), nullptr);
-        } else if (strcasecmp(name.c_str(), "cookie") == 0) {
+        } else if (qore_ascii_strcasecmp(name.c_str(), "cookie") == 0) {
             // RFC 7540 Section 8.1.2.5: concatenate cookie values with "; "
             QoreStringNode* joined = new QoreStringNode;
             for (size_t i = 0; i < vals.size(); ++i) {

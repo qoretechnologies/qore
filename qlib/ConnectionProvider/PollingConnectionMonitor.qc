@@ -1353,16 +1353,36 @@ if (!info.complete) {
     #! Could not start ping; called with the connection's \c last_check set to the time of the failure
     private failedToStartPing(string name, hash<ExceptionInfo> ex) {
         # error already logged
-        cache{name}.conn.handlePingFailed(0s, ex);
+        try {
+            cache{name}.conn.handlePingFailed(0s, ex);
+        } catch (hash<ExceptionInfo> pex) {
+            if (pex.err == "PERMISSION-DENIED") {
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on start failure: %s: %s",
+                    name, pex.err, pex.desc));
+            } else {
+                rethrow;
+            }
+        }
     }
 
     #! Handles a successful ping
     private handlePingSuccess(string name, date delta, *bool oldok) {
         deferLog(LoggerLevel::INFO, sprintf("%y (poll state %y was up: %y): successful ping (duration: %y)",
             name, cache{name}.spop.getState(), oldok ?? False, delta));
-        cache{name}.conn.handlePingSuccess(delta);
-        releasePollOperation(name);
-        cache{name}.start = now_us();
+        on_exit {
+            releasePollOperation(name);
+            cache{name}.start = now_us();
+        }
+        try {
+            cache{name}.conn.handlePingSuccess(delta);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PERMISSION-DENIED") {
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s: %s",
+                    name, ex.err, ex.desc));
+            } else {
+                rethrow;
+            }
+        }
     }
 
     #! Handles a failed ping
@@ -1370,9 +1390,20 @@ if (!info.complete) {
         AbstractConnection c = cache{name}.conn;
         deferLog(LoggerLevel::ERROR, sprintf("%y (poll state %y was up: %y): error in ping (duration: %y): %s",
             name, cache{name}.spop.getState(), c.up, delta, get_exception_string(ex)));
-        c.handlePingFailed(delta, ex);
-        releasePollOperation(name);
-        cache{name}.start = now_us();
+        on_exit {
+            releasePollOperation(name);
+            cache{name}.start = now_us();
+        }
+        try {
+            c.handlePingFailed(delta, ex);
+        } catch (hash<ExceptionInfo> pex) {
+            if (pex.err == "PERMISSION-DENIED") {
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s: %s",
+                    name, pex.err, pex.desc));
+            } else {
+                rethrow;
+            }
+        }
     }
 
     #! Handles a poll timeout
@@ -1406,7 +1437,16 @@ if (!info.complete) {
         AbstractConnection c = cache{name}.conn;
         string err = sprintf("(poll state %s): %s connection ping timed out after: %y",
             cache{name}.spop.getState(), c.getType(), delta);
-        c.handlePingFailed(delta, err);
+        try {
+            c.handlePingFailed(delta, err);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "PERMISSION-DENIED") {
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on timeout: %s: %s",
+                    name, ex.err, ex.desc));
+            } else {
+                rethrow;
+            }
+        }
         deferLog(LoggerLevel::ERROR, sprintf("%y %s; restarting poll", name, err));
     }
 }

@@ -149,6 +149,10 @@ rc.bulkJobClose(h.id);
     @section salesforcerestclientrelnotes Release Notes
 
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
+    - @ref SalesforceRestClient::SalesforceRestConnection::getOAuth2Options()
+      "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed and tenant callers that
+      do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - errors and debug messages give the instance URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - the token revocation request of @ref SalesforceRestClient::SalesforceRestClient::logout() "logout()" does not
@@ -1593,9 +1597,14 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @since %SalesforceRestClient 2.0
+    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
+
+        @since %SalesforceRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
+        # check the caller directly because this override does not call the base getter (qore#9206)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};

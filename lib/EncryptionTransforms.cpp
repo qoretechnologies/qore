@@ -373,7 +373,7 @@ static void collect_digests(EVP_MD* digest, void* stack) {
 }
 
 static int name_cmp(const char* const* a, const char* const* b) {
-    return strcasecmp(*a, *b);
+    return qore_ascii_strcasecmp(*a, *b);
 }
 
 static void collect_names(const char* name, void* stack) {

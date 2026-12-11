@@ -218,6 +218,28 @@ rest (class domain, builtins) is checked as before.
   runs with the sandboxed caller's restrictions; a reflection call into another Program keeps the caller's sandboxed
   state but not the module's options nor its relief (qore#8670).  A binary module must give `QoreClass` its
   namespace path in the full `::Ns::Class` form: the AOT image records a builtin parent by that path (qore#8648).
+- **A declared restriction class does not lift the caller's from uncontrolled APIs** (qore#7832): the #8523 relief
+  removes a module's declared `FILESYSTEM`/`NETWORK`/`EXTERNAL_PROCESS` from the options that its own builtin calls of
+  those domains are checked against, but the restriction classes of an uncontrolled API
+  (`qore_uncontrolled_api_implied_denied()`, `qore_builtin_member_uncontrolled_api_denied()`) are checked against the
+  options before that relief: at the four sites in lib/Function.cpp that relieve at check time (the member check of
+  the own Program and its caller re-check, the variant check and the entered builtin method, which the fixed-call
+  check calls with the decision on the calling code from the caller's Program, a `QoreCallerCode` with the Program of
+  the code and the domains that the decision read (#8634, #8778)), for an object created by name, whose class's
+  domain is checked with the #8643 relief and whose restriction classes without it
+  (`qore_class_private::runtimeCheckInstantiateClassByName()`), and for a call reference that the module's code
+  creates, whose creator options are relieved when the reference is created (`qore_current_creator_parse_options()`
+  in lib/CallReferenceNode.cpp, with `qore_relieve_running_module_code_declared_domains()`): the reference records
+  both (`QoreCallRefCreatorOptions`: `po` with the relief, `class_po` without), the call passes the reference's
+  `QoreCallRefCreatorOptions` down the run-time variant search (`call_ref_creator`) to the entered builtin method
+  check, which reads `class_po` from it, and `creatorContextIsCurrent()` compares both, so that the call paths that
+  apply nothing of the creator are not taken for a reference whose creator had a class that the relief removed.  A
+  sandboxed caller's `PO_NO_EXTERNAL_PROCESS` still refuses an uncontrolled API that a module declaring
+  `UNCONTROLLED_API,EXTERNAL_PROCESS` calls, directly or through a method or static method reference that its code
+  creates and that the host calls later (also in another thread, or through the module's own code), as for a module
+  that declares only `UNCONTROLLED_API` (uncontrolled-api-restriction-classes.qtest, `library-module-ext-decl-*`;
+  uncontrolled-api-declared-class-refs.qtest with source and AOT modules in every mode).  Whether a declared class
+  should lift it is open (qore#8624 part 2); until it is decided the check fails closed.
 - **A module's own code that declares a domain is checked against the calling code when it is entered** (qore#6337,
   David's decision (a): domains are checked against the restricted code that started the call chain, so an
   undeclared function, method or constructor of the module does not reach its declared code for that code; threads

@@ -37,11 +37,12 @@ class EndAppender inherits LoggerAppenderWithLayout {
 
 #! The request context of the socket handler of a WebSocket upgrade concerns its own connection only (qore#7200)
 /** A sandboxed WebSocket handler gets no server object in the context of its connection, and its connection works:
-    the server registers it with its async I/O through the code that it gives the handler.
+    the server registers it with its async I/O through the code that it gives the trusted code of WebSocketHandler.
 
-    The code with which the handler makes the server hold itself for the end of the connection (\c ws_end_hold,
-    issue #7188) returns nothing, and no value in the context is the server; a handler that calls it at once holds the
-    server only until the server's end of the connection has run
+    The code of the server's I/O (\c ws_register, and \c ws_end_hold, with which WebSocketHandler makes the server hold
+    itself for the end of the connection, issue #7188) is not in the context of the sandboxed subclass (qore#9161),
+    and no value in the context is the server; the hold that WebSocketHandler takes holds the server only until the
+    server's end of the connection has run
 */
 class HttpServerWsUpgradeContextTest inherits QUnit::Test {
     public {
@@ -64,7 +65,12 @@ class TenantWsConnection inherits WebSocketConnection {
 
     gotMessage(string msg) {
         if (msg == \"again\") {
-            # the registration again, once the connection is registered
+            # the registration again, once the connection is registered: restricted code has no code of the
+            # server's I/O (qore#9161)
+            if (!reg) {
+                send(\"again none\");
+                return;
+            }
             string r;
             try {
                 reg();
@@ -117,7 +123,8 @@ class TenantWsHandler inherits WebSocketHandler {
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         to_host.push(sprintf(\"controller=%y target=%y\", exists cx.\"header-info\".async_io_controller,
             exists cx.\"header-info\".async_target));
-        # the server's hold for the end of the connection, taken at once: it gives nothing to the handler
+        # the server's hold for the end of the connection: the code of the server's I/O is not in the context of
+        # restricted code (qore#9161); WebSocketHandler takes the hold itself
         auto hold_rv = cx.\"header-info\".ws_end_hold ? cx.\"header-info\".ws_end_hold() : \"none\";
         to_host.push(sprintf(\"server=%y hold=%y\", has_server(cx) || has_server(hdr), hold_rv));
         return new TenantWsConnection(self, cx.\"header-info\".ws_register);
@@ -166,21 +173,21 @@ AbstractHttpSocketHandler sub get_handler(Queue to_host) {
         wsc.connect();
         on_exit wsc.disconnect();
         assertEq("controller=False target=False", to_host.get(HangGuard), "the handler gets no server object");
-        assertEq("server=False hold=null", to_host.get(HangGuard), "no value of the context is the server, and the "
-            "server's hold gives nothing to the handler");
+        assertEq("server=False hold=\"none\"", to_host.get(HangGuard), "no value of the context is the server, and "
+            "the handler gets no code of the server's I/O");
         # the connection is registered with the server's async I/O
         wsc.send("hello");
         assertEq("echo hello", msgs.get(HangGuard), "the connection works");
-        # the registration code runs once: a later call is refused, and the connection keeps working
+        # the handler has no registration code of its own, and the connection keeps working
         wsc.send("again");
-        assertEq("again WEBSOCKET-REGISTER-ERROR", msgs.get(HangGuard), "a later registration is refused");
+        assertEq("again none", msgs.get(HangGuard), "the handler gets no registration code");
         wsc.send("still");
         assertEq("echo still", msgs.get(HangGuard), "the connection still works");
     }
 
-    #! the hold that the handler takes at once ends with the server's end of the connection (issue #7188)
+    #! the hold that WebSocketHandler takes ends with the server's end of the connection (issue #7188)
     /** The server is released by the test once the server's end of the connection has logged the stop of the
-        connection's handler: it is destroyed then, as no hold of the handler keeps it; a hold that did not end would
+        connection's handler: it is destroyed then, as no hold of WebSocketHandler keeps it; a hold that did not end would
         keep it, and the check fails at the hang guard
     */
     holdBoundTest() {
@@ -218,7 +225,7 @@ AbstractHttpSocketHandler sub get_handler(Queue to_host) {
         });
         wsc.connect();
         assertEq("controller=False target=False", to_host.get(HangGuard));
-        assertEq("server=False hold=null", to_host.get(HangGuard), "the handler took the server's hold");
+        assertEq("server=False hold=\"none\"", to_host.get(HangGuard), "WebSocketHandler takes the server's hold");
         wsc.disconnect();
         assertTrue(ended.get(HangGuard), "the server's end of the connection ran");
         # the last reference of the test: the server's hold, which ends with the server's end of the connection (it

@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the HTTP/1.1 send methods of Socket that write a message with header fields (sendHTTPMessage(),
+# sendHTTPMessageWithCallback(), sendHTTPResponse() and sendHTTPResponseWithCallback(), in every variant) refuse a field
+# name that is empty, not an ASCII HTTP token or a pseudo-header field name, as the other HTTP writers do, before
+# anything is sent, and the error gives no character of the name (qore#9138)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class SocketHttp1SendNamesTest
+
+class SocketHttp1SendNamesTest inherits QUnit::Test {
+    public {
+        #! the operations: a name, true for a request (sent by the client), and a closure that sends a message with
+        #! the given headers
+        const Operations = (
+            "sendHTTPMessage string",
+            "sendHTTPMessage binary",
+            "sendHTTPMessage info",
+            "sendHTTPMessageWithCallback",
+            "sendHTTPResponse string",
+            "sendHTTPResponse string info",
+            "sendHTTPResponse binary",
+            "sendHTTPResponse binary info",
+            "sendHTTPResponse stream",
+            "sendHTTPResponseWithCallback",
+            "sendHTTPResponseWithCallback info",
+        );
+
+        #! refused names and the text of their error
+        const Refused = (
+            ("X SECRET", "^an HTTP header field name is not an HTTP token \\(8 bytes, first byte that is not allowed "
+                "at offset 1\\)$"),
+            ("Host ", "^an HTTP header field name is not an HTTP token \\(5 bytes, first byte that is not allowed at "
+                "offset 4\\)$"),
+            ("X-SECRET: v", "^an HTTP header field name is not an HTTP token \\(11 bytes, first byte that is not "
+                "allowed at offset 8\\)$"),
+            ("X-éSECRET", "^an HTTP header field name is not an HTTP token \\(10 bytes, first byte that is not "
+                "allowed at offset 2\\)$"),
+            ("X(SECRET)", "^an HTTP header field name is not an HTTP token \\(9 bytes, first byte that is not allowed "
+                "at offset 1\\)$"),
+            ("", "^an HTTP header field name is empty \\(0 bytes\\); a name is an HTTP token$"),
+            (":status", "^an HTTP header field name \\(7 bytes\\) is a pseudo-header field, which an HTTP/1.1 "
+                "message cannot have$"),
+            (":path", "^an HTTP header field name \\(5 bytes\\) is a pseudo-header field, which an HTTP/1.1 message "
+                "cannot have$"),
+        );
+    }
+
+    constructor() : Test("SocketHttp1SendNamesTest", "1.0") {
+        foreach string op in (Operations) {
+            addTestCase("names refused by " + op, getCase(op));
+        }
+        set_return_value(main());
+    }
+
+    #! returns the test case of one operation (a closure of its own argument)
+    private code getCase(string op) {
+        return sub () { testOperation(op); };
+    }
+
+    #! sends a message with the given headers with the operation
+    private static send(string op, Socket client, Socket server, hash<auto> hdr) {
+        hash<auto> info;
+        code cb = *data sub () { return; };
+        switch (op) {
+            case "sendHTTPMessage string": client.sendHTTPMessage("GET", "/", "1.1", hdr, "x"); break;
+            case "sendHTTPMessage binary": client.sendHTTPMessage("GET", "/", "1.1", hdr, binary("x")); break;
+            case "sendHTTPMessage info": client.sendHTTPMessage("GET", "/", "1.1", hdr, binary("x"), \info); break;
+            case "sendHTTPMessageWithCallback": client.sendHTTPMessageWithCallback(cb, "POST", "/", "1.1", hdr); break;
+            case "sendHTTPResponse string": server.sendHTTPResponse(200, "OK", "1.1", hdr, "x"); break;
+            case "sendHTTPResponse string info": server.sendHTTPResponse(200, "OK", "1.1", hdr, "x", \info); break;
+            case "sendHTTPResponse binary": server.sendHTTPResponse(200, "OK", "1.1", hdr, binary("x")); break;
+            case "sendHTTPResponse binary info":
+                server.sendHTTPResponse(200, "OK", "1.1", hdr, binary("x"), \info);
+                break;
+            case "sendHTTPResponse stream":
+                server.sendHTTPResponse(200, "OK", "1.1", hdr, new BinaryInputStream(binary("x")));
+                break;
+            case "sendHTTPResponseWithCallback": server.sendHTTPResponseWithCallback(cb, 200, "OK", "1.1", hdr); break;
+            case "sendHTTPResponseWithCallback info":
+                server.sendHTTPResponseWithCallback(cb, 200, "OK", "1.1", hdr, \info);
+                break;
+            default: throw "TEST-ERROR", op;
+        }
+    }
+
+    #! returns the bytes that are available on the socket
+    private static string readAvailable(Socket s) {
+        string rv = "";
+        while (s.isDataAvailable(0)) {
+            rv += s.recv(0);
+        }
+        return rv;
+    }
+
+    testOperation(string op) {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        bool request = op =~ /^sendHTTPMessage/;
+        Socket peer = request ? server : client;
+        foreach list<auto> row in (Refused) {
+            # the name is checked whatever the type of its value
+            foreach auto v in ("v", 1, True, (1, "a"), <0102>) {
+                string label = sprintf("%s: name of %d bytes, %s value", op, row[0].size(), v.type());
+                try {
+                    send(op, client, server, {"X-Ok": "1", row[0]: v});
+                    fail(label + ": not refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SOCKET-SEND-ERROR", ex.err, label);
+                    assertRegex(row[1], ex.desc, label);
+                    assertEq(-1, get_exception_string(ex).find("SECRET"), label + ": no character of the name");
+                }
+            }
+        }
+        assertEq("", readAvailable(peer), op + ": nothing was sent");
+        # a message with token names is sent, also with a name that has every character of a token
+        string all = "X-!#$%&'*+-.^_`|~09az";
+        send(op, client, server, {"X-Ok": "1", all: "2"});
+        hash<auto> msg = peer.readHTTPHeader(30s);
+        assertEq("1", msg."x-ok", op);
+        assertEq("2", msg{all.lwr()}, op);
+    }
+}

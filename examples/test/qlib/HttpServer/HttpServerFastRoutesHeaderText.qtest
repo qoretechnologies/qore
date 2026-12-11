@@ -11,6 +11,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires Util
 %requires HttpServer
 %requires HttpServerUtil
 %requires ../../EncodingCapability.qm
@@ -57,6 +58,21 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
         const Injected = "X-Injected: 1";
 
         # (description, the bytes of the text before the injected header, their encoding)
+        #! header names that are not allowed, and the text of their error, which gives no character of the name
+        const BadNames = (
+            ("X SECRET", "^an HTTP header field name is not an HTTP token \\(8 bytes, first byte that is not allowed "
+                "at offset 1\\)$"),
+            ("Host ", "^an HTTP header field name is not an HTTP token \\(5 bytes, first byte that is not allowed at "
+                "offset 4\\)$"),
+            ("X-SECRET: v", "^an HTTP header field name is not an HTTP token \\(11 bytes, first byte that is not "
+                "allowed at offset 8\\)$"),
+            ("X-\u00e9SECRET", "^an HTTP header field name is not an HTTP token \\(10 bytes, first byte that is not "
+                "allowed at offset 2\\)$"),
+            ("", "^an HTTP header field name is empty \\(0 bytes\\); a name is an HTTP token$"),
+            (":SECRET", "^an HTTP header field name \\(7 bytes\\) is a pseudo-header field that cannot be given "
+                "here; no pseudo-header field can be given for a response or push promise$"),
+        );
+
         const Bad = (
             ("UTF-8 NEL", <61c285>, "UTF-8"),
             ("UTF-8 VT", <610b>, "UTF-8"),
@@ -83,6 +99,7 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
         addTestCase("FastResponseSlot default headers", \slotDefaultsTest());
         addTestCase("listener extra headers", \extraHeadersTest());
         addTestCase("header values that can be sent", \goodTest());
+        addTestCase("header names that are not tokens", \namesTest());
 
         on_exit hs.stop();
         set_return_value(main());
@@ -242,6 +259,48 @@ public class HttpServerFastRoutesHeaderTextTest inherits QUnit::Test {
             assertTrue(resp.substr(resp.size() - 4) == binary("fast"), c[0] + ": answered by the route");
         }
         skipUnusable(skipped);
+    }
+
+    #! asserts that the call is refused for the name with the text of the shared rule, without the name
+    private assertNameRefused(code call, string rx, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-FAST-ROUTE-ERROR", ex.err, desc);
+            assertRegex(rx, ex.desc, desc);
+            assertEq(-1, get_exception_string(ex).find("SECRET"), desc + ": no character of the name is given");
+        }
+    }
+
+    #! a header name of a route response, of the response or the default headers of a FastResponseSlot or of the extra
+    #! headers of a listener that is not an ASCII HTTP token is refused with the rule of the other HTTP writers
+    #! (qore#9138): the route is not added and nothing is sent, also for a value that is not a string
+    namesTest() {
+        HttpListener l = hs.captured_listeners[0];
+        on_exit l.setHttpFastExtraHeaders();
+        string path = sprintf("/names-%d", ++n);
+        foreach list<auto> c in (BadNames) {
+            string name = c[0];
+            foreach auto v in ("v", 1) {
+                string desc = sprintf("name of %d bytes, %s value", name.size(), v.type());
+                assertNameRefused(sub () {
+                    hs.addFastRoute(path, {"public": True, "response": {"code": 200, "body": "fast",
+                        "content_type": "text/plain", "hdr": {name: v}}});
+                }, c[1], desc + ": route");
+                FastResponseSlot slot();
+                assertNameRefused(sub () {
+                    slot.set({"code": 200, "body": "fast", "content_type": "text/plain", "hdr": {name: v}});
+                }, c[1], desc + ": slot response");
+                assertNameRefused(sub () { slot.setDefaults({name: v}); }, c[1], desc + ": slot defaults");
+                assertNameRefused(sub () { l.setHttpFastExtraHeaders({"X-Ok": "1", name: v}); }, c[1],
+                    desc + ": extra headers");
+            }
+        }
+        # no route was added: the request is answered by the handler, and no extra header is sent
+        binary resp = get(path);
+        assertEq(-1, resp.find(binary("SECRET")), "nothing with a refused name is sent");
+        assertEq(-1, resp.find(binary("fast")), "the refused route was not added");
     }
 
     #! a value with horizontal tab or characters that are not ASCII is sent, in UTF-8 for an extra header

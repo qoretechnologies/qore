@@ -278,6 +278,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_2 ConnectionProvider 3.2
+    - @ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
+      @ref ConnectionProvider::AbstractConnection::handlePingFailed() "AbstractConnection::handlePingFailed()" now
+      raise \c PERMISSION-DENIED when called directly by restricted or tenant code that does not own the connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9213">issue 9213</a>)
     - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
       is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
       \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;

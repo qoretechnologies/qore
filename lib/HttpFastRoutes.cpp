@@ -31,6 +31,7 @@
 
 // ISOLATION RULE: see HttpFastRoutes.h; this file must not use the Qore interpreter
 #include "qore/intern/HttpFastRoutes.h"
+#include "qore/intern/QoreHttpFieldName.h"
 
 #include <algorithm>
 #include <cassert>
@@ -80,17 +81,6 @@ static_assert(sizeof(HttpFastFallbackNames) / sizeof(HttpFastFallbackNames[0])
 const char* const WeekDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 const char* const Months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
-//! an HTTP token character (RFC 9110 section 5.6.2)
-bool is_token_char(unsigned char c) {
-    if (c >= '0' && c <= '9') {
-        return true;
-    }
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-        return true;
-    }
-    return c && strchr("!#$%&'*+-.^_`|~", c);
-}
-
 static inline unsigned char ascii_tolower(unsigned char c) {
     return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
 }
@@ -132,15 +122,9 @@ std::shared_ptr<const HttpFastExtraHeaders> HttpFastExtraHeaders::create(
         return nullptr;
     }
     for (const auto& [name, value] : headers) {
-        if (name.empty()) {
-            err = "a header name is empty";
+        // the rule of the other HTTP writers; the error gives no character of a name that is not allowed
+        if (q_http_field_name_desc(name.data(), name.size(), false, err)) {
             return nullptr;
-        }
-        for (unsigned char ch : name) {
-            if (!is_token_char(ch)) {
-                err = "the header name '" + name + "' is not valid";
-                return nullptr;
-            }
         }
         if (iequals(name, "content-length") || iequals(name, "transfer-encoding") || iequals(name, "connection")
                 || iequals(name, "date") || iequals(name, "upgrade") || iequals(name, "keep-alive")) {
@@ -180,15 +164,9 @@ std::shared_ptr<const HttpFastResponse> HttpFastResponse::create(int code,
     std::string prefix = "HTTP/1.1 " + std::to_string(code) + " " + reason + "\r\n";
     bool has_content_type = false;
     for (const auto& [name, value] : headers) {
-        if (name.empty()) {
-            err = "a header name is empty";
+        // the rule of the other HTTP writers; the error gives no character of a name that is not allowed
+        if (q_http_field_name_desc(name.data(), name.size(), false, err)) {
             return nullptr;
-        }
-        for (unsigned char c : name) {
-            if (!is_token_char(c)) {
-                err = "the header name '" + name + "' is not valid";
-                return nullptr;
-            }
         }
         // the connection and the framing of the response are set here
         if (iequals(name, "content-length") || iequals(name, "transfer-encoding") || iequals(name, "connection")

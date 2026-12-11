@@ -141,9 +141,9 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         if (scheme_end) {
             // a scheme is case-insensitive (RFC 3986 section 3.1)
             std::string scheme(url, scheme_end - url);
-            if (!strcasecmp(scheme.c_str(), "https")) {
+            if (!qore_ascii_strcasecmp(scheme.c_str(), "https")) {
                 ssl = true;
-            } else if (strcasecmp(scheme.c_str(), "http")) {
+            } else if (qore_ascii_strcasecmp(scheme.c_str(), "http")) {
                 // the proxy URL is not given in errors, since it can contain the password for the proxy; the scheme
                 // has only scheme characters and comes before the authority, so it cannot hold the password, and it
                 // is the only text of the URL given in an error, and only when it is short
@@ -1017,7 +1017,7 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
 
 bool qore_http_manager_ops::isIdempotentMethod(const char* method) {
     for (const char* m : {"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"}) {
-        if (!strcasecmp(method, m)) {
+        if (!qore_ascii_strcasecmp(method, m)) {
             return true;
         }
     }

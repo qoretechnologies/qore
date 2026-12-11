@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - binary test modules and sandbox policy resolution of builtin calls
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" and "uncontrolledenforce" test modules (uncontrolled-api/*-module.cpp) are built into the
+# build tree by examples/test/module-cpp-api/CMakeLists.txt and are not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires uncontrolledprobe
+%requires uncontrolledenforce
+%requires QUnit
+
+# the library module of the nested command in a policy barrier, loaded here so that the sandboxed Programs import it
+%append-module-path "${SCRIPT_DIR}"
+%requires UncontrolledApiCmdLib
+
+%exec-class UncontrolledApiSandboxClassesTest
+
+#! Tests the sandbox classes of uncontrolled APIs (qore#7832, the sandbox half)
+/** A sandbox that allows uncontrolled APIs but restricts file-system or network access (filesystemRestricts(),
+    networkRestricts()) refuses an uncontrolled API whose module does not enforce that class
+*/
+public class UncontrolledApiSandboxClassesTest inherits QUnit::Test {
+    public {
+        const Source = "%requires UncontrolledApiCmdLib
+auto sub run(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+auto sub probe() { return run(sub () { return UncontrolledProbe::call(); }); }
+auto sub probe_desc() {
+    try { return UncontrolledProbe::call(); } catch (hash<ExceptionInfo> ex) { return ex.desc; }
+}
+auto sub refuses(int e) { return UncontrolledProbe::sandboxRefuses(e); }
+auto sub fs_probe() { return run(sub () { return (new UncontrolledProbe::FsProbe()).value(); }); }
+auto sub enf() { return run(sub () { return UncontrolledEnforce::enfCall(); }); }
+auto sub lent(object o) { return run(sub () { return o.value(); }); }
+auto sub caller(int e) { return UncontrolledProbe::callerRestrictions(e); }
+auto sub command() { return run(sub () { Program::issueModuleCmd(\"uncontrolledprobe\", \"uc\"); return \"ok\"; }); }
+auto sub enf_command() {
+    return run(sub () { Program::issueModuleCmd(\"uncontrolledenforce\", \"uc\"); return \"ok\"; });
+}
+auto sub barrier(code c) { return run(sub () { return c(); }); }
+auto sub nested() {
+    return run(sub () { Program::issueModuleCmd(\"uncontrolledenforce\", \"nested\"); return \"ok\"; });
+}
+auto sub nested_barrier() {
+    # called directly, not in a closure, whose provenance would keep the sandbox visible through the barrier
+    try { return uncontrolled_cmd_lib_nested_barrier(); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+}
+auto sub foreign_thread(int e) { return UncontrolledProbe::sandboxRefusesOnForeignThread(e); }
+";
+    }
+
+    constructor() : QUnit::Test("uncontrolled-api-sandbox-classes", "1.0") {
+        addTestCase("sandbox classes", \sandboxTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by a sandbox that allows uncontrolled APIs, configured by \a config
+    private Program getProgram(*code config) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        # a new manager restricts both by default: only what the case configures restricts
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (config) {
+            config(sm);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandbox-classes");
+        return p;
+    }
+
+    #! parses a %module-cmd directive of the given module in a Program governed by a sandbox that allows uncontrolled
+    #! APIs and restricts the file system; returns "ok" or the error
+    private string directive(string mod) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(False);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        try {
+            p.parse(sprintf("%%requires %s\n%%module-cmd(%s) uc\n", mod, mod), "sandbox-directive");
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    sandboxTest() {
+        # nothing restricting: allowed (the control)
+        Program p = getProgram();
+        assertEq(3, p.callFunction("probe"));
+        assertEq(43, p.callFunction("fs_probe"));
+        assertEq(5, p.callFunction("enf"));
+        assertFalse(p.callFunction("caller", 0));
+        assertEq("ok", p.callFunction("command"));
+        assertEq("ok", p.callFunction("nested"), "the nested command");
+        assertEq("ok", p.callFunction("nested_barrier"), "the nested command in a policy barrier");
+        assertFalse(p.callFunction("refuses", 0), "qore_sandbox_refuses_uncontrolled_api_classes()");
+        # on a thread that Qore does not know, no sandbox can be resolved: it refuses, also for a module that enforces
+        # every class (fails closed, L6)
+        assertTrue(p.callFunction("foreign_thread", 0), "foreign thread: refuses");
+        assertTrue(p.callFunction("foreign_thread", UNCONTROLLED_API_RESTRICTION_DOMAINS),
+            "foreign thread: refuses for every class enforced");
+
+        # a file-system policy that restricts
+        p = getProgram(sub (SandboxManager sm) { sm.setFilesystemDefaultPolicy(False); });
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("probe"), "FS sandbox: probe");
+        assertRegex("restricts FILESYSTEM \\(PO_NO_FILESYSTEM\\), which uncontrolled API", p.callFunction("probe_desc"),
+            "FS sandbox: the refusal names the class");
+        assertTrue(p.callFunction("refuses", 0), "FS sandbox: refuses");
+        assertFalse(p.callFunction("refuses", DOM_FILESYSTEM), "FS sandbox: enforced FILESYSTEM");
+        assertEq(43, p.callFunction("fs_probe"), "FS sandbox: FsProbe enforces FILESYSTEM");
+        assertEq(5, p.callFunction("enf"), "FS sandbox: the enforcing module");
+        assertTrue(p.callFunction("caller", 0), "FS sandbox: getCallerRestrictions()");
+        assertFalse(p.callFunction("caller", DOM_FILESYSTEM), "FS sandbox: getCallerRestrictions(FILESYSTEM)");
+        assertRegex("COMMAND-ERROR", p.callFunction("command"), "FS sandbox: module command");
+        assertEq("ok", p.callFunction("enf_command"), "FS sandbox: command of the enforcing module");
+        # a command that the enforcing module's handler issues to the probe module for the same issuer keeps the
+        # issuer's sandbox classes (carried in the command context)
+        assertRegex("COMMAND-ERROR", p.callFunction("nested"), "FS sandbox: nested command");
+        # issued by a library's code for the sandboxed code, which runs in the library's Program; the handler issues
+        # the nested command in a policy barrier, where the walk does not find the sandbox: the classes of the outer
+        # command's issuer refuse it (M2)
+        assertRegex("COMMAND-ERROR", p.callFunction("nested_barrier"), "FS sandbox: nested command in a barrier");
+        # a %module-cmd directive of code that the sandbox governs
+        assertRegex("COMMAND-ERROR", directive("uncontrolledprobe"), "FS sandbox: directive of the probe module");
+        assertEq("ok", directive("uncontrolledenforce"), "FS sandbox: directive of the enforcing module");
+        # a probe that the host lent: the sandbox governs the borrower
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("lent", new UncontrolledProbe::Probe()),
+            "FS sandbox: lent probe");
+        # a system-policy call of the host lifts the policy
+        assertEq(3, p.callFunction("barrier", SandboxManager::createSystemPolicyCall(int sub () {
+            return UncontrolledProbe::call();
+        })), "FS sandbox: system-policy capability of the host");
+
+        # a network policy that restricts
+        p = getProgram(sub (SandboxManager sm) { sm.blockLocalhost(); });
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("probe"), "NET sandbox: probe");
+        assertRegex("restricts NETWORK", p.callFunction("probe_desc"), "NET sandbox: the refusal names the class");
+        assertTrue(p.callFunction("refuses", DOM_FILESYSTEM), "NET sandbox: enforced FILESYSTEM only");
+        assertFalse(p.callFunction("refuses", DOM_FILESYSTEM | DOM_NETWORK), "NET sandbox: enforced both");
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("fs_probe"), "NET sandbox: FsProbe does not enforce it");
+        assertEq(5, p.callFunction("enf"), "NET sandbox: the enforcing module");
+
+        # a sandbox that refuses uncontrolled APIs: unchanged
+        SandboxManager refusing();
+        Program r(PO_NEW_STYLE);
+        r.setSandboxManager(refusing);
+        r.parse(Source, "sandbox-refusing");
+        assertEq("INVALID-FUNCTION-ACCESS", r.callFunction("enf"), "refusing sandbox: the enforcing module");
+        assertTrue(r.callFunction("refuses", UNCONTROLLED_API_RESTRICTION_DOMAINS), "refusing sandbox: refuses");
+    }
+}

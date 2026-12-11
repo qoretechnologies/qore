@@ -7,6 +7,10 @@
     This module is always delivered with %Qore and therefore mirrors the %Qore version.
 
     @section reflection_3_0 reflection Module Version 3.0
+    - a class, function or method of the \c UNCONTROLLED_API domain whose module does not enforce a restriction
+      class of @ref Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS "UNCONTROLLED_API_RESTRICTION_DOMAINS" is refused
+      through reflection to code restricted from that class, as without reflection
+      (<a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>)
     - static method calls through reflection honor the functional-domain restrictions of the %Program that owns the
       class as well as those of the caller (see @ref reflection_caller_privilege, issue #8073)
     - copying an object through a reflected copy-method variant applies the same access rules as a direct copy

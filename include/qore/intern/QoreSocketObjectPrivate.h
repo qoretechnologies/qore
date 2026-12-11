@@ -39,6 +39,7 @@
 
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
+struct QoreTlsExporterArgs;
 
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
@@ -465,6 +466,23 @@ public:
     DLLLOCAL void acceptAllCertificates(bool accept_all, ExceptionSink* xsink);
 
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
+
+    //! Returns an exporter value of the socket's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
+    /** @param args the arguments, checked with QoreTlsExporterArgs::set()
+        @param xsink for the exception if the value cannot be returned
+
+        @return the value, or nullptr if it cannot be returned (TLS-EXPORTER-ERROR raised)
+    */
+    DLLLOCAL BinaryNode* getTlsExporter(QoreTlsExporterArgs&& args, ExceptionSink* xsink);
+
+    //! Returns an exporter value of the TLS connection of a QUIC session of the socket (qore#9152)
+    /** @param session_id the session, > 0
+        @param args the arguments, checked with QoreTlsExporterArgs::set()
+        @param xsink for the exception if the value cannot be returned
+
+        @return the value, or nullptr if it cannot be returned (QUIC-SESSION-ERROR or TLS-EXPORTER-ERROR raised)
+    */
+    DLLLOCAL BinaryNode* getQuicTlsExporter(int64_t session_id, QoreTlsExporterArgs&& args, ExceptionSink* xsink);
 
     //! Sets the maximum size in bytes of an HTTP/2 or HTTP/3 response body received into memory (0 = unlimited)
     /** Can be called from any thread; client sessions on this socket read the value when response data arrives.

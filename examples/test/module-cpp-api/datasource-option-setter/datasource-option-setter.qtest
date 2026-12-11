@@ -168,9 +168,11 @@ auto sub pool_observe(DatasourcePool p, string opt) {
                 assertEq(False, obs.policy, msg + ": policy");
                 break;
             case "trusted-sandbox":
-                # trusted with uncontrolled APIs, but with a filesystem policy
+                # trusted with uncontrolled APIs, but with a filesystem policy: the restrictions of the setter have
+                # PO_NO_UNCONTROLLED_APIS, as its sandbox restricts the file system, which uncontrolled APIs that
+                # enforce no restriction class would not apply (qore#7832 step 1, David's decision of 2026-11-28)
                 assertEq(False, obs.sandboxed, msg + ": sandboxed");
-                assertEq(False, obs.restricted, msg + ": restricted");
+                assertEq(True, obs.restricted, msg + ": restricted");
                 assertEq(True, obs.policy, msg + ": policy");
                 break;
             default:

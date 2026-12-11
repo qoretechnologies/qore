@@ -370,8 +370,10 @@ class CrLfInjectionTest inherits QUnit::Test {
         # the 3.0 operations that send an HTTP/1.1 response refuse a header name that is not an ASCII token, as
         # requests and HTTP/2 and HTTP/3 do: "Host " or a name with ':' would be read as another field; no character of
         # the name is given, and an empty name gives no offset
+        # the name is checked whatever the type of its value (a value that is not a string is sent as its text)
         foreach hash<auto> hdr in ({"X S": "1"}, {"Host ": "x"}, {"X-SECRET: v": "1"}, {"X-\u00e9SECRET": "1"},
-                {":status": "200"}, {"": "SECRET"}) {
+                {":status": "200"}, {"": "SECRET"}, {"X SECRET": 1}, {"X SECRET": True}, {"X SECRET": 2026-01-01Z},
+                {"X SECRET": <0102>}, {"X SECRET": (1, "a")}, {"X SECRET": 1.5}, {"X SECRET": 1n}) {
             string label = sprintf("%s name of %d bytes", op_name, (keys hdr)[0].size());
             list<auto> c = (map $1, getResponseOperations(server, hdr), $1[0] == op_name)[0];
             try {

@@ -1,0 +1,78 @@
+# Frame budgets (bytes) for arm64-apple-darwin (macOS) with Apple clang 21 of the functions on the per-call path of
+# interpreted code, checked by tools/check-stack-usage.py in a build configured with -DQORE_STACK_USAGE_REPORT=ON
+# (issue #5852; the test-macos job since #8725).
+#
+# Every level of a recursion of interpreted code puts one frame of each function of its call path on the thread's
+# stack, so a frame that grows by N bytes costs N bytes per level: a deep recursion that fits in an 8 MB thread stack
+# on Alpine (musl) today fails after such growth.  The budgets are the frames measured with the compiler, flags and
+# target below (a single-compilation-unit build, as CI builds libqore), plus a small margin (about 5%, at least 32
+# bytes) for code changes that do not matter; QoreIRInterpreter::execute, the largest frame by far, has 160 bytes
+# (4%), less than the 528 bytes that one array in its frame costs (13281fbbd7 added an 880 byte one).
+#
+# A budget that is exceeded is a frame to shrink: move the large locals of rarely-used paths into QORE_INTERN_NOINLINE
+# helpers.  If the growth is needed, raise the budget here and give the reason and the measured bytes per level
+# (examples/test/qore/stack/recursion-frame-budget.qtest) in the commit.  A function that is MISSING was renamed or
+# inlined into its callers: update its name here, or move its budget to the caller that its frame is now part of.
+#
+# The budgets are for Release builds only; debug builds are not checked here (their per-level growth is covered by
+# examples/test/qore/stack/recursion-frame-budget.qtest, which CI's debug test jobs run on every target).
+#
+# Format: "@setting value" lines, then "<budget bytes> <qualified function name>"; a name matches every overload of
+# the function, not the lambdas and local classes inside it.  Its frame is the largest of its records (GCC records its
+# .constprop and .isra clones under its name), as an overload is assumed not to call another (checked for direct
+# calls: OVERLOAD-CALL).  A function that partial inlining split (a .part clone in the symbol table) fails as SPLIT,
+# one that identical code folding merged into another (only a branch to it) as FOLDED, and one that allocates stack of
+# a size known only at run time (a "dynamic" record) as DYNAMIC; see tools/check-stack-usage.py.
+# Clang records a function under its mangled name, which the check demangles, and makes no .part clones (SPLIT does
+# not apply to it); the object files are Mach-O, read with llvm-objdump.
+#
+# A budget file is for one compiler and major version, named stack-usage-budgets-<target>-clang<major>.txt: the check
+# chooses the file of the build's Apple clang, and a build with a compiler that has none is SKIPPED, with its frames in
+# the log ("stack-usage-frame: " lines), from which a file for it is made:
+#   tools/check-stack-usage.py --make-budgets <job log> > tools/stack-usage-budgets-arm64-apple-darwin-clang<N>.txt
+# (the frames plus the margin rule below; keep the comments of this one).  The test-macos job's image
+# (qore-test-base-macos:develop, Homebrew) has AppleClang 17.0.0.17000013 (job 280514); its file comes from that job's
+# log, and an image with another major version of Xcode needs one of its own.
+
+@compiler AppleClang
+# the major version must match
+@compiler-version 21.0.0.21000401
+@build-type Release
+@build-type-flags -O3 -DNDEBUG
+@cxx-flags -fno-strict-aliasing -std=c++20
+# the hardening macros that Apple clang predefines on arm64; no link-time optimization
+@hardening __SSP__=1
+@ipo 0
+@target arm64-apple-darwin
+
+# measured with Apple clang 21.0.0 (clang-2100.4.1.1, Xcode 21) on macOS 27.2 (arm64-apple-darwin27.2.0), MacPorts
+# dependencies and LLVM 22, Release build of a single compilation unit at eca971f059, configured as test-macos.sh does
+# (-DCMAKE_BUILD_TYPE=release -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DQORE_STACK_USAGE_REPORT=ON); the
+# frames plus the margin of tools/check-stack-usage.py --make-budgets: max(32 bytes, the frame's 5% rounded up to a
+# multiple of 16 bytes), and 160 bytes for QoreIRInterpreter::execute, less than the 528 bytes that one array more in
+# its frame costs (16 bytes more than the hand-made margins of the aarch64 files for QoreFunction::evalFunction and
+# QoreFunction::evalFunctionTmpArgs, which have 48 bytes there)
+3856 QoreIRInterpreter::execute
+784 tryExecuteInterpreterInlineIRFunction
+784 tryExecuteInterpreterInlineIRStaticMethod
+80 evalAndRef
+96 AbstractQoreNode::eval
+224 AbstractMethodCallNode::exec
+224 AbstractMethodCallNode::execByNameTmpArgsDispatchEntry
+896 NormalMethodFunction::evalMethodTmpArgs
+896 StaticMethodFunction::evalMethodTmpArgs
+912 qore_method_private::evalNormalVariant
+48 UserMethodVariant::evalMethod
+416 UserVariantBase::eval
+480 UserClosureVariant::evalClosure
+368 UserVariantBase::evalTiered
+176 UserVariantBase::evalIntern
+992 QoreFunction::evalFunction
+976 QoreFunction::evalFunctionTmpArgs
+32 UserFunctionVariant::evalFunction
+112 FunctionCallNode::evalImpl
+176 StaticMethodCallNode::evalImpl
+128 StatementBlock::execIntern
+112 StatementBlock::execImpl
+368 AbstractStatement::exec
+144 ReturnStatement::execImpl

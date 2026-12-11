@@ -67,6 +67,13 @@ int main() {
     CHECK(!HttpFastResponse::create(200, {{"Content-Length", "3"}}, "", err));
     CHECK(!HttpFastResponse::create(200, {{"Connection", "close"}}, "", err));
     CHECK(!HttpFastResponse::create(200, {{"bad name", "x"}}, "", err));
+    // the rule of the other HTTP writers: no character of a name that is not allowed is given (qore#9138)
+    CHECK(err == "an HTTP header field name is not an HTTP token (8 bytes, first byte that is not allowed at offset "
+        "3)");
+    CHECK(!HttpFastResponse::create(200, {{"", "x"}}, "", err));
+    CHECK(err == "an HTTP header field name is empty (0 bytes); a name is an HTTP token");
+    CHECK(!HttpFastResponse::create(200, {{":status", "x"}}, "", err));
+    CHECK(err.find(":status") == std::string::npos && err.find("pseudo-header") != std::string::npos);
     CHECK(!HttpFastResponse::create(200, {{"X", "a\r\nInjected: 1"}}, "", err));
     CHECK(!HttpFastResponse::create(200, {}, "body without a content type", err));
     CHECK(!HttpFastResponse::create(204, {}, "body", err));
@@ -300,6 +307,8 @@ int main() {
         std::string e2;
         CHECK(!HttpFastExtraHeaders::create({{"", "x"}}, e2));
         CHECK(!HttpFastExtraHeaders::create({{"Bad Name", "x"}}, e2));
+        CHECK(e2 == "an HTTP header field name is not an HTTP token (8 bytes, first byte that is not allowed at offset "
+            "3)");
         CHECK(!HttpFastExtraHeaders::create({{"Content-Length", "1"}}, e2));
         CHECK(!HttpFastExtraHeaders::create({{"connection", "close"}}, e2));
         CHECK(!HttpFastExtraHeaders::create({{"Date", "x"}}, e2));

@@ -7475,6 +7475,25 @@ public:
         return rv;
     }
 
+    //! returns the restriction classes of \a implied that the options of the Program refuse an uncontrolled API for
+    //! (qore#7832)
+    /** \a implied are the classes that the runtime of the API does not enforce (see
+        qore_variant_uncontrolled_api_implied_domain()); they are not recorded in aot_used_dom, so the contents of AOT
+        images do not change.  A Program that is relieved of PO_NO_UNCONTROLLED_APIS as parseAddDomain() relieves it (a
+        library module that declares uncontrolled APIs, also in its header closures) is relieved of them as well: it is
+        trusted with what uncontrolled APIs reach
+    */
+    DLLLOCAL QoreParseOptions parseAddImpliedDomain(int64 implied) const {
+        if (!implied) {
+            return QoreParseOptions();
+        }
+        int64 relief = module_trusted_dom | (mod_header_closure_init ? (module_own_dom & mod_header_dom) : 0);
+        if (relief & QDOM_UNCONTROLLED_API) {
+            return QoreParseOptions();
+        }
+        return QoreParseOptions(implied & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) & pwo.parse_options;
+    }
+
     DLLLOCAL void exportGlobalVariable(ExceptionSink* xsink, const char* name, bool readonly,
             qore_program_private& tpgm, const char* import_as = nullptr);
 
@@ -8564,6 +8583,16 @@ public:
         return pgm->priv->parseAddDomain(n_dom);
     }
 
+    //! as parseAddDomain(); \a implied are the restriction classes that an uncontrolled API of \a n_dom is refused for
+    //! as well, which are not recorded (see parseAddImpliedDomain(), qore#7832)
+    DLLLOCAL static QoreParseOptions parseAddDomain(QoreProgram* pgm, const QoreParseOptions& n_dom, int64 implied) {
+        QoreParseOptions rv = pgm->priv->parseAddDomain(n_dom);
+        if (implied) {
+            rv |= pgm->priv->parseAddImpliedDomain(implied);
+        }
+        return rv;
+    }
+
     DLLLOCAL static QoreParseOptions getAOTUsedDomain(const QoreProgram& pgm) {
         return pgm.priv->aot_used_dom;
     }
@@ -8609,10 +8638,15 @@ public:
         declares a domain, which the code loading the module is checked for when it calls the module; a header closure
         has the domains that the header declares, also when it is written before the domains key (see parseAddDomain())
     */
-    DLLLOCAL static QoreParseOptions parseDeniedDomains(QoreProgram* pgm, int64 dom, int64 user_declared) {
+    DLLLOCAL static QoreParseOptions parseDeniedDomains(QoreProgram* pgm, int64 dom, int64 user_declared,
+            int64 implied = 0) {
         QoreParseOptions denied = parseAddDomain(pgm, dom);
         if (denied && user_declared && pgm->priv->mod_header_dom) {
             denied &= ~QoreParseOptions(user_declared & pgm->priv->mod_header_dom & ~(dom & ~user_declared));
+        }
+        // the restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
+        if (implied) {
+            denied |= pgm->priv->parseAddImpliedDomain(implied);
         }
         return denied;
     }

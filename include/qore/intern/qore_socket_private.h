@@ -4087,7 +4087,7 @@ public:
         while (*ct == ' ' || *ct == '\t') {
             ++ct;
         }
-        if (strncasecmp(ct, event_stream, event_stream_len)) {
+        if (qore_ascii_strncasecmp(ct, event_stream, event_stream_len)) {
             return false;
         }
         ct += event_stream_len;
@@ -4111,10 +4111,10 @@ public:
                 const QoreValue v = hi.get();
                 const char* key = hi.getKey();
                 if (!size && (addsize || add_chunked)) {
-                    if (!strcasecmp(key, "transfer-encoding")) {
+                    if (!qore_ascii_strcasecmp(key, "transfer-encoding")) {
                         addsize = false;
                         add_chunked = false;
-                    } else if (!strcasecmp(key, "content-type")
+                    } else if (!qore_ascii_strcasecmp(key, "content-type")
                         && (v.getType() == NT_STRING)) {
                         QoreStringValueHelper str(v);
                         // an event stream is delimited by the end of the connection; the media type is compared
@@ -4125,7 +4125,7 @@ public:
                         }
                     }
                 }
-                if ((addsize || size) && !strcasecmp(key, "content-length")) {
+                if ((addsize || size) && !qore_ascii_strcasecmp(key, "content-length")) {
                     // ignore Content-Length given manually
                     continue;
                 }
@@ -5639,12 +5639,12 @@ public:
         }
 
         bool all_chunked = !codings.empty() && std::all_of(codings.begin(), codings.end(),
-            [](const std::string& c) { return !strcasecmp(c.c_str(), "chunked"); });
+            [](const std::string& c) { return !qore_ascii_strcasecmp(c.c_str(), "chunked"); });
         if (only_chunked) {
             *only_chunked = all_chunked;
         }
         if (response) {
-            if (!codings.empty() && !strcasecmp(codings.back().c_str(), "chunked")) {
+            if (!codings.empty() && !qore_ascii_strcasecmp(codings.back().c_str(), "chunked")) {
                 return HttpTransferCodingFraming::Chunked;
             }
             desc = "the final transfer coding of the response is not chunked";
@@ -5663,7 +5663,7 @@ public:
             while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) {
                 name.pop_back();
             }
-            if (!strcasecmp(name.c_str(), "chunked")) {
+            if (!qore_ascii_strcasecmp(name.c_str(), "chunked")) {
                 if (n != std::string::npos) {
                     desc = "the chunked transfer coding is given with a parameter";
                     return HttpTransferCodingFraming::Invalid;
@@ -6203,7 +6203,10 @@ public:
             if (raw_hdr) {
                 raw_key = buf;
             }
-            strtolower(buf);
+            // the name is lowered as ASCII, whatever the locale of the process (strtolower() depends on it)
+            for (char* lc = buf; *lc; ++lc) {
+                *lc = static_cast<char>(qore_ascii_tolower(static_cast<unsigned char>(*lc)));
+            }
             //printd(5, "setting %s = '%s'\n", buf, t);
 
             // a field name is a token (RFC 9110 section 5.1), which has no byte above 0x7f; a request with another
@@ -6223,10 +6226,10 @@ public:
             if (flags & CHF_PROCESS) {
                 if (!strcmp(buf, "connection")) {
                     if (flags & CHF_HTTP11) {
-                        if (strcasestr(t, "close"))
+                        if (qore_ascii_strcasestr(t, "close"))
                             close = true;
                     } else {
-                        if (strcasestr(t, "keep-alive"))
+                        if (qore_ascii_strcasestr(t, "keep-alive"))
                             close = false;
                     }
                 } else if (!strcmp(buf, "content-type")) {
@@ -6244,7 +6247,7 @@ public:
                                 cti.body_content_type.size(), QCS_DEFAULT), nullptr);
                         }
                     }
-                } else if (chunked && !strcmp(buf, "transfer-encoding") && !strcasecmp(t, "chunked")) {
+                } else if (chunked && !strcmp(buf, "transfer-encoding") && !qore_ascii_strcasecmp(t, "chunked")) {
                     *chunked = true;
                 } else if (info) {
                     if (!strcmp(buf, "accept-charset")) {

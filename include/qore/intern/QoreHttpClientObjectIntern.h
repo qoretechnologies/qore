@@ -48,11 +48,11 @@
 /** @return the mode constant, or -1 on invalid input
 */
 static inline int parseHttp3ModeString(const char* str) {
-    if (!strcasecmp(str, "disabled") || !strcmp(str, "0")) {
+    if (!qore_ascii_strcasecmp(str, "disabled") || !strcmp(str, "0")) {
         return HTTP3_MODE_DISABLED;
-    } else if (!strcasecmp(str, "auto") || !strcmp(str, "1")) {
+    } else if (!qore_ascii_strcasecmp(str, "auto") || !strcmp(str, "1")) {
         return HTTP3_MODE_AUTO;
-    } else if (!strcasecmp(str, "required") || !strcmp(str, "2")) {
+    } else if (!qore_ascii_strcasecmp(str, "required") || !strcmp(str, "2")) {
         return HTTP3_MODE_REQUIRED;
     }
     return -1;

@@ -90,7 +90,7 @@ struct DbiTypedShape {
 
 static std::string dbi_lower_type(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) -> char { return static_cast<char>(qore_tolower(c)); });
+        [](unsigned char c) -> char { return static_cast<char>(qore_ascii_tolower(c)); });
 
     size_t begin = 0;
     while (begin < value.size() && qore_isspace(value[begin])) {
@@ -550,9 +550,10 @@ qore_ds_option_setter::qore_ds_option_setter(const qore_ds_option_setter* source
         // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved gets a policy that
         // denies every access
         policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())),
-        // the raw policy of the code that chose (qore#8320); taking a reference cannot fail
-        raw_policy(source ? source->raw_policy : policy) {
-    if (raw_policy) {
+        // the raw policy of the code that chose (qore#8320), without the confinements of its calls (qore#7832); cannot
+        // throw
+        raw_policy(source ? source->raw_policy : qore_find_thread_sandbox_raw_policy_manager_ref(policy)) {
+    if (source && raw_policy) {
         raw_policy->ref();
     }
     // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared
@@ -566,8 +567,17 @@ bool qore_ds_option_setter::allowsRawDatasources() const {
     if (caller_domains.hasAny(QoreParseOptions(QDOM_DATABASE))) {
         return false;
     }
-    // read now, as allowsUncontrolledApis() does
-    return raw_policy ? raw_policy->getRawDatasourcePolicy() : allows_raw;
+    // without a manager: the decision of the walk when the record was made, which applies the restriction classes of
+    // the code as well
+    if (!raw_policy) {
+        return allows_raw;
+    }
+    // read now, as allowsUncontrolledApis() does: the setting, or uncontrolled APIs that the code can use, which reach
+    // any database; code restricted from a restriction class (by its parse options or those of the code that it acts
+    // for) is refused uncontrolled APIs that do not enforce it, so its sandbox's denial holds (qore#7832)
+    return raw_policy->getRawDatasourcePolicySetting()
+        || (!(caller_domains.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+            && raw_policy->getRawDatasourcePolicy());
 }
 
 bool qore_ds_option_setter::allowsUncontrolledApis() const {

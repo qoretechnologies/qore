@@ -1150,18 +1150,21 @@ auto result = call_function(call_ref, arg1, arg2);
     - call_object_method_args()
 */
 auto call_function(code callable, ...) {
+    // the call is made with the call Program context of the code that called this function, as a direct call of the
+    // code is (a call reference to a function of another Program sets its own when it is called, and the body of a
+    // closure runs with the context of its own Program): the frame of a method called through a reference records the
+    // Program of that code as its call site, so the checks of the code that called the method see it, not the Program
+    // of the method's object (qore#9172)
     // the arguments to pass: the call takes them over, and the called code moves the ones that it has no parameter for
     // into $argv, as a direct call does, so that they are released in the same order (qore#6052); an argument list
     // that nothing else holds is given to the call itself, without the code to call, which the holder keeps
     if (num_args(args) > 1 && args->is_unique()) {
         QoreListNode* l = const_cast<QoreListNode*>(args);
         ValueHolder callable_holder(l->shift(), xsink);
-        ProgramCallContextHelper pch(callable->getProgram());
         return qore_invoke_call_ref_given_args(callable, l, xsink);
     }
     ReferenceHolder<QoreListNode> vargs(qore_take_call_function_args(args, 1, xsink), xsink);
 
-    ProgramCallContextHelper pch(callable->getProgram());
     if (!vargs) {
         return callable->invoke(nullptr, xsink);
     }
@@ -1316,7 +1319,7 @@ auto result = call_function_args(call_ref, (arg1, arg2));
     - call_object_method_args()
 */
 auto call_function_args(code callable, *softlist<auto> arguments) [flags=NAMED_ARGS] {
-    ProgramCallContextHelper pch(callable->getProgram());
+    // the call Program context of the code that called this function, as for call_function() (qore#9172)
     // a list of arguments that nothing else holds is taken over by the call, and the called code moves the arguments
     // that it has no parameter for into $argv, as a direct call does, so that they are released in the same order
     // (qore#6052)
@@ -5363,7 +5366,7 @@ static QoreValue q_call_function_lexical(const QoreListNode* args, RuntimeConfig
     }
     if constexpr (ByReference) {
         const ResolvedCallReferenceNode* callable = get_param_value(args, 0).get<const ResolvedCallReferenceNode>();
-        ProgramCallContextHelper pch(callable->getProgram());
+        // the call Program context of the code that called the function, as for call_function() (qore#9172)
         return qore_resolved_call_reference_node_ops(callable).invokeLexical(forwarded_args, xsink, policy);
     } else {
         QoreStringNodeValueHelper name_holder(get_param_value(args, 0));

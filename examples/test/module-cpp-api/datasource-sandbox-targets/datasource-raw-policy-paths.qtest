@@ -322,6 +322,7 @@ hash<auto> sub probe_context() {
         addTestCase("creator proofs", \testProof());
         addTestCase("newDatasource() and newPool()", \testNewFromSource());
         addTestCase("a caller restricted by PO_NO_DATABASE", \testNoDatabase());
+        addTestCase("restriction classes of the code with uncontrolled APIs", \testRestrictionClasses());
         addTestCase("a host closure that serves sandboxed code", \testHostClosure());
         addTestCase("confinement with callWithFilesystemRoot()", \testConfinement());
         addTestCase("background threads", \testThreads());
@@ -453,6 +454,58 @@ hash<auto> sub probe_context() {
         # the code of the host Program that the restricted code calls back runs as its own Program, as for every
         # functional domain (SandboxManager::isCallerRestricted()); a sandbox governs it (testHostClosure())
         assertEq("ok", nd.callFunction("call", \try_open()), "a host callback called by PO_NO_DATABASE code");
+    }
+
+    #! returns a Program with the given parse options that a sandbox governs and that calls library code
+    static Program restrictedLib(int po, SandboxManager sm) {
+        Program p(po | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("RawPolicyLibProbe");
+        p.parse("%modern\n"
+            "string sub own_open() { try { Datasource ds(DsConfig); ds.open(); on_exit ds.close(); "
+                "ds.select(\"checked\"); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+            "Datasource sub make() { return new Datasource(DsConfig); }\n"
+            "bool sub creation_allowed() { return SandboxManager::isRawDatasourceCreationAllowed(); }\n"
+            "string sub lib_open_call() { return lib_open(); }\n"
+            "hash<auto> sub lib_probe_call() { return lib_probe(); }\n", "restricted-lib");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    testRestrictionClasses() {
+        # a sandbox that allows uncontrolled APIs, restricts neither files nor the network and denies raw datasources:
+        # code that can use uncontrolled APIs reaches any database through them, so it may choose a target
+        SandboxManager sm = open(False);
+        sm.setUncontrolledApiPolicy(True);
+        Program free = restrictedLib(0, sm);
+        assertTrue(free.callFunction("creation_allowed"), "no restriction class: creation allowed");
+        assertEq("ok", free.callFunction("own_open"), "no restriction class: allowed");
+        assertEq("ok", free.callFunction("lib_open_call"), "no restriction class, library code: allowed");
+
+        # code that its parse options restrict from a restriction class is refused uncontrolled APIs that do not
+        # enforce it (qore#7832), so the sandbox's denial holds, also for library code that acts for it
+        foreach hash<auto> h in ({"po": PO_NO_FILESYSTEM, "label": "PO_NO_FILESYSTEM"},
+                {"po": PO_NO_NETWORK, "label": "PO_NO_NETWORK"},
+                {"po": PO_NO_EXTERNAL_PROCESS, "label": "PO_NO_EXTERNAL_PROCESS"}) {
+            Program p = restrictedLib(h.po, sm);
+            string l = h.label;
+            assertFalse(p.callFunction("creation_allowed"), l + ": creation not allowed");
+            denied(auto sub () { return p.callFunction("own_open"); }, l + ": own code");
+            denied(auto sub () { return p.callFunction("lib_open_call"); }, l + ": library code acting for it");
+            assertFalse(p.callFunction("lib_probe_call").allowed, l + ": the set-time answer of library code");
+            # an explicit allowance holds whatever the classes
+            sm.setRawDatasourcePolicy(True);
+            assertTrue(p.callFunction("creation_allowed"), l + ", raw allowed: creation allowed");
+            Datasource ds = p.callFunction("make");
+            DbiTargetProbe::reset();
+            ds.open();
+            ds.close();
+            assertEq(1, DbiTargetProbe::opens(), l + ", raw allowed: the driver connected");
+            # the datasource records the classes of its creator: denied again, its open is refused also for trusted
+            # code, although the sandbox's uncontrolled APIs would allow it for code without a class
+            sm.setRawDatasourcePolicy(False);
+            assertEq("DATASOURCE-ACCESS-DENIED", run(\ds.open()), l + ", denied again: refused at the open");
+            assertEq(1, DbiTargetProbe::opens(), l + ", denied again: the driver did not connect");
+        }
     }
 
     testHostClosure() {

@@ -34,6 +34,10 @@
 class ModuleCommandContextTest inherits QUnit::Test {
     public {
         #! the output of the matrix program
+        /** rows 24, 47 and 48: the default sandbox restricts files and the network, so the restrictions that a
+            sandboxed issuer's command and caller get have PO_NO_UNCONTROLLED_APIS for a module that does not enforce
+            those classes (qore#7832 step 1, David's decision of 2026-11-28)
+        */
         const Expected = "01 trusted, own Program:      ok | origin=1 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "02 trusted, other Program:    ok | origin=1 po=none sandboxed=0 issuer_is_target=0 target_is_handler=1\n"
             + "03 parse, no restriction:     ok | origin=0 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
@@ -41,8 +45,10 @@ class ModuleCommandContextTest inherits QUnit::Test {
             + "05 parse, restricted after:   ok | origin=0 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "06 restricted, record:        ok | origin=1 po=restricted sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "07 restricted, path:          CMDCTX-DENIED\n"
-            + "08 restricted, code:          ok\n"
-            + "09 restricted, thread:        CMDCTX-THREAD=allowed\n"
+            # a PO_NO_FILESYSTEM issuer is restricted from a class that the module does not enforce: its command has
+            # PO_NO_UNCONTROLLED_APIS (qore#7832)
+            + "08 restricted, code:          CMDCTX-DENIED\n"
+            + "09 restricted, thread:        CMDCTX-THREAD=denied\n"
             + "10 restricted, nested:        ok | origin=1 po=restricted sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "11 no-uncontrolled, code:     CMDCTX-DENIED\n"
             + "12 no-uncontrolled, path:     ok\n"
@@ -57,7 +63,8 @@ class ModuleCommandContextTest inherits QUnit::Test {
             + "21 legacy, parse, plain:      ok | origin=0 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "22 legacy, parse, restricted: PARSE-COMMAND-ERROR | \n"
             + "23 legacy, parse, after:      ok | origin=0 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
-            + "24 sandboxed, record:         ok | origin=1 po=none sandboxed=1 issuer_is_target=1 target_is_handler=1\n"
+            + "24 sandboxed, record:         ok | origin=1 po=restricted sandboxed=1 issuer_is_target=1 "
+            + "target_is_handler=1\n"
             + "25 sandboxed, code:           CMDCTX-DENIED\n"
             + "26 sandboxed, path:           CMDCTX-DENIED\n"
             + "27 sandboxed, thread:         CMDCTX-THREAD=denied\n"
@@ -80,8 +87,8 @@ class ModuleCommandContextTest inherits QUnit::Test {
             + "44 caller, no-filesystem, own code:   po=restricted sandboxed=0\n"
             + "45 caller, trusted, via module:       po=none sandboxed=0\n"
             + "46 caller, trusted, own code:         po=none sandboxed=0\n"
-            + "47 caller, sandboxed, via module:     po=none sandboxed=1\n"
-            + "48 caller, sandboxed, own code:       po=none sandboxed=1\n"
+            + "47 caller, sandboxed, via module:     po=restricted sandboxed=1\n"
+            + "48 caller, sandboxed, own code:       po=restricted sandboxed=1\n"
             + "49 caller, no-uncontrolled, via module: po=none sandboxed=0\n"
             + "50 trusting sandbox, record:   ok | origin=1 po=none sandboxed=0 issuer_is_target=1 target_is_handler=1\n"
             + "51 trusting sandbox, code:     ok\n"
@@ -164,11 +171,12 @@ try {
         #! the output of LoadSandboxedScript, from the source of the modules and compiled
         /** a library module's own directive is library code, which is initialized outside the loader's sandbox (see
             cmdctx-matrix.q, case 37), so it is not refused; a module that the sandboxed loader chose by path is judged
-            by the loader's sandbox
+            by the loader's sandbox, which restricts files and the network, so its command's restrictions have
+            PO_NO_UNCONTROLLED_APIS (qore#7832 step 1, David's decision of 2026-11-28)
         */
         const LoadSandboxedExpected = "library, record: ok | po=none sandboxed=0\n"
             + "library, path:   ok | none\n"
-            + "chosen, record:  ok | po=none sandboxed=1\n"
+            + "chosen, record:  ok | po=restricted sandboxed=1\n"
             + "chosen, path:    CMDCTX-DENIED | none\n"
             + "to another Program: RUNTIME-COMMAND-ERROR | none\n";
 

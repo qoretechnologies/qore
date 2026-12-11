@@ -207,19 +207,28 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
             addTestCase(n + "a class that a module's Program owns", sub () { mode = m; moduleOwnerTest(); });
             addTestCase(n + "module code and a class of a Program restricted from its domain",
                 sub () { mode = m; moduleCallerTest(); });
+            addTestCase(n + "the restriction classes of an uncontrolled API",
+                sub () { mode = m; restrictionClassTest(); });
         }
         addTestCase("trusted code", \trustedTest());
         set_return_value(main());
+    }
+
+    #! Returns a sandbox that allows uncontrolled APIs and opens the file system and the network, which their runtimes
+    #! do not enforce: a sandbox that restricts them refuses uncontrolled APIs for them (qore#7832)
+    private static SandboxManager getTrustingSandbox() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        return sm;
     }
 
     #! Returns a Program with Source and a sandbox with the given uncontrolled API policy
     private Program getSandboxProgram(bool allow) {
         Program p(PO_MODERN);
         p.setExecMode(mode);
-        SandboxManager sm();
-        if (allow) {
-            sm.setUncontrolledApiPolicy(True);
-        }
+        SandboxManager sm = allow ? getTrustingSandbox() : new SandboxManager();
         p.setSandboxManager(sm);
         p.parse(Source + NamedSource, "member-accessor-domains-sandbox");
         return p;
@@ -336,9 +345,10 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
     }
 
     parseOptionAllowedTest() {
-        # each restriction leaves the class of the other domain alone
-        checkAllowed(getRestrictedProgram(PO_NO_FILESYSTEM), \newFieldProbe(), MemberCalls,
-            "PO_NO_FILESYSTEM, uncontrolled class");
+        # each restriction leaves the class of the other domain alone; PO_NO_PROCESS_CONTROL is not a restriction
+        # class of uncontrolled APIs (qore#7832)
+        checkAllowed(getRestrictedProgram(PO_NO_PROCESS_CONTROL), \newFieldProbe(), MemberCalls,
+            "PO_NO_PROCESS_CONTROL, uncontrolled class");
         checkAllowed(getRestrictedProgram(PO_NO_UNCONTROLLED_APIS), \newFsFieldProbe(), MemberCalls,
             "PO_NO_UNCONTROLLED_APIS, fs class");
         # no restriction
@@ -424,8 +434,7 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
     }
 
     provenanceTest() {
-        SandboxManager sm();
-        sm.setUncontrolledApiPolicy(True);
+        SandboxManager sm = getTrustingSandbox();
         Program p(PO_MODERN);
         p.setExecMode(mode);
         p.setSandboxManager(sm);
@@ -556,6 +565,76 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
         }
     }
 
+    #! the builtin member code of a class of the uncontrolled-API domain whose module does not enforce a restriction
+    #! class is refused to code restricted from that class, as with PO_NO_UNCONTROLLED_APIS, and to code that a sandbox
+    #! that allows uncontrolled APIs but restricts the class governs (qore#7832)
+    restrictionClassTest() {
+        foreach hash<auto> i in ({"PO_NO_FILESYSTEM": PO_NO_FILESYSTEM, "PO_NO_NETWORK": PO_NO_NETWORK,
+                "PO_NO_EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS}.pairIterator()) {
+            Program p = getRestrictedProgram(i.value);
+            checkRefused(p, \newFieldProbe(), MemberCalls, i.key + ", uncontrolled class");
+            checkRefused(p, object sub () { return new UncontrolledProbe::FieldProbeChild(); }, MemberCalls,
+                i.key + ", builtin subclass");
+            # the description names the restriction class
+            Program d(PO_MODERN | i.value);
+            d.setExecMode(mode);
+            d.parse("auto sub desc(object o) { try { return o.field; } catch (hash<ExceptionInfo> ex) { "
+                "return ex.desc; } }", "member-accessor-domains-restriction-class-desc");
+            string desc = sprintf("%y", d.callFunction("desc", newFieldProbe()));
+            assertRegex("does not enforce the restriction of the calling code", desc, i.key + ": the description");
+            assertRegex("\\(" + i.key + "\\) \\(qore#7832\\)", desc,
+                i.key + ": the description names the class");
+        }
+        # sandboxes that allow uncontrolled APIs and restrict the file system or the network: a new sandbox
+        # restricts both
+        hash<string, SandboxManager> sandboxes = {
+            "default policies": new SandboxManager(),
+            "file system restricted": new SandboxManager(),
+            "network restricted": new SandboxManager(),
+        };
+        sandboxes."file system restricted".setNetworkDefaultPolicy(True);
+        sandboxes."network restricted".setFilesystemDefaultPolicy(True);
+        foreach hash<auto> i in (sandboxes.pairIterator()) {
+            SandboxManager sm = i.value;
+            sm.setUncontrolledApiPolicy(True);
+            Program p(PO_MODERN);
+            p.setExecMode(mode);
+            p.setSandboxManager(sm);
+            p.parse(Source + NamedSource, "member-accessor-domains-restriction-class");
+            checkRefused(p, \newFieldProbe(), MemberCalls, i.key);
+            foreach string call in (keys StaticCalls) {
+                int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+                int value = UncontrolledProbe::FieldProbe::sfield;
+                assertEq(Refused, p.callFunction(call), i.key + ": " + call);
+                assertEq(calls_before + 1, UncontrolledProbe::SideEffect::fieldCalls(),
+                    i.key + ": " + call + ": only the trusted read ran");
+                assertEq(value, UncontrolledProbe::FieldProbe::sfield, i.key + ": " + call + ": unchanged");
+            }
+            # the class of the filesystem domain is not an uncontrolled API
+            checkAllowed(p, \newFsFieldProbe(), MemberCalls, i.key + ", fs class");
+        }
+        # the sandbox of the code that created an object, which restricts the file system
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            Program p(PO_MODERN);
+            p.setExecMode(mode);
+            p.setSandboxManager(sm);
+            p.parse(TenantSource, "member-accessor-domains-restriction-class-provenance");
+            object o;
+            sm.setFilesystemDefaultPolicy(True);
+            o = p.callFunction("mk_field");
+            assertEq(1, o.field, "provenance: allowed while the sandbox opens the file system");
+            sm.setFilesystemDefaultPolicy(False);
+            int calls_before = UncontrolledProbe::SideEffect::fieldCalls();
+            assertThrows(Refused, "FILESYSTEM", auto sub () { return o.field; }, NOTHING,
+                "provenance: the sandbox restricts the file system");
+            assertEq(calls_before, UncontrolledProbe::SideEffect::fieldCalls(),
+                "provenance: no builtin member code ran");
+        }
+    }
+
     #! Returns a Program with the given parse options that creates objects of classes that it owns
     private Program getOwnerProgram(int po) {
         Program p(PO_MODERN | po);
@@ -568,8 +647,7 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
 
     #! Returns a Program of a tenant of the given isolation domain whose sandbox allows uncontrolled APIs
     private Program getTenantProgram(string domain) {
-        SandboxManager m();
-        m.setUncontrolledApiPolicy(True);
+        SandboxManager m = getTrustingSandbox();
         m.setIsolationDomain(domain);
         Program p(PO_MODERN);
         p.setExecMode(mode);

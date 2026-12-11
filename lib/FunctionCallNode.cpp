@@ -739,11 +739,13 @@ const QoreTypeInfo* AbstractMethodCallNode::getTypeInfo() const {
 }
 
 static void invalid_access(const QoreProgramLocation* loc, QoreFunction* func, const QoreParseOptions& denied,
-        bool user) {
+        bool user, int64 dom = QDOM_DEFAULT) {
     const char* class_name = func->className();
-    parse_error(*loc, "parse options do not allow access to %s%s '%s%s%s()'; functional domain: %s",
+    // the restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
+    parse_error(*loc, "parse options do not allow access to %s%s '%s%s%s()'; functional domain: %s%s",
         user ? "" : "builtin ", class_name ? "method" : "function", class_name ? class_name : "",
-        class_name ? "::" : "", func->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+        class_name ? "::" : "", func->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+        qore_uncontrolled_api_denial_note(denied.getLo() & ~dom).c_str());
 }
 
 static void warn_retval_ignored(const QoreProgramLocation* loc, QoreFunction* func, bool is_bg_call = false) {
@@ -1206,8 +1208,9 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 //    variant, dflags, func->parseGetUniqueFunctionality());
                 if (dflags) {
                     if (QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dflags,
-                            variant->isUser() ? variant->getUserVariantBase()->getDeclaredDomain() : QDOM_DEFAULT)) {
-                        invalid_access(loc, func, denied, variant->isUser());
+                            variant->isUser() ? variant->getUserVariantBase()->getDeclaredDomain() : QDOM_DEFAULT,
+                            qore_variant_uncontrolled_api_implied_domain(variant))) {
+                        invalid_access(loc, func, denied, variant->isUser(), dflags);
                         if (!err) {
                             err = -1;
                         }
@@ -1235,8 +1238,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             int64 dflags = func->parseGetUniqueFunctionality();
             if (dflags) {
                 if (QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dflags,
-                        func->parseGetUniqueDeclaredDomain())) {
-                    invalid_access(loc, func, denied, !func->hasBuiltin());
+                        func->parseGetUniqueDeclaredDomain(), func->parseGetUniqueImpliedDomain())) {
+                    invalid_access(loc, func, denied, !func->hasBuiltin(), dflags);
                     if (!err) {
                         err = -1;
                     }
@@ -2426,12 +2429,16 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             qore_class_private::get(*oc)->parseCheckDeprecated(loc);
             // check if parse options allow access to this class
             int64 cflags = oc->getDomain();
-            QoreParseOptions denied = cflags ? qore_program_private::parseAddDomain(parse_context.pgm, cflags)
+            QoreParseOptions denied = cflags ? qore_program_private::parseAddDomain(parse_context.pgm, cflags,
+                    qore_class_private::get(*oc)->getUncontrolledApiImpliedDomain())
                 : QoreParseOptions();
             if (denied) {
-                // the domains that the parse options deny, and the options that deny them (qore#152)
+                // the domains that the parse options deny, and the options that deny them (qore#152), with the
+                // restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
                 parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' "
-                    "class; functional domain: %s", oc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+                    "class; functional domain: %s%s", oc->getName(),
+                    qore_describe_source_domains(denied.getLo()).c_str(),
+                    qore_uncontrolled_api_denial_note(denied.getLo() & ~cflags).c_str());
                 err = -1;
             }
         } else if (qore_aot_source_parse_active()) {
@@ -3005,11 +3012,14 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         }
 
         // check class capabilities against parse options; the error names the domains that the parse options deny,
-        // and the options that deny them (qore#152)
-        if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
+        // and the options that deny them (qore#152), with the restriction classes of an uncontrolled API whose runtime
+        // does not enforce them (qore#7832)
+        if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+                qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
             parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by "
-                "current parse options; functional domain: %s", qc->getName(),
-                qore_describe_source_domains(denied.getLo()).c_str());
+                "current parse options; functional domain: %s%s", qc->getName(),
+                qore_describe_source_domains(denied.getLo()).c_str(),
+                qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
             return -1;
         }
 
@@ -3031,12 +3041,14 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         scope = nullptr;
     } else {
         assert(!scope);
-        // check class capabilities against parse options, as above (qore#152)
+        // check class capabilities against parse options, as above (qore#152, qore#7832)
         if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm,
-                method->getClass()->getDomain())) {
+                method->getClass()->getDomain(),
+                qore_class_private::get(*method->getClass())->getUncontrolledApiImpliedDomain())) {
             parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by "
-                "current parse options; functional domain: %s", method->getClass()->getName(),
-                qore_describe_source_domains(denied.getLo()).c_str());
+                "current parse options; functional domain: %s%s", method->getClass()->getName(),
+                qore_describe_source_domains(denied.getLo()).c_str(),
+                qore_uncontrolled_api_denial_note(denied.getLo() & ~method->getClass()->getDomain()).c_str());
             err = -1;
         }
     }

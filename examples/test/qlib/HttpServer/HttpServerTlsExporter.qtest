@@ -1,0 +1,588 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS exporter values of HTTP/1.1 and HTTP/2 connections and HTTP/3 QUIC sessions
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The handler socket of an HTTP/1.1, HTTP/2 or HTTP/3 request gives the exporter value of the TLS connection (or
+    QUIC session) of its request, which is the value that the client derives from its end of the same connection
+    (qore#9152): the value identifies the connection, so that the requests of one connection get the same value; the
+    HTTP/1.x handler socket refuses the QUIC method, and the HTTP/3 handler socket refuses another session.  The
+    handler of a restricted (sandboxed) Program gets the same value through the socket of its request; the socket of
+    an HTTP/1.x request gives no value after its request has ended, and the socket of an HTTP/2 or HTTP/3 request none
+    after its handler closed it.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerTlsExporterTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! the label of the exporter values of the test
+const Label = "EXPORTER-test";
+
+#! the length of the exporter values of the test
+const Length = 32;
+
+#! Returns the hex of the value that a call returns, or the error that it raises as "<err>: <desc>"
+string sub try_value(code<binary()> c) {
+    try {
+        return c().toHex();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+#! Reports the exporter values that the socket of its request gives, in its response and on its queue
+/** It asks for the socket of its HTTP/1.x requests (setHandlerSocketView()); the path of a request can give another
+    session as "other=<id>", which it tries with the QUIC method of an HTTP/3 request's socket; a path with "keep"
+    gives the socket of the request on the sockets queue, and one with "close" closes the socket and tries it again
+*/
+class ExporterHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the result of each request
+        Queue results();
+
+        #! the sockets of the requests whose path has "keep"
+        Queue sockets();
+    }
+
+    constructor() {
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<string, string> r = {
+            "path": hdr.path,
+            "class": s.className(),
+            "exporter": try_value(binary sub () { return s.getTlsExporter(Label, Length); }),
+            # another label gives another value
+            "other_label": try_value(binary sub () { return s.getTlsExporter(Label + "-other", Length); }),
+        };
+        if (cx."header-info".http3) {
+            int own = cx."header-info".session_id;
+            r.session_id = string(own);
+            r.socket_session_id = string(s.getQuicSessionId());
+            r.quic_own = try_value(binary sub () { return s.getQuicTlsExporter(own, Label, Length); });
+            *string other = (hdr.path =~ x/other=([0-9]+)/)[0];
+            if (exists other) {
+                r.quic_other = try_value(binary sub () { return s.getQuicTlsExporter(other.toInt(), Label, Length); });
+                # a session that does not exist is reported as a live session of another client is
+                r.quic_missing = try_value(binary sub () {
+                    return s.getQuicTlsExporter(other.toInt() + 1000000, Label, Length);
+                });
+            }
+            r.quic_zero = try_value(binary sub () { return s.getQuicTlsExporter(0, Label, Length); });
+        } else {
+            r.quic = try_value(binary sub () { return s.getQuicTlsExporter(1, Label, Length); });
+        }
+        if (hdr.path =~ /keep/) {
+            sockets.push(s);
+        }
+        if (hdr.path =~ /close/) {
+            # ends the handler's own stream: the response is not sent
+            s.close();
+            r.after_close = try_value(binary sub () { return s.getTlsExporter(Label, Length); });
+        }
+        results.push(r);
+        return makeResponse(200, (map $1.key + "=" + $1.value, r.pairIterator()).join("\n"),
+            {"Content-Type": "text/plain"});
+    }
+}
+
+class HttpServerTlsExporterTest inherits QUnit::Test {
+    public {
+        #! a restricted tenant's handler, which reports the exporter values of the socket of its request on a queue
+        /** A path with "keep" keeps the socket of the request; one with "stale" tries the kept socket (that of an
+            earlier request); one with "close" closes the socket of the request and tries it again
+        */
+        const TenantSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+
+string sub try_value(code<binary()> c) {
+    try {
+        return c().toHex();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf('%s: %s', ex.err, ex.desc);
+    }
+}
+
+class TenantExporterHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue results;
+        string label;
+        int length;
+        *Socket kept;
+    }
+
+    constructor(Queue results, string label, int length) {
+        self.results = results;
+        self.label = label;
+        self.length = length;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<string, string> r = {
+            'class': s.className(),
+            'exporter': try_value(binary sub () { return s.getTlsExporter(label, length); }),
+        };
+        if (hdr.path =~ /keep/) {
+            kept = s;
+        }
+        if (hdr.path =~ /stale/) {
+            Socket k = kept;
+            r.stale = try_value(binary sub () { return k.getTlsExporter(label, length); });
+        }
+        if (hdr.path =~ /close/) {
+            # ends the handler's own stream: the response is not sent
+            s.close();
+            r.after_close = try_value(binary sub () { return s.getTlsExporter(label, length); });
+        }
+        results.push(r);
+        return makeResponse(200, 'ok', {'Content-Type': 'text/plain'});
+    }
+}
+
+AbstractHttpRequestHandler sub get_handler(Queue results, string label, int length) {
+    return new TenantExporterHandler(results, label, length);
+}
+";
+
+        #! the error of the socket of an HTTP/1.x request whose request has ended
+        const Http1Ended = "HTTP-HANDLER-SOCKET-ERROR: Socket::getTlsExporter(): the HTTP/1.x request of this socket "
+            "has ended";
+    }
+
+    constructor() : QUnit::Test("HTTP server handler socket TLS exporter values", "1.0", \ARGV) {
+        addTestCase("HTTP/1.1: the handler's value is the client's, for every request of the connection",
+            \http1Test());
+        addTestCase("HTTP/2: the handler's value is the client's, for every stream of the connection",
+            \http2Test());
+        addTestCase("HTTP/3: the handler's value is that of its own QUIC session only", \http3Test());
+        addTestCase("HTTP/1.1: a restricted handler's value is the client's; an ended request's socket gives none",
+            \sandboxedHttp1Test());
+        addTestCase("HTTP/2: a restricted handler's value is the client's; a closed stream's socket gives none",
+            \sandboxedHttp2Test());
+        set_return_value(main());
+    }
+
+    #! A raw TLS client sends two HTTP/1.1 requests on one connection
+    http1Test() {
+        ExporterHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("exp", "^exp", NOTHING, handler);
+        int port = addTlsListener(server);
+
+        Socket c();
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL("127.0.0.1:" + port, HangGuard);
+        on_exit c.close();
+        binary client_value = c.getTlsExporter(Label, Length);
+        assertEq(Length, client_value.size(), "the length of the client's value");
+
+        hash<string, string> r1 = http1Get(c, port, "/exp/keep/1");
+        # the server ended the request before it sent its response: its socket gives no value after
+        Socket kept = handler.sockets.get(HangGuard);
+        assertEq("Http1HandlerSocket", kept.className(), "the kept socket is that of the first request");
+        assertEq(Http1Ended, try_value(binary sub () { return kept.getTlsExporter(Label, Length); }),
+            "the socket of an ended request gives no value");
+        assertEq("Http1HandlerSocket", r1."class", "the handler has the socket of its HTTP/1.x request");
+        assertEq(client_value.toHex(), r1.exporter, "the handler's value is the client's");
+        assertEq(c.getTlsExporter(Label + "-other", Length).toHex(), r1.other_label,
+            "another label: the handler's value is the client's");
+        assertNeq(r1.exporter, r1.other_label, "another label gives another value");
+        assertRegex("^HTTP-HANDLER-SOCKET-ERROR: Socket::getQuicTlsExporter\\(\\) cannot be called on the socket of "
+            "an HTTP/1.x request", r1.quic, "the QUIC method is refused");
+
+        # the next request of the persistent connection: the value identifies the connection
+        hash<string, string> r2 = http1Get(c, port, "/exp/2");
+        assertEq(client_value.toHex(), r2.exporter, "the next request of the connection gets the same value");
+        assertEq(r1.quic, r2.quic, "the QUIC method is refused again");
+        # also after the next request of its connection
+        assertEq(Http1Ended, try_value(binary sub () { return kept.getTlsExporter(Label, Length); }),
+            "the socket of the first request gives no value after the next request of its connection");
+
+        # another connection gets another value
+        Socket c2();
+        c2.setSslVerifyMode(SSL_VERIFY_NONE);
+        c2.connectSSL("127.0.0.1:" + port, HangGuard);
+        on_exit c2.close();
+        hash<string, string> r3 = http1Get(c2, port, "/exp/3");
+        assertEq(c2.getTlsExporter(Label, Length).toHex(), r3.exporter,
+            "another connection: the handler's value is the client's");
+        assertNeq(r1.exporter, r3.exporter, "another connection gets another value");
+
+        # each request reached the handler once
+        assertEq(3, handler.results.size(), "the handler got each request");
+    }
+
+    #! A raw TLS client multiplexes two HTTP/2 requests on one connection
+    http2Test() {
+        ExporterHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("exp", "^exp", NOTHING, handler);
+        int port = addTlsListener(server);
+
+        Socket c();
+        c.setAlpnProtocols(("h2",));
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL("127.0.0.1:" + port, HangGuard);
+        on_exit c.close();
+        assertEq("h2", c.getAlpnProtocol(), "the connection is an HTTP/2 one");
+        binary client_value = c.getTlsExporter(Label, Length);
+        string other_label = c.getTlsExporter(Label + "-other", Length).toHex();
+
+        AbstractPollOperation mux = c.startPollHttp2ClientMultiplex();
+        mux.continuePoll();
+        hash<auto> resp1 = http2Get(c, mux, port, "/exp/1");
+        hash<auto> resp2 = http2Get(c, mux, port, "/exp/2");
+        assertNeq(resp1.stream_id, resp2.stream_id, "the requests are streams of their own");
+
+        hash<string, string> r1 = parseResult(resp1.body);
+        hash<string, string> r2 = parseResult(resp2.body);
+        assertEq("Http2HandlerSocket", r1."class", "the handler has the socket of its HTTP/2 request");
+        assertEq(client_value.toHex(), r1.exporter, "the handler's value is the client's");
+        assertEq(other_label, r1.other_label, "another label: the handler's value is the client's");
+        assertNeq(r1.exporter, r1.other_label, "another label gives another value");
+        assertEq(client_value.toHex(), r2.exporter, "the next stream of the connection gets the same value");
+        # the HTTP/2 handler socket's QUIC method acts on its own socket, which has no QUIC session
+        assertRegex("^QUIC-SESSION-ERROR", r1.quic, "the HTTP/2 handler socket has no QUIC session");
+
+        # the handler's results of the two requests, which their responses gave
+        assertEq((r1, r2), (handler.results.get(HangGuard), handler.results.get(HangGuard)),
+            "the responses give the handler's results");
+
+        # the handler closes the socket of its stream: the socket gives no value after
+        Queue client_result = backgroundGet(port, "2.0", "/exp/close");
+        hash<string, string> r3 = handler.results.get(HangGuard);
+        assertEq("Http2HandlerSocket", r3."class", "the handler of the closed stream has an HTTP/2 handler socket");
+        assertEq(Length * 2, r3.exporter.size(), "the value before the close");
+        assertRegex("^HTTP2-HANDLER-SOCKET-ERROR: the stream \\([0-9]+\\) of this HTTP/2 request is closed$",
+            r3.after_close, "the closed socket gives no value");
+        # the client's request ends without the handler's response: close() reset the stream
+        assertRegex("^HTTP2-STREAM-RESET: ", client_result.get(HangGuard), "the closed stream gets no response");
+        # the first connection continues
+        hash<string, string> r4 = parseResult(http2Get(c, mux, port, "/exp/4").body);
+        assertEq(client_value.toHex(), r4.exporter, "the first connection continues");
+    }
+
+    #! A raw QUIC client and an HTTPClient each make a session; the handler of each request gets its own session's
+    #! value, and cannot read the value of another session
+    http3Test() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("this build has no HTTP/3 support");
+        }
+        ExporterHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("exp", "^exp", NOTHING, handler);
+        int port = addTlsListener(server, "auto");
+
+        # the raw QUIC client, driven by a controller of its own
+        AsyncSocketIoController ctrl(True);
+        ctrl.start();
+        on_exit ctrl.stop();
+        Socket a();
+        a.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        a.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation op = a.startPollQuicConnect("127.0.0.1", port);
+        # the controller reports the client's change into "reading" (handshake and HTTP/3 setup done), and the end
+        # of the operation if it ends before
+        Queue<hash<SocketPollStateInfo>> states();
+        Queue q = ctrl.submit(<SocketPollOperationInfo>{
+            "sock": a,
+            "spop": op,
+            "owner": "client",
+            "to": HangGuard,
+            "stateQueue": states,
+            "notifyStates": "reading",
+        });
+        hash<SocketPollStateInfo> event = states.get(HangGuard);
+        if (event.done) {
+            *hash<SocketPollResultInfo> result = q.get(HangGuard);
+            fail(sprintf("the QUIC client ended in state %y before it was ready: %y", event.state,
+                result.ex ?? result));
+        }
+        int a_session = a.getQuicSessionId();
+        assertTrue(a_session > 0, "the client has a QUIC session");
+        binary client_value = a.getQuicTlsExporter(a_session, Label, Length);
+        assertEq(Length, client_value.size(), "the length of the client's value");
+
+        # the client's operation ends with the first response it gets, so the session's requests are submitted
+        # together and sent in one pass of the operation; the third one's handler closes the socket of its stream
+        foreach string path in (("/exp/1", "/exp/2", "/exp/close")) {
+            a.submitQuicRequest("GET", path, suppress_wake: True);
+        }
+        ctrl.wakeSocket(a);
+        # the handlers of the requests run concurrently
+        hash<string, hash<string, string>> by_path;
+        for (int i = 0; i < 3; ++i) {
+            hash<string, string> r = handler.results.get(HangGuard);
+            by_path{r.path} = r;
+        }
+        assertEq(("exp/1", "exp/2", "exp/close"), sort(keys by_path), "the handler got each request once");
+        hash<string, string> r1 = by_path."exp/1";
+        assertEq("Http3HandlerSocket", r1."class", "the handler has the socket of its HTTP/3 request");
+        assertEq(client_value.toHex(), r1.exporter, "the handler's value is the client's");
+        assertEq(a.getQuicTlsExporter(a_session, Label + "-other", Length).toHex(), r1.other_label,
+            "another label: the handler's value is the client's");
+        assertNeq(r1.exporter, r1.other_label, "another label gives another value");
+        assertEq(r1.session_id, r1.socket_session_id, "the handler socket gives the request's session");
+        assertEq(r1.exporter, r1.quic_own, "the value of the handler's own session with the QUIC method is the same");
+        assertEq("QUIC-ERROR: invalid session_id 0: must be > 0", r1.quic_zero, "an invalid session");
+
+        # another request of the session: the value identifies the session
+        hash<string, string> r2 = by_path."exp/2";
+        assertEq(r1.session_id, r2.session_id, "the other request is one of the same session");
+        assertNeq(NOTHING, r2.exporter, "the other request has a value");
+        assertEq(client_value.toHex(), r2.exporter, "the other request of the session gets the same value");
+
+        # the handler that closed the socket of its stream gets no value from it after
+        hash<string, string> rc = by_path."exp/close";
+        assertEq(r1.session_id, rc.session_id, "the closed stream is one of the first session");
+        assertEq(client_value.toHex(), rc.exporter, "the value before the close is the client's");
+        assertRegex("^HTTP3-HANDLER-SOCKET-ERROR: the stream \\([0-9]+\\) of this HTTP/3 request is closed$",
+            rc.after_close ?? "", "the closed socket gives no value");
+
+        # another client's session, whose handler tries the first session while it is open
+        HTTPClient b({
+            "url": "https://127.0.0.1:" + port,
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        });
+        on_exit b.disconnect();
+        hash<string, string> r3 = parseResult(b.get("/exp/3?other=" + r1.session_id));
+        assertEq(r3, handler.results.get(HangGuard), "the response gives the handler's results");
+        assertEq("Http3HandlerSocket", r3."class", "the other client's handler has an HTTP/3 handler socket");
+        assertNeq(r1.session_id, r3.session_id, "the other client has a session of its own");
+        assertEq(r3.exporter, r3.quic_own, "the other session: the QUIC method gives the same value");
+        assertEq(Length * 2, r3.exporter.size(), "the length of the other session's value");
+        assertNeq(r1.exporter, r3.exporter, "another session gets another value");
+        assertEq(sprintf("QUIC-SESSION-ERROR: session %s not found", r1.session_id), r3.quic_other,
+            "the handler cannot read the value of another client's session");
+        assertEq(sprintf("QUIC-SESSION-ERROR: session %d not found", r1.session_id.toInt() + 1000000),
+            r3.quic_missing, "a session that does not exist gives the same error");
+
+        # the first session continues
+        assertEq(client_value, a.getQuicTlsExporter(a_session, Label, Length), "the first session continues");
+    }
+
+    #! A restricted tenant's handler serves HTTP/1.1 requests through the socket of each request
+    sandboxedHttp1Test() {
+        Program tenant = getTenantProgram();
+        Queue results();
+        AbstractHttpRequestHandler h = tenant.callFunction("get_handler", results, Label, Length);
+        assertTrue(SandboxManager::isFromRestrictedProgram(h), "the handler is of a restricted Program");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("tenant", "^t", NOTHING, h);
+        int port = addTlsListener(server);
+
+        Socket c();
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL("127.0.0.1:" + port, HangGuard);
+        on_exit c.close();
+        string client_value = c.getTlsExporter(Label, Length).toHex();
+
+        assertEq("ok", http1Request(c, port, "/t/keep"), "the tenant's response");
+        hash<string, string> r1 = results.get(HangGuard);
+        assertEq("Http1HandlerSocket", r1."class", "the restricted handler has the socket of its request");
+        assertEq(client_value, r1.exporter, "the restricted handler's value is the client's");
+
+        # the next request of the connection: the tenant tries the socket of the first request, which has ended
+        assertEq("ok", http1Request(c, port, "/t/stale"), "the tenant's next response");
+        hash<string, string> r2 = results.get(HangGuard);
+        assertEq(client_value, r2.exporter, "the next request's own socket gives the value");
+        assertEq(Http1Ended, r2.stale, "the socket of the ended request gives no value to the tenant");
+
+        # another connection: the tenant's kept socket stays refused, and the new request has its own value
+        Socket c2();
+        c2.setSslVerifyMode(SSL_VERIFY_NONE);
+        c2.connectSSL("127.0.0.1:" + port, HangGuard);
+        on_exit c2.close();
+        assertEq("ok", http1Request(c2, port, "/t/stale"), "the tenant's response on another connection");
+        hash<string, string> r3 = results.get(HangGuard);
+        assertEq(c2.getTlsExporter(Label, Length).toHex(), r3.exporter,
+            "another connection: the restricted handler's value is the client's");
+        assertNeq(client_value, r3.exporter, "another connection gets another value");
+        assertEq(Http1Ended, r3.stale, "the socket of the ended request gives no value on another connection");
+    }
+
+    #! A restricted tenant's handler serves HTTP/2 streams through the socket of each stream, and closes one
+    sandboxedHttp2Test() {
+        Program tenant = getTenantProgram();
+        Queue results();
+        AbstractHttpRequestHandler h = tenant.callFunction("get_handler", results, Label, Length);
+        assertTrue(SandboxManager::isFromRestrictedProgram(h), "the handler is of a restricted Program");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setHandler("tenant", "^t", NOTHING, h);
+        int port = addTlsListener(server);
+
+        Socket c();
+        c.setAlpnProtocols(("h2",));
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL("127.0.0.1:" + port, HangGuard);
+        on_exit c.close();
+        assertEq("h2", c.getAlpnProtocol(), "the connection is an HTTP/2 one");
+        string client_value = c.getTlsExporter(Label, Length).toHex();
+
+        AbstractPollOperation mux = c.startPollHttp2ClientMultiplex();
+        mux.continuePoll();
+        assertEq("ok", http2Get(c, mux, port, "/t/1").body, "the tenant's response");
+        hash<string, string> r1 = results.get(HangGuard);
+        assertEq("Http2HandlerSocket", r1."class", "the restricted handler has the socket of its stream");
+        assertEq(client_value, r1.exporter, "the restricted handler's value is the client's");
+
+        # the restricted handler closes the socket of its stream: the socket gives no value after
+        Queue client_result = backgroundGet(port, "2.0", "/t/close");
+        hash<string, string> r2 = results.get(HangGuard);
+        assertEq("Http2HandlerSocket", r2."class", "the handler of the closed stream has an HTTP/2 handler socket");
+        assertEq(Length * 2, r2.exporter.size(), "the restricted handler's value before the close");
+        assertRegex("^HTTP2-HANDLER-SOCKET-ERROR: the stream \\([0-9]+\\) of this HTTP/2 request is closed$",
+            r2.after_close, "the closed socket gives the restricted handler no value");
+        assertRegex("^HTTP2-STREAM-RESET: ", client_result.get(HangGuard), "the closed stream gets no response");
+
+        # the first connection continues
+        assertEq("ok", http2Get(c, mux, port, "/t/2").body, "the tenant's next response");
+        assertEq(client_value, results.get(HangGuard).exporter, "the first connection continues");
+    }
+
+    #! Returns a restricted Program with the tenant's handler
+    private static Program getTenantProgram() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! Sends a GET request with an HTTPClient of the given HTTP version in a background thread
+    /** @return a queue that gets the body of the response, or the error of the request as "<err>: <desc>"
+    */
+    private static Queue backgroundGet(int port, string http_version, string path) {
+        Queue rv();
+        background sub () {
+            try {
+                HTTPClient hc({
+                    "url": "https://127.0.0.1:" + port,
+                    "http_version": http_version,
+                    "ssl_verify_cert": False,
+                    "timeout": HangGuard,
+                    "connect_timeout": HangGuard,
+                });
+                on_exit hc.disconnect();
+                *data body = hc.get(path);
+                rv.push(body.typeCode() == NT_BINARY ? body.toString() : body ?? "");
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        return rv;
+    }
+
+    #! Adds a TLS listener on 127.0.0.1 and returns its port; "auto" also serves HTTP/3 on the port
+    private static int addTlsListener(HttpServer server, *string http_version) {
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        };
+        if (http_version) {
+            opts.http_version = http_version;
+        }
+        int port = server.addListener(opts).port;
+        server.waitForAsyncIo();
+        return port;
+    }
+
+    #! Sends a GET request on an HTTP/1.1 connection and returns the result of the handler from the response
+    private hash<string, string> http1Get(Socket c, int port, string path) {
+        return parseResult(http1Request(c, port, path));
+    }
+
+    #! Sends a GET request on an HTTP/1.1 connection and returns the body of its response
+    private string http1Request(Socket c, int port, string path) {
+        c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", path, port));
+        hash<auto> hdr = c.readHTTPHeader(HangGuard);
+        assertEq(200, hdr.status_code, "the status of " + path);
+        assertNeq("close", hdr.connection, "the connection is kept after " + path);
+        return c.recv(hdr."content-length".toInt(), HangGuard);
+    }
+
+    #! Submits a GET request on an HTTP/2 connection and pumps the connection until its response arrives
+    private hash<auto> http2Get(Socket c, AbstractPollOperation mux, int port, string path) {
+        int sid = c.submitHttp2Request({
+            ":method": "GET",
+            ":scheme": "https",
+            ":authority": "127.0.0.1:" + port,
+            ":path": path,
+        });
+        while (!mux.goalReached()) {
+            *hash<SocketPollInfo> info = mux.continuePoll();
+            if (mux.goalReached()) {
+                break;
+            }
+            if (!info) {
+                fail(sprintf("the HTTP/2 client operation ended in state %y before the response to %s",
+                    mux.getState(), path));
+            }
+            if (!Socket::poll((info,), HangGuard)) {
+                fail("no response to " + path);
+            }
+        }
+        *hash<auto> resp = mux.getOutput();
+        assertEq(sid, resp.stream_id, "the response is that of " + path);
+        assertEq(200, resp.status_code, "the status of " + path);
+        return resp;
+    }
+
+    #! Returns the key=value lines of a result as a hash
+    private static hash<string, string> parseResult(data body) {
+        hash<string, string> r;
+        string str = body.typeCode() == NT_BINARY ? body.toString() : body;
+        foreach string line in (str.split("\n")) {
+            (*string k, *string v) = (line =~ x/^([^=]+)=(.*)$/);
+            if (exists k) {
+                r{k} = v ?? "";
+            }
+        }
+        return r;
+    }
+}

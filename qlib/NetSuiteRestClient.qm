@@ -89,6 +89,9 @@ printf("%Y\n", ans.body);
     @section NetSuiterestclientrelnotes Release Notes
 
     @subsection NetSuiterestclientv1_1 NetSuiteRestClient v1.1
+    - @ref NetSuiteRestClient::NetSuiteRestConnection::getOAuth2Options() "NetSuiteRestConnection::getOAuth2Options()"
+      raises \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code
+      is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - added the @ref NetSuiteRestClient::NetSuiteRestClientIo "NetSuiteRestClientIo" class, which makes the
       module's requests with the async I/O of the @ref restclientiointro "RestClientIo" module;
       @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()" of a
@@ -368,8 +371,14 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
 
     #! Return OAuth2 options
     /** @return a hash of OAuth2 options
+
+        @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
     */
     hash<auto> getOAuth2Options() {
+        # check the caller directly: when loaded as a trusted library module, the base getter sees this override
+        # as library code (qore#9206)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         return RestConnection::getOAuth2Options() + {
             "oauth2_auth_url": getAuthUrl(),
             "oauth2_token_url": getTokenUrl(),

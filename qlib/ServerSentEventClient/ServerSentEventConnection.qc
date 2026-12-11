@@ -238,7 +238,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         }
         date delta = now_us() - start;
         # issue #7236: a successful ping marks the connection up
-        handlePingSuccess(delta);
+        handlePingSuccessIntern(delta);
         return rv += {
             "ok": True,
             "time": delta,

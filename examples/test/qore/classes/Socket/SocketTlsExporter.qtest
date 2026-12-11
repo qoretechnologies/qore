@@ -1,0 +1,323 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exporter values of OpenSSL TLS connections on accepted and connected sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Socket::getTlsExporter() and Socket::getQuicTlsExporter() (qore#9152): both ends of a TLS connection get the same
+    exporter value, which depends on the label, the length and the context; the arguments are checked; a socket with
+    no TLS connection, and a TLS 1.2 connection without the extended master secret, give no value; restricted code
+    cannot read the value of a server's connection socket.  The TLS 1.2 cases use a peer made with OpenSSL directly
+    (dbg_tls_exporter_peer(), debug builds only), which also gives its own value.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestCertificates.qm
+
+%exec-class SocketTlsExporterTest
+
+#! the code of a restricted Program: each function returns the value, or the error
+const TenantCode = "%modern
+auto sub exporter(Socket s) {
+    try {
+        return s.getTlsExporter(\"EXPORTER-test\", 32);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+class SocketTlsExporterTest inherits QUnit::Test {
+    public {
+        #! upper bound on any blocking operation; reaching it fails the test
+        const Timeout = 60s;
+
+        #! the label of RFC 9266
+        const ChannelBinding = "EXPORTER-Channel-Binding";
+
+        #! TLS versions for dbg_tls_exporter_peer()
+        const TLS1_2 = 0x303;
+        const TLS1_3 = 0x304;
+    }
+
+    constructor() : Test("SocketTlsExporterTest", "1.0") {
+        addTestCase("both ends of a TLS connection get the same value", \pairTest());
+        addTestCase("the arguments of an exporter value are checked", \argTest());
+        addTestCase("a socket without a TLS connection gives no value", \noTlsTest());
+        addTestCase("the QUIC method checks its session", \quicTest());
+        addTestCase("TLS 1.2 and TLS 1.3 with a peer made with OpenSSL", \peerTest());
+        addTestCase("restricted code cannot read the value of a server's connection socket", \guardTest());
+        set_return_value(main());
+    }
+
+    pairTest() {
+        hash<auto> conn = getTlsConnection();
+        on_exit {
+            conn.client.close();
+            conn.server.close();
+        }
+        Socket c = conn.client;
+        Socket s = conn.server;
+
+        binary cv = c.getTlsExporter(ChannelBinding, 32);
+        assertEq(32, cv.size(), "the length of the value");
+        assertEq(cv, s.getTlsExporter(ChannelBinding, 32), "both ends get the same value");
+        assertEq(cv, c.getTlsExporter(ChannelBinding, 32), "the value does not change");
+
+        # the label, the length and the context give different values
+        assertNeq(cv, c.getTlsExporter("EXPORTER-other", 32), "another label");
+        assertEq(c.getTlsExporter("EXPORTER-other", 32), s.getTlsExporter("EXPORTER-other", 32),
+            "another label: both ends");
+        binary ctx_a = c.getTlsExporter(ChannelBinding, 32, binary("a"));
+        assertNeq(cv, ctx_a, "a context");
+        assertNeq(ctx_a, c.getTlsExporter(ChannelBinding, 32, binary("b")), "another context");
+        assertEq(ctx_a, s.getTlsExporter(ChannelBinding, 32, binary("a")), "a context: both ends");
+        binary long = c.getTlsExporter(ChannelBinding, 64);
+        assertEq(64, long.size(), "a longer value");
+        assertEq(long, s.getTlsExporter(ChannelBinding, 64), "a longer value: both ends");
+
+        # with TLS 1.3, no context and an empty context give the same value (RFC 8446 section 7.5)
+        assertEq("TLSv1.3", c.getSSLCipherVersion(), "the connection uses TLS 1.3");
+        assertEq(cv, c.getTlsExporter(ChannelBinding, 32, binary()), "TLS 1.3: an empty context");
+
+        # the bounds
+        assertEq(1, c.getTlsExporter(ChannelBinding, 1).size(), "the shortest value");
+        binary longest = c.getTlsExporter(ChannelBinding, 1024);
+        assertEq(1024, longest.size(), "the longest value");
+        assertEq(longest, s.getTlsExporter(ChannelBinding, 1024), "the longest value: both ends");
+        string label = strmul("L", 249);
+        assertEq(c.getTlsExporter(label, 16), s.getTlsExporter(label, 16), "the longest label");
+        binary ctx = binary(strmul("c", 65535));
+        assertEq(c.getTlsExporter(ChannelBinding, 16, ctx), s.getTlsExporter(ChannelBinding, 16, ctx),
+            "the longest context");
+        assertEq(c.getTlsExporter(" ~", 16), s.getTlsExporter(" ~", 16), "the printable ASCII bounds");
+    }
+
+    argTest() {
+        hash<auto> conn = getTlsConnection();
+        on_exit {
+            conn.client.close();
+            conn.server.close();
+        }
+        Socket c = conn.client;
+        list<auto> bad = (
+            ("", 32, NOTHING, "an empty label"),
+            (strmul("L", 250), 32, NOTHING, "a label of 250 bytes"),
+            ("EXPORTER\n", 32, NOTHING, "a control character"),
+            ("EXPORTER\x7f", 32, NOTHING, "DEL"),
+            ("EXPORTER-é", 32, NOTHING, "a byte above 0x7e"),
+            ("client finished", 32, NOTHING, "a reserved label"),
+            ("Server Finished", 32, NOTHING, "a reserved label in another case"),
+            ("MASTER SECRET", 32, NOTHING, "a reserved label in upper case"),
+            ("extended master secret", 32, NOTHING, "the reserved label of RFC 7627"),
+            ("key expansion", 32, NOTHING, "the reserved label of the key block"),
+            ("master secrets", 32, NOTHING, "a label that begins with a reserved label"),
+            ("Key Expansion-x", 32, NOTHING, "a label that begins with a reserved label in another case"),
+            ("key expansio", 32, NOTHING, "a label that is the beginning of a reserved label"),
+            ("c", 32, NOTHING, "one character that begins a reserved label"),
+            (ChannelBinding, 0, NOTHING, "length 0"),
+            (ChannelBinding, -1, NOTHING, "a negative length"),
+            (ChannelBinding, 1025, NOTHING, "a length above the maximum"),
+            (ChannelBinding, 32, binary(strmul("c", 65536)), "a context above the maximum"),
+        );
+        foreach list<auto> t in (bad) {
+            assertThrows("TLS-EXPORTER-ARG-ERROR", \c.getTlsExporter(), (t[0], t[1], t[2]), t[3]);
+            # the arguments are checked before the socket: the same error without a connection
+            Socket none();
+            assertThrows("TLS-EXPORTER-ARG-ERROR", \none.getTlsExporter(), (t[0], t[1], t[2]),
+                t[3] + ": no connection");
+        }
+        # a label that only contains a reserved label after its start is not refused
+        assertEq(32, c.getTlsExporter("x-master secret", 32).size(), "a label that contains a reserved label");
+        assertEq(32, c.getTlsExporter("keys", 32).size(), "a label that shares only a prefix with a reserved label");
+        # the label is the label of its characters, whatever the encoding of the string
+        string u16 = convert_encoding(ChannelBinding, "UTF-16LE");
+        assertEq(c.getTlsExporter(ChannelBinding, 32), c.getTlsExporter(u16, 32), "a label in UTF-16LE");
+        assertThrows("TLS-EXPORTER-ARG-ERROR", "master secret", \c.getTlsExporter(),
+            (convert_encoding("master secret", "UTF-16LE"), 32), "a reserved label in UTF-16LE");
+        # the connection is still usable
+        c.send("x");
+        assertEq("x", conn.server.recv(1, Timeout), "the connection is usable");
+    }
+
+    noTlsTest() {
+        Socket none();
+        assertThrows("TLS-EXPORTER-ERROR", "no TLS connection", \none.getTlsExporter(), (ChannelBinding, 32));
+
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), Timeout);
+        on_exit client.close();
+        Socket server = listener.accept(Timeout);
+        on_exit server.close();
+        assertThrows("TLS-EXPORTER-ERROR", "no TLS connection", \client.getTlsExporter(), (ChannelBinding, 32),
+            "a plain TCP connection");
+        assertThrows("TLS-EXPORTER-ERROR", "no TLS connection", \server.getTlsExporter(), (ChannelBinding, 32),
+            "a plain TCP connection: the accepted end");
+
+        # a closed TLS connection
+        hash<auto> conn = getTlsConnection();
+        conn.client.close();
+        conn.server.close();
+        assertThrows("TLS-EXPORTER-ERROR", \conn.client.getTlsExporter(), (ChannelBinding, 32), "a closed socket");
+    }
+
+    quicTest() {
+        Socket s();
+        assertThrows("QUIC-ERROR", \s.getQuicTlsExporter(), (0, ChannelBinding, 32), "session 0");
+        assertThrows("QUIC-ERROR", \s.getQuicTlsExporter(), (-1, ChannelBinding, 32), "a negative session");
+        # the arguments are checked before the session
+        assertThrows("TLS-EXPORTER-ARG-ERROR", \s.getQuicTlsExporter(), (1, "", 32), "an empty label");
+        assertThrows("TLS-EXPORTER-ARG-ERROR", \s.getQuicTlsExporter(), (1, ChannelBinding, 0), "length 0");
+        assertThrows("QUIC-SESSION-ERROR", \s.getQuicTlsExporter(), (1, ChannelBinding, 32),
+            "a socket without QUIC sessions");
+    }
+
+    peerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_tls_exporter_peer() is only in debug builds");
+        }
+        # TLS 1.2 with the extended master secret: the peer's value is the client's
+        hash<auto> h = call_function("dbg_tls_exporter_peer", TLS1_2, False, ChannelBinding, 32, NOTHING,
+            hash<auto> sub (int port) {
+                return SocketTlsExporterTest::peerValues(port, ChannelBinding, 32);
+            });
+        assertTrue(h.handshake, "TLS 1.2 + EMS: the handshake");
+        assertEq("TLSv1.2", h.version, "TLS 1.2 + EMS: the version");
+        assertTrue(h.ems, "TLS 1.2 + EMS: the extended master secret");
+        assertEq(NT_BINARY, h.peer.typeCode(), sprintf("TLS 1.2 + EMS: the peer's value: %y", h.peer_error));
+        assertEq(h.peer, h.client.value, "TLS 1.2 + EMS: the client's value is the peer's");
+        # with TLS 1.2, no context and an empty context give different values (RFC 5705 section 4)
+        assertNeq(h.client.value, h.client.empty_context, "TLS 1.2: an empty context is a context");
+
+        # TLS 1.2 with an empty context: the peer's value is the client's
+        h = call_function("dbg_tls_exporter_peer", TLS1_2, False, ChannelBinding, 32, binary(),
+            hash<auto> sub (int port) {
+                return SocketTlsExporterTest::peerValues(port, ChannelBinding, 32);
+            });
+        assertEq(h.peer, h.client.empty_context, "TLS 1.2: an empty context, both ends");
+
+        # TLS 1.2 without the extended master secret: no value, although OpenSSL derives one
+        h = call_function("dbg_tls_exporter_peer", TLS1_2, True, ChannelBinding, 32, NOTHING,
+            hash<auto> sub (int port) {
+                return SocketTlsExporterTest::peerValues(port, ChannelBinding, 32);
+            });
+        assertTrue(h.handshake, "TLS 1.2 without EMS: the handshake");
+        assertEq("TLSv1.2", h.version, "TLS 1.2 without EMS: the version");
+        assertFalse(h.ems, "TLS 1.2 without EMS: no extended master secret");
+        assertEq(NT_BINARY, h.peer.typeCode(), "TLS 1.2 without EMS: OpenSSL derives a value");
+        assertEq("TLS-EXPORTER-ERROR", h.client.value, "TLS 1.2 without EMS: the client gives no value");
+        assertRegex("extended master secret", h.client.desc, "TLS 1.2 without EMS: the error");
+
+        # TLS 1.3 against the OpenSSL peer, with a context
+        binary ctx = binary("context");
+        h = call_function("dbg_tls_exporter_peer", TLS1_3, False, "EXPORTER-peer", 48, ctx,
+            hash<auto> sub (int port) {
+                return SocketTlsExporterTest::peerValues(port, "EXPORTER-peer", 48, ctx);
+            });
+        assertEq("TLSv1.3", h.version, "TLS 1.3: the version");
+        assertEq(48, h.peer.size(), "TLS 1.3: the length of the peer's value");
+        assertEq(h.peer, h.client.value, "TLS 1.3: the client's value is the peer's");
+    }
+
+    #! connects to the peer of dbg_tls_exporter_peer() and returns its values; the connection is closed
+    static hash<auto> peerValues(int port, string label, int length, *binary ctx) {
+        Socket c();
+        c.setSslVerifyMode(SSL_VERIFY_NONE);
+        c.connectSSL(sprintf("127.0.0.1:%d", port), Timeout);
+        on_exit c.close();
+        hash<auto> rv;
+        try {
+            rv.value = c.getTlsExporter(label, length, ctx);
+            rv.empty_context = c.getTlsExporter(label, length, binary());
+        } catch (hash<ExceptionInfo> ex) {
+            rv.value = ex.err;
+            rv.desc = ex.desc;
+        }
+        return rv;
+    }
+
+    guardTest() {
+        hash<auto> conn = getTlsConnection();
+        on_exit {
+            conn.client.close();
+            conn.server.close();
+        }
+        Program p = getTenantProgram();
+        Socket s = conn.server;
+        s.setServerOwned();
+        assertEq("SOCKET-SERVER-OWNED-ERROR", p.callFunction("exporter", s), "a server's connection socket");
+        # trusted code reads it
+        assertEq(conn.client.getTlsExporter("EXPORTER-test", 32), s.getTlsExporter("EXPORTER-test", 32),
+            "trusted code reads the value of a server's connection socket");
+        # restricted code reads the value of a socket that is not a server's
+        assertEq(conn.client.getTlsExporter("EXPORTER-test", 32), p.callFunction("exporter", conn.client),
+            "restricted code reads the value of a socket that is not a server's");
+    }
+
+    #! returns a restricted Program with TenantCode
+    private Program getTenantProgram() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TenantCode, "tenant");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! returns a connected pair of TLS sockets on 127.0.0.1: "client" and the accepted "server"
+    private hash<auto> getTlsConnection() {
+        Socket listener();
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+
+        Queue accepted();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket conn = listener.accept(Timeout);
+                conn.upgradeServerToSSL(Timeout);
+                accepted.push(conn);
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        on_exit done.waitForZero(Timeout);
+        Socket client();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        client.connectSSL(sprintf("127.0.0.1:%d", port), Timeout);
+        auto server = accepted.get(Timeout);
+        assertEq(NT_OBJECT, server.typeCode(), sprintf("the peer accepted the connection: %y", server));
+        return {"client": client, "server": server};
+    }
+}

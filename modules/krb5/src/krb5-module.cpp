@@ -1624,9 +1624,9 @@ public:
                     xsink)) {
                 return;
             }
-            if (!strcasecmp(mechanism->c_str(), "kerberos")) {
+            if (!qore_ascii_strcasecmp(mechanism->c_str(), "kerberos")) {
                 mech = gss_mech_krb5;
-            } else if (!strcasecmp(mechanism->c_str(), "default")) {
+            } else if (!qore_ascii_strcasecmp(mechanism->c_str(), "default")) {
                 mech = GSS_C_NO_OID;
             } else {
                 xsink->raiseException("KRB5-GSS-ARG-ERROR",
@@ -1650,11 +1650,11 @@ public:
             if (krb5_check_no_nul(*nt, "GSSAPI name type", "GSSAPI name types", "KRB5-GSS-ARG-ERROR", false, xsink)) {
                 return;
             }
-            if (!strcasecmp(nt->c_str(), "krb5-principal")) {
+            if (!qore_ascii_strcasecmp(nt->c_str(), "krb5-principal")) {
                 name_type = GSS_KRB5_NT_PRINCIPAL_NAME;
-            } else if (!strcasecmp(nt->c_str(), "hostbased-service")) {
+            } else if (!qore_ascii_strcasecmp(nt->c_str(), "hostbased-service")) {
                 name_type = GSS_C_NT_HOSTBASED_SERVICE;
-            } else if (!strcasecmp(nt->c_str(), "default")) {
+            } else if (!qore_ascii_strcasecmp(nt->c_str(), "default")) {
                 name_type = GSS_C_NO_OID;
             } else {
                 xsink->raiseException("KRB5-GSS-ARG-ERROR",

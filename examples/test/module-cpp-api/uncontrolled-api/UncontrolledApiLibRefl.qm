@@ -1,0 +1,30 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module that declares the uncontrolled-API functional domain and hands reflection objects of uncontrolled
+# APIs, bound to its own Program, to the code that calls it (qore#7832); see uncontrolled-api-restriction-classes.qtest
+
+%modern
+
+%requires uncontrolledprobe
+%requires reflection
+
+module UncontrolledApiLibRefl {
+    version = "1.0";
+    desc = "test library module that hands out reflection objects of uncontrolled APIs";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "UNCONTROLLED_API,REFLECTION";
+}
+
+#! returns the reflection object of the uncontrolled function UncontrolledProbe::call()
+public Reflection::Function sub uncontrolled_lib_refl_function() {
+    return Reflection::Function::forName("UncontrolledProbe::call");
+}
+
+#! returns the reflection object of the uncontrolled class UncontrolledProbe::Probe
+public Reflection::Class sub uncontrolled_lib_refl_class() {
+    return Reflection::Class::forName("UncontrolledProbe::Probe");
+}

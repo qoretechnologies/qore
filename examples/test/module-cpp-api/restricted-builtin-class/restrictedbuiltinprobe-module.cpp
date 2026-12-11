@@ -47,6 +47,10 @@
     calling Program, which owns it; and \c apiCopy() copies an object with QoreClass::execCopy(): a copy of an object
     is decided as a direct call of a method through the object is (qore#8108).
 
+    The runtime of every class of the module is declared to enforce the restriction classes of uncontrolled APIs
+    (QoreClass::setEnforcedDomains(); qore#7832), as its builtins run no foreign runtime: the uncontrolled API domain
+    of its classes is then not refused to code restricted from the file system, the network or external processes.
+
     Qore Programming Language
 
     Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -70,8 +74,10 @@
     DEALINGS IN THE SOFTWARE.
 */
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 
 #include <atomic>
+#include <cassert>
 #include <string>
 
 namespace {
@@ -100,6 +106,16 @@ QoreValue ProbeClass_mixedTouch(const QoreMethod& meth, const void* ptr, QoreObj
     return true;
 }
 
+//! declares that the runtime of a class of this module enforces every restriction class of uncontrolled APIs
+//! (qore#7832): its builtins run no foreign runtime, so the tests of the owner and caller decisions of its classes are
+//! not affected by the refusal of uncontrolled APIs to code restricted from the file system, the network or external
+//! processes; set before the class is published
+void probe_enforce_restriction_classes(QoreClass& c) {
+    int rc = c.setEnforcedDomains(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
+    assert(!rc);
+    (void)rc;
+}
+
 //! the class of the module that no Program owns (a builtin class of a binary module)
 QoreClass* StaticProbeClass = nullptr;
 
@@ -114,6 +130,7 @@ QoreValue f_make(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, E
     // the class keeps the calling Program as its source Program; the object holds the class
     QoreClassHolder cls(new QoreBuiltinClass(getProgram(), "ProbeClass", "RestrictedBuiltinProbe::ProbeClass"));
     QoreClass* c = cls;
+    probe_enforce_restriction_classes(*c);
     c->addMethod(nullptr, "touch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS,
         QDOM_UNCONTROLLED_API, boolTypeInfo);
     c->addMethod(nullptr, "fsTouch", (q_external_method_t)ProbeClass_fsTouch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM,
@@ -151,6 +168,7 @@ QoreValue f_makeField(const void* ptr, const QoreListNode* args, RuntimeConfig& 
     QoreClassHolder cls(new QoreBuiltinClass(getProgram(), "FieldProbeClass",
         "RestrictedBuiltinProbe::FieldProbeClass", domain));
     QoreClass* c = cls;
+    probe_enforce_restriction_classes(*c);
     c->addBuiltinMemberWithAccessors("field", Public, bigIntTypeInfo, FieldProbe_get, FieldProbe_set);
     c->initializeBuiltin();
     return new QoreObject(cls, nullptr, new FieldProbeData);
@@ -228,6 +246,7 @@ QoreValue f_makeDomainField(const void* ptr, const QoreListNode* args, RuntimeCo
         ? new QoreBuiltinClass(pgm, name.c_str(), path.c_str(), domain)
         : new QoreBuiltinClass(name.c_str(), path.c_str(), domain));
     QoreClass* c = cls;
+    probe_enforce_restriction_classes(*c);
     c->addBuiltinMemberWithAccessors("field", Public, bigIntTypeInfo, DomainField_get, DomainField_set);
     c->setMemberWriteGate(DomainField_gate);
     c->addBuiltinStaticVarWithAccessors("sfield", Public, bigIntTypeInfo, DomainField_sget, DomainField_sset);
@@ -271,6 +290,7 @@ QoreValue f_addStatic(const void* ptr, const QoreListNode* args, RuntimeConfig& 
     // holder deletes the class if it is not added to the namespace
     QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str()));
     QoreClass* c = cls;
+    probe_enforce_restriction_classes(*c);
     c->addStaticMethod(nullptr, "touch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
         boolTypeInfo);
     c->addStaticMethod(nullptr, "fsTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM, boolTypeInfo);
@@ -312,6 +332,7 @@ QoreValue f_addOwnedClass(const void* ptr, const QoreListNode* args, RuntimeConf
     // the class if it is not added to the namespace
     QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str()));
     QoreClass* c = cls;
+    probe_enforce_restriction_classes(*c);
     // the constructor without arguments is in the UNCONTROLLED_API domain, the one with an int argument in the
     // FILESYSTEM domain
     c->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor, Public, QCF_NO_FLAGS,
@@ -384,6 +405,7 @@ QoreValue f_addCopyClass(const void* ptr, const QoreListNode* args, RuntimeConfi
     // no source Program: the class is owned by the Program of the namespace that it is added to
     QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str(), domain));
     QoreClass* c = cls;
+    probe_enforce_restriction_classes(*c);
     if (derived) {
         // the private data of the object is the base class's as well
         c->addBuiltinVirtualBaseClass(CopyBaseClass);
@@ -588,6 +610,7 @@ void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSin
         bigIntTypeInfo);
     // a builtin class of the module, which no Program owns, with a method in the UNCONTROLLED_API domain
     StaticProbeClass = new QoreClass("StaticProbe", "RestrictedBuiltinProbe::StaticProbe");
+    probe_enforce_restriction_classes(*StaticProbeClass);
     StaticProbeClass->addConstructor(nullptr, (q_external_constructor_t)StaticProbe_constructor);
     StaticProbeClass->addMethod(nullptr, "touch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS,
         QDOM_UNCONTROLLED_API, boolTypeInfo);
@@ -617,6 +640,7 @@ void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSin
         "null_variant");
     // a builtin class of the module, which no Program owns, that the classes of addCopyClass() can inherit
     CopyBaseClass = new QoreClass("CopyBase", "RestrictedBuiltinProbe::CopyBase");
+    probe_enforce_restriction_classes(*CopyBaseClass);
     CopyBaseClass->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor);
     CopyBaseClass->setCopy(nullptr, OwnedClass_copy);
     CopyBaseClass->addMethod(nullptr, "plainTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS,

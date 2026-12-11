@@ -639,6 +639,20 @@ const DOM_INJECTION = QDOM_INJECTION;
 */
 const DOM_UNCONTROLLED_API = QDOM_UNCONTROLLED_API;
 
+//! the restriction classes that refuse an uncontrolled API whose module does not enforce them (qore#7832)
+/** Code whose parse options restrict one of these functional domains (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
+    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK", @ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS") is refused
+    the builtins of the @ref Qore::DOM_UNCONTROLLED_API "DOM_UNCONTROLLED_API" domain exactly as
+    @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" refuses them, unless the module that provides them
+    declares that it enforces the restriction itself (the \c enforced_domains key of the module's hash, see
+    get_module_hash())
+
+    @see @ref uncontrolled-api-restriction-classes
+
+    @since %Qore 3.0
+*/
+const UNCONTROLLED_API_RESTRICTION_DOMAINS = QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+
 //! provides debugging functionality
 /** @see @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER"
 */

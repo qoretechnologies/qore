@@ -172,19 +172,26 @@ GNU_TOOLCHAIN = gnu_toolchain()
 class RepositoryBudgetsTest(unittest.TestCase):
     def test_budget_files(self):
         # every budget file parses, names the same functions, is for its own target, and is chosen for it
+        # a target has one file for each compiler and major version, which is chosen for a build of that compiler
         files = sorted((ROOT / "tools").glob("stack-usage-budgets*.txt"))
         targets = {}
         names = None
         for path in files:
             settings, budgets = csu.parse_budgets(path.read_text(), str(path))
-            self.assertNotIn(settings["target"], targets, path)
-            targets[settings["target"]] = path
+            key = (settings["target"], settings["compiler"], csu.compiler_major(settings.get("compiler-version")))
+            self.assertNotIn(key, targets, path)
+            targets[key] = path
             if names is None:
                 names = [b[0] for b in budgets]
             self.assertEqual(names, [b[0] for b in budgets], path)
-            self.assertEqual(path, csu.select_budgets(settings["target"]))
-        self.assertEqual(sorted(["x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-alpine-linux-musl"]),
-            sorted(targets))
+            self.assertEqual(path, csu.select_budgets(settings["target"], compiler=settings["compiler"],
+                version=settings.get("compiler-version")))
+            # the file of macOS names its compiler and major version, as there can be one for each
+            if "darwin" in settings["target"]:
+                self.assertEqual("stack-usage-budgets-%s-clang%s.txt" % (settings["target"],
+                    csu.compiler_major(settings["compiler-version"])), path.name)
+        self.assertEqual(sorted(["x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-alpine-linux-musl",
+            "arm64-apple-darwin"]), sorted(set(k[0] for k in targets)))
         self.assertEqual(csu.DEFAULT_BUDGETS, csu.select_budgets("powerpc64le-linux-gnu"))
 
     def test_arm64_calibration(self):
@@ -375,7 +382,7 @@ class CheckTest(unittest.TestCase):
             rc, out, _ = run(["--budgets", b, str(d)])
             self.assertEqual(0, rc, out)
             self.assertIn("SKIPPED", out)
-            self.assertIn("compiler version 15.2.0, budgets for major version 14", out)
+            self.assertIn("the budgets are for GNU 14 (14.1.0), the build's compiler is GNU 15.2.0", out)
             rc, out, _ = run(["--budgets", b, "--force", str(d)])
             self.assertEqual(1, rc, out)
         # another minor version of the same major version is checked
@@ -932,6 +939,495 @@ class ObjectCodeTest(unittest.TestCase):
         problem = results["{anonymous}::K::f"][5]
         self.assertEqual("OVERLOAD-CALL", problem[0] if problem else None, results["{anonymous}::K::f"])
         self.assertTrue(problem[1].startswith("{anonymous}::K::f(int) calls {anonymous}::K::f(double)"), problem)
+
+
+
+def macho_toolchain():
+    """Returns (True, "") if c++ is Apple clang and objdump reads Mach-O object files (llvm-objdump, as on macOS),
+    which the Mach-O object code tests need, else (False, the reason)"""
+    if platform.system() != "Darwin":
+        return False, "not macOS (Mach-O object files)"
+    for tool in ("c++", "objdump", "c++filt"):
+        if not shutil.which(tool):
+            return False, "%s is not available" % tool
+    try:
+        macros = subprocess.run(["c++", "-dM", "-E", "-x", "c++", os.devnull], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, universal_newlines=True).stdout
+        if "__clang__" not in macros or "__APPLE__" not in macros:
+            return False, "c++ is not Apple clang"
+    except OSError as e:
+        return False, "cannot run the toolchain: %s" % e
+    return True, ""
+
+
+MACHO_TOOLCHAIN = macho_toolchain()
+
+# llvm-objdump's output for a Mach-O object file of Apple clang 21 (arm64), as check-stack-usage.py runs it: the
+# symbol table (-t -C; no sizes, "ltmp" labels at the start of each section), the section headers (-h) and the
+# disassembly with relocations (-dr -C --no-show-raw-insn -j __text, which demangles neither the relocations nor the
+# symbols that they name, with the platform's underscore), of:
+#   int K::f(double x) { ... }               # 0x0, 0xb0 bytes
+#   int K::f(int x) { ... f((double)x) ... }  # 0xb0, calls K::f(double): OVERLOAD-CALL
+#   int K::g(double x) { ... }               # 0x160
+#   int K::g(int x) { return g((double)(x + 1)); }  # 0x1f0, a tail call: not an overload call
+#   int fw(int x, int y) { return h(x, y); }  # 0x200, only a branch: FOLDED (hidden visibility, as libqore's)
+MACHO_SYMBOLS = """
+t.cpp.o:\tfile format mach-o arm64
+
+SYMBOL TABLE:
+0000000000000000 l     F __TEXT,__text ltmp0
+0000000000000208 l     O __LD,__compact_unwind ltmp1
+0000000000000000 g     F __TEXT,__text K::f(double)
+00000000000000b0 g     F __TEXT,__text K::f(int)
+0000000000000160 g     F __TEXT,__text K::g(double)
+00000000000001f0 g     F __TEXT,__text K::g(int)
+0000000000000200 g     F __TEXT,__text .hidden fw(int, int)
+0000000000000000         *UND* h(int, int)
+0000000000000000         *UND* use(char*)
+"""
+# the same without -C: the mangled names, with the platform's underscore
+MACHO_SYMBOLS_MANGLED = """
+t.cpp.o:\tfile format mach-o arm64
+
+SYMBOL TABLE:
+0000000000000000 l     F __TEXT,__text ltmp0
+0000000000000208 l     O __LD,__compact_unwind ltmp1
+0000000000000000 g     F __TEXT,__text __ZN1K1fEd
+00000000000000b0 g     F __TEXT,__text __ZN1K1fEi
+0000000000000160 g     F __TEXT,__text __ZN1K1gEd
+00000000000001f0 g     F __TEXT,__text __ZN1K1gEi
+0000000000000200 g     F __TEXT,__text .hidden __Z2fwii
+0000000000000000         *UND* __Z1hii
+0000000000000000         *UND* __Z3usePc
+"""
+MACHO_HEADERS = """
+t.cpp.o:\tfile format mach-o arm64
+
+Sections:
+Idx Name             Size     VMA              Type
+  0 __text           00000204 0000000000000000 TEXT
+  1 __compact_unwind 00000060 0000000000000208 DATA
+"""
+MACHO_DISASSEMBLY = {
+    0x0: """
+0000000000000000 <ltmp0>:
+       0:      \tsub\tsp, sp, #0x200
+       4:      \tmov\tx0, sp
+       8:      \tbl\t0x8 <ltmp0+0x8>
+\t\t0000000000000008:  ARM64_RELOC_BRANCH26\t__Z3usePc
+       c:      \tret
+""",
+    0xb0: """
+00000000000000b0 <K::f(int)>:
+      b0:      \tsub\tsp, sp, #0x260
+      b4:      \tbl\t0xb4 <K::f(int)+0x4>
+\t\t00000000000000b4:  ARM64_RELOC_BRANCH26\t__Z3usePc
+      b8:      \tscvtf\td0, w19
+      bc:      \tbl\t0xbc <K::f(int)+0xc>
+\t\t00000000000000bc:  ARM64_RELOC_BRANCH26\t__ZN1K1fEd
+      c0:      \tret
+""",
+    0x160: """
+0000000000000160 <K::g(double)>:
+     160:      \tsub\tsp, sp, #0x200
+     164:      \tbl\t0x164 <K::g(double)+0x4>
+\t\t0000000000000164:  ARM64_RELOC_BRANCH26\t__Z3usePc
+     168:      \tret
+""",
+    0x1f0: """
+00000000000001f0 <K::g(int)>:
+     1f0:      \tadd\tw8, w0, #0x1
+     1f4:      \tscvtf\td0, w8
+     1f8:      \tb\t0x1f8 <K::g(int)+0x8>
+\t\t00000000000001f8:  ARM64_RELOC_BRANCH26\t__ZN1K1gEd
+""",
+    0x200: """
+0000000000000200 <fw(int, int)>:
+     200:      \tb\t0x200 <fw(int, int)>
+\t\t0000000000000200:  ARM64_RELOC_BRANCH26\t__Z1hii
+""",
+}
+# Apple clang's records: "file:line:mangled name", without the column
+MACHO_SU = ("t.cpp:4:_ZN1K1fEd\t544\tstatic\nt.cpp:5:_ZN1K1fEi\t656\tstatic\nt.cpp:6:_ZN1K1gEd\t544\tstatic\n"
+    "t.cpp:7:_ZN1K1gEi\t0\tstatic\nt.cpp:8:_Z2fwii\t0\tstatic\n")
+MANGLED = {"_ZN1K1fEd": "K::f(double)", "_ZN1K1fEi": "K::f(int)", "_ZN1K1gEd": "K::g(double)",
+    "_ZN1K1gEi": "K::g(int)", "_Z2fwii": "fw(int, int)", "_Z3usePc": "use(char*)", "_Z1hii": "h(int, int)"}
+
+# GNU objdump's output for the same functions in an ELF object file of GCC (aarch64): sizes in the symbol table,
+# demangled relocations
+ELF_SYMBOLS = """
+t.cpp.o:     file format elf64-littleaarch64
+
+SYMBOL TABLE:
+0000000000000000 l    df *ABS*\t0000000000000000 t.cpp
+0000000000000000 g     F .text\t00000000000000b0 K::f(double)
+00000000000000b0 g     F .text\t00000000000000b0 K::f(int)
+0000000000000160 g     F .text\t0000000000000090 K::g(double)
+00000000000001f0 g     F .text\t0000000000000010 K::g(int)
+0000000000000200 g     F .text\t0000000000000004 fw(int, int)
+0000000000000000         *UND*\t0000000000000000 use(char*)
+"""
+ELF_DISASSEMBLY = {
+    0x0: """
+0000000000000000 <K::f(double)>:
+   0:\tsub\tsp, sp, #0x200
+   4:\tbl\t0 <use(char*)>
+\t\t\t4: R_AARCH64_CALL26\tuse(char*)
+   8:\tret
+""",
+    0xb0: """
+00000000000000b0 <K::f(int)>:
+  b0:\tsub\tsp, sp, #0x260
+  b4:\tbl\t0 <use(char*)>
+\t\t\tb4: R_AARCH64_CALL26\tuse(char*)
+  b8:\tbl\t0 <K::f(double)>
+\t\t\tb8: R_AARCH64_CALL26\tK::f(double)
+  bc:\tret
+""",
+    0x160: """
+0000000000000160 <K::g(double)>:
+ 160:\tsub\tsp, sp, #0x200
+ 164:\tret
+""",
+    0x1f0: """
+00000000000001f0 <K::g(int)>:
+ 1f0:\tadd\tw8, w0, #0x1
+ 1f4:\tscvtf\td0, w8
+ 1f8:\tb\t0 <K::g(double)>
+\t\t\t1f8: R_AARCH64_JUMP26\tK::g(double)
+""",
+    0x200: """
+0000000000000200 <fw(int, int)>:
+ 200:\tb\t0 <h(int, int)>
+\t\t\t200: R_AARCH64_JUMP26\th(int, int)
+""",
+}
+ELF_SU = ("t.cpp:4:5:int K::f(double)\t544\tstatic\nt.cpp:5:5:int K::f(int)\t656\tstatic\n"
+    "t.cpp:6:5:int K::g(double)\t544\tstatic\nt.cpp:7:5:int K::g(int)\t0\tstatic\n"
+    "t.cpp:8:5:int fw(int, int)\t0\tstatic\n")
+
+
+def fake_objdump(symbols, headers, disassembly, mangled_symbols=None, calls=None):
+    """Returns a stand-in for subprocess.run that gives the output of objdump (and of c++filt for the names of
+    MANGLED) for the fixtures; the commands are appended to calls"""
+    def run(cmd, input=None, **kwargs):
+        if calls is not None:
+            calls.append(cmd)
+        if cmd[0] == "c++filt":
+            out = "\n".join(MANGLED.get(n, n) for n in input.splitlines()) + "\n"
+        elif "-t" in cmd:
+            out = symbols if "-C" in cmd or mangled_symbols is None else mangled_symbols
+        elif "-h" in cmd:
+            out = headers
+        else:
+            batch = [a for a in cmd if a.startswith("--disassemble-symbols=")]
+            if batch:
+                # the functions by their mangled names (Mach-O), with their mangled names
+                addresses = {}
+                for line in (mangled_symbols or "").splitlines():
+                    parts = line.split()
+                    if len(parts) >= 5 and parts[2] == "F":
+                        addresses[parts[-1]] = int(parts[0], 16)
+                demangled = {"_" + k: v for k, v in MANGLED.items()}
+                out = ""
+                for name in batch[0].split("=", 1)[1].split(","):
+                    text = disassembly[addresses[name]]
+                    for key, value in demangled.items():
+                        text = text.replace("<%s" % value, "<%s" % key)
+                    out += text
+            else:
+                start = int([a for a in cmd if a.startswith("--start-address=")][0].split("=")[1])
+                out = disassembly[start]
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+    return run
+
+
+class ObjectFormatTest(unittest.TestCase):
+    """The check on both object file formats, with the output of llvm-objdump (Mach-O, Apple clang) and GNU objdump
+    (ELF, GCC) for the same functions as fixtures: the symbol table, the sizes of Mach-O's functions, relocations and
+    the problems found in them"""
+
+    def check(self, su, symbols, headers, disassembly, mangled_symbols=None, calls=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "t.cpp.su").write_text(su)
+            # the object file must exist; its contents are the fixtures
+            (tmp / "t.cpp.o").write_bytes(b"")
+            fake = fake_objdump(symbols, headers, disassembly, mangled_symbols, calls)
+            with unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake), \
+                    unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/tool"):
+                frames = csu.collect_frames(tmp)
+                return {r[0]: r for r in csu.check([(f, 100000, 1) for f in ("K::f", "K::g", "fw")], frames)}, \
+                    frames
+
+    def assert_results(self, results):
+        # K::f(int) calls K::f(double): both frames are on the stack
+        self.assertEqual("OVERLOAD-CALL", results["K::f"][5][0], results["K::f"])
+        self.assertTrue(results["K::f"][5][1].startswith("K::f(int) calls K::f(double)"), results["K::f"])
+        # K::g(int) only tail-calls K::g(double), another overload: charged the larger frame, no problem
+        self.assertEqual((544, None, None), (results["K::g"][2], results["K::g"][4], results["K::g"][5]))
+        # fw only branches to h(): it runs in h's frame
+        self.assertEqual("FOLDED", results["fw"][5][0], results["fw"])
+        self.assertIn("frame of h(int, int)", results["fw"][5][1])
+
+    def test_macho(self):
+        calls = []
+        results, frames = self.check(MACHO_SU, MACHO_SYMBOLS, MACHO_HEADERS, MACHO_DISASSEMBLY, MACHO_SYMBOLS_MANGLED,
+            calls)
+        # the functions of the object file are disassembled with one run of llvm-objdump, by their mangled names
+        runs = [c for c in calls if c[0] == "objdump" and "-dr" in c]
+        self.assertEqual(1, len(runs), runs)
+        self.assertIn("--disassemble-symbols=__Z2fwii,__ZN1K1fEd,__ZN1K1fEi,__ZN1K1gEd,__ZN1K1gEi", runs[0])
+        self.assertNotIn("-C", runs[0])
+        # Apple clang's records are demangled
+        self.assertEqual(["K::f(double)", "K::f(int)", "K::g(double)", "K::g(int)", "fw(int, int)"],
+            [f[0] for f in frames])
+        self.assertEqual(["t.cpp:4", "t.cpp:5", "t.cpp:6", "t.cpp:7", "t.cpp:8"], [f[3] for f in frames])
+        self.assert_results(results)
+
+    def test_elf(self):
+        results, _ = self.check(ELF_SU, ELF_SYMBOLS, "", ELF_DISASSEMBLY)
+        self.assert_results(results)
+
+    def test_macho_symbols(self):
+        # the functions of the symbol table, not the ltmp labels; a function ends where the next symbol of its section
+        # starts, the last at the end of the section
+        syms = csu.macho_symbols(MACHO_SYMBOLS, MACHO_HEADERS, None, MACHO_SYMBOLS_MANGLED)
+        self.assertEqual([("K::f(double)", "__TEXT,__text", 0, 0xb0, "__ZN1K1fEd"),
+            ("K::f(int)", "__TEXT,__text", 0xb0, 0xb0, "__ZN1K1fEi"),
+            ("K::g(double)", "__TEXT,__text", 0x160, 0x90, "__ZN1K1gEd"),
+            ("K::g(int)", "__TEXT,__text", 0x1f0, 0x10, "__ZN1K1gEi"), ("fw(int, int)", "__TEXT,__text", 0x200, 4,
+            "__Z2fwii")], [(s.name, s.section, s.address, s.size, s.mangled) for s in syms])
+        # without the mangled names (a symbol table of another length), the functions are disassembled one by one
+        self.assertEqual([None] * 5, [s.mangled for s in csu.macho_symbols(MACHO_SYMBOLS, MACHO_HEADERS, None, "")])
+
+    def test_elf_symbols(self):
+        syms = csu.elf_symbols(ELF_SYMBOLS)
+        self.assertEqual([("K::f(double)", ".text", 0, 0xb0), ("K::f(int)", ".text", 0xb0, 0xb0),
+            ("K::g(double)", ".text", 0x160, 0x90), ("K::g(int)", ".text", 0x1f0, 0x10),
+            ("fw(int, int)", ".text", 0x200, 4)], [(s.name, s.section, s.address, s.size) for s in syms])
+
+    def test_macho_section_and_relocations(self):
+        # llvm-objdump is given the section without its segment, and the relocations' mangled names are demangled
+        calls = []
+        fake = fake_objdump(MACHO_SYMBOLS, MACHO_HEADERS, MACHO_DISASSEMBLY)
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return fake(cmd, **kwargs)
+        sym = csu.Symbol("K::f(int)", "__TEXT,__text", 0xb0, 0xb0, Path("t.cpp.o"))
+        with unittest.mock.patch.object(csu.subprocess, "run", side_effect=run), \
+                unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/tool"):
+            insns = csu.disassemble(sym, {})
+        self.assertIn(["-j", "__text"], [c[i:i + 2] for c in calls for i in range(len(c) - 1)])
+        self.assertEqual([("sub", None), ("bl", "use(char*)"), ("scvtf", None), ("bl", "K::f(double)"),
+            ("ret", None)], [(i[0], i[2]) for i in insns])
+
+    def test_demangle(self):
+        # mangled names with and without the platform's underscore; others are kept
+        with unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake_objdump("", "", {})), \
+                unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/c++filt"):
+            self.assertEqual({"_ZN1K1fEd": "K::f(double)", "__ZN1K1fEi": "K::f(int)", "main": "main"},
+                csu.demangle(["_ZN1K1fEd", "__ZN1K1fEi", "main"]))
+        # without c++filt, a mangled name is an input error; a name that needs none is not
+        with unittest.mock.patch.object(csu.shutil, "which", return_value=None):
+            self.assertEqual({"main": "main"}, csu.demangle(["main"]))
+            with self.assertRaises(csu.InputError):
+                csu.demangle(["_ZN1K1fEd"])
+
+    def test_clang_record_locations(self):
+        # Apple clang: "file:line:mangled-name"; GCC: "file:line:column:signature"
+        self.assertEqual(("_ZN1K1fEd", 544, "t.cpp:4"), csu.parse_su_line("t.cpp:4:_ZN1K1fEd\t544\tstatic"))
+        self.assertEqual(("int A::f(int)", 64, "/s/a.cpp:3:5"),
+            csu.parse_su_line("/s/a.cpp:3:5:int A::f(int)\t64\tstatic"))
+
+
+@unittest.skipUnless(*MACHO_TOOLCHAIN)
+class MachOObjectCodeTest(unittest.TestCase):
+    """Functions compiled with Apple clang -O3 for macOS (Mach-O, llvm-objdump): the check finds their frames by
+    their demangled names, and the problems that apply to Clang (Clang makes no .part clones, so SPLIT does not)"""
+
+    def check(self, source, funcs):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "t.cpp").write_text(source)
+            subprocess.run(["c++", "-O3", "-fstack-usage", "-c", "t.cpp", "-o", "t.cpp.o"], cwd=str(tmp), check=True)
+            records = {}
+            for line in (tmp / "t.cpp.su").read_text().splitlines():
+                name, size = line.split("\t")[:2]
+                records[name.split(":", 2)[2]] = int(size)
+            results = {r[0]: r for r in csu.check([(f, 100000, 1) for f in funcs], csu.collect_frames(tmp))}
+            return results, records
+
+    def test_overloads(self):
+        results, records = self.check(OVERLOAD_CPP, ["K::f", "K::g"])
+        self.assertEqual("OVERLOAD-CALL", results["K::f"][5][0] if results["K::f"][5] else None, results["K::f"])
+        # the tail call of K::g(int) reuses its frame: the larger record of the overloads is the frame
+        self.assertIsNone(results["K::g"][5], results["K::g"])
+        self.assertEqual(max(records["_ZN1K1gEi"], records["_ZN1K1gEd"]), results["K::g"][2])
+
+    def test_dynamic(self):
+        results, records = self.check(DYNAMIC_CPP, ["vla", "dyn_alloca", "fixed"])
+        self.assertEqual("DYNAMIC", results["vla"][5][0], results["vla"])
+        self.assertEqual("DYNAMIC", results["dyn_alloca"][5][0], results["dyn_alloca"])
+        self.assertIsNone(results["fixed"][5], results["fixed"])
+        self.assertEqual(records["_Z5fixedi"], results["fixed"][2])
+
+    def test_forwarding_function_is_folded(self):
+        results, _ = self.check("extern int h(int, int);\nint fw(int x, int y) { return h(x, y); }\n"
+            "int other(int x, int y) { return h(x, y) + 1; }\n", ["fw", "other"])
+        self.assertEqual("FOLDED", results["fw"][5][0] if results["fw"][5] else None, results["fw"])
+        self.assertIn("h(int, int)", results["fw"][5][1])
+        self.assertIsNone(results["other"][5], results["other"])
+
+    def test_internal_names(self):
+        # functions of an anonymous namespace and static functions, demangled from Clang's records
+        results, records = self.check(OVERLOAD_CLONE_CPP + "static int sf(int x) { char b[300]; "
+            "memset(b, x, sizeof b); use(b); return b[2]; }\nint (*psf)(int) = sf;\n", ["{anonymous}::K::f", "sf"])
+        # the records of its overloads that Clang emitted (K::f(int) can be inlined into entry())
+        anonymous = [size for name, size in records.items() if name.startswith("_ZN12_GLOBAL__N_11K1fE")]
+        self.assertTrue(anonymous, records)
+        self.assertEqual(max(anonymous), results["{anonymous}::K::f"][2])
+        self.assertEqual(records["_ZL2sfi"], results["sf"][2])
+
+
+class CalibrationTest(unittest.TestCase):
+    """Budget files per compiler major version, the targets of macOS, and the frames that a SKIPPED build prints,
+    from which --make-budgets makes a budget file"""
+
+    SETTINGS = "@compiler AppleClang\n@compiler-version %s\n@build-type Release\n@target arm64-apple-darwin\n"
+
+    def test_darwin_version_is_not_part_of_the_target(self):
+        self.assertEqual("arm64-apple-darwin", csu.normalize_target("arm64-apple-darwin27.2.0"))
+        self.assertEqual("arm64-apple-darwin", csu.normalize_target("arm64-apple-darwin"))
+        self.assertEqual("x86_64-linux-gnu", csu.normalize_target("x86_64-linux-gnu"))
+        settings, _ = csu.parse_budgets(self.SETTINGS % "21.0.0" + "100 f\n")
+        self.assertIsNone(csu.calibration_mismatch(settings, {"compiler": "AppleClang", "compiler-version":
+            "21.0.0.21000401", "build-type": "release", "target": "arm64-apple-darwin24.6.0"}))
+
+    def test_budget_file_of_the_compiler_major_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "stack-usage-budgets-arm64-apple-darwin-clang17.txt").write_text(self.SETTINGS % "17.0.0" + "1 f\n")
+            (tmp / "stack-usage-budgets-arm64-apple-darwin-clang21.txt").write_text(self.SETTINGS % "21.0.0" + "1 f\n")
+            for version, name in (("17.0.0.17000013", "clang17"), ("21.0.0.21000401", "clang21"),
+                    # no file for the version: the first of the target, which is reported as not calibrated for it
+                    ("22.1.0", "clang17")):
+                path = csu.select_budgets("arm64-apple-darwin25.1.0", tmp, "AppleClang", version)
+                self.assertEqual("stack-usage-budgets-arm64-apple-darwin-%s.txt" % name, path.name, version)
+            self.assertEqual(csu.DEFAULT_BUDGETS, csu.select_budgets("x86_64-apple-darwin25.1.0", tmp, "AppleClang",
+                "21.0.0"))
+
+    def test_margin(self):
+        # about 5% in steps of 16 bytes, at least 32 bytes; 160 bytes for QoreIRInterpreter::execute
+        for frame, expected in ((0, 32), (416, 32), (640, 32), (656, 48), (768, 48), (992, 64), (1600, 80)):
+            self.assertEqual(expected, csu.margin("f", frame), frame)
+        self.assertEqual(160, csu.margin("QoreIRInterpreter::execute", 3488))
+
+    def test_skipped_build_prints_frames_for_a_budget_file(self):
+        su = "/src/lib/x.cpp:1:_Z1fi\t400\tstatic\n/src/lib/x.cpp:2:_Z1gi\t1000\tstatic\n"
+        with build_dir(su, compiler="AppleClang", version="17.0.0.17000013", target="arm64-apple-darwin24.6.0",
+                hardening="__SSP__=1") as d:
+            budgets = write_budgets(d, "100 f\n100 g\n", self.SETTINGS % "21.0.0")
+            with unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake_objdump("", "", {})), \
+                    unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/c++filt"), \
+                    unittest.mock.patch.dict(MANGLED, {"_Z1fi": "f(int)", "_Z1gi": "g(int)"}):
+                rc, out, err = run(["--budgets", budgets, str(d)])
+            # skipped, with the reason, and the frames of this compiler
+            self.assertEqual(0, rc, out + err)
+            self.assertIn("stack usage: SKIPPED: the budgets are not calibrated for this build: the budgets are for "
+                "AppleClang 21 (21.0.0), the build's compiler is AppleClang 17.0.0.17000013", out)
+            self.assertIn("--make-budgets <this log> > tools/stack-usage-budgets-arm64-apple-darwin-clang17.txt", out)
+            self.assertIn("stack-usage-frame: @compiler-version 17.0.0.17000013\n", out)
+            self.assertIn("stack-usage-frame: @target arm64-apple-darwin\n", out)
+            self.assertIn("stack-usage-frame: 400 f\nstack-usage-frame: 1000 g\n", out)
+            # a CI job's log, whose lines have a prefix of their own
+            log = "".join("2026-12-10T12:57:20.585359Z 01O " + line + "\n" for line in out.splitlines())
+            made = csu.make_budgets(log)
+            settings, made_budgets = csu.parse_budgets(made)
+            self.assertEqual(("AppleClang", "17.0.0.17000013", "arm64-apple-darwin", "__SSP__=1"),
+                (settings["compiler"], settings["compiler-version"], settings["target"], settings["hardening"]))
+            self.assertEqual([("f", 432), ("g", 1064)], [(b[0], b[1]) for b in made_budgets])
+            # the build passes the budget file made from its frames
+            path = Path(d) / "made.txt"
+            path.write_text(made)
+            with unittest.mock.patch.object(csu.subprocess, "run", side_effect=fake_objdump("", "", {})), \
+                    unittest.mock.patch.object(csu.shutil, "which", return_value="/usr/bin/c++filt"), \
+                    unittest.mock.patch.dict(MANGLED, {"_Z1fi": "f(int)", "_Z1gi": "g(int)"}):
+                rc, out, err = run(["--budgets", str(path), str(d)])
+            self.assertEqual(0, rc, out + err)
+            self.assertIn("stack usage: OK: 2 function(s) within budget", out)
+            self.assertNotIn("stack-usage-frame: ", out)
+
+    def test_frames_option_and_calibrated_build(self):
+        with build_dir(CLANG_SU, compiler="AppleClang", version="21.0.0", target="arm64-apple-darwin27.2.0") as d:
+            budgets = write_budgets(d, "600 UserVariantBase::eval\n", self.SETTINGS % "21.0.0")
+            rc, out, _ = run(["--budgets", budgets, "--frames", str(d)])
+            self.assertEqual(0, rc, out)
+            self.assertIn("stack-usage-frame: 512 UserVariantBase::eval\n", out)
+            self.assertIn("OK       UserVariantBase::eval", out)
+
+    def test_skip_exit_code_and_unprintable_frames(self):
+        # a skipped build exits with --skip-exit-code (CI's suites take 77 as skipped); without object files, which
+        # the frames need, it is skipped all the same, with a note, as before the frames were printed
+        su = "/src/lib/x.cpp:1:5:int f(int)\t400\tstatic\n"
+        with build_dir(su, compiler="AppleClang", version="17.0.0", target="arm64-apple-darwin24.6.0") as d:
+            budgets = write_budgets(d, "100 f\n", self.SETTINGS % "21.0.0")
+            rc, out, _ = run(["--budgets", budgets, "--skip-exit-code", "77", str(d)])
+            self.assertEqual(77, rc, out)
+            self.assertIn("stack-usage-frame: 400 f\n", out)
+            rc, out, err = run(["--budgets", budgets, "--skip-exit-code", "77", str(d)], allow_no_symbols=False)
+            self.assertEqual(77, rc, out + err)
+            self.assertIn("SKIPPED", out)
+            self.assertIn("the frames of this build are not printed", out)
+            self.assertNotIn("stack-usage-frame: 400", out)
+        with build_dir(su, build_type="Debug") as d:
+            rc, out, _ = run(["--skip-exit-code", "77", str(d)])
+            self.assertEqual(77, rc, out)
+            self.assertIn("SKIPPED: not a Release build", out)
+        # a calibrated build that passes exits with 0, one over its budget with 1, and an input error with 2, whatever
+        # the skip status
+        with build_dir(CLANG_SU, compiler="AppleClang", version="21.0.0", target="arm64-apple-darwin27.2.0") as d:
+            budgets = write_budgets(d, "600 UserVariantBase::eval\n", self.SETTINGS % "21.0.0")
+            rc, out, _ = run(["--budgets", budgets, "--skip-exit-code", "77", str(d)])
+            self.assertEqual(0, rc, out)
+            over = write_budgets(d, "100 UserVariantBase::eval\n", self.SETTINGS % "21.0.0")
+            rc, out, _ = run(["--budgets", over, "--skip-exit-code", "77", str(d)])
+            self.assertEqual(1, rc, out)
+            self.assertIn("OVER", out)
+            rc, _, err = run(["--budgets", str(Path(d) / "no-such-file.txt"), "--skip-exit-code", "77", str(d)])
+            self.assertEqual(2, rc, err)
+        # the skip status cannot be that of a failed check or an input error
+        for bad in ("1", "2", "256", "-1", "x"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit, msg=bad):
+                    csu.main(["--skip-exit-code", bad, "."])
+        for good in ("0", "3", "77", "255"):
+            self.assertEqual(int(good), csu.skip_exit_code(good))
+
+    def test_make_budgets_duplicate_blocks(self):
+        block = ("stack-usage-frame: @compiler AppleClang\nstack-usage-frame: @build-type Release\n"
+            "stack-usage-frame: @target arm64-apple-darwin\nstack-usage-frame: 400 f\n")
+        # the same block twice is taken once
+        settings, budgets = csu.parse_budgets(csu.make_budgets(block + "other log line\n" + block))
+        self.assertEqual([("f", 432)], [(b[0], b[1]) for b in budgets])
+        # different blocks are refused, counted once each
+        with self.assertRaisesRegex(csu.InputError, "2 different frame blocks"):
+            csu.make_budgets(block + block.replace("400 f", "500 f") + block)
+
+    def test_make_budgets_errors(self):
+        with self.assertRaises(csu.InputError):
+            csu.make_budgets("no frames here\n")
+        with self.assertRaises(csu.InputError):
+            csu.make_budgets("stack-usage-frame: @compiler AppleClang\nstack-usage-frame: @build-type Release\n"
+                "stack-usage-frame: @target arm64-apple-darwin\nstack-usage-frame: # MISSING f\n")
+        # the command line: a log without frames is an input error
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "job.log"
+            log.write_text("nothing\n")
+            rc, _, err = run(["--make-budgets", str(log)], allow_no_symbols=False)
+            self.assertEqual(2, rc)
+            self.assertIn("no \"stack-usage-frame:\" lines found", err)
 
 
 if __name__ == "__main__":

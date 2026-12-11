@@ -33,14 +33,14 @@
 # enable all warnings
 
 %requires Util
-%requires HttpServerUtil >= 1.0
+%requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires(reexport) Logger
 %requires reflection
 
 module RestHandler {
-    version = "1.6.8";
+    version = "1.7";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -273,11 +273,14 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
     call either setter: they refuse restricted callers.
     The query parameters that the handler's trusted authenticator declares as credentials of the platform
     (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()")
-    are removed from the paths of the request, and one rule applies to the values that the handler gives a REST class
-    that gets the request filtered: no argument and no field of a body that is a hash has a declared name (compared
-    without regard to case), whatever it came from (the query, the path or the message body, also one read after
-    the dispatch); the message body as received (\c orig-request-body) is not rewritten.  A schema validator of a
-    restricted %Program is hosted code as the REST classes are: it parses the request without its credentials.
+    are removed from the paths of the request, and from the arguments that the handler gives a REST class that gets
+    the request filtered: an argument that came from a query parameter of a declared name (compared without regard
+    to case) is not given, and neither is it in the \c body of a request without a message body, whose body is its
+    arguments.  A declared name is a query parameter: the message body is never rewritten (\c body,
+    \c orig-request-body, also for a body read after the dispatch), and a field of a body that is a hash is given in
+    the arguments also when it has a declared name, with the value of the body where the query parameter of that
+    name was withheld (an argument of the path of that name is not given then).  A schema validator of a restricted
+    %Program is hosted code as the REST classes are: it parses the request without its credentials.
     The filter applies to the REST classes that the base class dispatches; a handler class of restricted code that
     overrides @ref RestHandler::RestHandler::handleRequest() "handleRequest()" gets what the HTTP server gives it.  The
     trusted code of a subclass of the REST handler gets the raw request with
@@ -482,6 +485,15 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
+    @section rh_1_7 RestHandler v1.7
+    - a REST class of restricted code gets no argument from a query parameter that the handler's trusted authenticator
+      declares as a credential of the platform; the message body and its fields are given unchanged (see
+      @ref rest_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
+      where an argument came from is decided with the query that the handler parsed the arguments from, also when
+      the handler filters the requests of all its classes (setFilterRequests()) and for
+      @ref RestHandler::RestHandler::handleExternalRequest() "handleExternalRequest()" with the context of another
+      request
+
     @section rh_1_6_8 RestHandler v1.6.8
     - chunked requests with an unsupported \c Content-Encoding (\c HTTP-UNSUPPORTED-CONTENT-ENCODING) are now answered
       with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
@@ -677,6 +689,15 @@ Content-Length: 16
     body reader of the request from here
 */
 thread_local *list<*HttpServer::Http1BodyReader> rest_body_readers;
+
+#! The names of the arguments that REST handlers parsed from the query of the request target of the requests that
+#! they dispatch on the thread, the innermost last (qore#9161)
+/** Not public: recorded where a handler parses the arguments (RestHandler::handleRequest() from the request target,
+    RestHandler::handleExternalRequest() from its \c path argument), so that getRestClassArgs() decides where an
+    argument came from with the query that the arguments were parsed from, never with a request context, which can
+    be filtered already or come from another request
+*/
+thread_local *list<hash<auto>> rest_query_args;
 
 #! the RestHandler namespace contains all the objects in the RestHandler module
 public namespace RestHandler {
@@ -1268,7 +1289,7 @@ public namespace RestHandler {
                 }
                 bool filtered = rh.filtersRequestsFor(cls);
                 return cls.handleRequest(listener, rh, s, cl, mn, filtered ? rh.getRestClassContext(cx) : cx,
-                    filtered ? rh.getRestClassArgs(args) : args);
+                    filtered ? rh.getRestClassArgs(cx, args) : args);
             }
             if (rh.isLogDebugEnabled()) {
                 rh.logDebug("REST DBG: class %y: dispatching method %y args: %s", name(), mn,
@@ -1308,13 +1329,11 @@ public namespace RestHandler {
             if (err) {
                 return err;
             }
-            # reflect the body in the arguments if it is a hash
+            # reflect the body in the arguments if it is a hash; a declared credential name is a query parameter, so
+            # the body is given as received (qore#9161)
             if (cx.body.typeCode() == NT_HASH) {
                 map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
             }
-            # a REST class that gets the request filtered gets no argument and no body field with the name of a
-            # declared credential, also from a body read after dispatching (qore#9161)
-            rh.withholdLateBodyArgs(self, \cx, \ah);
         }
 
         #! this method is called to dispatch streamed requests on the given object
@@ -1342,13 +1361,10 @@ public namespace RestHandler {
                                 if (err) {
                                     return err;
                                 }
-                                # reflect the body in the arguments if it is a hash
+                                # reflect the body in the arguments if it is a hash (see readBodyWhole())
                                 if (cx.body.typeCode() == NT_HASH) {
                                     map ah{$1} = cx.body{$1}, keys cx.body, !exists ah{$1};
                                 }
-                                # see readBodyWhole(): no declared credential name from a body read after
-                                # dispatching (qore#9161)
-                                rh.withholdLateBodyArgs(self, \cx, \ah);
                             }
                         } else if (*HttpServer::Http1BodyReader body_reader = rest_body_readers
                                 ? rest_body_readers.last() : NOTHING) {
@@ -1795,6 +1811,12 @@ public namespace RestHandler {
             if (body)
                 map args.$1 = body.$1, keys body, !exists args.$1;
 
+            # the names of the arguments parsed from the query of the path argument, which getRestClassArgs() withholds
+            # if they are declared; never the query of the caller's context, which can be another request's
+            # (qore#9161)
+            push rest_query_args, {"handler": self, "names": RestHandler::getQueryNames(ah.params)};
+            on_exit pop rest_query_args;
+
             # make method name
             string mn;
 
@@ -1880,7 +1902,7 @@ public namespace RestHandler {
 
             bool filtered = filtersRequestsFor(rcls);
             hash<HttpHandlerResponseInfo> rv = rcls.handleRequest(listener, self, s, cl, mn,
-                filtered ? getRestClassContext(rcx) : rcx, filtered ? getRestClassArgs(args) : args);
+                filtered ? getRestClassContext(rcx) : rcx, filtered ? getRestClassArgs(rcx, args) : args);
             if (rv.code < 200 || rv.code >= 300)
                 throw "REST-ERROR", rv.body, rv.code;
             return rv.body;
@@ -2085,6 +2107,9 @@ public namespace RestHandler {
                 # credentials of the request, with the keys that this handler adds (qore#6843; see
                 # @ref rest_request_credentials), and so do all of them if the handler asks for it; the HTTP
                 # server's dispatch makes the raw request current
+                # the names of the arguments parsed from the query of the request target (qore#9161)
+                push rest_query_args, {"handler": self, "names": RestHandler::getQueryNames(ah.params)};
+                on_exit pop rest_query_args;
                 hash<auto> rcx = filtersRequestsFor() ? getRestClassContext(cx) : cx;
                 # the server's body reader of an HTTP/1.x request is read by the code of this module only
                 push rest_body_readers, cx."header-info".body_reader;
@@ -2243,56 +2268,84 @@ public namespace RestHandler {
                 }
             }
             foreach string key in (rest_context_keys) {
-                if (cx.hasKey(key) && !rcx.hasKey(key) && !inlist(key, AbstractStreamRequest::ServerContextKeys)
-                        && !AbstractHttpRequestHandler::holdsObjectOrCode(cx{key})) {
+                if (cx.hasKey(key) && !rcx.hasKey(key) && !AbstractStreamRequest::isServerValue(key, cx{key})) {
                     rcx{key} = cx{key};
                 }
             }
             rcx.hdr = filtered.hdr;
-            # the body, also a request's arguments as its body, has no field with the name of a declared credential, as
-            # the arguments (see getRestClassArgs(); qore#9161)
-            if (rcx.body.typeCode() == NT_HASH) {
-                rcx.body = getRestClassArgs(rcx.body);
+            # a request without a message body has its arguments as its body: without the arguments from the query
+            # parameters that carry the credentials of the platform, as the arguments; a message body is given as
+            # received (see getRestClassArgs(); qore#9161)
+            if (!RestHandler::hasReceivedBody(cx) && rcx.body.typeCode() == NT_HASH) {
+                rcx.body = getRestClassArgs(cx, rcx.body);
             }
             return rcx;
         }
 
-        #! Removes the declared credential names from the body and the arguments of a REST class that gets the
-        #! request filtered, after a body was read after dispatching (qore#9161)
-        /** @param cls the REST class that gets the request
-            @param cx the request context of the REST class, whose body is updated
-            @param ah the arguments of the REST class, updated
-
-            @since RestHandler 1.6.8
-        */
-        final withholdLateBodyArgs(object cls, reference<hash<auto>> cx, reference<*hash<auto>> ah) {
-            if (!filtersRequestsFor(cls)) {
-                return;
-            }
-            if (cx.body.typeCode() == NT_HASH) {
-                cx.body = getRestClassArgs(cx.body);
-            }
-            ah = getRestClassArgs(ah);
-        }
-
         #! Returns the arguments that a REST class gets when the request is filtered for its code
-        /** Without the arguments whose names are those of the query parameters that the trusted authenticators of the
-            handler declared as credentials of the platform
+        /** Without the arguments that came from the query parameters that the trusted authenticators of the handler
+            declared as credentials of the platform
             (@ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"),
-            compared without regard to case, as the request filter removes them from the paths of the request; an
-            argument of the same name from the message body or the path is not given either, and neither is a field of
-            the name in the body of the request context (see @ref rest_request_credentials)
+            compared without regard to case, as the request filter removes them from the paths of the request (see
+            @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "withholdQueryOriginArguments()").
+            A declared name is a query parameter, never a field of the message body: an argument of a declared name
+            that the query does not have is given, and where a query parameter is withheld, a field of that name of
+            a message body that is a hash is given in its place (see @ref rest_request_credentials).
 
+            Where an argument came from is decided with the names of the arguments that this handler parsed from the
+            query, which handleRequest() records from the request target and handleExternalRequest() from its
+            \c path argument, while they dispatch the request on the thread; never with a request context, which can
+            be filtered already (setFilterRequests()) or come from another request.  Called outside such a dispatch,
+            every argument of a declared name is withheld (fails closed).
+
+            @param cx the request context of the REST handler: its \c body is the message body
             @param args the arguments of the REST call
 
             @return the arguments that the REST class gets
 
             @throw HTTP-AUTHENTICATOR-ERROR the declaration of the authenticator cannot be read
 
-            @since RestHandler 1.6.8
+            @since RestHandler 1.7
         */
-        final *hash<auto> getRestClassArgs(*hash<auto> args) {
-            return withholdQueryArguments(args);
+        #! returns the names of the arguments parsed from a query (qore#9161)
+        private:internal static hash<string, bool> getQueryNames(auto params) {
+            hash<string, bool> rv = {};
+            if (params.typeCode() == NT_HASH) {
+                map rv{$1} = True, keys params;
+            }
+            return rv;
+        }
+
+        final *hash<auto> getRestClassArgs(hash<auto> cx, *hash<auto> args) {
+            # the names of the arguments that this handler parsed from the query of the request that it dispatches on
+            # this thread; none outside its dispatch: every argument of a declared name is withheld (fails closed)
+            *hash<string, bool> query_names;
+            for (int i = rest_query_args.size() - 1; i >= 0; --i) {
+                if (rest_query_args[i].handler === self) {
+                    query_names = rest_query_args[i].names;
+                    break;
+                }
+            }
+            *hash<auto> rv = withholdQueryOriginArguments(query_names, args);
+            # a field of the message body has the value where the query parameter of its name was withheld, as the
+            # arguments without that parameter would have it
+            if (rv.size() != args.size() && RestHandler::hasReceivedBody(cx) && cx.body.typeCode() == NT_HASH) {
+                foreach string key in (keys args) {
+                    if (!rv.hasKey(key) && cx.body.hasKey(key)) {
+                        rv{key} = cx.body{key};
+                    }
+                }
+            }
+            return rv;
+        }
+
+        #! Returns True if the body of the request context is a message body, False if it is the arguments of a
+        #! request without one (as the server's dispatch sets it)
+        /** The server's dispatch sets \c orig-request-body, with no value for a request without a message body; a
+            context without the key (handleExternalRequest()) has the body that its caller gave
+        */
+        private:internal static bool hasReceivedBody(hash<auto> cx) {
+            return !cx.hasKey("orig-request-body") || exists cx."orig-request-body";
         }
 
         #! Sets more keys of the request context that the REST classes get
@@ -2369,7 +2422,7 @@ public namespace RestHandler {
             }
             bool filtered = filtersRequestsFor(rcls);
             return rcls.handleRequest(listener, self, s, class_list, method_name,
-                filtered ? getRestClassContext(cx) : cx, filtered ? getRestClassArgs(args) : args);
+                filtered ? getRestClassContext(cx) : cx, filtered ? getRestClassArgs(cx, args) : args);
         }
 
         #! method that determines how exceptions handling REST requests are returned

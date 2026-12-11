@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes started with their own execution modes
+# test-platform: macos - binary test modules, AOT module loading and the JIT code of calls through call references
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "uncontrolledprobe" test module (uncontrolledprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires uncontrolledprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class UncontrolledApiDeclaredClassRefsTest
+
+#! Tests that a restriction class that a library module declares does not lift the class that the caller of its code
+#! imposes through the call references that the module's code creates (qore#7832)
+/** A library module that declares \c UNCONTROLLED_API and \c EXTERNAL_PROCESS (\c RefDecl) and one that declares
+    only \c UNCONTROLLED_API (\c RefCtl, the control) create call references to the uncontrolled API of the
+    \c uncontrolledprobe module while they run for a sandboxed caller restricted with \c PO_NO_EXTERNAL_PROCESS; the
+    host then calls the references: directly, in a background thread, and through the module's own code that the host
+    calls without restrictions.  A reference records the restrictions of the code that created it, and the declaration
+    of the class relieves the module's own code of the domain, not of the restriction class of the uncontrolled APIs
+    that it calls: each case gives the same result for both modules.
+
+    Each case runs with the source modules and with the modules AOT-compiled with \c -O0 and \c -O3, in the default
+    execution mode and in every execution mode, with a sandbox that trusts uncontrolled APIs and one that refuses them.
+*/
+class UncontrolledApiDeclaredClassRefsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+
+        #! holds the modules and scripts
+        TmpDir tmp("qore-uncontrolled-declared-class-refs-");
+
+        #! the directory with the source modules
+        string src_dir;
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+
+        #! the modules: name -> the domains in the module header
+        const Modules = {
+            "RefDecl": "UNCONTROLLED_API,EXTERNAL_PROCESS",
+            "RefCtl": "UNCONTROLLED_API",
+        };
+
+        #! the cases whose result is refused for the control module with a trusting sandbox: the uncontrolled API of a
+        #! probe module that enforces no restriction class, called through a reference that the module's code created
+        const RefusedCases = ("method", "static", "thread", "module-later");
+
+        #! the output of the driver: both modules give the same result in every case; a closure that the module
+        #! returns runs its own code, which the host calls without restrictions, for both
+        const ExpectedOutput = "method-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+static-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+closure-trusting: ctl=42 decl=42
+thread-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+module-later-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+method-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+static-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+closure-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+thread-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+module-later-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+";
+    }
+
+    constructor() : QUnit::Test("UncontrolledApiDeclaredClassRefsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+        foreach hash<auto> i in (Modules.pairIterator()) {
+            writeFile(src_dir + "/" + i.key + ".qm", moduleCode(i.key, i.value));
+        }
+
+        addTestCase("call references of a declaring library module", \refTest());
+        set_return_value(main());
+    }
+
+    refTest() {
+        string script = writeFile(tmp.path + "/driver.q", driverScript());
+        compileModules("O0");
+        compileModules("O3");
+        # every mode, the source and the AOT modules give the same results
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(src_dir, script, mode));
+            assertEq(ExpectedOutput, r.out, sprintf("source modules, %s (stderr: %s)", mode, r.stderr));
+            assertEq("", r.stderr, sprintf("source modules, %s: stderr", mode));
+            checkOutput(r.out, "source modules, " + mode);
+            foreach hash<auto> i in (qmod_dirs.pairIterator()) {
+                r = ExecModeHarness::run_command(command(i.value, script, mode));
+                assertEq(ExpectedOutput, r.out, sprintf("AOT modules -%s, %s (stderr: %s)", i.key, mode, r.stderr));
+                assertEq("", r.stderr, sprintf("AOT modules -%s, %s: stderr", i.key, mode));
+                assertEq((), r.loader_warnings, sprintf("AOT modules -%s, %s: loader warnings", i.key, mode));
+            }
+        }
+    }
+
+    #! checks the output of the driver: each case gives the same result for both modules
+    private checkOutput(string out, string label) {
+        list<string> lines = select (out =~ x/^(.*)$/mg), $1 != "";
+        # 5 cases with 2 sandboxes
+        assertEq(10, lines.size(), label + ": cases: " + out);
+        hash<string, list<string>> res;
+        foreach string line in (lines) {
+            *list<*string> m = (line =~ x/^([a-z-]+): ctl=(.*) decl=(.*)$/);
+            if (!m) {
+                fail(sprintf("%s: unexpected line: %y", label, line));
+                continue;
+            }
+            res{m[0]} = (m[1], m[2]);
+        }
+        foreach hash<auto> i in (res.pairIterator()) {
+            assertEq(i.value[0], i.value[1], sprintf("%s: %s: a declared restriction class does not lift the "
+                "caller's", label, i.key));
+        }
+        # the control: the reference records the class of its creator's caller with a trusting sandbox
+        foreach string c in (RefusedCases) {
+            assertEq("\"INVALID-FUNCTION-ACCESS\"", res{c + "-trusting"}[0], sprintf("%s: %s: control refused", label,
+                c));
+            assertEq("\"INVALID-FUNCTION-ACCESS\"", res{c + "-trusting"}[1], sprintf("%s: %s: declaring module "
+                "refused", label, c));
+        }
+        # a refusing sandbox refuses uncontrolled APIs for both
+        foreach string c in (RefusedCases) {
+            assertRegex("^\"[A-Z-]+\"$", res{c + "-refusing"}[1], sprintf("%s: %s: refusing sandbox", label, c));
+        }
+    }
+
+    #! writes \a text to \a path and returns the path
+    private string writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        return path;
+    }
+
+    #! a library module (found in the module path) that declares \a domains in its header
+    private string moduleCode(string name, string domains) {
+        return sprintf("%%modern
+%%requires uncontrolledprobe
+
+module %s {
+    version = \"1.0\";
+    desc = \"a module for uncontrolled-api-declared-class-refs.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    domains = \"%s\";
+}
+
+public namespace %s {
+# a reference to the uncontrolled API method of an object that the caller lends
+public code sub method_ref(object o) {
+    return \\o.value();
+}
+
+# a reference to an uncontrolled API static method
+public code sub static_ref() {
+    return \\UncontrolledProbe::Probe::staticWithDefault();
+}
+
+# a closure of the module that calls the uncontrolled API method of an object that the caller lends
+public code sub closure(object o) {
+    return auto sub () { return o.value(); };
+}
+
+# calls a reference for the code that calls the module
+public auto sub call_later(code c) {
+    return c();
+}
+}
+", name, domains, name);
+    }
+
+    #! the driver: the host, with the execution mode of the restricted Programs given as the first argument
+    private string driverScript() {
+        return "%modern
+%requires uncontrolledprobe
+%requires RefDecl
+%requires RefCtl
+
+hash<string, ExecMode> modes = {\"ast\": EM_AST, \"ir\": EM_IR, \"jit\": EM_JIT, \"tiered\": EM_TIERED};
+*string mode = ARGV[0];
+
+auto sub run(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# runs the reference in a background thread of the host
+auto sub run_thread(code c) {
+    Queue q();
+    background q.push(run(c));
+    return q.get();
+}
+
+# a probe of the host, which it lends to the sandboxed caller's code
+UncontrolledProbe::Probe lent();
+
+foreach string sb in ((\"trusting\", \"refusing\")) {
+    SandboxManager sm();
+    if (sb == \"trusting\") {
+        sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+    }
+    # the sandboxed caller, restricted from external processes, whose calls of the modules' code create the references
+    Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+    if (mode && modes{mode}) {
+        p.setExecMode(modes{mode});
+    }
+    p.setSandboxManager(sm);
+    p.parse(\"%requires RefDecl
+%requires RefCtl
+code sub method_ref(string m, object o) { return m == 'decl' ? RefDecl::method_ref(o) : RefCtl::method_ref(o); }
+code sub static_ref(string m) { return m == 'decl' ? RefDecl::static_ref() : RefCtl::static_ref(); }
+code sub closure(string m, object o) { return m == 'decl' ? RefDecl::closure(o) : RefCtl::closure(o); }
+\", \"sandboxed-caller\");
+
+    hash<string, code> cases = {
+        # the host calls the reference
+        \"method\": auto sub (string m) { return run(p.callFunction(\"method_ref\", m, lent)); },
+        \"static\": auto sub (string m) { return run(p.callFunction(\"static_ref\", m)); },
+        \"closure\": auto sub (string m) { return run(p.callFunction(\"closure\", m, lent)); },
+        # the host calls the reference in another thread
+        \"thread\": auto sub (string m) { return run_thread(p.callFunction(\"method_ref\", m, lent)); },
+        # the module's own code calls the reference when the host, which has no restrictions, calls it
+        \"module-later\": auto sub (string m) {
+            code c = p.callFunction(\"method_ref\", m, lent);
+            return run(auto sub () { return m == \"decl\" ? RefDecl::call_later(c) : RefCtl::call_later(c); });
+        },
+    };
+    foreach hash<auto> i in (cases.pairIterator()) {
+        printf(\"%s-%s: ctl=%y decl=%y\\n\", i.key, sb, run(auto sub () { return i.value(\"ctl\"); }),
+            run(auto sub () { return i.value(\"decl\"); }));
+    }
+}
+";
+    }
+
+    #! the module path of a child: \\a dir with the modules, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the modules with the given optimization level
+    private compileModules(string opt) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string name in (keys Modules) {
+            string qmod = qmod_dirs{opt} + "/" + name + ".qmod";
+            if (is_file(qmod)) {
+                continue;
+            }
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", libqore_dir,
+                libqore_dir, libqore_dir, modulePath(src_dir), qcc_bin, opt, qmod, src_dir + "/" + name + ".qm"));
+            assertTrue(is_file(qmod), sprintf("compiled %s.qmod -%s: %s%s", name, opt, r.out, r.stderr));
+        }
+    }
+
+    #! the command running \\a script in \\a mode (the default execution mode if \\c "default") with the modules in
+    #! \\a dir
+    private string command(string dir, string script, string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, script, mode);
+    }
+}

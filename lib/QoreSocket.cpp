@@ -57,6 +57,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreSSLCertificate.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/Transform.h>
 
@@ -328,7 +329,7 @@ bool qore_find_http_media_type_param(const char* content_type, const char* name,
         while (*p && *p != ';') {
             ++p;
         }
-        if (pname_len == name_len && !strncasecmp(pname, name, name_len)) {
+        if (pname_len == name_len && !qore_ascii_strncasecmp(pname, name, name_len)) {
             param.value = std::move(value);
             param.begin = begin - content_type;
             param.end = p - content_type;
@@ -4797,8 +4798,10 @@ static int qore_socket_exec_send_http_message(QoreSocket* s, QoreHashNode* info,
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -4842,8 +4845,10 @@ static int qore_socket_exec_send_http_response(QoreSocket* s, QoreHashNode* info
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -4879,8 +4884,10 @@ static int qore_socket_exec_send_http_chunked_headers(QoreSocket* s, QoreHashNod
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -6933,6 +6940,138 @@ X509* SSLSocketHelper::getPeerCertificate() const {
     return SSL_get_peer_certificate(ssl);
 }
 
+BinaryNode* SSLSocketHelper::exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+        ExceptionSink* xsink) const {
+    return qore_tls_export_keying_material(ssl, args, mname, xsink);
+}
+
+// the labels of the PRF of TLS 1.2 and earlier, which an exporter must not use (RFC 5705 section 4: "Labels here
+// have the same definition as in TLS"; RFC 5246 section 5, RFC 7627 section 4); compared without case, so that no
+// spelling of them is accepted
+static constexpr const char* qore_tls_exporter_reserved_labels[] = {
+    "client finished",
+    "server finished",
+    "master secret",
+    "extended master secret",
+    "key expansion",
+};
+
+int QoreTlsExporterArgs::set(const char* mname, const QoreStringNode* n_label, int64_t n_length,
+        const BinaryNode* n_context, ExceptionSink* xsink) {
+    if (n_length < 1 || n_length > static_cast<int64_t>(QORE_TLS_EXPORTER_MAX_LENGTH)) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): invalid length %lld: the length of an exporter value "
+            "must be from 1 to %d bytes", mname, static_cast<long long>(n_length),
+            static_cast<int>(QORE_TLS_EXPORTER_MAX_LENGTH));
+        return -1;
+    }
+    if (!n_label || n_label->empty()) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label of an exporter value must not be empty",
+            mname);
+        return -1;
+    }
+    // the label is the bytes of its ASCII characters whatever the encoding of the string (TLS labels are ASCII);
+    // a string in an encoding that is not ASCII-compatible (UTF-16, EBCDIC) is converted first, so that its bytes
+    // are not taken for those of another label
+    TempEncodingHelper u_label(n_label, QCS_UTF8, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (u_label->size() > QORE_TLS_EXPORTER_MAX_LABEL) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label of an exporter value is %lld bytes long; "
+            "the maximum is %d bytes", mname, static_cast<long long>(u_label->size()),
+            static_cast<int>(QORE_TLS_EXPORTER_MAX_LABEL));
+        return -1;
+    }
+    const char* p = u_label->c_str();
+    for (size_t i = 0, e = u_label->size(); i < e; ++i) {
+        unsigned char c = static_cast<unsigned char>(p[i]);
+        if (c < 0x20 || c > 0x7e) {
+            xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label of an exporter value must consist of "
+                "printable ASCII characters; byte %lld is 0x%02x", mname, static_cast<long long>(i),
+                static_cast<unsigned>(c));
+            return -1;
+        }
+    }
+    // TLS 1.2 and earlier compare each reserved label with the start of label + client random + server random
+    // (RFC 5705 section 4): a label that begins with a reserved label always collides, and a label that is the
+    // beginning of a reserved label collides when the random values happen to continue it; both are refused with
+    // every TLS version, so that whether a label is accepted depends neither on the version nor on chance
+    size_t label_len = u_label->size();
+    for (const char* reserved : qore_tls_exporter_reserved_labels) {
+        size_t reserved_len = strlen(reserved);
+        if (!strncasecmp(p, reserved, label_len < reserved_len ? label_len : reserved_len)) {
+            xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the label '%s' %s the reserved label '%s': TLS "
+                "uses it to derive its own keys (RFC 5705 section 4)", mname, p,
+                label_len < reserved_len ? "is the beginning of" : "begins with", reserved);
+            return -1;
+        }
+    }
+    if (n_context && n_context->size() > QORE_TLS_EXPORTER_MAX_CONTEXT) {
+        xsink->raiseException("TLS-EXPORTER-ARG-ERROR", "%s(): the context of an exporter value is %lld bytes long; "
+            "the maximum is %d bytes (RFC 5705 section 4)", mname, static_cast<long long>(n_context->size()),
+            static_cast<int>(QORE_TLS_EXPORTER_MAX_CONTEXT));
+        return -1;
+    }
+
+    label.assign(p, u_label->size());
+    length = static_cast<size_t>(n_length);
+    has_context = static_cast<bool>(n_context);
+    if (n_context) {
+        context.assign(static_cast<const char*>(n_context->getPtr()), n_context->size());
+    } else {
+        context.clear();
+    }
+    return 0;
+}
+
+BinaryNode* qore_tls_export_keying_material(SSL* ssl, const QoreTlsExporterArgs& args, const char* mname,
+        ExceptionSink* xsink) {
+    assert(args.length > 0 && args.length <= QORE_TLS_EXPORTER_MAX_LENGTH);
+    assert(!args.label.empty());
+    if (!ssl) {
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the socket has no TLS connection", mname);
+        return nullptr;
+    }
+    if (!SSL_is_init_finished(ssl)) {
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the TLS handshake of the connection is not complete",
+            mname);
+        return nullptr;
+    }
+    // TLS 1.3 exporters are derived from the whole handshake; TLS 1.2 and earlier exporters identify the connection
+    // only with the extended master secret (RFC 7627 section 1, RFC 9266 section 4.2)
+    int version = SSL_version(ssl);
+    if (version != TLS1_3_VERSION && SSL_get_extms_support(ssl) != 1) {
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the connection uses %s without the extended master secret "
+            "(RFC 7627); its exporter values do not identify the connection, as another connection can have the "
+            "same master secret; an exporter value requires TLS 1.3 or the extended master secret", mname,
+            SSL_get_version(ssl));
+        return nullptr;
+    }
+
+    SimpleRefHolder<BinaryNode> b(new BinaryNode);
+    if (b->preallocate(args.length)) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    QoreOpenSSLErrorClearer clear_errors;
+    int rc = SSL_export_keying_material(ssl, static_cast<unsigned char*>(const_cast<void*>(b->getPtr())),
+        args.length, args.label.c_str(), args.label.size(),
+        reinterpret_cast<const unsigned char*>(args.context.data()), args.context.size(), args.has_context ? 1 : 0);
+    if (rc != 1) {
+        char buf[256];
+        unsigned long e = ERR_get_error();
+        if (e) {
+            ERR_error_string_n(e, buf, sizeof(buf));
+        } else {
+            strcpy(buf, "no error was reported");
+        }
+        xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): SSL_export_keying_material() failed: %s", mname, buf);
+        return nullptr;
+    }
+    b->setSize(args.length);
+    return b.release();
+}
+
 long SSLSocketHelper::verifyPeerCertificate() const {
     X509* cert = SSL_get_peer_certificate(ssl);
 
@@ -7136,8 +7275,10 @@ void my_socket_priv::setSseGotCr(bool got_cr) const {
 int my_socket_priv::getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         const char* method, const char* path, const char* http_version, const QoreHashNode* headers,
         size_t size, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     socket->priv->getSendHttpMessageHeaders(hdr, info, method, path, http_version, headers, size, source);
@@ -7147,8 +7288,10 @@ int my_socket_priv::getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& 
 int my_socket_priv::getSendHttpMessageChunkedHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         const char* method, const char* path, const char* http_version, const QoreHashNode* headers,
         int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     hdr.sprintf("%s %s HTTP/%s", method, path && path[0] ? path : "/", http_version);
@@ -7173,8 +7316,10 @@ void my_socket_priv::getSendHttpResponseStatusLine(QoreString& hdr, QoreHashNode
 
 int my_socket_priv::getSendHttpResponseHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info, int code,
         const char* desc, const char* http_version, const QoreHashNode* headers, size_t size, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     getSendHttpResponseStatusLine(hdr, info, code, desc, http_version);
@@ -7184,8 +7329,10 @@ int my_socket_priv::getSendHttpResponseHeaders(ExceptionSink* xsink, QoreString&
 
 int my_socket_priv::getSendHttpResponseChunkedHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         int code, const char* desc, const char* http_version, const QoreHashNode* headers, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     getSendHttpResponseStatusLine(hdr, info, code, desc, http_version);
@@ -7814,8 +7961,8 @@ static std::string qore_cares_hosts_file(const std::string& debug_hosts_file) {
 static bool qore_is_localhost_name(const std::string& name) {
     static constexpr char suffix[] = ".localhost";
     static constexpr size_t suffix_len = sizeof(suffix) - 1;
-    return !strcasecmp(name.c_str(), "localhost")
-        || (name.size() >= suffix_len && !strcasecmp(name.c_str() + name.size() - suffix_len, suffix));
+    return !qore_ascii_strcasecmp(name.c_str(), "localhost")
+        || (name.size() >= suffix_len && !qore_ascii_strcasecmp(name.c_str() + name.size() - suffix_len, suffix));
 }
 
 //! Reads the addresses that a hosts file gives a name
@@ -7869,7 +8016,7 @@ static void qore_hosts_file_addresses(const std::string& path, const std::string
             }
             end = line.find_first_of(blanks, start);
             size_t len = (end == std::string::npos ? line.size() : end) - start;
-            if (len == name.size() && !strncasecmp(line.c_str() + start, name.c_str(), len)) {
+            if (len == name.size() && !qore_ascii_strncasecmp(line.c_str() + start, name.c_str(), len)) {
                 addrs.push_back(a);
                 break;
             }
@@ -25677,7 +25824,7 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
             if (ce_it != stream->headers.end() && !ce_it->second.empty()) {
                 const std::string& ce = ce_it->second.back();
                 // "identity" means no encoding — treat as uncompressed
-                if (!ce.empty() && strcasecmp(ce.c_str(), "identity") != 0) {
+                if (!ce.empty() && qore_ascii_strcasecmp(ce.c_str(), "identity") != 0) {
                     has_content_encoding = true;
                 }
             }

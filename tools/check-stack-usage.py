@@ -40,21 +40,52 @@ fragments to another overload or its clone, found by name, also in another objec
 and is allowed; a call through a pointer or another function is not found).
 The check needs the object files (an error without them, unless --allow-no-symbols is given).
 
-usage: check-stack-usage.py [--budgets FILE] [--force] [--verbose] BUILD_DIR
-exit status: 0 when every budget is met or the build is not one the budgets are for, 1 when a budget is exceeded or
-a function is missing, SPLIT, FOLDED, DYNAMIC or has an OVERLOAD-CALL, 2 for a usage or input error
+Clang (Apple clang on macOS) writes "file:line:mangled-name" records, which are demangled with c++filt, and makes no
+.part clones, so SPLIT never applies to it; the object files of macOS are Mach-O, read with llvm-objdump (macOS's
+objdump), whose symbol table has no sizes (a function ends where the next symbol of its section starts) and whose
+relocations name mangled symbols with the platform's leading underscore.  The other checks (FOLDED, DYNAMIC,
+OVERLOAD-CALL) apply to both compilers and object formats.
+
+A target can have a budget file for each compiler and major version (tools/stack-usage-budgets-<target>-<compiler
+and major version>.txt, ex: stack-usage-budgets-arm64-apple-darwin-clang21.txt); the file of the build's compiler and
+major version is chosen, or else the first file of its target, which is then reported as not calibrated for it.  The
+target is the compiler's -dumpmachine triple without the version of Darwin (arm64-apple-darwin27.2.0 is
+arm64-apple-darwin).  When the build is a Release build that its budgets are not calibrated for, the check is
+SKIPPED, and the frames of the budgeted functions in this build are printed as "stack-usage-frame: " lines (also with
+--frames): "check-stack-usage.py --make-budgets <log>" turns them, from a CI job's log, into a budget file of that
+build's compiler, flags and target, with the margin rule of margin(): max(32, the frame's 5% rounded up to a multiple
+of 16) bytes, 160 bytes for QoreIRInterpreter::execute.
+
+usage: check-stack-usage.py [--budgets FILE] [--force] [--verbose] [--frames] [--skip-exit-code CODE] BUILD_DIR
+       check-stack-usage.py --make-budgets LOG
+exit status: 0 when every budget is met, the --skip-exit-code (default 0) when the build is not one the budgets are
+for (skipped), 1 when a budget is exceeded or a function is missing, SPLIT, FOLDED, DYNAMIC or has an OVERLOAD-CALL,
+2 for a usage or input error
 """
 
 import argparse
+import bisect
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGETS = ROOT / "tools" / "stack-usage-budgets.txt"
 CONFIG_NAME = "stack-usage-config.txt"
+# the prefix of the lines of the frames that --frames prints, which --make-budgets reads (from a CI job's log, whose
+# lines can have a prefix of their own, such as GitLab's time stamps)
+FRAME_TAG = "stack-usage-frame: "
+# the margin of a budget over the frame that it is calibrated from: the frame's 5% rounded up to a multiple of 16
+# bytes, and at least 32 bytes; QoreIRInterpreter::execute, the largest frame by far, has 160 bytes, less than the 528
+# bytes of one array more.  The aarch64 budget files were made by hand with about 5%: for QoreFunction::evalFunction
+# and QoreFunction::evalFunctionTmpArgs (992 and 1008 bytes) they have 48 bytes, this rule 64
+MARGIN_MIN = 32
+MARGIN_PERCENT = 5
+MARGIN_STEP = 16
+SPECIAL_MARGINS = {"QoreIRInterpreter::execute": 160}
 
 
 class InputError(Exception):
@@ -100,6 +131,26 @@ def parse_budgets(text, name="<budgets>"):
     return settings, budgets
 
 
+def normalize_target(target):
+    """Returns the target triple without the version of Darwin, which the -dumpmachine triple of the compilers of
+    macOS names (arm64-apple-darwin27.2.0 is arm64-apple-darwin): the frames do not depend on it"""
+    return re.sub(r"(-darwin)[0-9.]+$", r"\1", target or "")
+
+
+def compiler_major(version):
+    """Returns the major version of a compiler version ("21" for "21.0.0")"""
+    return (version or "").split(".")[0]
+
+
+def margin(func, frame):
+    """Returns the margin of the budget of func over its frame: max(32, its 5% rounded up to a multiple of 16) bytes,
+    or that of SPECIAL_MARGINS (see MARGIN_MIN)"""
+    if func in SPECIAL_MARGINS:
+        return SPECIAL_MARGINS[func]
+    step = -(-frame * MARGIN_PERCENT // (100 * MARGIN_STEP)) * MARGIN_STEP
+    return max(MARGIN_MIN, step)
+
+
 def parse_config(text):
     """Parses stack-usage-config.txt (key=value lines written by CMake)."""
     config = {}
@@ -116,13 +167,14 @@ def parse_su_line(line):
     """Parses one line of a .su file: returns (signature, bytes, location) or None for a line that is not a frame
     record; the location is the "file:line:col" of the function's definition.
 
-    GCC writes "file:line:col:signature<TAB>bytes<TAB>qualifiers", Clang "file:line:col:name<TAB>bytes<TAB>qualifiers".
+    GCC writes "file:line:col:signature<TAB>bytes<TAB>qualifiers", Clang "file:line:mangled-name<TAB>bytes<TAB>
+    qualifiers" (Apple clang 21: without the column; the name is demangled by collect_frames()).
     """
     fields = line.rstrip("\n").split("\t")
     if len(fields) < 2 or not fields[1].strip().isdigit():
         return None
-    # the signature follows the third colon of the location; a signature has colons of its own (A::f)
-    match = re.match(r"^(.*?:\d+:\d+):(.*)$", fields[0])
+    # the signature follows the location (file, line and, with GCC, column); a signature has colons of its own (A::f)
+    match = re.match(r"^(.*?:\d+(?::\d+)?):(.*)$", fields[0])
     if match:
         return match.group(2), int(fields[1]), match.group(1)
     return fields[0], int(fields[1]), ""
@@ -216,6 +268,39 @@ def matches(func, signature):
     return match_params(func, signature) is not None or match_params(func, strip_templates(signature)) is not None
 
 
+def is_mangled(name):
+    """True for a mangled C++ name, as Clang's records and llvm-objdump's relocations give them ("_Z..."; Mach-O
+    relocations with the platform's underscore before it: "__Z...")"""
+    return name.startswith("_Z") or name.startswith("__Z")
+
+
+def demangle(names, cache=None):
+    """Returns {name: demangled name} for names (C++ names mangled with or without the platform's underscore, other
+    names as they are), with c++filt (GNU or LLVM), and "(anonymous namespace)" written as GCC's records write it
+    ("{anonymous}").  Raises InputError if a name needs c++filt and there is none."""
+    cache = cache if cache is not None else {}
+    todo = sorted(set(n for n in names if n not in cache and is_mangled(n)))
+    for n in names:
+        if n not in cache and not is_mangled(n):
+            cache[n] = n
+    if todo:
+        if not shutil.which("c++filt"):
+            raise InputError("c++filt is needed to demangle the names of %s and others" % todo[0])
+        # the Mach-O underscore is removed here, so that c++filt -n (no underscore stripping, in GNU and LLVM c++filt)
+        # demangles both forms
+        plain = [n[1:] if n.startswith("__Z") else n for n in todo]
+        try:
+            out = subprocess.run(["c++filt", "-n"], input="\n".join(plain) + "\n", stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout.splitlines()
+        except (OSError, subprocess.CalledProcessError) as e:
+            raise InputError("c++filt failed: %s" % e)
+        if len(out) != len(todo):
+            raise InputError("c++filt gave %d names for %d" % (len(out), len(todo)))
+        for n, d in zip(todo, out):
+            cache[n] = d.strip().replace("(anonymous namespace)", "{anonymous}")
+    return {n: cache[n] for n in names}
+
+
 class Symbol:
     """A function defined in an object file: its name as objdump -C writes it, its section, address and size, and
     its object file"""
@@ -272,14 +357,68 @@ def object_symbols(su_path, cache):
         try:
             out = subprocess.run(["objdump", "-t", "-C", str(obj)], stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout
-            rv = []
-            for line in out.splitlines():
-                m = re.match(r"^([0-9a-fA-F]+) (.{7}) (\S+)\t([0-9a-fA-F]+) +(.*)$", line)
-                if m and "F" in m.group(2):
-                    rv.append(Symbol(m.group(5), m.group(3), int(m.group(1), 16), int(m.group(4), 16), obj))
+            if "file format mach-o" in out:
+                headers = subprocess.run(["objdump", "-h", str(obj)], stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout
+                # the mangled names, for prefetch_disassembly(): the same lines without -C
+                mangled = subprocess.run(["objdump", "-t", str(obj)], stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout
+                rv = macho_symbols(out, headers, obj, mangled)
+            else:
+                rv = elf_symbols(out, obj)
         except (OSError, subprocess.CalledProcessError):
             rv = None
     cache[obj] = rv
+    return rv
+
+
+def elf_symbols(out, obj=None):
+    """Returns the functions of the symbol table of an ELF object file (GNU objdump -t -C: "address flags
+    section<TAB>size name" lines)"""
+    rv = []
+    for line in out.splitlines():
+        m = re.match(r"^([0-9a-fA-F]+) (.{7}) (\S+)\t([0-9a-fA-F]+) +(.*)$", line)
+        if m and "F" in m.group(2):
+            rv.append(Symbol(m.group(5), m.group(3), int(m.group(1), 16), int(m.group(4), 16), obj))
+    return rv
+
+
+def macho_symbols(out, headers, obj=None, mangled=None):
+    """Returns the functions of the symbol table of a Mach-O object file (llvm-objdump -t -C: "address flags
+    segment,section name" lines, without sizes): a function ends where the next symbol of its section starts, or at
+    the end of the section (llvm-objdump -h: "index name size address type").  The assembler's labels of the start of
+    a section (ltmp0, ...) are not functions."""
+    ends = {}
+    for line in headers.splitlines():
+        m = re.match(r"^\s*\d+\s+(\S+)\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)", line)
+        if m:
+            ends[m.group(1)] = int(m.group(3), 16) + int(m.group(2), 16)
+    # the mangled name of each line of the symbol table (objdump -t without -C gives the same lines)
+    out_lines = out.splitlines()
+    mangled_lines = mangled.splitlines() if mangled is not None else []
+    if len(mangled_lines) != len(out_lines):
+        mangled_lines = [None] * len(out_lines)
+    starts = {}
+    funcs = []
+    for line, mline in zip(out_lines, mangled_lines):
+        m = re.match(r"^([0-9a-fA-F]+) (.{7}) (\S+,\S+) (.*)$", line)
+        if not m:
+            continue
+        address = int(m.group(1), 16)
+        starts.setdefault(m.group(3), set()).add(address)
+        if "F" in m.group(2) and not re.match(r"^ltmp\d+$", m.group(4)):
+            mm = re.match(r"^([0-9a-fA-F]+) .{7} \S+,\S+ (?:\.hidden )?(\S+)$", mline) if mline else None
+            funcs.append((m.group(4), m.group(3), address, mm.group(2) if mm and int(mm.group(1), 16) == address
+                else None))
+    # the start addresses of each section in order, to find the next one with bisect
+    starts = {section: sorted(addresses) for section, addresses in starts.items()}
+    rv = []
+    for name, section, address, mname in funcs:
+        i = bisect.bisect_right(starts[section], address)
+        end = starts[section][i] if i < len(starts[section]) else ends.get(section.split(",", 1)[1])
+        sym = Symbol(name, section, address, end - address if end is not None else None, obj)
+        sym.mangled = mname
+        rv.append(sym)
     return rv
 
 
@@ -295,28 +434,85 @@ def disassemble(sym, cache):
     rv = None
     if sym.obj is not None and sym.size and shutil.which("objdump"):
         try:
-            out = subprocess.run(["objdump", "-dr", "-C", "--no-show-raw-insn", "-j", sym.section,
+            # llvm-objdump names a Mach-O section by its name without the segment ("__TEXT,__text" is "__text")
+            section = sym.section.split(",", 1)[1] if "," in sym.section else sym.section
+            out = subprocess.run(["objdump", "-dr", "-C", "--no-show-raw-insn", "-j", section,
                 "--start-address=%d" % sym.address, "--stop-address=%d" % (sym.address + sym.size), str(sym.obj)],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout
-            rv = []
-            for line in out.splitlines():
-                m = re.match(r"^\s*[0-9a-f]+:\s+(R_\S+)\s+(.*?)([+-]0x[0-9a-f]+)?$", line)
-                if m:
-                    # the relocation of the instruction before it names its target
-                    if rv:
-                        rv[-1] = (rv[-1][0], rv[-1][1], relocation_target(sym.obj, m.group(1), m.group(2),
-                            int(m.group(3), 16) if m.group(3) else 0, cache))
-                    continue
-                m = re.match(r"^\s*[0-9a-f]+:\s+([a-z][a-z0-9.]*)\s*(.*)$", line)
-                if not m or m.group(1) in ("endbr64", "endbr32", "bti", "paciasp", "hint") \
-                        or m.group(1).startswith("nop"):
-                    continue
-                target = re.search(r"<(.*?)(\+0x[0-9a-f]+)?>\s*$", m.group(2))
-                rv.append((m.group(1), m.group(2),
-                    target.group(1).replace("(anonymous namespace)", "{anonymous}") if target else None))
+            rv = parse_disassembly(out.splitlines(), sym.obj, cache)
         except (OSError, subprocess.CalledProcessError):
             rv = None
     cache[key] = rv
+    return rv
+
+
+def prefetch_disassembly(symbols, cache):
+    """Disassembles the functions (Symbol) of a Mach-O object file with one run of llvm-objdump
+    (--disassemble-symbols), as each run reads the relocations of the whole object file, which takes about a second
+    for libqore's single compilation unit; disassemble() then finds them in the cache.  Functions of other object
+    files, or without a mangled name, are left to disassemble()."""
+    todo = [sym for sym in symbols if sym.obj is not None and getattr(sym, "mangled", None) and sym.size
+        and ("disassembly", sym.obj, sym.section, sym.address) not in cache]
+    if not todo or not shutil.which("objdump"):
+        return
+    for obj in sorted(set(sym.obj for sym in todo), key=str):
+        syms = [sym for sym in todo if sym.obj == obj]
+        names = sorted(set(sym.mangled for sym in syms))
+        try:
+            # by mangled names, without -C (with it, llvm-objdump takes demangled names, which have commas)
+            out = subprocess.run(["objdump", "-dr", "--no-show-raw-insn",
+                "--disassemble-symbols=" + ",".join(names), str(obj)], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, universal_newlines=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        # the instructions of each function follow the line of its address and name ("<name>:")
+        by_address = {}
+        current = None
+        for line in out.splitlines():
+            m = re.match(r"^([0-9a-fA-F]+) <.*>:\s*$", line)
+            if m:
+                current = by_address.setdefault(int(m.group(1), 16), [])
+            elif current is not None:
+                current.append(line)
+        for sym in syms:
+            if sym.address in by_address:
+                cache[("disassembly", sym.obj, sym.section, sym.address)] = parse_disassembly(
+                    by_address[sym.address], obj, cache)
+
+
+def parse_disassembly(lines, obj, cache):
+    """Returns the instructions of objdump -dr output lines as disassemble() does"""
+    # the mangled names that llvm-objdump gives (relocations; branch targets without -C), demangled at once
+    names = []
+    for line in lines:
+        m = re.search(r"(?:\s|<)(_{1,2}Z[A-Za-z0-9_$.]*)", line)
+        if m:
+            names.append(m.group(1))
+    if names:
+        demangle(names, cache.setdefault("demangled", {}))
+    rv = []
+    for line in lines:
+        # the relocations of ELF (R_...) and of Mach-O (ARM64_RELOC_..., X86_64_RELOC_...)
+        m = re.match(r"^\s*[0-9a-f]+:\s+(R_\S+|ARM64_RELOC_\S+|X86_64_RELOC_\S+)\s+(.*?)([+-]0x[0-9a-f]+)?$", line)
+        if m:
+            # the relocation of the instruction before it names its target
+            if rv:
+                rv[-1] = (rv[-1][0], rv[-1][1], relocation_target(obj, m.group(1), m.group(2),
+                    int(m.group(3), 16) if m.group(3) else 0, cache))
+            continue
+        m = re.match(r"^\s*[0-9a-f]+:\s+([a-z][a-z0-9.]*)\s*(.*)$", line)
+        if not m or m.group(1) in ("endbr64", "endbr32", "bti", "paciasp", "hint") or m.group(1).startswith("nop"):
+            continue
+        target = re.search(r"<(.*?)(\+0x[0-9a-f]+)?>\s*$", m.group(2))
+        # llvm-objdump names the address of a branch that a relocation resolves by the label before it (the start of
+        # the section, "ltmp0", or the function itself); the relocation that follows gives the target
+        if target and re.match(r"^ltmp\d+$", target.group(1)):
+            target = None
+        name = target.group(1) if target else None
+        # without -C, llvm-objdump names the functions by their mangled names
+        if name and is_mangled(name):
+            name = demangle([name], cache.setdefault("demangled", {}))[name]
+        rv.append((m.group(1), m.group(2), name.replace("(anonymous namespace)", "{anonymous}") if name else None))
     return rv
 
 
@@ -332,6 +528,9 @@ def relocation_target(obj, rtype, name, addend, cache):
             found.sort(key=lambda sym: (sym.is_cold, "[clone " in sym.name))
             return found[0].name
         return "%s+0x%x" % (name, offset)
+    # llvm-objdump does not demangle the symbols of relocations
+    if is_mangled(name):
+        return demangle([name], cache.setdefault("demangled", {}))[name]
     return name.replace("(anonymous namespace)", "{anonymous}")
 
 
@@ -446,7 +645,9 @@ def collect_frames(build_dir):
             rec = parse_su_line(line)
             if rec:
                 frames.append((rec[0], rec[1], path, rec[2], su_line_dynamic(line)))
-    return frames
+    # Clang's records name the functions by their mangled names
+    names = demangle([f[0] for f in frames])
+    return [(names[f[0]],) + f[1:] for f in frames]
 
 
 def strip_templates(name):
@@ -496,6 +697,10 @@ def check(budgets, frames):
     code does not make between overloads of the per-call path)."""
     sym_cache = {}
     paths = sorted(set(f[2] for f in frames), key=str)
+    # the functions of the budgets in each Mach-O object file, disassembled at once
+    for path in paths:
+        functions = object_functions(path, sym_cache) or {}
+        prefetch_disassembly([sym for func, _, _ in budgets for sym in functions.get(func, ())], sym_cache)
     results = []
     for func, budget, _ in budgets:
         worst = None
@@ -554,14 +759,14 @@ def calibration_mismatch(settings, config):
         return "compiler %s, budgets for %s" % (compiler, settings["compiler"])
     version = config.get("compiler-version", "?")
     calibrated_version = settings.get("compiler-version")
-    if calibrated_version and version.split(".")[0] != calibrated_version.split(".")[0]:
-        return "compiler version %s, budgets for major version %s (%s)" % (version,
-            calibrated_version.split(".")[0], calibrated_version)
+    if calibrated_version and compiler_major(version) != compiler_major(calibrated_version):
+        return "the budgets are for %s %s (%s), the build's compiler is %s %s" % (settings["compiler"],
+            compiler_major(calibrated_version), calibrated_version, compiler, version)
     build_type = config.get("build-type", "?")
     if build_type.lower() != settings["build-type"].lower():
         return "build type %s, budgets for %s" % (build_type, settings["build-type"])
     target = config.get("target", "?")
-    if target != settings["target"]:
+    if normalize_target(target) != normalize_target(settings["target"]):
         return "target %s, budgets for %s" % (target, settings["target"])
     for key in ("build-type-flags", "cxx-flags", "hardening"):
         if key in settings and not flags_match(settings[key], config.get(key, "")):
@@ -575,18 +780,120 @@ def calibration_mismatch(settings, config):
     return None
 
 
-def select_budgets(target, directory=None):
-    """Returns the budget file of a target: the stack-usage-budgets*.txt file in directory (tools/) whose @target is
-    target, or the default file (which the build is then reported to be not calibrated for)."""
+def select_budgets(target, directory=None, compiler=None, version=None):
+    """Returns the budget file of a target: of the stack-usage-budgets*.txt files in directory (tools/) whose @target
+    is target (without the version of Darwin), the one of the compiler and its major version if there is one, else the
+    first (which the build is then reported to be not calibrated for); or the default file if the target has none."""
     directory = Path(directory) if directory else DEFAULT_BUDGETS.parent
+    found = []
     for path in sorted(directory.glob("stack-usage-budgets*.txt")):
         try:
             settings, _ = parse_budgets(path.read_text(), str(path))
         except (OSError, InputError):
             continue
-        if settings.get("target") == target:
+        if normalize_target(settings.get("target")) == normalize_target(target):
+            found.append((path, settings))
+    for path, settings in found:
+        if compiler is not None and settings["compiler"].lower() == compiler.lower() \
+                and compiler_major(settings.get("compiler-version", version)) == compiler_major(version):
             return path
-    return DEFAULT_BUDGETS
+    return found[0][0] if found else DEFAULT_BUDGETS
+
+
+def frame_lines(config, results):
+    """Returns the frames of the budgeted functions in this build as the lines of a budget file without margins, each
+    with FRAME_TAG before it: the settings of the build (config), then "<bytes> <function>" in the order of the budget
+    file, or "# <STATUS> <function>: <why>" for one whose frame cannot be budgeted (missing, split, folded, dynamic or
+    calling an overload).  make_budgets() reads them."""
+    lines = ["@compiler %s" % config.get("compiler", "?"), "@compiler-version %s" % config.get("compiler-version", "?"),
+        "@build-type %s" % config.get("build-type", "?"),
+        "@build-type-flags %s" % config.get("build-type-flags", ""), "@cxx-flags %s" % config.get("cxx-flags", ""),
+        "@hardening %s" % config.get("hardening", ""), "@ipo %s" % config.get("ipo", "0"),
+        "@target %s" % normalize_target(config.get("target", "?"))]
+    # an empty setting has no value, which a budget file does not allow: it is left out
+    lines = [line for line in lines if len(line.split(None, 1)) == 2]
+    for func, _, worst, _, split, problem in results:
+        if problem:
+            lines.append("# %s %s: %s" % (problem[0], func, problem[1]))
+        elif split:
+            lines.append("# SPLIT %s: %s" % (func, split))
+        elif worst is None:
+            lines.append("# MISSING %s" % func)
+        else:
+            lines.append("%d %s" % (worst, func))
+    return [FRAME_TAG + line for line in lines]
+
+
+def make_budgets(text):
+    """Returns a budget file made from the frame lines (FRAME_TAG) of a log (see frame_lines()), with the margin of
+    margin() added to each frame (the same block more than once is taken once); raises InputError if there are no
+    frame lines, the log has different blocks, or a function has no frame."""
+    lines = []
+    for raw in text.splitlines():
+        i = raw.find(FRAME_TAG)
+        if i >= 0:
+            lines.append(raw[i + len(FRAME_TAG):].rstrip())
+    if not lines:
+        raise InputError("no \"%s\" lines found" % FRAME_TAG.strip())
+    # a block starts with its @compiler line; a log with the same block more than once (a job that ran the check
+    # twice) gives it once, and one with different blocks is refused
+    blocks = []
+    for line in lines:
+        if line.startswith("@compiler ") or not blocks:
+            blocks.append([])
+        blocks[-1].append(line)
+    distinct = []
+    for b in blocks:
+        if b not in distinct:
+            distinct.append(b)
+    if len(distinct) > 1:
+        raise InputError("the log has %d different frame blocks; pass a log with one" % len(distinct))
+    lines = blocks[0]
+    problems = [line[2:] for line in lines if line.startswith("# ")]
+    if problems:
+        raise InputError("these functions have no frame that can be budgeted: %s" % "; ".join(problems))
+    settings = [line for line in lines if line.startswith("@")]
+    budgets = [line.split(None, 1) for line in lines if not line.startswith("@")]
+    keys = dict(line[1:].split(None, 1) for line in settings)
+    header = ("Frame budgets (bytes) for %s with %s %s of the functions on the per-call path of interpreted code, "
+        "checked by tools/check-stack-usage.py in a build configured with -DQORE_STACK_USAGE_REPORT=ON (issue #5852); "
+        "made with \"tools/check-stack-usage.py --make-budgets\" from the frames of a Release build of a single "
+        "compilation unit, plus a margin of max(%d bytes, %d%% of the frame rounded up to a multiple of %d bytes) "
+        "(%s).  See "
+        "tools/stack-usage-budgets.txt for what a budget means and how to change one." % (keys.get("target", "?"),
+        keys.get("compiler", "?"), keys.get("compiler-version", "?"), MARGIN_MIN, MARGIN_PERCENT, MARGIN_STEP,
+        ", ".join("%s %d bytes" % i for i in sorted(SPECIAL_MARGINS.items()))))
+    out = ["# " + line for line in textwrap.wrap(header, 116)] + [""]
+    out += settings + [""]
+    for size, func in budgets:
+        out.append("%d %s" % (int(size) + margin(func, int(size)), func))
+    text = "\n".join(out) + "\n"
+    # what was made must be a budget file
+    parse_budgets(text, "<made budgets>")
+    return text
+
+
+def print_skipped_frames(config, results, compiler, version, target):
+    """Prints the frames of the budgeted functions (see frame_lines()) and how a budget file is made from them"""
+    print("stack usage: the frames of the budgeted functions in this build; a budget file of this build's compiler is "
+        "made from them with: tools/check-stack-usage.py --make-budgets <this log> > "
+        "tools/stack-usage-budgets-%s-%s%s.txt" % (normalize_target(target), "clang" if "clang" in compiler.lower()
+        else compiler.lower(), compiler_major(version)))
+    for line in frame_lines(config, results):
+        print(line)
+
+
+def skip_exit_code(text):
+    """Returns the exit status of a skipped check: 0, or 3 to 255 (1 and 2 are those of a failed check and an input
+    error)"""
+    try:
+        code = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("not a number: %r" % text)
+    if code != 0 and not 3 <= code <= 255:
+        raise argparse.ArgumentTypeError("%d is not 0 or 3 to 255 (1 and 2 are the exit status of a failed check and "
+            "an input error)" % code)
+    return code
 
 
 def main(argv=None):
@@ -599,6 +906,32 @@ def main(argv=None):
     parser.add_argument("--verbose", "-v", action="store_true", help="print the signature that matched each budget")
     parser.add_argument("--allow-no-symbols", action="store_true",
         help="check the records only if the object files or objdump are missing (by default, that is an error)")
+    parser.add_argument("--frames", action="store_true",
+        help="also print the frames of the budgeted functions as \"%s\" lines, which --make-budgets reads (they "
+        "are printed when a Release build is not one the budgets are calibrated for)" % FRAME_TAG.strip())
+    parser.add_argument("--make-budgets", metavar="LOG",
+        help="print a budget file made from the \"%s\" lines of LOG (- for stdin), such as a CI job's log, with "
+        "the margin rule of margin(); BUILD_DIR is not given" % FRAME_TAG.strip())
+    parser.add_argument("--skip-exit-code", type=skip_exit_code, default=0, metavar="CODE",
+        help="the exit status when the check is skipped: 0 (the default) or 3 to 255, as 1 and 2 are those of a "
+        "failed check and an input error (CI's suites run with qore_ci_suite_skippable take 77 as skipped)")
+    if argv is None:
+        argv = sys.argv[1:]
+    if any(a == "--make-budgets" or a.startswith("--make-budgets=") for a in argv):
+        mb = argparse.ArgumentParser(description="make a budget file from frame lines")
+        mb.add_argument("--make-budgets", metavar="LOG", required=True)
+        margs = mb.parse_args(argv)
+        try:
+            try:
+                text = sys.stdin.read() if margs.make_budgets == "-" else Path(margs.make_budgets).read_text(
+                    errors="replace")
+            except OSError as e:
+                raise InputError("cannot read %s: %s" % (margs.make_budgets, e))
+            sys.stdout.write(make_budgets(text))
+        except InputError as e:
+            print("stack usage: ERROR: %s" % e, file=sys.stderr)
+            return 2
+        return 0
     args = parser.parse_args(argv)
 
     try:
@@ -607,7 +940,8 @@ def main(argv=None):
             config = parse_config(config_path.read_text())
         except OSError:
             raise InputError("%s not found: configure the build with -DQORE_STACK_USAGE_REPORT=ON" % config_path)
-        budget_path = Path(args.budgets) if args.budgets else select_budgets(config.get("target", ""))
+        budget_path = Path(args.budgets) if args.budgets else select_budgets(config.get("target", ""),
+            compiler=config.get("compiler"), version=config.get("compiler-version"))
         try:
             settings, budgets = parse_budgets(budget_path.read_text(), str(budget_path))
         except OSError as e:
@@ -621,17 +955,38 @@ def main(argv=None):
         print("stack usage: %s %s, %s build for %s; budgets calibrated for %s, %s build for %s" % (compiler, version,
             build_type, target, settings["compiler"], settings["build-type"], settings["target"]))
         mismatch = calibration_mismatch(settings, config)
+        print_frames = args.frames
         if mismatch:
             if build_type.lower() != "release" and not args.force:
                 print("stack usage: SKIPPED: not a Release build (build type %s): frame budgets are calibrated for "
                     "Release builds only; per-level growth in debug builds is covered by recursion-frame-budget.qtest"
                     % build_type)
-                return 0
+                return args.skip_exit_code
             if not args.force:
-                print("stack usage: SKIPPED: the budgets are not calibrated for this build: %s (use --force to check "
-                    "them anyway)" % mismatch)
-                return 0
-            print("stack usage: note: the budgets are not calibrated for this build: %s" % mismatch)
+                # the frames of this build, for a budget file of its own
+                print("stack usage: SKIPPED: the budgets are not calibrated for this build: %s (%s; use --force to "
+                    "check them anyway)" % (mismatch, budget_path))
+                print_frames = True
+            else:
+                print("stack usage: note: the budgets are not calibrated for this build: %s" % mismatch)
+
+        if mismatch and not args.force:
+            # the frames of a build that is skipped are printed when they can be computed; when they cannot (no .su
+            # files, object files or objdump), the build is skipped all the same, as before
+            try:
+                frames = collect_frames(args.build_dir)
+                if not frames:
+                    raise InputError("no .su files found under %s" % args.build_dir)
+                missing = missing_symbols(budgets, frames)
+                if missing and not args.allow_no_symbols:
+                    raise InputError("the symbol tables of the object files of %s cannot be read (no object file, or "
+                        "no objdump)" % ", ".join(missing))
+                results = check(budgets, frames)
+            except InputError as e:
+                print("stack usage: note: the frames of this build are not printed: %s" % e)
+                return args.skip_exit_code
+            print_skipped_frames(config, results, compiler, version, target)
+            return args.skip_exit_code
 
         frames = collect_frames(args.build_dir)
         if not frames:
@@ -644,12 +999,16 @@ def main(argv=None):
             if not args.allow_no_symbols:
                 raise InputError(msg + " (use --allow-no-symbols to check the records only)")
             print("stack usage: note: " + msg)
+        results = check(budgets, frames)
     except InputError as e:
         print("stack usage: ERROR: %s" % e, file=sys.stderr)
         return 2
 
+    if print_frames:
+        print_skipped_frames(config, results, compiler, version, target)
+
     failed = 0
-    for func, budget, worst, signature, split, problem in check(budgets, frames):
+    for func, budget, worst, signature, split, problem in results:
         if problem:
             print("%-8s %-55s budget %5d B: %s" % (problem[0], func, budget, problem[1]))
             failed += 1

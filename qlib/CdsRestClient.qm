@@ -131,6 +131,9 @@ printf("%Y\n", ans.body);
     @section cdsrestclientrelnotes Release Notes
 
     @subsection cdsrestclientv2_2 CdsRestClient v2.2
+    - @ref CdsRestClient::CdsRestConnection::getOAuth2Options() "CdsRestConnection::getOAuth2Options()" raises
+      \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code is
+      allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - a Dynamics connection is created without a URL and discovers its environment from the credential;
       see @ref cdsrestclient_discovery
     - an API profile's scopes are resolved against the connection URL again when the URL changes, so a
@@ -1099,9 +1102,14 @@ public class CdsRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @since %CdsRestClient 2.0
+    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
+
+        @since %CdsRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
+        # check the caller directly because this override does not call the base getter (qore#9206)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};

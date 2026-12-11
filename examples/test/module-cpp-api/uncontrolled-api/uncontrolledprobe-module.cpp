@@ -14,6 +14,8 @@
       <tt>withDefault(SideEffect s = new SideEffect())</tt> (returns 1), the static
       <tt>staticWithDefault(SideEffect s = new SideEffect())</tt> (returns 2), and a destructor
     - the function <tt>call(SideEffect s = new SideEffect())</tt> of the uncontrolled-API domain (returns 3)
+    - the function <tt>callNamed(SideEffect s)</tt> of the uncontrolled-API domain (returns 3), which can be called
+      with named arguments (QCF_NAMED_ARGS)
     - the classes \c FieldProbe, of the uncontrolled-API domain, \c FsFieldProbe, of the filesystem domain, and
       \c InfoFieldProbe, of the external-information domain, whose builtin code serves member accesses, as the
       fields of the Java classes of the jni module are (qore#8026): the declared member \c field (int) held in
@@ -36,6 +38,22 @@
       calling thread (\c HandlerSeen), and <tt>parseFile(Program p, string path)</tt>, which parses a file in \c p
       with QoreProgram::parseFile(); <tt>setShared(*Program p)</tt> keeps a Program (or releases it with no
       argument) that <tt>getShared()</tt> returns to code of any Program (qore#8243)
+
+    For the restriction classes of uncontrolled APIs (qore#7832; see uncontrolled-api-restriction-classes.qtest):
+    - \c Probe enforces no class (the module declares none); the class \c FsProbe of the domain enforces
+      \c FILESYSTEM (QoreClass::setEnforcedDomains()): \c value() returns 43
+    - \c initResults(): what the checks of the module's init function found
+    - \c dynamicClass(name, enforced): creates the class of the domain \c UncontrolledDyn::<name> in the current
+      Program at run time, with QoreBuiltinClass(QoreProgram*, ...) (enforced < 0: the default)
+    - \c declareNow(dom): calls qore_module_declare_enforced_domains() outside the init function
+    - \c callerRestrictions(enforced), \c refusedOptions(), \c programRefuses(), \c callerClasses(),
+      \c classRefused(path), \c classEnforced(path): the module API of qore#7832
+    - the class \c Snapshot: a QoreCallerRestrictionSnapshot of the code that creates it
+    - \c foreignThread(): a snapshot and the caller's classes on a thread that Qore does not know
+    - \c parseInCurrentProgram(code, func): parses code in the current Program and calls its function \c func
+    - the module commands \c uc (refused by \c PO_NO_UNCONTROLLED_APIS, counted otherwise), \c snapshot (records
+      the classes of a snapshot of the issuer) and \c snapshot-thread (the same on a thread that Qore does not know);
+      \c commandResults()
 
     Qore Programming Language
 
@@ -66,6 +84,8 @@
 #include <cassert>
 #include <cstring>
 #include <string>
+#include <system_error>
+#include <thread>
 
 namespace {
 //! the number of SideEffect objects created
@@ -96,6 +116,19 @@ enum HandlerSeen : int64 {
 
 qore_classid_t CID_SIDEEFFECT;
 qore_classid_t CID_PROBE;
+qore_classid_t CID_FSPROBE;
+qore_classid_t CID_SNAPSHOT;
+
+//! the results of the checks of the module's init function (qore#7832)
+int fs_set_before_publish = 99;
+int fs_set_after_publish = 99;
+int probe_set_invalid = 99;
+std::string late_declare_err;
+
+//! the module commands that were allowed, and the classes of the last snapshot of an issuer
+std::atomic<int64> uc_count{0};
+std::atomic<int64> snapshot_classes{-1};
+std::atomic<int64> snapshot_sandboxed{-1};
 
 //! the private data of a FieldProbe, FsFieldProbe or InfoFieldProbe object: the external storage of its members
 class FieldProbeData : public AbstractPrivateData {
@@ -375,6 +408,320 @@ QoreValue f_call(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, E
     return 3;
 }
 
+QoreValue FsProbe_value(const QoreMethod& method, const void* ptr, QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return 43;
+}
+
+void FsProbe_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    self->setPrivate(CID_FSPROBE, new ProbeData);
+}
+
+QoreValue f_initResults(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("fs_set_before_publish", fs_set_before_publish, xsink);
+    h->setKeyValue("fs_set_after_publish", fs_set_after_publish, xsink);
+    h->setKeyValue("probe_set_invalid", probe_set_invalid, xsink);
+    h->setKeyValue("late_declare_err", new QoreStringNode(late_declare_err), xsink);
+    return h.release();
+}
+
+QoreValue f_declareNow(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_module_declare_enforced_domains(HARD_QORE_VALUE_INT(args, 0), xsink);
+}
+
+void Dyn_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    self->setPrivate(method.getClass()->getID(), new AbstractPrivateData);
+}
+
+QoreValue Dyn_value(const QoreMethod& method, const void* ptr, QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return 44;
+}
+
+//! creates a class of the uncontrolled-API domain in the current Program at run time, as module-jni creates the
+//! classes of Java classes
+QoreValue f_dynamicClass(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_hard_value_param(args, 0).get<const QoreStringNode>();
+    int64 enforced = HARD_QORE_VALUE_INT(args, 1);
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("UncontrolledDyn");
+    if (ns->findLocalClass(name->c_str())) {
+        xsink->raiseException("UNCONTROLLEDPROBE-ERROR", "class '%s' exists", name->c_str());
+        return QoreValue();
+    }
+    // the path of the class, with its name
+    std::string path = ns->getPath() + "::" + name->c_str();
+    QoreClass* qc = new QoreBuiltinClass(pgm, name->c_str(), path.c_str(), QDOM_UNCONTROLLED_API);
+    int64 stamped = qc->getEnforcedDomains();
+    int set_rc = enforced >= 0 ? qc->setEnforcedDomains(enforced) : 0;
+    qc->addConstructor(nullptr, Dyn_constructor, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API);
+    qc->addMethod(nullptr, "value", Dyn_value, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo);
+    ns->addSystemClass(qc);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("stamped", stamped, xsink);
+    h->setKeyValue("set", set_rc, xsink);
+    h->setKeyValue("enforced", qc->getEnforcedDomains(), xsink);
+    // a class in a namespace cannot be changed
+    h->setKeyValue("set_after_publish", qc->setEnforcedDomains(0), xsink);
+    h->setKeyValue("enforced_after", qc->getEnforcedDomains(), xsink);
+    return h.release();
+}
+
+QoreValue f_callerRestrictions(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 enforced = HARD_QORE_VALUE_INT(args, 0);
+    QoreModuleCommandRestrictions r = enforced < 0 ? QoreModuleCommandRestrictions::getCallerRestrictions()
+        : QoreModuleCommandRestrictions::getCallerRestrictions(enforced);
+    return r.hasAny(QoreParseOptions(PO_NO_UNCONTROLLED_APIS));
+}
+
+QoreValue f_refusedOptions(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_uncontrolled_api_refused_options(HARD_QORE_VALUE_INT(args, 0), HARD_QORE_VALUE_INT(args, 1));
+}
+
+QoreValue f_programRefuses(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_program_refuses_uncontrolled_apis(getProgram(), HARD_QORE_VALUE_INT(args, 0));
+}
+
+QoreValue f_programRefusesNull(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_program_refuses_uncontrolled_apis(nullptr, 0);
+}
+
+QoreValue f_callerClasses(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_caller_uncontrolled_api_restricted_classes();
+}
+
+//! returns the class with the given path in the current Program, or raises an exception
+const QoreClass* find_class(const QoreListNode* args, ExceptionSink* xsink) {
+    const QoreStringNode* path = get_hard_value_param(args, 0).get<const QoreStringNode>();
+    const QoreClass* qc = getProgram()->findClass(path->c_str(), xsink);
+    if (!qc && !*xsink) {
+        xsink->raiseException("UNCONTROLLEDPROBE-ERROR", "class '%s' not found", path->c_str());
+    }
+    return qc;
+}
+
+QoreValue f_classRefused(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreClass* qc = find_class(args, xsink);
+    return qc ? QoreValue(qore_class_uncontrolled_api_refused_classes(*qc)) : QoreValue();
+}
+
+QoreValue f_classEnforced(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreClass* qc = find_class(args, xsink);
+    return qc ? QoreValue(qc->getEnforcedDomains()) : QoreValue();
+}
+
+QoreValue f_moduleEnforced(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_module_get_enforced_domains(get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str());
+}
+
+QoreValue f_commandResults(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("count", uc_count.load(), xsink);
+    h->setKeyValue("snapshot_classes", snapshot_classes.load(), xsink);
+    h->setKeyValue("snapshot_sandboxed", snapshot_sandboxed.load(), xsink);
+    return h.release();
+}
+
+//! the private data of a Snapshot object: a snapshot of the code that created it
+class SnapshotData : public AbstractPrivateData {
+public:
+    QoreCallerRestrictionSnapshot snapshot;
+
+protected:
+    virtual ~SnapshotData() = default;
+};
+
+void Snapshot_constructor(const QoreMethod& method, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    self->setPrivate(CID_SNAPSHOT, new SnapshotData);
+}
+
+const QoreCallerRestrictionSnapshot& get_snapshot(AbstractPrivateData* private_data) {
+    assert(private_data);
+    return static_cast<SnapshotData*>(private_data)->snapshot;
+}
+
+QoreValue Snapshot_restricts(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return get_snapshot(private_data).restricts(HARD_QORE_VALUE_INT(args, 0));
+}
+
+QoreValue Snapshot_classes(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreCallerRestrictionSnapshot& s = get_snapshot(private_data);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("code", s.getCodeRestrictedDomains(), xsink);
+    h->setKeyValue("caller", s.getCallerRestrictedDomains(), xsink);
+    h->setKeyValue("lent_to", s.getLentToRestrictedDomains(), xsink);
+    h->setKeyValue("all", s.getRestrictedClasses(), xsink);
+    h->setKeyValue("sandboxed", s.isSandboxed(), xsink);
+    h->setKeyValue("capture", s.getSandboxCapture() != nullptr, xsink);
+    // a copy shares the state
+    QoreCallerRestrictionSnapshot copy(s);
+    h->setKeyValue("copy_all", copy.getRestrictedClasses(), xsink);
+    return h.release();
+}
+
+QoreValue Snapshot_checkFile(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return get_snapshot(private_data).checkFilesystemAccess(
+        get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), QSEC_READ, xsink);
+}
+
+QoreValue Snapshot_checkProcess(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return get_snapshot(private_data).checkProcess(HARD_QORE_VALUE_INT(args, 0), "start a process", xsink);
+}
+
+//! calls allowsProcess() on a thread that Qore does not know
+QoreValue Snapshot_allowsProcessOnThread(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the thread uses a copy, which it can use after the object is gone
+    QoreCallerRestrictionSnapshot copy(get_snapshot(private_data));
+    int64 dom = HARD_QORE_VALUE_INT(args, 0);
+    bool allowed = false;
+    bool restricts = false;
+    std::string reason;
+    std::thread t([&]() {
+        allowed = copy.allowsProcess(dom, &reason);
+        restricts = copy.restricts(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
+    });
+    t.join();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("allowed", allowed, xsink);
+    h->setKeyValue("restricts", restricts, xsink);
+    h->setKeyValue("reason", new QoreStringNode(reason), xsink);
+    return h.release();
+}
+
+//! parses code in the current Program and calls a function of it, as a template engine of a binary module parses
+//! the code that it is given in the Program of the code that calls it
+QoreValue f_parseInCurrentProgram(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    // added to the code that the Program has (a Program can be parsed with parse() only once)
+    pgm->parsePending(get_hard_value_param(args, 0).get<const QoreStringNode>()->c_str(), "uncontrolled-parse", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    pgm->parseCommit(xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return pgm->callFunction(get_hard_value_param(args, 1).get<const QoreStringNode>()->c_str(), nullptr, xsink);
+}
+
+//! returns qore_sandbox_refuses_uncontrolled_api_classes() for the Policy purpose
+QoreValue f_sandboxRefuses(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_sandbox_refuses_uncontrolled_api_classes(HARD_QORE_VALUE_INT(args, 0),
+        QoreSandboxManagerHelper::Policy);
+}
+
+//! takes a snapshot and asks for the caller's classes on a thread that Qore does not know: every class (fail closed)
+QoreValue f_foreignThread(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 classes = -1;
+    int64 caller = -1;
+    bool sandboxed = false;
+    try {
+        std::thread t([&]() {
+            QoreCallerRestrictionSnapshot s;
+            classes = s.getRestrictedClasses();
+            sandboxed = s.isSandboxed();
+            caller = qore_caller_uncontrolled_api_restricted_classes();
+        });
+        t.join();
+    } catch (const std::system_error& e) {
+        xsink->raiseException("UNCONTROLLEDPROBE-THREAD-ERROR", "cannot start a thread: %s", e.what());
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("snapshot", classes, xsink);
+    h->setKeyValue("sandboxed", sandboxed, xsink);
+    h->setKeyValue("caller", caller, xsink);
+    return h.release();
+}
+
+//! returns qore_sandbox_refuses_uncontrolled_api_classes() for the Policy purpose on a thread that Qore does not know
+QoreValue f_sandboxRefusesOnForeignThread(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const int64 enforced = HARD_QORE_VALUE_INT(args, 0);
+    bool refuses = false;
+    try {
+        std::thread t([&]() {
+            refuses = qore_sandbox_refuses_uncontrolled_api_classes(enforced, QoreSandboxManagerHelper::Policy);
+        });
+        t.join();
+    } catch (const std::system_error& e) {
+        xsink->raiseException("UNCONTROLLEDPROBE-THREAD-ERROR", "cannot start a thread: %s", e.what());
+        return QoreValue();
+    }
+    return refuses;
+}
+
+void uncontrolledprobe_module_parse_cmd(const QoreString& cmd, ExceptionSink* xsink) {
+    const QoreModuleCommandContext* ctx = QoreModuleCommandContext::get();
+    assert(ctx);
+    if (!ctx) {
+        xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "no module command context");
+        return;
+    }
+    if (cmd == "uc") {
+        // an uncontrolled operation: refused to an issuer restricted with PO_NO_UNCONTROLLED_APIS, as module-jni's and
+        // module-python's handlers refuse theirs
+        if (ctx->check(QoreParseOptions(PO_NO_UNCONTROLLED_APIS), false, "UNCONTROLLEDPROBE-COMMAND-ERROR",
+                "run an uncontrolled command", xsink)) {
+            return;
+        }
+        ++uc_count;
+        return;
+    }
+    if (cmd == "snapshot") {
+        QoreCallerRestrictionSnapshot s(*ctx);
+        snapshot_classes = s.getRestrictedClasses();
+        snapshot_sandboxed = s.isSandboxed() ? 1 : 0;
+        return;
+    }
+    if (cmd == "snapshot-thread") {
+        // a snapshot of the issuer taken on a thread that Qore does not know: every class (fail closed)
+        int64 classes = -1;
+        bool sandboxed = false;
+        std::thread t([&]() {
+            QoreCallerRestrictionSnapshot s(*ctx);
+            classes = s.getRestrictedClasses();
+            sandboxed = s.isSandboxed();
+        });
+        t.join();
+        snapshot_classes = classes;
+        snapshot_sandboxed = sandboxed ? 1 : 0;
+        return;
+    }
+    if (cmd == "class-handler") {
+        // the module command "class-handler" sets the class handler of the namespace of the current Program, as the
+        // jni module sets its handler when a package is imported; the namespace is attached to the root namespace
+        // then; it changes the target Program's name resolution, so it is refused to restricted issuers, as %Qore
+        // refuses the commands of a module that does not judge its callers
+        if (ctx->isRestricted()) {
+            xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "restricted code may not set the class handler");
+            return;
+        }
+        QoreNamespace* qns = getProgram()->getQoreNS();
+        QoreNamespace* pns = qns ? qns->findLocalNamespace("UncontrolledProbe") : nullptr;
+        if (!pns) {
+            xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR",
+                "the UncontrolledProbe namespace is not attached");
+            return;
+        }
+        pns->setClassHandler(probe_class_handler);
+        return;
+    }
+    xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "unknown command '%s'", cmd.c_str());
+}
+
 //! returns the default argument list with one argument: an expression that creates a SideEffect object
 arg_vec_t side_effect_default(const QoreClass& side_effect) {
     arg_vec_t defaults;
@@ -433,6 +780,9 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     QoreSimpleValue call_default(QoreValue(side_effect->getNewObjectExpression()));
     ns->addBuiltinVariant(nullptr, "call", f_call, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo, 1,
         side_effect->getTypeInfo(), call_default, "s");
+    // the same function for calls with named arguments, which a variant opts in to (qore#7832)
+    ns->addBuiltinVariant(nullptr, "callNamed", f_call, QCF_NAMED_ARGS, QDOM_UNCONTROLLED_API, bigIntTypeInfo, 1,
+        side_effect->getTypeInfo(), QORE_PARAM_NO_ARG, "s");
 
     ns->addBuiltinVariant(nullptr, "judge", f_judge, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
         objectTypeInfo, QORE_PARAM_NO_ARG, "p");
@@ -442,26 +792,78 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     ns->addBuiltinVariant(nullptr, "parseFile", f_parseFile, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 2,
         objectTypeInfo, QORE_PARAM_NO_ARG, "p", stringTypeInfo, QORE_PARAM_NO_ARG, "path");
 
+    // qore#7832: a class whose runtime enforces the file-system restriction class, set before it is published
+    QoreClass* fs_probe = new QoreClass("FsProbe", "Qore::UncontrolledProbe", QDOM_UNCONTROLLED_API);
+    CID_FSPROBE = fs_probe->getID();
+    probe_set_invalid = fs_probe->setEnforcedDomains(QDOM_PROCESS);
+    fs_set_before_publish = fs_probe->setEnforcedDomains(QDOM_FILESYSTEM);
+    fs_probe->addConstructor(nullptr, FsProbe_constructor, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API);
+    fs_probe->addMethod(nullptr, "value", FsProbe_value, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
+        bigIntTypeInfo);
+    ns->addSystemClass(fs_probe);
+    fs_set_after_publish = fs_probe->setEnforcedDomains(0);
+
+    // the module has created builtins: it cannot declare classes any more
+    {
+        ExceptionSink late;
+        qore_module_declare_enforced_domains(0, &late);
+        if (late) {
+            const QoreValue err = late.getExceptionErr();
+            if (err.getType() == NT_STRING) {
+                late_declare_err = err.get<const QoreStringNode>()->c_str();
+            }
+            late.clear();
+        }
+    }
+
+    QoreClass* snapshot = new QoreClass("Snapshot", "Qore::UncontrolledProbe");
+    CID_SNAPSHOT = snapshot->getID();
+    snapshot->addConstructor(nullptr, Snapshot_constructor);
+    const type_vec_t int_param = {bigIntTypeInfo};
+    const type_vec_t string_param = {stringTypeInfo};
+    snapshot->addMethod(nullptr, "restricts", Snapshot_restricts, Public, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo,
+        int_param);
+    snapshot->addMethod(nullptr, "classes", Snapshot_classes, Public, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    snapshot->addMethod(nullptr, "checkFile", Snapshot_checkFile, Public, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo,
+        string_param);
+    snapshot->addMethod(nullptr, "checkProcess", Snapshot_checkProcess, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, int_param);
+    snapshot->addMethod(nullptr, "allowsProcessOnThread", Snapshot_allowsProcessOnThread, Public, QCF_NO_FLAGS,
+        QDOM_DEFAULT, hashTypeInfo, int_param);
+    ns->addSystemClass(snapshot);
+
+    ns->addBuiltinVariant(nullptr, "initResults", f_initResults, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    ns->addBuiltinVariant(nullptr, "declareNow", f_declareNow, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "a1");
+    ns->addBuiltinVariant(nullptr, "dynamicClass", f_dynamicClass, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo, 2,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "a2", bigIntTypeInfo, QORE_PARAM_NO_ARG, "a3");
+    ns->addBuiltinVariant(nullptr, "callerRestrictions", f_callerRestrictions, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "a4");
+    ns->addBuiltinVariant(nullptr, "refusedOptions", f_refusedOptions, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "a5", bigIntTypeInfo, QORE_PARAM_NO_ARG, "a6");
+    ns->addBuiltinVariant(nullptr, "programRefuses", f_programRefuses, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "a7");
+    ns->addBuiltinVariant(nullptr, "programRefusesNull", f_programRefusesNull, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
+    ns->addBuiltinVariant(nullptr, "callerClasses", f_callerClasses, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    ns->addBuiltinVariant(nullptr, "classRefused", f_classRefused, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "a8");
+    ns->addBuiltinVariant(nullptr, "classEnforced", f_classEnforced, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "a9");
+    ns->addBuiltinVariant(nullptr, "moduleEnforced", f_moduleEnforced, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "a10");
+    ns->addBuiltinVariant(nullptr, "commandResults", f_commandResults, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    ns->addBuiltinVariant(nullptr, "foreignThread", f_foreignThread, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
+    ns->addBuiltinVariant(nullptr, "parseInCurrentProgram", f_parseInCurrentProgram, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo, QORE_PARAM_NO_ARG, "func");
+    ns->addBuiltinVariant(nullptr, "sandboxRefuses", f_sandboxRefuses, QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "a11");
+    ns->addBuiltinVariant(nullptr, "sandboxRefusesOnForeignThread", f_sandboxRefusesOnForeignThread, QCF_NO_FLAGS,
+        QDOM_DEFAULT, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "enforced");
 }
 
 void uncontrolledprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
     qns->addNamespace(ProbeNs.copy());
-}
-
-//! the module command "class-handler" sets the class handler of the namespace of the current Program, as the jni
-//! module sets its handler when a package is imported; the namespace is attached to the root namespace then
-void uncontrolledprobe_module_parse_cmd(const QoreString& cmd, ExceptionSink* xsink) {
-    if (cmd != "class-handler") {
-        xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "unknown command '%s'", cmd.c_str());
-        return;
-    }
-    QoreNamespace* qns = getProgram()->getQoreNS();
-    QoreNamespace* pns = qns ? qns->findLocalNamespace("UncontrolledProbe") : nullptr;
-    if (!pns) {
-        xsink->raiseException("UNCONTROLLEDPROBE-COMMAND-ERROR", "the UncontrolledProbe namespace is not attached");
-        return;
-    }
-    pns->setClassHandler(probe_class_handler);
 }
 
 void uncontrolledprobe_module_delete() {
@@ -482,4 +884,6 @@ extern "C" DLLEXPORT void uncontrolledprobe_qore_module_desc(QoreModuleInfo& mod
     mod_info.del = uncontrolledprobe_module_delete;
     mod_info.license = QL_MIT;
     mod_info.license_str = "MIT";
+    // built in the tree with the current headers (see QoreModuleInfo::cmd_caller_aware)
+    mod_info.cmd_caller_aware = true;
 }

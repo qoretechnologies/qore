@@ -41,6 +41,9 @@ public class SchemaAccessCheck {
             AL_ADMIN: True,
         };
 
+        #! parse-option domains that downgrade a caller to @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" (qore#9216)
+        const RestrictedCallerDomains = DOM_FILESYSTEM | DOM_DATABASE | DOM_EXTERNAL_PROCESS | DOM_NETWORK;
+
         #! top-level sections whose values are SQL source text
         const SqlSourceSections = ("types", "functions", "procedures", "packages", "materialized_views");
 
@@ -148,6 +151,21 @@ public class SchemaAccessCheck {
         if (!AccessLevels{al}) {
             throw "SCHEMA-ACCESS-ERROR", sprintf("unknown access level %y; expecting one of: %y", al,
                 keys AccessLevels);
+        }
+        return al;
+    }
+
+    #! Returns the effective access level for the current caller (qore#9216)
+    /** Callers restricted by parse options in @ref RestrictedCallerDomains are treated as
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" across the Schema module; for \c script steps,
+        @ref Qore::DOM_EMBEDDED_LOGIC "DOM_EMBEDDED_LOGIC" restrictions also downgrade to
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED".
+    */
+    static string effectiveAccessLevel(string al, bool is_script = False) {
+        if (al == AL_UNTRUSTED
+            || SandboxManager::isCallerRestricted(RestrictedCallerDomains)
+            || (is_script && SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC))) {
+            return AL_UNTRUSTED;
         }
         return al;
     }

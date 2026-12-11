@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dbitargetprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires dbitargetprobe
+%requires QUnit
+
+%exec-class DatasourceRawTrustedGovernedTest
+
+#! The raw datasource policy of code that its own trusted manager governs, also while it runs for restricted code
+/** The choice of a connection target is an I/O policy of the code's own sandbox (qore#8947): the walk of the governing
+    sandboxes ends at a Program's own manager that governs alone, also one that trusts uncontrolled APIs and while its
+    code runs for restricted code, as for the file system and the network.  A manager that allows uncontrolled APIs
+    and restricts neither files nor the network allows raw datasources effectively (uncontrolled APIs reach any
+    database, qore#8320, qore#7832), so the code that it governs may create a datasource whose target it chooses and
+    open it: the check of the creation (SandboxManager::isRawDatasourceCreationAllowed(), the constructor and setters)
+    and the check when the datasource connects give the same answer, whoever the code runs for.
+*/
+public class DatasourceRawTrustedGovernedTest inherits QUnit::Test {
+    public {
+        #! the code of the Program that its own trusted manager governs
+        const TrustedSource = "
+# the answers of both checks: the creation check, and the creation and open of a datasource whose target the code
+# chooses
+hash<auto> sub raw_state() {
+    bool creation = SandboxManager::isRawDatasourceCreationAllowed();
+    string open;
+    try {
+        Datasource ds({\"type\": \"dbitargetprobe\", \"user\": \"u\", \"pass\": \"p\", \"db\": \"db\",
+            \"host\": \"127.0.0.1\"});
+        ds.open();
+        on_exit ds.close();
+        ds.select(\"checked\");
+        open = \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        open = ex.err;
+    }
+    return {\"creation\": creation, \"open\": open};
+}
+# the same, in a thread that the code starts; an error in the thread is returned
+hash<auto> sub raw_state_in_thread() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(raw_state());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({\"error\": ex.err});
+        }
+    }();
+    return q.get();
+}
+# a closure that the code creates and keeps, which runs later
+our *code g_deferred;
+sub defer() {
+    g_deferred = hash<auto> sub () { return raw_state(); };
+}
+hash<auto> sub run_deferred() {
+    return g_deferred();
+}
+";
+
+        #! the code of the callers
+        const CallerSource = "auto sub call_code(code c) {
+    return c();
+}
+";
+
+        #! the answers on the code of a Program whose own trusted manager allows raw datasources effectively
+        const Allowed = {"creation": True, "open": "ok"};
+    }
+
+    constructor() : Test("DatasourceRawTrustedGovernedTest", "1.0") {
+        addTestCase("the trusted-governed code itself", \ownTest());
+        addTestCase("the trusted-governed code called by restricted code", \restrictedCallerTest());
+        addTestCase("work that the trusted-governed code continues for restricted code", \continuedWorkTest());
+        addTestCase("a manager whose setting denies and that restricts a class", \controlTest());
+        set_return_value(main());
+    }
+
+    #! a manager as a host attaches to trusted code only to interrupt it: it restricts nothing, it allows uncontrolled
+    #! APIs, and its setting of the raw datasource policy is the default (denied)
+    private static SandboxManager trustedManager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    private static Program program(string source, string label, *SandboxManager sm, *bool probe) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        if (probe) {
+            p.loadModule("dbitargetprobe");
+        }
+        p.parse(source, label);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    private static Program trusted() {
+        return program(TrustedSource, "trusted", trustedManager(), True);
+    }
+
+    ownTest() {
+        SandboxManager sm = trustedManager();
+        assertFalse(sm.getConfiguration().raw_datasource_policy, "the setting denies");
+        assertTrue(sm.getRawDatasourcePolicy(), "the manager allows raw datasources effectively");
+        assertEq(Allowed, trusted().callFunction("raw_state"));
+    }
+
+    restrictedCallerTest() {
+        Program t = trusted();
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        hash<auto> state = restricted.callFunction("call_code", t.getCallReference("raw_state"));
+        # both checks give the same answer, as for the code itself: its own sandbox decides
+        assertEq(state.creation, state.open == "ok", "the creation check and the open agree");
+        assertEq(Allowed, state, "called by restricted code");
+    }
+
+    continuedWorkTest() {
+        Program t = trusted();
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        hash<auto> state = restricted.callFunction("call_code", t.getCallReference("raw_state_in_thread"));
+        assertEq(state.creation, state.open == "ok", "a thread: the creation check and the open agree");
+        assertEq(Allowed, state, "a thread that the code starts for restricted code");
+        restricted.callFunction("call_code", t.getCallReference("defer"));
+        state = t.callFunction("run_deferred");
+        assertEq(state.creation, state.open == "ok", "a closure: the creation check and the open agree");
+        assertEq(Allowed, state, "a closure that the code created for restricted code, run later");
+    }
+
+    controlTest() {
+        # a manager that allows uncontrolled APIs but restricts files and the network (a new sandbox restricts both):
+        # its setting denies, and the uncontrolled APIs, which do not enforce the restrictions, do not allow raw
+        # datasources (qore#7832)
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        assertFalse(sm.getRawDatasourcePolicy(), "a restricted class: denied effectively");
+        Program t = program(TrustedSource, "restricting", sm, True);
+        hash<auto> state = t.callFunction("raw_state");
+        assertFalse(state.creation, "the creation check denies");
+        assertEq("DATASOURCE-ACCESS-DENIED", state.open, "the open is refused");
+    }
+}

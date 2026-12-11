@@ -95,6 +95,9 @@ printf("Response body: %Y\n", response.body);
     @section Billwerkrestclientrelnotes Release Notes
 
     @subsection billwerkrestclientv1_2 BillwerkRestClient v1.2
+    - @ref BillwerkRestClient::BillwerkRestConnection::getOAuth2Options() "BillwerkRestConnection::getOAuth2Options()"
+      raises \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code
+      is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - added the @ref BillwerkRestClient::BillwerkRestClientIo "BillwerkRestClientIo" class, which makes the
@@ -392,9 +395,14 @@ public class BillwerkRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @since %CdsRestClient 2.0
+    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
+        allowed)
+
+        @since %CdsRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
+        # check the caller directly because this override does not call the base getter (qore#9206)
+        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};

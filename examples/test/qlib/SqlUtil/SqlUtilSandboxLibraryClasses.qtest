@@ -13,7 +13,11 @@
 # - library code that runs a call reference or a closure of such code, or a method of a subclass of it, runs no SQL
 #   text that it gives: not in SqlUtil (the caller is restricted), not in the core (the code is restricted wherever
 #   it runs, also in the Program of the host)
-# - a call reference to a Datasource method that library code calls directly is qore#9172
+# - library code that calls a call reference of such code to a method of a connection (a Mapper "code" field of
+#   \ds.exec() or \stmt.prepare(), an sql_callback of \ds.exec()) runs no SQL text: the core marks the frame of the
+#   builtin method as the code's own call, not library code (qore#9135, qore#9172); for SQLite and PostgreSQL, strict
+#   and other tenants, restricted ones (PO_NO_FILESYSTEM) as well; tenants whose sandbox allows SQL text and the host
+#   run it
 
 %modern
 
@@ -267,9 +271,37 @@ string sub run(AbstractDatasource ds, string kind, string name) {
                 break;
             }
             case \"mapper-subclass\": (new OwnMapper(ds, name)).mapData({\"x\": 1}); break;
+            # library code that calls a call reference of the code to a method of a connection
             case \"mapper-datasource-call-reference\": {
                 Mapper m({\"x\": {\"code\": \\ds.exec()}});
                 m.mapData({\"x\": sprintf(\"insert into %s values (104)\", name)});
+                break;
+            }
+            case \"mapper-statement-call-reference\": {
+                SQLStatement stmt(ds);
+                Mapper m({\"x\": {\"code\": \\stmt.prepare()}});
+                m.mapData({\"x\": sprintf(\"insert into %s values (108)\", name)});
+                stmt.exec();
+                stmt.commit();
+                break;
+            }
+            case \"sql-callback-datasource-call-reference\": {
+                AbstractDatabase::doCallback({\"sql_callback\": \\ds.exec()}, sprintf(\"insert into %s values (105)\",
+                    name), AbstractDatabase::AC_Create, \"table\", name);
+                break;
+            }
+            # the SQL that the library writes, which the callback runs
+            case \"drop-sql-callback\": {
+                AbstractTable t = table(ds, name);
+                t.insert({\"id\": 107});
+                ds.commit();
+                t.getDropSql({\"sql_callback\": \\ds.exec()});
+                break;
+            }
+            # the code calls its call reference itself
+            case \"own-datasource-call-reference\": {
+                code c = \\ds.exec();
+                c(sprintf(\"insert into %s values (106)\", name));
                 break;
             }
             default: throw \"TEST-ERROR\", kind;
@@ -427,6 +459,16 @@ public class SqlUtilSandboxLibraryClassesTest inherits QUnit::Test {
             "mapper-closure": 402,
             "mapper-subclass": 403,
         };
+
+        #! call references of the code to a method of a connection: the rows in the table afterwards, when the SQL
+        #! runs and when it is refused, or \c "no table" if it was dropped
+        const DatasourceCallReferences = {
+            "mapper-datasource-call-reference": {"allowed": (104,), "refused": ()},
+            "mapper-statement-call-reference": {"allowed": (108,), "refused": ()},
+            "sql-callback-datasource-call-reference": {"allowed": (105,), "refused": ()},
+            "drop-sql-callback": {"allowed": "no table", "refused": (107,)},
+            "own-datasource-call-reference": {"allowed": (106,), "refused": ()},
+        };
     }
 
     private {
@@ -449,8 +491,10 @@ public class SqlUtilSandboxLibraryClassesTest inherits QUnit::Test {
         addTestCase("the host runs a closure of a tenant that gives SQL text, which is refused", \hostCallerTest());
         addTestCase("a class that host code parses for a tenant runs SQL text in a Program of the host",
             \parsedForTenantTest());
-        addTestCase("a call reference to a Datasource method that library code calls (qore#9172)",
-            \datasourceCallReferenceTest());
+        addTestCase("library code that calls a call reference of a tenant to a method of a connection runs no SQL "
+            "text", \datasourceCallReferenceTest());
+        addTestCase("PostgreSQL: library code that calls a call reference of a tenant to a method of a connection "
+            "runs no SQL text", \pgsqlDatasourceCallReferenceTest());
         set_return_value(main());
     }
 
@@ -532,6 +576,22 @@ public class SqlUtilSandboxLibraryClassesTest inherits QUnit::Test {
         Datasource hds(cs);
         on_exit hds.close();
         return map $1.id.toInt(), hds.selectRows(sprintf("select id from %s order by id", table));
+    }
+
+    #! the ids in a table as a string, or \c "no table" if it does not exist
+    static string rows(string cs, string table) {
+        try {
+            return sprintf("%y", SqlUtilSandboxLibraryClassesTest::ids(cs, table));
+        } catch (hash<ExceptionInfo> ex) {
+            # only a missing table
+            Datasource hds(cs);
+            on_exit hds.close();
+            if (hds.getDriverName() == "pgsql") {
+                return hds.selectRow("select to_regclass(%v) as t", table).t ? ex.err : "no table";
+            }
+            return hds.selectRow("select count(1) as c from sqlite_master where type = 'table' and name = %v",
+                table).c ? ex.err : "no table";
+        }
     }
 
     #! runs a kind in a Program with a datasource that the Program owns
@@ -817,24 +877,73 @@ class OwnRawMapper inherits RawSqlStatementOutboundMapper {
         }
     }
 
-    #! a call reference to a method of a Datasource that library code calls directly runs as the library's code
-    #! (qore#9172, which closes it); the test checks the refusal once it does
+    #! library code that calls a call reference that code whose sandbox refuses SQL text created to a method of a
+    #! connection (a builtin method) runs no SQL text: the frame of the builtin is the code's own call (qore#9135,
+    #! qore#9172)
     datasourceCallReferenceTest() {
         if (!have_sqlite) {
             testSkip("the sqlite3 module is not available");
         }
-        foreach bool strict in ((False, True)) {
-            list<bool> mode = (strict, False);
-            string cs = sqliteDb();
-            Program p = program(mode, "sqlite3");
-            string label = SqlUtilSandboxLibraryClassesTest::label("Datasource call reference", mode);
-            string rv = runKind(p, mode, cs, "mapper-datasource-call-reference", "t_data");
-            if (rv == "ok") {
-                testSkip("a call reference to a Datasource method that library code calls runs its SQL text: "
-                    "qore#9172");
-            }
-            assertEq("DB-SANDBOX-ERROR", rv, label);
-            assertEq((), SqlUtilSandboxLibraryClassesTest::ids(cs, "t_data"), label);
+        datasourceCallReferenceCheck("sqlite3", string sub (reference<string> table) {
+            table = "t_data";
+            return sqliteDb();
+        }, sub (string cs, string table) {});
+    }
+
+    #! the same on PostgreSQL
+    pgsqlDatasourceCallReferenceTest() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
         }
+        string cs = ENV.QORE_DB_CONNSTR_PGSQL;
+        datasourceCallReferenceCheck("pgsql", string sub (reference<string> table) {
+            table = sprintf("t_lib_%d", ++seq);
+            Datasource hds(cs);
+            hds.exec(sprintf("create table %s (id integer)", table));
+            hds.commit();
+            hds.close();
+            return cs;
+        }, sub (string cs, string table) {
+            Datasource hds(cs);
+            hds.exec(sprintf("drop table if exists %s", table));
+            hds.commit();
+            hds.close();
+        });
+    }
+
+    #! checks the call references of the code to a method of a connection on a database, for the host and for tenants
+    #! (strict or not, restricted or not) whose sandbox refuses SQL text or allows it: every result is compared at once,
+    #! so that a failure shows all of them
+    private datasourceCallReferenceCheck(string driver, code new_db, code drop_table) {
+        hash<string, string> expected;
+        hash<string, string> actual;
+        foreach hash<auto> c in (DatasourceCallReferences.pairIterator()) {
+            foreach *list<bool> mode in (SqlUtilSandboxLibraryClassesTest::modes()) {
+                foreach int po in ((0, PO_NO_FILESYSTEM)) {
+                    if (!mode && po) {
+                        continue;
+                    }
+                    string table;
+                    string cs = new_db(\table);
+                    Program p = program(mode, driver, po);
+                    string label = SqlUtilSandboxLibraryClassesTest::label(c.key, mode) + (po ? ", restricted" : "");
+                    bool refused = mode && !mode[1];
+                    auto rows = refused ? c.value.refused : c.value.allowed;
+                    expected{label} = sprintf("%s %s", refused ? "DB-SANDBOX-ERROR" : "ok",
+                        rows.typeCode() == NT_STRING ? rows : sprintf("%y", rows));
+                    string rv = runKind(p, mode, cs, c.key, table);
+                    actual{label} = sprintf("%s %s", rv, SqlUtilSandboxLibraryClassesTest::rows(cs, table));
+                    drop_table(cs, table);
+                }
+            }
+        }
+        # 5 kinds: the host and 4 tenants, each also restricted
+        assertEq(DatasourceCallReferences.size() * 9, expected.size(), driver);
+        # the rows that differ, if any
+        assertEq({}, (map {$1.key: $1.value + " (expected: " + expected{$1.key} + ")"}, actual.pairIterator(),
+            $1.value != expected{$1.key}), driver);
     }
 }

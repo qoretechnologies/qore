@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module that does not declare the uncontrolled-API functional domain and uses the builtins of the
+# uncontrolledprobe test module (qore#7832); see uncontrolled-api-restriction-classes.qtest
+
+%modern
+
+%requires uncontrolledprobe
+
+module UncontrolledApiLibUndeclaredBase {
+    version = "1.0";
+    desc = "test library module that uses uncontrolled APIs";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! returns the value of a probe that the module creates: its code has the restrictions of the code that loaded it first
+public auto sub uncontrolled_undeclared_base_lib_value() {
+    return (new UncontrolledProbe::Probe()).value();
+}
+
+#! returns the value of a probe that the module creates by name at run time
+public auto sub uncontrolled_undeclared_base_lib_dynamic_value() {
+    object o = create_object("UncontrolledProbe::Probe");
+    return o.value();
+}
+
+#! creates a Program and returns the value of a probe that its code creates (a Program created while restricted code is
+#! on the stack takes on the restrictions of that code, qore#7860)
+public auto sub uncontrolled_undeclared_base_lib_new_program() {
+    Program p(PO_NEW_STYLE);
+    p.parse("auto sub f() { return (new UncontrolledProbe::Probe()).value(); }", "uncontrolled-lib-new-program");
+    return p.callFunction("f");
+}

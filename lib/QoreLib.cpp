@@ -40,6 +40,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreHttpFieldName.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -354,6 +355,11 @@ const qore_option_s qore_option_list_l[] = {
    },
    { QORE_OPT_DETERMINISTIC_GC,
      "HAVE_DETERMINISTIC_GC",
+     QO_OPTION,
+     true
+   },
+   { QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES,
+     "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES",
      QO_OPTION,
      true
    },
@@ -2890,20 +2896,6 @@ static bool q_http_text_clean(const char* str, size_t len, const QoreEncoding* e
     return true;
 }
 
-// true for a character of an HTTP token (RFC 9110 section 5.6.2), which a field name is
-static bool q_http_tchar(char ch) {
-    unsigned char c = static_cast<unsigned char>(ch);
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        || (c && strchr("!#$%&'*+-.^_`|~", c));
-}
-
-// returns the offset of the first byte of a field name that is not a character of an HTTP token, or its length if it
-// is a token
-static size_t q_http_token_end(const char* name, size_t len) {
-    assert(name || !len);
-    return std::find_if_not(name, name + len, q_http_tchar) - name;
-}
-
 // makes the label of a header field value for an error: the field is named only if its name is an ASCII HTTP token
 // (or a pseudo-header field name: ":" and a token), as a name that is not one can carry a value or a secret (a field
 // given as "name: value"), or a NEL or bytes that are not valid text; then only its length and the offset of its
@@ -2954,42 +2946,12 @@ static int q_check_http_utf8(const char* str, size_t len, const char* what, cons
 
 int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
         ExceptionSink* xsink) {
-    assert(name || !name_len);
     assert(err);
     assert(xsink);
-    if (name_len && name[0] == ':') {
-        // the pseudo-header fields of an HTTP/2 or HTTP/3 request (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1,
-        // RFC 8441 section 4); a response or push promise is given no pseudo-header field, which the session makes
-        static constexpr const char* request_pseudo[] = {":authority", ":method", ":path", ":protocol", ":scheme"};
-        if (pseudo_ok) {
-            for (const char* pseudo : request_pseudo) {
-                if (strlen(pseudo) == name_len && !memcmp(pseudo, name, name_len)) {
-                    return 0;
-                }
-            }
-        }
-        // no character of the name is given, as a value or a secret can be in it (a field given as "name: value")
-        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) is a "
-            "pseudo-header field that cannot be given here; %s", name_len, pseudo_ok
-                ? "only :authority, :method, :path, :protocol and :scheme can be given for a request"
-                : "no pseudo-header field can be given for a response or push promise"));
-        return -1;
-    }
-    // a name is an ASCII HTTP token (RFC 9110 section 5.6.2): one with a separator, white space, ':' or a control
-    // character could end the field and start another one, or be read as another field by a server that trims or
-    // maps characters (ex: "Host " as Host), and one with a character that is not ASCII is not allowed over HTTP/2
-    // and HTTP/3 (RFC 9113 section 8.2.1, RFC 9114 section 4.2) and could be folded to another field by a peer (ex:
-    // "ho\u017ft" to "HOST"); over HTTP/1.1 too, where servers refuse it (Qore's HttpServer answers 400)
-    // an empty name has no byte that is not allowed, so no offset is given
-    if (!name_len) {
-        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is empty (0 bytes); "
-            "a name is an HTTP token"));
-        return -1;
-    }
-    size_t end = q_http_token_end(name, name_len);
-    if (end != name_len) {
-        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not an HTTP "
-            "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
+    // the text is made only for a name that is refused, so a valid name costs no allocation
+    std::string desc;
+    if (q_http_field_name_desc(name, name_len, pseudo_ok, desc)) {
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNode(desc));
         return -1;
     }
     return 0;
@@ -3013,7 +2975,8 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     return q_check_http_utf8(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
 }
 
-int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
+int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink,
+        q_http_name_rule_e name_rule) {
     if (!headers) {
         return 0;
     }
@@ -3085,6 +3048,21 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         } else if (check(hi.getKey(), v)) {
             return -1;
         }
+        // a name that is not a token is checked in the same pass, after its values, so that the error of a header is
+        // that of its value as with the text rule; with QHNR_TOKEN_SKIP_PSEUDO, a pseudo-header field name is left
+        // to the writer (the HTTP/1.1 writer does not send one, an HTTP/2 or HTTP/3 session checks it)
+        if (name_rule == QHNR_TOKEN && key[0] == ':') {
+            // QHNR_TOKEN is the rule of the HTTP/1.1 writers of Socket, which write every field as given: a
+            // pseudo-header field exists only in HTTP/2 and HTTP/3 (RFC 9113 section 8.3, RFC 9114 section 4.3); no
+            // character of the name is given
+            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) is a "
+                "pseudo-header field, which an HTTP/1.1 message cannot have", key_len));
+            return -1;
+        }
+        if (name_rule != QHNR_TEXT && (name_rule == QHNR_TOKEN || key[0] != ':')
+                && q_check_http_field_name(key, key_len, false, err, xsink)) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -3122,7 +3100,9 @@ static bool q_http_field_name_folds_to(const char* name, size_t name_len, const 
             return false;
         }
         bool alnum = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if (alnum ? (qore_tolower(c) != f) : (f != '-')) {
+        // lowered as ASCII: the C library's tolower() depends on the locale of the process (LC_CTYPE), in which 'I'
+        // can lower to another byte (ex: tr_TR.ISO-8859-9), so that a field would not be found
+        if (alnum ? (qore_ascii_tolower(c) != f) : (f != '-')) {
             return false;
         }
     }
@@ -3206,8 +3186,9 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
 // a method with a space or another character that is not in a token would be read as more than one field of the
 // request line, so that a lenient proxy could take a URL in it as the target (qore#9089)
 static int q_check_http_method_bytes(const char* str, size_t len, const char* err, ExceptionSink* xsink) {
+    // the token characters of the token table (q_http_token_end()), as for field names
     const char* end = str + len;
-    const char* p = std::find_if_not(str, end, q_http_tchar);
+    const char* p = str + q_http_token_end(str, len);
     if (len && p == end) {
         return 0;
     }
@@ -3273,7 +3254,7 @@ int q_check_http_request_line_parts(const char* method, size_t method_len, const
 
 int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
-        bool path_sent_as_is) {
+        bool path_sent_as_is, q_http_name_rule_e name_rule) {
     // the method and request target are written to the request line or HTTP/2 and HTTP/3 pseudo-headers as C strings,
     // which would be cut at a NUL character, and a CR or LF would end the request line and start a header or another
     // request
@@ -3294,7 +3275,7 @@ int q_check_http_request(const QoreString* method, const QoreString* path, const
     if (path && path_sent_as_is && q_check_http_target_bytes(path->c_str(), path->size(), path_err, xsink)) {
         return -1;
     }
-    return q_check_http_header_values(headers, header_err, xsink);
+    return q_check_http_header_values(headers, header_err, xsink, name_rule);
 }
 
 int q_check_host_service(const QoreString* host, const QoreString* service, const char* err,

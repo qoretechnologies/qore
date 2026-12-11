@@ -2267,11 +2267,11 @@ nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
     }
     const char* mode_str = mode->c_str();
     int mode_val;
-    if (!strcasecmp(mode_str, "auto")) {
+    if (!qore_ascii_strcasecmp(mode_str, "auto")) {
         mode_val = HTTP2_MODE_AUTO;
-    } else if (!strcasecmp(mode_str, "disabled")) {
+    } else if (!qore_ascii_strcasecmp(mode_str, "disabled")) {
         mode_val = HTTP2_MODE_DISABLED;
-    } else if (!strcasecmp(mode_str, "required")) {
+    } else if (!qore_ascii_strcasecmp(mode_str, "required")) {
         mode_val = HTTP2_MODE_REQUIRED;
     } else {
         xsink->raiseException("SET-GLOBAL-HTTP2-MODE-ERROR",

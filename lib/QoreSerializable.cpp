@@ -3029,7 +3029,7 @@ QoreNumberNode* QoreSerializable::deserializeNumberFromStream(StreamReader& read
     bool sign = (*val == '-' || *val == '+');
 
     // check for @inf@ and @nan@
-    if (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5)) {
+    if (!qore_ascii_strncasecmp(val + sign, "@nan@", 5) || !qore_ascii_strncasecmp(val + sign, "@inf@", 5)) {
         if (val[5 + sign] == 'n') {
             if (tmp.size() == static_cast<size_t>(6 + sign)) {
                 return new QoreNumberNode(val);

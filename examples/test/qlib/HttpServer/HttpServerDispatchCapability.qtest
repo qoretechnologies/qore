@@ -249,6 +249,15 @@ class ExposedHost {
             return ex.err;
         }
     }
+
+    #! starts a handler with the host's capability, with a context of the server current (qore#9161)
+    static string start(AbstractHttpRequestHandler h) {
+        try {
+            return cap.startHandler(h, {"id": 9, "header-info": {}}, string sub () { return "started"; });
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
 }
 
 const TenantOpts = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES;
@@ -359,6 +368,11 @@ string sub reflect_host() {
 #! the tenant calls the wrapper of a host's dispatch with a request that it made
 string sub exposed(AbstractHttpRequestHandler h) {
     return ExposedHost::dispatch(h, forged_cx() + {'orig_path': '/stream'}, {'method': 'POST'});
+}
+
+#! the tenant calls the wrapper of a host's start of a handler
+string sub exposed_start(AbstractHttpRequestHandler h) {
+    return ExposedHost::start(h);
 }
 
 string sub reflect() {
@@ -563,6 +577,10 @@ string sub claim() {
         stream_handler.raw = NOTHING;
         assertEq("HTTP-SERVER-ERROR", tenant.callFunction("exposed", stream_handler));
         assertNothing(stream_handler.raw, "the handler is not called");
+        # the host's start of a handler with a context of the server: trusted code only (qore#9161)
+        assertEq("started", ExposedHost::start(stream_handler), "trusted code starts a handler");
+        assertEq("HTTP-SERVER-ERROR", tenant.callFunction("exposed_start", stream_handler),
+            "a wrapper of the host's start that the tenant reaches starts nothing");
     }
 
     testChildProgram() {

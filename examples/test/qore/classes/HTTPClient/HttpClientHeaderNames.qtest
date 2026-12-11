@@ -1,0 +1,243 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# a header field name given to HTTPClient is an ASCII HTTP token (RFC 9110 section 5.6.2): one that is not (ex: "Host "
+# or a name with ':') would be read by a server as another field; it is refused by HTTPClient itself with
+# HTTP-CLIENT-HEADER-ERROR (HTTP-CLIENT-OPTION-ERROR for a default header) before anything is sent, and the error gives
+# no character of the name, only its length and the offset of its first byte that is not allowed (qore#9020)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class HttpClientHeaderNamesTest
+
+#! a minimal HTTP server that records the bytes received on every connection
+class RecordingHttpServer {
+    private {
+        Socket listener();
+        Mutex m();
+        binary received = binary();
+        Counter running(1);
+        bool stopped;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns all bytes received
+    binary getReceived() {
+        m.lock();
+        on_exit m.unlock();
+        return received;
+    }
+
+    #! stops the server and waits for it to end
+    stop() {
+        stopped = True;
+        listener.shutdown();
+        listener.close();
+        running.waitForZero();
+    }
+
+    private add(binary b) {
+        m.lock();
+        on_exit m.unlock();
+        received += b;
+    }
+
+    #! accepts connections until the listener is closed; each is served in a thread of its own
+    private run() {
+        on_exit running.dec();
+        while (!stopped) {
+            Socket ns;
+            try {
+                ns = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                # the listener was closed
+                return;
+            }
+            running.inc();
+            background serve(ns);
+        }
+    }
+
+    #! answers each request (without a body) with an empty response until the client closes the connection
+    private serve(Socket ns) {
+        on_exit running.dec();
+        binary buf = binary();
+        while (True) {
+            binary c;
+            try {
+                c = ns.recvBinary(-1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            add(c);
+            buf += c;
+            int end;
+            while ((end = buf.find(<0d0a0d0a>)) >= 0) {
+                buf = buf.substr(end + 4);
+                try {
+                    ns.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                } catch (hash<ExceptionInfo> ex) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+class HttpClientHeaderNamesTest inherits QUnit::Test {
+    public {
+        #! names that are not ASCII HTTP tokens: the name, and the offset of its first byte that is not allowed
+        const NotTokens = (
+            ("X SECRET", 1),
+            ("Host ", 4),
+            ("X-SECRET: v", 8),
+            ("X-SECRET\u00e9", 8),
+            ("X-\"SECRET\"", 2),
+            ("X(SECRET)", 1),
+            ("X-SECRET/1", 8),
+            ("X;SECRET", 1),
+            ("X\tSECRET", 1),
+        );
+
+        #! a name with every character of a token that is not a letter or a digit
+        const AllTchars = "X-!#$%&'*+-.^_`|~09az";
+    }
+
+    constructor() : Test("HttpClientHeaderNamesTest", "1.0") {
+        addTestCase("request header names that are not tokens", \requestTest());
+        addTestCase("default header names that are not tokens", \defaultTest());
+        addTestCase("token names and pseudo-header names are accepted", \acceptedTest());
+        set_return_value(main());
+    }
+
+    #! asserts that the call is refused with the error and the text of a name that is not a token
+    private assertNotToken(string err, code call, string name, int offset, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, desc);
+            assertEq(sprintf("an HTTP header field name is not an HTTP token (%d bytes, first byte that is not "
+                "allowed at offset %d)", name.size(), offset), ex.desc, desc);
+            assertEq(-1, get_exception_string(ex).find("SECRET"), desc + ": no character of the name is given");
+        }
+    }
+
+    #! asserts that the call is refused with the error and the text of an empty name
+    private assertEmpty(string err, code call, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, desc);
+            assertEq("an HTTP header field name is empty (0 bytes); a name is an HTTP token", ex.desc, desc);
+        }
+    }
+
+    requestTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        foreach list<auto> c in (NotTokens) {
+            string name = c[0];
+            string desc = sprintf("name of %d bytes", name.size());
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {name: "v"}); }, name, c[1],
+                desc + " get");
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.head("/", {name: "v"}); }, name, c[1],
+                desc + " head");
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.post("/", "x", {name: "v"}); }, name, c[1],
+                desc + " post");
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.send("x", "PUT", "/", {name: ("v",)}); }, name,
+                c[1], desc + " send list");
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.send(NOTHING, "GET", "/", {"X-Ok": "1", name: "v"});
+                }, name, c[1], desc + " send after a token name");
+        }
+        assertEmpty("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"": "v"}); }, "empty name get");
+        # the name is checked whatever the type of its value
+        foreach auto v in (1, True, 2026-01-01Z, <0102>, (1, "a"), 1.5, 1n, {"a": 1}) {
+            string desc = sprintf("value of type %s", v.type());
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X SECRET": v}); }, "X SECRET", 1,
+                desc + " get");
+            assertNotToken("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X SECRET": v}); }, "X SECRET",
+                1, desc + " addDefaultHeaders");
+        }
+        # the extended CONNECT methods check the names the same way, before they connect
+        foreach list<auto> c in (NotTokens) {
+            string name = c[0];
+            string desc = sprintf("name of %d bytes", name.size());
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp2Connect("/", {name: "v"}, "websocket"); },
+                name, c[1], desc + " sendHttp2Connect");
+            assertNotToken("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp3Connect("/", {name: "v"}, "websocket"); },
+                name, c[1], desc + " sendHttp3Connect");
+        }
+        assertEmpty("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp2Connect("/", {"": "v"}, "websocket"); },
+            "empty name sendHttp2Connect");
+        # a name with a control character keeps the error of the text rule (qore#9022)
+        try {
+            h.get("/", {"X-A\r\nSECRET": "v"});
+            assertTrue(False, "control character: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-HEADER-ERROR", ex.err, "control character");
+            assertEq("an HTTP header field name contains a control character or a NEL character (11 bytes, first "
+                "byte that is not allowed at offset 3)", ex.desc, "control character");
+        }
+        # nothing was sent
+        assertEq(binary(), server.getReceived(), "nothing is sent");
+    }
+
+    defaultTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        string url = "http://127.0.0.1:" + server.getPort();
+        foreach list<auto> c in (NotTokens) {
+            string name = c[0];
+            string desc = sprintf("name of %d bytes", name.size());
+            assertNotToken("HTTP-CLIENT-OPTION-ERROR", sub () { HTTPClient h({"url": url, "headers": {name: "v"}}); },
+                name, c[1], desc + " headers option");
+            HTTPClient h({"url": url});
+            on_exit h.disconnect();
+            assertNotToken("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({name: "v"}); }, name, c[1],
+                desc + " addDefaultHeaders");
+            hash<auto> dh = h.getDefaultHeaders();
+            assertNothing(dh{name}, desc + ": not added");
+        }
+        assertEmpty("HTTP-CLIENT-OPTION-ERROR", sub () { HTTPClient h({"url": url, "headers": {"": "v"}}); },
+            "empty name headers option");
+        assertEq(binary(), server.getReceived(), "nothing is sent");
+    }
+
+    acceptedTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort(), "headers": {"X-Default-" + AllTchars: "d"}});
+        on_exit h.disconnect();
+        h.addDefaultHeaders({"X-Added": "a"});
+        # a pseudo-header field name is left to the writer, which does not send one over HTTP/1.1, as before
+        h.get("/", {AllTchars: "1", "X-Upper-CASE": "2", ":zqv": "3"});
+        binary got = server.getReceived();
+        assertNeq(-1, got.find(binary("\r\n" + AllTchars + ": 1\r\n")), "every token character is sent");
+        assertNeq(-1, got.find(binary("\r\nX-Upper-CASE: 2\r\n")), "the case of a name is kept");
+        assertNeq(-1, got.find(binary("\r\nX-Default-" + AllTchars + ": d\r\n")), "default header");
+        assertNeq(-1, got.find(binary("\r\nX-Added: a\r\n")), "added default header");
+        assertEq(-1, got.find(binary("zqv")), "no pseudo-header field is sent over HTTP/1.1");
+    }
+}
