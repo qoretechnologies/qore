@@ -217,18 +217,9 @@ class CsvHelper {
                                     break;
                                 }
                                 case "timezone": {
-                                    try {
-                                        h.timezone = new TimeZone(fh.value);
-                                    } catch (hash<ExceptionInfo> ex) {
-                                        # the value is described, not written: it can be a string that is not
-                                        # valid in its encoding (qore#9006); the error's description repeats it, so
-                                        # it is given only for a valid value
-                                        throw errname, sprintf("%s: field %s \"timezone\" attribute: invalid time "
-                                            "zone %s: %s%s", fld_errs, fname,
-                                            DataProvider::AbstractDataProvider::getErrorValue(fh.value), ex.err,
-                                            DataProvider::AbstractDataProvider::isEncodingInvalid(fh.value)
-                                                ? "" : ": " + ex.desc);
-                                    }
+                                    # TZINFO-ERROR escapes the invalid bytes of a string that is not valid in its
+                                    # encoding, and a sandbox denial keeps its own error (qore#9006)
+                                    h.timezone = new TimeZone(fh.value);
                                     break;
                                 }
                                 case "quote": {
@@ -378,8 +369,12 @@ class CsvHelper {
             }
             *hash h1 = spec_copy - headers;
             if (h1) {
-                throw errname, sprintf("field specification for record %y refers to the following fields not "
-                    "reflected in the header: %y; known fields: %y", type, keys h1, headers);
+                # the headers can be read from the data, which may not be valid in its encoding (qore#9006)
+                throw errname, sprintf("field specification for record %s refers to the following fields not "
+                    "reflected in the header: %s; known fields: %s",
+                    DataProvider::AbstractDataProvider::getErrorName(type),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys h1),
+                    DataProvider::AbstractDataProvider::getErrorValue(headers));
             }
         }
         list<string> csv_order = ();

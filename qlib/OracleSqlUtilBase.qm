@@ -553,7 +553,12 @@ hash schema = (
       (@ref OracleSqlUtilBase::OracleTable::checkIndexOptions() "OracleTable::checkIndexOptions()")
       describe an index name, an option name or a value that is not valid in its encoding and raise
       \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
-      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns error of an upsert describes a column name that is not valid in its encoding instead of
+      giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
+      \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section oracle16 OracleSqlUtilBase v1.6
     - fixed a bug in the IN operator
@@ -7346,7 +7351,8 @@ group by p.index_name", schema.upr(), name.upr());
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -7530,6 +7536,12 @@ group by p.index_name", schema.upr(), name.upr());
             if (!rh.key.val() || rh.key.typeCode() != NT_STRING)
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of output column", rh.key.type());
 
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *OracleColumn c = columns{rh.key};
             if (!c)
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" clause (valid columns: %y)", name, rh.key, columns.keys());

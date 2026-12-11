@@ -75,6 +75,87 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
         checkException("RECURSIVE-QUERY-ERROR", "recursive keys valid", getError(sub () {
             t.getSelectSql({"recursive": {"zz": 1}});
         }), "the \"recursive\" select option has unknown key\\(s\\) \\[\"zz\"\\]; known keys: ");
+        # the keys of the anchor or the step of a recursive query, as of a set operand above
+        checkException("RECURSIVE-QUERY-ERROR", "recursive member keys", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"table": t, key: 1},
+                "step": {}}});
+        }), "the \"anchor\" key of the \"recursive\" select option has a hash with unknown keys \\[" + Name
+            + "\\]; expecting ");
+        checkException("RECURSIVE-QUERY-ERROR", "recursive member keys valid", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"table": t, "zz": 1},
+                "step": {}}});
+        }), "the \"anchor\" key of the \"recursive\" select option has a hash with unknown keys \\[\"zz\"\\]; "
+            "expecting ");
+        # the values of the "recursive" select option
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RECURSIVE-QUERY-ERROR", "recursive columns " + e, getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": str}});
+            }), "the \"columns\" key of the \"recursive\" select option must give the list of the columns of the "
+                "common table expression; got " + Value + " instead$");
+            checkException("RECURSIVE-QUERY-ERROR", "recursive max_depth " + e, getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "max_depth": str}});
+            }), "the \"max_depth\" key of the \"recursive\" select option must be an integer that is not negative; "
+                "got " + Value + " instead$");
+            checkException("RECURSIVE-QUERY-ERROR", "recursive union " + e, getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "union": str}});
+            }), "the \"union\" key of the \"recursive\" select option must be \"all\" or \"distinct\"; got "
+                + Value + " instead$");
+        }
+        checkException("RECURSIVE-QUERY-ERROR", "recursive union valid", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "union": "zz"}});
+        }), "the \"union\" key of the \"recursive\" select option must be \"all\" or \"distinct\"; got \"zz\" "
+            "instead$");
+        # the "columns" option of the anchor or the step of a recursive query
+        foreach string str in (invalidStrings()) {
+            checkException("RECURSIVE-QUERY-ERROR", "recursive anchor columns " + str.encoding(), getError(sub () {
+                t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"columns": ("id", str)},
+                    "step": {}}});
+            }), "the \"anchor\" of the recursive query must give a list of 1 column\\(s\\) in its \"columns\" option, "
+                "one for each column of the common table expression; got a list that holds a string that is not valid "
+                "in its encoding instead$");
+        }
+        checkException("RECURSIVE-QUERY-ERROR", "recursive anchor columns valid", getError(sub () {
+            t.getSelectSql({"recursive": {"name": "r", "columns": ("id",), "anchor": {"columns": ("id", "name")},
+                "step": {}}});
+        }), "got \\[\"id\", \"name\"\\] instead$");
+        # the columns of an inserted row, and the target columns of an insert-select
+        checkException("COLUMN-ERROR", "insert column", getError(sub () {
+            t.insert({"id": 1, key: "x"});
+        }), "column " + Name + " is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        checkException("COLUMN-ERROR", "insert column valid", getError(sub () {
+            t.insert({"id": 1, "zz": "x"});
+        }), "column \"zz\" is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        foreach string str in (invalidStrings()) {
+            checkException("COLUMN-ERROR", "insert-select column " + str.encoding(), getError(sub () {
+                t.insertFromSelect(("id", str), t);
+            }), "column " + Name + " is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        }
+        checkException("COLUMN-ERROR", "insert-select column valid", getError(sub () {
+            t.insertFromSelect(("id", "zz"), t);
+        }), "column \"zz\" is not a valid column \\(valid columns: \\[\"id\", \"name\"\\]\\)$");
+        # the lists of a bulk upsert of different lengths: the row is written
+        checkException("UPSERT-ERROR", "bulk upsert lists", getError(sub () {
+            t.upsert({"id": (1, 2), "name": (key,)});
+        }), "column \"name\" has 1 element, the first value 2: a hash that holds a string that is not valid in its "
+            "encoding$");
+        checkException("UPSERT-ERROR", "bulk upsert lists valid", getError(sub () {
+            t.upsert({"id": (1, 2), "name": ("a",)});
+        }), "column \"name\" has 1 element, the first value 2: \\{id: \\[1, 2\\], name: \\[\"a\"\\]\\}$");
+        # the columns of an upsert: the upsert_columns option, and the columns of the row data
+        checkException("UPSERT-ERROR", "upsert_columns", getError(sub () {
+            t.getUpsertClosure({"id": 1, "name": "a"}, AbstractTable::UpsertAuto, {"upsert_columns": (key,)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[" + Name
+            + "\\]$");
+        checkException("UPSERT-ERROR", "upsert_columns valid", getError(sub () {
+            t.getUpsertClosure({"id": 1, "name": "a"}, AbstractTable::UpsertAuto, {"upsert_columns": ("zz",)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[\"zz\"\\]$");
+        checkException("COLUMN-ERROR", "upsert row columns", getError(sub () {
+            t.getUpsertClosure({"id": 1, key: "a"});
+        }), "upsert row references invalid columns: \\[" + Name + "\\] \\(valid columns: ");
+        checkException("COLUMN-ERROR", "upsert row columns valid", getError(sub () {
+            t.getUpsertClosure({"id": 1, "zz": "a"});
+        }), "upsert row references invalid columns: \\[\"zz\"\\] \\(valid columns: ");
         foreach string str in (invalidStrings()) {
             checkException("CREATE-TABLE-ERROR", "omission " + str.encoding(), getError(sub () {
                 t.getCreateSql({"omit": (str,)});

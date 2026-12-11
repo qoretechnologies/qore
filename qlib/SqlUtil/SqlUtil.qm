@@ -292,19 +292,29 @@ module SqlUtil {
       transaction for \c forupdate and \c forshare selects and roll it back on error when the calling thread was not
       already in a transaction, matching \c selectRow(), \c selectRows(), and \c select()
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
-    - the errors of a select with unknown set-operation or \c recursive keys, of an unknown omission option, and of
-      a column's name or native or qore type describe a name that is not valid in its encoding instead of giving its
-      invalid bytes (an omission option or a column type in UTF-16 raised \c ENCODING-CONVERSION-ERROR); a column's
-      native type that is not valid in its encoding raises \c COLUMN-ERROR, and a name that is not valid in its
-      encoding of a column, of a key, constraint or index, or of a foreign constraint's target table or column, given
-      to a method that adds, modifies, renames or drops a column or adds a key, a constraint or an index raises the
-      error that the method documents for it (\c PRIMARY-KEY-ERROR for the columns of a unique constraint), as does
-      a foreign constraint's \c on_delete or \c on_update action that is not valid in its encoding (it raised
-      \c INVALID-ENCODING); a UTF-16 name raised \c ENCODING-CONVERSION-ERROR; on SQLite an invalid UTF-8 index,
-      unique constraint, target table or added or renamed column name raised \c INVALID-ENCODING and an invalid
-      UTF-8 index column was written into the SQL unchanged (as on PostgreSQL); another invalid UTF-8 name raised
-      the method's or the driver's error with its invalid bytes;
-      the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of a select with unknown set-operation or \c recursive keys, or with a \c recursive \c columns,
+      \c max_depth or \c union value or an anchor's or step's \c columns that is not valid, of an unknown omission
+      option, of a column's name or native or qore type, of the columns of an inserted row or an insert-select, and
+      of the columns and lists of an upsert's row data, and the \c KEY-ERROR of an unknown column, index or other
+      element of a table's description (which the database-specific tables raise for an unknown column of an
+      insert, update or upsert) describe a name or a value that is not valid in its encoding instead of
+      giving its invalid bytes (an omission option, a column type or an insert-select column in UTF-16 raised
+      \c ENCODING-CONVERSION-ERROR); the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a column's native type that is not valid in its encoding raises \c COLUMN-ERROR, and a name that is not
+      valid in its encoding of a column, of a key, constraint or index, or of a foreign constraint's target table or
+      column, given to a method that adds, modifies, renames or drops a column or adds a key, a constraint or an
+      index raises the error that the method documents for it (\c PRIMARY-KEY-ERROR for the columns of a unique
+      constraint); a UTF-16 name raised \c ENCODING-CONVERSION-ERROR, and another invalid UTF-8 name raised the
+      method's or the driver's error with its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - on SQLite an invalid UTF-8 index, unique constraint, target table or added or renamed column name raised
+      \c INVALID-ENCODING, and an invalid UTF-8 index column was written into the SQL unchanged (as on
+      PostgreSQL); both raise the method's error now
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a foreign constraint's \c on_delete or \c on_update action that is not valid in its encoding raises
+      \c FOREIGN-CONSTRAINT-ERROR (it raised \c INVALID-ENCODING)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
@@ -9473,8 +9483,10 @@ auto v = c.name;
             @see @ref memberGate_methods
         */
         auto memberGate(string k) {
+            # a name that is not valid in its encoding is described without its bytes (qore#9006)
             if (!h.hasKey(k))
-                throw "KEY-ERROR", sprintf("cannot access unknown %s %y; expecting one of: %y", getElementName(), k, h.keys());
+                throw "KEY-ERROR", sprintf("cannot access unknown %s %s; expecting one of: %y", getElementName(),
+                    DataProvider::AbstractDataProvider::getErrorName(k), h.keys());
             return h{k};
         }
 

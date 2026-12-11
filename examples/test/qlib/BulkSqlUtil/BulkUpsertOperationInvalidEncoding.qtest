@@ -28,6 +28,7 @@ class BulkUpsertOperationInvalidEncodingTest inherits QUnit::Test {
     constructor() : QUnit::Test("BulkUpsertOperationInvalidEncoding", "1.0") {
         addTestCase("upsert strategy", \upsertStrategy());
         addTestCase("bulk_load option", \bulkLoad());
+        addTestCase("field names of the data", \fieldNames());
         set_return_value(main());
     }
 
@@ -58,6 +59,37 @@ class BulkUpsertOperationInvalidEncodingTest inherits QUnit::Test {
         checkException("BULK-UPSERT-ERROR", "strategy valid", getError(sub () {
             new BulkUpsertOperation(t, {"upsert_strategy": "zz"});
         }), "^invalid upsert strategy code \"zz\", expecting one of: ");
+    }
+
+    #! the field names of the queued records and blocks were written with "%y"
+    fieldNames() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("BULK-SQL-OPERATION-ERROR", "field set", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData(({"id": 1, "name": "a"}, {"id": 2, key: "b"}));
+        }), "^record 2/2 has a different field set; missing fields: \\[\"name\"\\]; extra fields: \\[a name that is "
+            "not valid in its encoding\\]; expected fields: \\[\"id\", \"name\"\\]$");
+        checkException("BULK-SQL-OPERATION-ERROR", "field set valid", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData(({"id": 1, "name": "a"}, {"id": 2, "zz": "b"}));
+        }), "^record 2/2 has a different field set; missing fields: \\[\"name\"\\]; extra fields: \\[\"zz\"\\]; "
+            "expected fields: \\[\"id\", \"name\"\\]$");
+        checkException("BULK-SQL-OPERATION-ERROR", "field values", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData({"id": (1, 2), key: ("a",)});
+        }), "^field a name that is not valid in its encoding has 1 values but the record block has 2 records$");
+        checkException("BULK-SQL-OPERATION-ERROR", "field values valid", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData({"id": (1, 2), "name": ("a",)});
+        }), "^field \"name\" has 1 values but the record block has 2 records$");
     }
 
     bulkLoad() {

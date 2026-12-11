@@ -4519,8 +4519,8 @@ table.insert(row);
         }
         foreach string k in (keys row) {
             if (!columns.hasKey(k))
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)", getDesc(), k,
-                    columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
         }
         hash vh = getPlaceholdersAndValues(row);
 
@@ -4865,9 +4865,11 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
                 throw "COLUMN-ERROR", sprintf("%s: insert-select target column %y has type %y; expected string",
                     getDesc(), column, column.type());
             }
-            if (!columns.hasKey(column)) {
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)", getDesc(),
-                    column, columns.keys());
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string, and is
+            # described without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(column) || !columns.hasKey(column)) {
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(column), columns.keys());
             }
             if (seen{column}) {
                 throw "COLUMN-ERROR", sprintf("%s: duplicate insert-select target column %y", getDesc(), column);
@@ -5135,7 +5137,8 @@ map upsert($1), row_list;
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -5245,8 +5248,10 @@ map upsert($1), row_list;
         foreach hash<auto> i in (r.pairIterator()) {
             if (i.value.typeCode() == NT_LIST && i.value.size() != size) {
                 throw "UPSERT-ERROR", sprintf("%s: the lists of a row of list values (bulk DML) must have the same "
-                    "length; column %y has %d element%s, the first value %d: %y", getDesc(), i.key, i.value.size(),
-                    i.value.size() == 1 ? "" : "s", size, r);
+                    "length; column %s has %d element%s, the first value %d: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key), i.value.size(),
+                    i.value.size() == 1 ? "" : "s", size,
+                    DataProvider::AbstractDataProvider::getErrorValue(r));
             }
         }
     }
@@ -7719,8 +7724,8 @@ string sql = table.getSelectSql(sh, \args);
         checkRecursiveQueryName(name, "the name of the common table expression");
         if (recursive.columns.typeCode() != NT_LIST || !recursive.columns) {
             throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"columns\" key of the \"recursive\" select option must "
-                "give the list of the columns of the common table expression; got %y instead", getDesc(),
-                recursive.columns);
+                "give the list of the columns of the common table expression; got %s instead", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(recursive.columns));
         }
         list<string> cols = ();
         hash<string, bool> col_map;
@@ -7748,7 +7753,8 @@ string sql = table.getSelectSql(sh, \args);
         if (exists recursive.max_depth) {
             if (recursive.max_depth.typeCode() != NT_INT || recursive.max_depth < 0) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"max_depth\" key of the \"recursive\" select option "
-                    "must be an integer that is not negative; got %y instead", getDesc(), recursive.max_depth);
+                    "must be an integer that is not negative; got %s instead", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorValue(recursive.max_depth));
             }
             if (!depth) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"max_depth\" key of the \"recursive\" select option "
@@ -7778,7 +7784,8 @@ string sql = table.getSelectSql(sh, \args);
                 break;
             default:
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"union\" key of the \"recursive\" select option "
-                    "must be \"all\" or \"distinct\"; got %y instead", getDesc(), recursive."union");
+                    "must be \"all\" or \"distinct\"; got %s instead", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorValue(recursive."union"));
         }
 
         # the anchor and the step
@@ -7912,7 +7919,8 @@ string sql = table.getSelectSql(sh, \args);
         if (member.hasKey("table") || member.hasKey("select")) {
             if (*hash<auto> other = member - ("table", "select")) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the %y key of the \"recursive\" select option has a hash "
-                    "with unknown keys %y; expecting \"table\" and \"select\"", getDesc(), key, keys other);
+                    "with unknown keys %s; expecting \"table\" and \"select\"", getDesc(), key,
+                    DataProvider::AbstractDataProvider::getErrorNames(keys other));
             }
             if (exists member.table) {
                 t = getSetOperandTableIntern(key, member.table, opt);
@@ -7935,8 +7943,8 @@ string sql = table.getSelectSql(sh, \args);
         }
         if (sh.columns.typeCode() != NT_LIST || sh.columns.size() != count) {
             throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the %y of the recursive query must give a list of %d "
-                "column(s) in its \"columns\" option, one for each column of the common table expression; got %y "
-                "instead", getDesc(), key, count, sh.columns);
+                "column(s) in its \"columns\" option, one for each column of the common table expression; got %s "
+                "instead", getDesc(), key, count, DataProvider::AbstractDataProvider::getErrorValue(sh.columns));
         }
         return sh;
     }
@@ -10446,8 +10454,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         if (row{cols.keys()}.size() == cols.size()) {
             # now check the rest of the keys in the row to ensure that they are valid column names
             if (*hash<auto> invalid_columns = row - columns.keys()) {
-                throw "COLUMN-ERROR", sprintf("%s upsert row references invalid columns: %y (valid columns: %y)",
-                    getDesc(), keys invalid_columns, columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s upsert row references invalid columns: %s (valid columns: %y)",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorNames(keys invalid_columns), columns.keys());
             }
             return True;
         }
