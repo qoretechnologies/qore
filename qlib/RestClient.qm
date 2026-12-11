@@ -9087,12 +9087,37 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
     private:internal bindConfiguredTlsFiles(*hash<auto> configured) {
         # Option validation may expand an environment variable. Only a literal selected at construction can bind.
+        # The files are bound to the configured URL of the connection, never to a URL that a server gave it (qore#9124)
+        string endpoint = getTlsCredentialUrl();
         if (configured.ssl_cert_path == opts.ssl_cert_path) {
-            cert_reader = bindTlsFile(opts.ssl_cert_path, real_url);
+            cert_reader = bindTlsFile(opts.ssl_cert_path, endpoint);
         }
         if (configured.ssl_key_path == opts.ssl_key_path) {
-            key_reader = bindTlsFile(opts.ssl_key_path, real_url);
+            key_reader = bindTlsFile(opts.ssl_key_path, endpoint);
         }
+    }
+
+    #! Returns the URL that the TLS credential files of the connection are bound to: its configured URL
+    /** A connection class whose real URL is one that a server gave it (ex: the account of a login response) returns
+        its configured URL, which its clients are given: the credentials of the connection are not bound to an origin
+        that a server chose (qore#9124)
+
+        @since %RestClient 2.7
+    */
+    private string getTlsCredentialUrl() {
+        return real_url;
+    }
+
+    #! Returns @ref True if an endpoint of the connection is on an origin that a server gave it
+    /** The origin of such an endpoint (ex: the token URL of the account of a login response) is not one of the
+        additional origins of the TLS credentials of the connection; an endpoint that the user configures is (qore#9124)
+
+        @param url the URL of the endpoint
+
+        @since %RestClient 2.7
+    */
+    private bool isServerGivenEndpoint(string url) {
+        return False;
     }
 
     private:internal captureTlsEndpointOrigins() {
@@ -9103,7 +9128,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             *string alt_url = opts{getOAuth2OptionName("oauth2_alt_token_url")};
             foreach *string endpoint in (token_url, alt_url, token_url || alt_url ? getTokenUrl(True) : NOTHING,
                     getPingPath()) {
-                if (endpoint && endpoint =~ /^https?:\/\//i) {
+                if (endpoint && endpoint =~ /^https?:\/\//i && !isServerGivenEndpoint(endpoint)) {
                     string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(endpoint));
                     if (origin !~ /[${}]/) {
                         push tls_endpoint_origins, origin;

@@ -595,6 +595,36 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
         return rv;
     }
 
+    #! Returns the URL that the TLS credential files of the connection are bound to: its configured URL
+    /** The URL of the account of the \c login_account_id option is another origin, which a server gave
+        (qore#9124)
+
+        @since %NetSuiteRestClient 1.1
+    */
+    private string getTlsCredentialUrl() {
+        return configured_real_url ?? real_url;
+    }
+
+    #! Returns @ref True if an endpoint is on the origin of the account of the \c login_account_id option
+    /** The account, which a login response gave, is not an origin of the TLS credentials of the connection
+        (qore#9124)
+
+        @since %NetSuiteRestClient 1.1
+    */
+    private bool isServerGivenEndpoint(string url) {
+        # an endpoint that the user configures is an origin of the credentials, also on the host of the account
+        if (!configured_real_url || url == opts.oauth2_token_url || url == opts.oauth2_alt_token_url
+            || url == opts.ping_path) {
+            return False;
+        }
+        try {
+            return HttpRedirectFollower::isSameOrigin(getLoginAccountUrl(NetSuiteRestClientBase::DefaultUrl), url);
+        } catch (hash<ExceptionInfo> ex) {
+            # a URL that cannot be compared is not on the origin of the account
+        }
+        return False;
+    }
+
     #! Returns a URL of the account of the \c login_account_id option, which a login response gave
     /** The account ID is checked before it is put into the host of the URL (see
         @ref NetSuiteRestClient::NetSuiteRestClientBase::checkAccountId() "checkAccountId()"; qore#9124)

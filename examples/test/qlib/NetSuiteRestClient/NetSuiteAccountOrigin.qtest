@@ -123,6 +123,16 @@ class TestNetSuiteConnection inherits NetSuiteRestConnection {
     private NetSuiteRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
         return new TestNetSuiteRestClient(getConnectionOptions(rtopts), AccountBase);
     }
+
+    #! a client of the connection made with the TLS credentials that the connection binds
+    RestClient getBoundClient() {
+        return cast<RestClient>(RestConnection::getImpl(False));
+    }
+
+    #! a non-blocking client of the connection made with the TLS credentials that the connection binds
+    RestClientIo getBoundAsyncClient() {
+        return cast<RestClientIo>(RestConnection::getAsyncImpl(False));
+    }
 }
 
 class NetSuiteAccountOriginTest inherits QUnit::Test {
@@ -152,6 +162,8 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
             "origin", \reloadTest());
         addTestCase("a connection with the account of a login response reaches it as another origin",
             \loginAccountConnectionTest());
+        addTestCase("the TLS credentials of a connection are not bound to the account of a login response",
+            \loginAccountCredentialsTest());
         set_return_value(main());
     }
 
@@ -526,6 +538,70 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
             NetSuiteRestConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
                 "opts": base + {"login_account_id": "evil.example/x?"}});
         });
+    }
+
+    #! the client certificate files of a connection with the account of a login response are bound to the configured
+    #! URL of the connection, and the account, which a server gave, is not an origin of them: the clients made with the
+    #! bound credentials refuse it, and the account on an mTLS listener gets no certificate and no successful request
+    #! from the clients and the pings of the connection; a token URL that the user configures is an origin of them
+    loginAccountCredentialsTest() {
+        checkPki();
+        AccountBase = acct.mtls_url;
+        hash<auto> base = {
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+            "token": "tok",
+            "login_account_id": "acct",
+            "ssl_cert_path": acct.client_cert_file,
+            "ssl_key_path": acct.client_key_file,
+            "ssl_ca_file": acct.pki.ca_file,
+        };
+        string account_url = acct.mtls_url + "/services/rest/record";
+        {
+            TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base});
+            # the credentials are bound: a client of the connection has them for its configured URL
+            RestClient rc = conn.getBoundClient();
+            assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", \rc.setURL(), account_url,
+                "the account is not an origin of the credentials of the sync client");
+            RestClientIo io = conn.getBoundAsyncClient();
+            on_exit io.close();
+            assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+                \io.getConnectionManager().checkTlsCredentialOrigin(), account_url,
+                "the account is not an origin of the credentials of the Io client");
+        }
+        # a token URL that the user configures on the account's host is an origin of the credentials
+        {
+            TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base + {"oauth2_token_url": acct.mtls_url + "/services/rest/auth/oauth2/v1/token"}});
+            RestClient rc = conn.getBoundClient();
+            rc.setURL(account_url);
+            assertEq(account_url, rc.getURL(), "a configured token URL is an origin of the credentials");
+        }
+        # the clients and the pings of the connection do not present the certificate to the account
+        TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+            "opts": base});
+        int hits = acct_handler.hits.getCount();
+        assertThrows("REST-ORIGIN-TLS-ERROR", sub () { conn.get(False); }, NOTHING, "the sync client");
+        foreach hash<auto> ping in ({}, {"ping_method": "GET", "ping_path": "v1/vendor"}) {
+            TestNetSuiteConnection pconn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base + ping});
+            hash<PingInfo> info = pconn.ping();
+            assertFalse(info.ok, sprintf("ping %y", ping));
+        }
+        {
+            NetSuiteRestClientIo io = cast<NetSuiteRestClientIo>(conn.getAsync());
+            on_exit io.close();
+            bool reached = False;
+            try {
+                io.restGet("v1/vendor");
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            assertFalse(reached, "the Io client made a request to the account with the certificate");
+        }
+        assertEq(hits, acct_handler.hits.getCount(), "the account server got no request");
     }
 
     #! an account ID that is not a NetSuite account ID, from the login response or from the options, is refused before
