@@ -29,7 +29,9 @@
     cannot read the value of a server's connection socket, nor that of a QUIC session of a server's socket.  The TLS
     1.2 cases use a peer made with OpenSSL directly (dbg_tls_exporter_peer(), debug builds only), which also gives its
     own value; a TLS 1.3 server whose handshake waits for the client's Finished gives no value, although OpenSSL
-    derives one then (dbg_tls_exporter_handshake_window(), debug builds only).
+    derives one then (dbg_tls_exporter_handshake_window(), debug builds only); a TLS 1.2 connection that was
+    renegotiated gives no value, and one that gave a value refuses a renegotiation, so that its values do not change
+    (RFC 9266; dbg_tls_exporter_renegotiation(), debug builds only).
 */
 
 %modern
@@ -81,6 +83,8 @@ class SocketTlsExporterTest inherits QUnit::Test {
         addTestCase("restricted code cannot read the value of a server's connection socket", \guardTest());
         addTestCase("restricted code cannot read the value of a QUIC session of a server's socket", \quicGuardTest());
         addTestCase("no value before the client's Finished, although OpenSSL derives one", \handshakeWindowTest());
+        addTestCase("TLS 1.2: no value after a renegotiation, and no renegotiation after a value",
+            \renegotiationTest());
         set_return_value(main());
     }
 
@@ -329,6 +333,91 @@ class SocketTlsExporterTest inherits QUnit::Test {
             assertEq(h.server, h.client, what + ": both ends get the same value");
             assertEq(h.server, h.window_openssl, what + ": the value of the window is that of the connection");
         }
+    }
+
+    renegotiationTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_tls_exporter_renegotiation() is only in debug builds");
+        }
+        # RFC 9266 channel binding uses an empty context; no context is checked as well
+        foreach *binary ctx in ((binary(), NOTHING)) {
+            string what = exists ctx ? "an empty context" : "no context";
+
+            # the server requests a renegotiation, which the client accepts: neither end gives a value afterwards,
+            # although OpenSSL derives one
+            hash<auto> h = call_function("dbg_tls_exporter_renegotiation", "server", ChannelBinding, 32, ctx);
+            assertEq(NOTHING, h.client_error, what + ": server request: the client completes the renegotiation");
+            assertEq(NOTHING, h.server_error, what + ": server request: the server completes the renegotiation");
+            assertEq(1, h.client_renegotiations, what + ": server request: the client renegotiated");
+            assertEq(NT_BINARY, h.openssl.typeCode(), what + ": server request: OpenSSL derives a value");
+            assertNeq(h.openssl_client_before, h.openssl, what + ": server request: the value changed");
+            foreach string end in ("client", "server") {
+                assertEq(NT_HASH, h{end}.typeCode(), sprintf("%s: server request: no %s value: %y", what, end,
+                    h{end}));
+                assertEq("TLS-EXPORTER-ERROR", h{end}.err, sprintf("%s: server request: the %s error", what, end));
+                assertRegex("^dbg_tls_exporter_renegotiation\\(\\): the TLSv1\\.2 connection was renegotiated; "
+                    "RFC 9266", h{end}.desc, sprintf("%s: server request: the description of the %s error", what, end));
+            }
+
+            # the client gives a value first: it then refuses the renegotiation that the server requests, and its
+            # value does not change
+            h = call_function("dbg_tls_exporter_renegotiation", "after-export", ChannelBinding, 32, ctx);
+            assertEq(NT_BINARY, h.before.typeCode(), sprintf("%s: after a value: the value before: %y", what,
+                h.before));
+            assertEq(32, h.before.size(), what + ": after a value: the length of the value before");
+            assertEq(0, h.client_renegotiations, what + ": after a value: the client did not renegotiate");
+            assertRegex("no renegotiation", h.server_error, what + ": after a value: the server's request is refused");
+            # the server insists on it, so the connection ends
+            assertRegex("handshake failure", h.client_error, what + ": after a value: the connection ends");
+            assertEq(h.before, h.openssl, what + ": after a value: the client's value did not change");
+            assertEq(h.openssl_server_before, h.openssl_server,
+                what + ": after a value: the server's value did not change");
+
+            # the client starts a renegotiation: the server refuses it (OpenSSL's default without
+            # SSL_OP_ALLOW_CLIENT_RENEGOTIATION, which libqore never sets), and the connection ends; this checks the
+            # OpenSSL behaviour that the exporter relies on
+            h = call_function("dbg_tls_exporter_renegotiation", "client", ChannelBinding, 32, ctx);
+            assertRegex("no renegotiation", h.client_error, what + ": client request: the server refuses it");
+            assertEq(NT_BINARY, h.openssl_server.typeCode(), what + ": client request: the server's value");
+            # the server's value does not change (the client's own state is that of the handshake that it started)
+            assertEq(h.openssl_server_before, h.openssl_server,
+                what + ": client request: the server's value did not change");
+
+            # the server accepts renegotiations that the client starts (as the OpenSSL configuration can set with
+            # "Options = ClientRenegotiation"): its renegotiations are not counted, so it gives no value at all
+            h = call_function("dbg_tls_exporter_renegotiation", "client-allowed", ChannelBinding, 32, ctx);
+            assertEq(NOTHING, h.client_error, what + ": allowed client request: the client completes it");
+            assertEq(NOTHING, h.server_error, what + ": allowed client request: the server completes it");
+            assertNeq(h.openssl_server_before, h.openssl_server,
+                what + ": allowed client request: the server's value changed");
+            assertEq(0, h.server_renegotiations, what + ": allowed client request: the server does not count it");
+            foreach string key in ("server_before", "server") {
+                assertEq(NT_HASH, h{key}.typeCode(), sprintf("%s: allowed client request: no %s value: %y", what,
+                    key, h{key}));
+                assertEq("TLS-EXPORTER-ERROR", h{key}.err, sprintf("%s: allowed client request: the %s error", what,
+                    key));
+                assertRegex("^dbg_tls_exporter_renegotiation\\(\\): the TLSv1\\.2 server connection accepts "
+                    "renegotiations that the client starts", h{key}.desc,
+                    sprintf("%s: allowed client request: the description of the %s error", what, key));
+            }
+            assertEq("TLS-EXPORTER-ERROR", h.client.err, what + ": allowed client request: the client error");
+            assertRegex("connection was renegotiated", h.client.desc,
+                what + ": allowed client request: the description of the client error");
+
+            # the configuration also disables renegotiation: the server refuses the renegotiation and gives a value
+            h = call_function("dbg_tls_exporter_renegotiation", "client-allowed-disabled", ChannelBinding, 32, ctx);
+            assertEq(NT_BINARY, h.server_before.typeCode(), sprintf("%s: disabled client request: the server's "
+                "value: %y", what, h.server_before));
+            assertEq(h.openssl_server_before, h.server_before,
+                what + ": disabled client request: the server gives OpenSSL's value");
+            assertRegex("no renegotiation", h.client_error, what + ": disabled client request: the server refuses it");
+            assertEq(h.openssl_server_before, h.openssl_server,
+                what + ": disabled client request: the server's value did not change");
+        }
+
+        # the mode is checked
+        assertThrows("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "invalid mode 'other'",
+            sub () { call_function("dbg_tls_exporter_renegotiation", "other", ChannelBinding, 32); });
     }
 
     #! returns a restricted Program with TenantCode
