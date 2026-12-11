@@ -243,9 +243,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     ended, so that an event loop is never blocked for as long as another thread's request can take.
 
     A verification opt-out of a client (\c ssl_verify_cert @ref False "False", \c accept_all_certs or an
-    \c ssl_verify_mode without \c SSL_VERIFY_PEER), its pinned certificate and its client certificate apply only to
-    the origin of the client: the token requests to a token endpoint of another origin, blocking and non-blocking,
-    are made with a client of their own, with the TLS options that
+    \c ssl_verify_mode without \c SSL_VERIFY_PEER, also one set with a method of @ref Qore::HTTPClient "HTTPClient",
+    such as @ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates()"), its pinned certificate and its
+    client certificate (also one set with @ref Qore::Socket::setCertificate() "setCertificate()") apply only to the
+    origin of the client: the token requests to a token endpoint of another origin, blocking and non-blocking, are
+    always made with a client of their own, with the TLS options that
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin (the trust options of
     the client, and verification, without the pin and the client certificate), so that the client secret is never
     sent to a server that is not verified; the client of a token endpoint of an origin that the TLS credentials of
@@ -297,11 +299,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       that relied on its opt-out for another origin (a token endpoint, a second service of a provider, an upload host)
       gives that origin's CA with \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - the OAuth2 token requests of a client with a verification opt-out, a pinned certificate or a client
-      certificate (blocking and non-blocking) to a token endpoint of another origin are made with a client of their
-      own, with the TLS options that
-      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin, so that the client
-      secret is never sent to a server that is not verified
+    - the OAuth2 token requests of a client (blocking and non-blocking) to a token endpoint of another origin are
+      made with a client of their own, with the TLS options that
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin, so that a
+      verification opt-out, a pinned certificate or a client certificate of the client, also one set with a method of
+      @ref Qore::HTTPClient "HTTPClient", is not used for it and the client secret is never sent to a server that is
+      not verified
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - added @ref RestClient::AbstractRestClient::copyForOtherOrigin() "AbstractRestClient::copyForOtherOrigin()",
       whose copy for another origin verifies its server without the opt-out, the pin and the client certificate of
@@ -685,10 +688,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - initial release
 */
 
-#! The client whose copyForOtherOrigin() is making a copy on the thread, through the virtual copyWithUrl() of its class
-/** RestClient::copyWithUrl() makes the copy for another origin of this client only, and clears it (qore#9124)
+#! The copy for another origin that copyForOtherOrigin() is making on the thread, through the virtual copyWithUrl()
+/** \c src: the client that is copied; \c done: set by the first RestClient::copyWithUrl() of \c src, which makes the
+    copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
 */
-thread_local *object rest_other_origin_copy;
+thread_local *hash<auto> rest_other_origin_copy;
 
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
@@ -4309,45 +4313,51 @@ hash<auto> ans = rest.del("/orders/1");
             client via the \c token / \c token_type options so the child does not re-login.
     */
     AbstractRestClient copyWithUrl(string new_url) {
-        # a call of copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass (qore#9124)
-        bool other_origin = False;
-        if (rest_other_origin_copy && rest_other_origin_copy == self) {
-            remove rest_other_origin_copy;
-            other_origin = hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(getURL(), new_url);
+        # the first call for copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass, makes the
+        # copy for another origin, which copyForOtherOrigin() must return (qore#9124)
+        if (rest_other_origin_copy.src && rest_other_origin_copy.src == self && !rest_other_origin_copy.done) {
+            rest_other_origin_copy.done = True;
+            AbstractRestClient rv = copyWithUrlIntern(new_url,
+                !HttpRedirectFollower::isSameOrigin(getURL(), new_url));
+            rest_other_origin_copy.copy = rv;
+            return rv;
         }
-        return copyWithUrlIntern(new_url, other_origin);
+        return copyWithUrlIntern(new_url, False);
     }
 
     #! Returns a new RestClient pointed at a URL that may be on another origin than this client
-    /** For a URL on another origin than this client, a copy of a client with a verification opt-out, a pinned
-        certificate or a client certificate (one that is not part of the TLS credentials of a connection, which are
-        bound to their origins) has the TLS options that
-        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin instead: the trust
-        options of this client, and verification, without the pin and the client certificate (qore#9124); otherwise
-        the copy is that of copyWithUrl()
+    /** For a URL on another origin than this client, the copy has the TLS options that
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin instead of the TLS
+        options of this client: the trust options of this client, and verification if this client has a
+        verification setting or a pin, without a verification opt-out, the pin and a client certificate (one that is
+        not part of the TLS credentials of a connection, which are bound to their origins) (qore#9124); for a URL on
+        the origin of this client, the copy is that of copyWithUrl().  The TLS settings made with the methods of
+        @ref Qore::HTTPClient "HTTPClient" are not copied in either case.
 
         The copy is made by copyWithUrl(), so that the override of a subclass checks the URL and gives the copy its
-        state as for any other copy; an override must make the copy with the copyWithUrl() of this class
+        state as for any other copy; an override must return the copy that the first call of the copyWithUrl() of
+        this class in it makes
 
         @param new_url the new target URL
 
         @return a new @ref AbstractRestClient instance with the updated URL
 
-        @throw REST-COPY-ERROR an override of copyWithUrl() did not make the copy with the copyWithUrl() of this class
+        @throw REST-COPY-ERROR an override of copyWithUrl() did not return the copy that the first call of the
+        copyWithUrl() of this class in it made
 
         @since %RestClient 2.7
     */
     AbstractRestClient copyForOtherOrigin(string new_url) {
-        if (!hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(getURL(), new_url)) {
+        if (HttpRedirectFollower::isSameOrigin(getURL(), new_url)) {
             return copyWithUrl(new_url);
         }
-        *object old = rest_other_origin_copy;
-        rest_other_origin_copy = self;
+        *hash<auto> old = rest_other_origin_copy;
+        rest_other_origin_copy = {"src": self, "done": False, "copy": NOTHING};
         on_exit rest_other_origin_copy = old;
         AbstractRestClient rv = copyWithUrl(new_url);
-        if (rest_other_origin_copy == self) {
-            throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not make the copy for another origin with "
-                "RestClient::copyWithUrl()", self.className());
+        if (!rest_other_origin_copy.copy || rest_other_origin_copy.copy != rv) {
+            throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not return the copy for another origin that "
+                "RestClient::copyWithUrl() made", self.className());
         }
         return rv;
     }
@@ -5866,8 +5876,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
-        # a token endpoint on another origin is reached with a client of its own if this client has TLS options that
-        # apply only to its own origin (an opt-out, a pin or a client certificate; qore#9124)
+        # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
+        # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
+        # methods of HTTPClient) are not used for it (qore#9124)
         *RestClient token_client;
         # check if the path is a URL
         if (path =~ /^https?:\/\//i) {
@@ -5892,55 +5903,23 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             : startPollSendRecv("POST", path, request_body, auth_hdr);
     }
 
-    #! Returns @ref True if this client has TLS options that apply only to its own origin
-    /** These are a verification opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs, or a
-        \c ssl_verify_mode without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"), a pinned certificate
-        (\c ssl_pinned_cert) and a client certificate or key (\c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path,
-        \c ssl_key_data, unless the credentials of a connection are bound to their origins) (qore#9124)
-    */
-    private:internal bool hasOriginBoundTlsOptions() {
-        if (exists saved_opts.ssl_verify_cert && !rest_tls_bool_option("ssl_verify_cert", saved_opts.ssl_verify_cert)) {
-            return True;
-        }
-        if (exists saved_opts.accept_all_certs
-                && rest_tls_bool_option("accept_all_certs", saved_opts.accept_all_certs)) {
-            return True;
-        }
-        if (exists saved_opts.ssl_verify_mode && !(saved_opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER)) {
-            return True;
-        }
-        if (exists saved_opts.ssl_pinned_cert) {
-            return True;
-        }
-        # the credentials of a connection are bound to their origins, which govern them
-        if (connection_tls_credentials) {
-            return False;
-        }
-        foreach string opt in (("ssl_cert_path", "ssl_cert_data", "ssl_key_path", "ssl_key_data")) {
-            if (exists saved_opts{opt}) {
-                return True;
-            }
-        }
-        return False;
-    }
-
-    #! Returns a client for a token request to another origin if this client has TLS options of its own origin
-    /** The verification opt-out, the pinned certificate and the client certificate of this client (see
-        hasOriginBoundTlsOptions()) apply only to its own origin: a token endpoint of another origin is reached with a
-        client of its own, with the TLS options of this client for that origin
-        (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()": the trust options, and
-        verification, without the pin and the client certificate), so that the client secret is never sent to a
-        server that is not verified (qore#9124)
+    #! Returns a client for a token request to another origin
+    /** The verification opt-out, the pinned certificate and the client certificate of this client apply only to its
+        own origin, whether they are given as options or set with the methods of @ref Qore::HTTPClient "HTTPClient":
+        a token endpoint of another origin is reached with a client of its own, with the TLS options of this client
+        for that origin (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()": the trust options,
+        and verification, without the pin and the client certificate; without TLS options, the process-wide
+        verification mode applies), so that the client secret is never sent to a server that is not verified
+        (qore#9124)
 
         @param orig_url the URL of this client
         @param token_url the URL of the token endpoint
 
         @return a client for the token request, which does not follow redirects, or @ref nothing if the token endpoint
-        is on the origin of this client or this client has no TLS options of its own origin: the token request is
-        then made with this client
+        is on the origin of this client: the token request is then made with this client
     */
     private:internal *RestClient getOtherOriginTokenClient(string orig_url, string token_url) {
-        if (!hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(orig_url, token_url)) {
+        if (HttpRedirectFollower::isSameOrigin(orig_url, token_url)) {
             return;
         }
         # the TLS options of this client for the origin of the token endpoint
@@ -6055,8 +6034,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # use oauth2_alt_token_url if it's set
         string oauth2_token_url = oauth2_alt_token_url ?? self.oauth2_token_url;
         bool set_url = oauth2_token_url =~ /^https?:\/\//i;
-        # a token endpoint on another origin is reached with a client of its own if this client has TLS options that
-        # apply only to its own origin (an opt-out, a pin or a client certificate; qore#9124)
+        # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
+        # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
+        # methods of HTTPClient) are not used for it (qore#9124)
         *RestClient token_client = set_url ? getOtherOriginTokenClient(orig_url, oauth2_token_url) : NOTHING;
         if (token_client) {
             set_url = False;

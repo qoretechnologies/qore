@@ -239,10 +239,18 @@ resp = rc.restGet("/api/data");
       with it (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
-#! The client whose copyForOtherOrigin() is making a copy on the thread, through the virtual copyWithUrl() of its class
-/** RestClientIo::copyWithUrl() makes the copy for another origin of this client only, and clears it (qore#9124)
+#! The copy for another origin that copyForOtherOrigin() is making on the thread, through the virtual copyWithUrl()
+/** \c src: the client that is copied; \c done: set by the first RestClientIo::copyWithUrl() of \c src, which makes
+    the copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
 */
-thread_local *object rest_io_other_origin_copy;
+thread_local *hash<auto> rest_io_other_origin_copy;
+
+#! The connection manager that the copy for another origin is constructed with instead of the manager of its original
+/** \c orig: the manager of the original, which copySelf() gives the constructor of the copy; \c other: the copy of that
+    manager for the other origin, which the first constructor that is given \c orig takes instead; \c used: set when
+    it has (qore#9124)
+*/
+thread_local *hash<auto> rest_io_copy_mgr;
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
@@ -1409,6 +1417,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         private:internal initClient(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr,
                 *hash<RestClient::RestConnectionTlsCredentials> credentials) {
+            # the copy for another origin of a client is constructed with the copy of the manager of the original for
+            # that origin, also when copySelf() gives the constructor the manager of the original, so that a subclass
+            # constructor that creates clients with the manager of the client gives them that copy (qore#9124)
+            if (shared_mgr && rest_io_copy_mgr && !rest_io_copy_mgr.used && rest_io_copy_mgr.orig == shared_mgr) {
+                rest_io_copy_mgr.used = True;
+                shared_mgr = rest_io_copy_mgr.other;
+            }
             # Capture caller options verbatim for copyWithUrl / getConstructorOptions;
             # validation and normalization below mutate the local 'opts' but saved_opts
             # preserves the caller's original intent for sibling construction
@@ -2050,13 +2065,17 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 remains caller-owned.
         */
         RestClient::AbstractRestClient copyWithUrl(string new_url) {
-            # a call of copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass (qore#9124)
-            bool other_origin = False;
-            if (rest_io_other_origin_copy && rest_io_other_origin_copy == self) {
-                remove rest_io_other_origin_copy;
-                other_origin = mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(url, new_url);
+            # the first call for copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass, makes the
+            # copy for another origin, which copyForOtherOrigin() must return (qore#9124)
+            if (rest_io_other_origin_copy.src && rest_io_other_origin_copy.src == self
+                    && !rest_io_other_origin_copy.done) {
+                rest_io_other_origin_copy.done = True;
+                RestClient::AbstractRestClient rv = copyWithUrlIntern(new_url, mgr.hasOriginBoundTlsOptions()
+                    && !HttpRedirectFollower::isSameOrigin(url, new_url));
+                rest_io_other_origin_copy.copy = rv;
+                return rv;
             }
-            return copyWithUrlIntern(new_url, other_origin);
+            return copyWithUrlIntern(new_url, False);
         }
 
         #! Returns a new RestClientIo pointed at a URL that may be on another origin than this client
@@ -2072,7 +2091,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @ref copyWithUrl(), which shares the manager of this client.
 
             The copy is made by copyWithUrl(), so that the override of a subclass checks the URL and gives the copy
-            its state as for any other copy; an override must make the copy with the copyWithUrl() of this class
+            its state as for any other copy; an override must return the copy that the first call of the
+            copyWithUrl() of this class in it makes
 
             @param new_url the new target URL
 
@@ -2080,8 +2100,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             @throw PERMISSION-DENIED the connection manager must be copied for the URL and the calling code cannot
             copy it (see @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()")
-            @throw REST-COPY-ERROR an override of copyWithUrl() did not make the copy with the copyWithUrl() of this
-            class
+            @throw REST-COPY-ERROR an override of copyWithUrl() did not return the copy that the first call of the
+            copyWithUrl() of this class in it made
 
             @since %RestClientIo 1.0 (qore#9124)
         */
@@ -2089,13 +2109,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, new_url)) {
                 return copyWithUrl(new_url);
             }
-            *object old = rest_io_other_origin_copy;
-            rest_io_other_origin_copy = self;
+            *hash<auto> old = rest_io_other_origin_copy;
+            rest_io_other_origin_copy = {"src": self, "done": False, "copy": NOTHING};
             on_exit rest_io_other_origin_copy = old;
             RestClient::AbstractRestClient rv = copyWithUrl(new_url);
-            if (rest_io_other_origin_copy == self) {
-                throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not make the copy for another origin with "
-                    "RestClientIo::copyWithUrl()", self.className());
+            if (!rest_io_other_origin_copy.copy || rest_io_other_origin_copy.copy != rv) {
+                throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not return the copy for another origin that "
+                    "RestClientIo::copyWithUrl() made", self.className());
             }
             return rv;
         }
@@ -2159,7 +2179,16 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
             int min_copy_seq = copy_seq.next();
-            RestClientIo copy = cast<RestClientIo>(copySelf(opts));
+            RestClientIo copy;
+            if (other_mgr) {
+                # the constructor of the copy takes the copy of the manager instead of the manager of this client
+                *hash<auto> old = rest_io_copy_mgr;
+                rest_io_copy_mgr = {"orig": mgr, "other": other_mgr, "used": False};
+                on_exit rest_io_copy_mgr = old;
+                copy = cast<RestClientIo>(copySelf(opts));
+            } else {
+                copy = cast<RestClientIo>(copySelf(opts));
+            }
             # Verify copySelf() returned a newly constructed copy owned by this caller before propagating owner state
             # (prevents a tenant copySelf() override from laundering a host client's owner/cookies/mask, qore#8630)
             copy.claimFreshCopy(min_copy_seq, copy_caller_pgm_id, self);
@@ -2182,24 +2211,28 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return copy;
         }
 
-        #! Makes a copy for another origin use the copy of the manager of the original for that origin (qore#9124)
-        /** @param other_mgr the copy of the manager of the original for the origin of this client
+        #! Gives a copy for another origin the owner of the copy of the manager of the original for that origin
+        /** The constructor of the copy, which copySelf() gives the manager of the original, takes the copy of the
+            manager instead (see initClient()), so that the clients that a subclass constructor creates with the manager
+            of the client use it as well (qore#9124)
+
+            @param other_mgr the copy of the manager of the original for the origin of this client
             @param other_mgr_owner the owner of \a other_mgr, which closes it when the last client that uses it is
             destroyed
             @param orig_mgr the manager of the original, which copySelf() gave this copy
 
-            @throw REST-COPY-ERROR copySelf() did not give this copy the manager of the original
+            @throw REST-COPY-ERROR the constructor of this copy did not take the copy of the manager: copySelf() did not
+            give it the manager of the original, or constructed another client with it first
         */
         private:internal nothing useOtherOriginManager(HttpClientIo::HttpClientConnectionManager other_mgr,
                 RestClientIoConnectionManagerOwner other_mgr_owner,
                 HttpClientIo::HttpClientConnectionManager orig_mgr) {
-            # an override of copySelf() that gave the copy another manager is not replaced: that manager's TLS options
-            # could not be checked here
-            if (mgr != orig_mgr) {
+            # a copy with another manager is refused: that manager's TLS options could not be checked here, and the
+            # clients that the constructor may have created with it could not be changed
+            if (mgr != other_mgr) {
                 throw "REST-COPY-ERROR", "copySelf() must construct the copy for another origin with the connection "
-                    "manager of the original client";
+                    "manager of the original client, as the first client that it constructs with it";
             }
-            mgr = other_mgr;
             mgr_owner = other_mgr_owner;
         }
 

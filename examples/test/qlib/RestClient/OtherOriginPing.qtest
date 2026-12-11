@@ -28,6 +28,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires HttpClientIo
+%requires RestSchemaActions
 %requires ../../TlsClientOptionsFixture.qm
 %exec-class OtherOriginPingTest
 
@@ -66,10 +67,14 @@ class SyncOnlyRestConnection inherits RestConnection {
 }
 
 #! A RestClient whose copyWithUrl() is overridden, as a subclass does to check the URL or to copy its own state
+/** \c mode: \c "base": the copy of RestClient::copyWithUrl(); \c "none": a copy that does not use it; \c "twice":
+    the second of two copies made with it; \c "first": the first of two copies made with it; \c "other": another
+    client after a copy made with it
+*/
 class CountingRestClient inherits RestClient {
     public {
         int copies;
-        bool use_base = True;
+        string mode = "base";
     }
 
     constructor(hash<auto> opts, bool do_not_connect) : RestClient(opts, do_not_connect) {
@@ -77,8 +82,21 @@ class CountingRestClient inherits RestClient {
 
     RestClient::AbstractRestClient copyWithUrl(string new_url) {
         ++copies;
-        if (use_base) {
-            return RestClient::copyWithUrl(new_url);
+        switch (mode) {
+            case "base":
+                return RestClient::copyWithUrl(new_url);
+            case "twice":
+                RestClient::copyWithUrl(new_url);
+                return RestClient::copyWithUrl(new_url);
+            case "first": {
+                RestClient::AbstractRestClient rv = RestClient::copyWithUrl(new_url);
+                RestClient::copyWithUrl(new_url);
+                return rv;
+            }
+            case "other":
+                RestClient::copyWithUrl(new_url);
+                # tls-options: none - a client that copyForOtherOrigin() refuses
+                return new RestClient(getConstructorOptions() + {"url": new_url}, True);
         }
         # tls-options: none - a copy that does not use RestClient::copyWithUrl(), which copyForOtherOrigin() refuses
         return new RestClient({"url": new_url}, True);
@@ -86,10 +104,12 @@ class CountingRestClient inherits RestClient {
 }
 
 #! A RestClientIo whose copyWithUrl() is overridden, as a subclass does to check the URL or to copy its own state
+/** \c mode: as for CountingRestClient
+*/
 class CountingRestClientIo inherits RestClientIo {
     public {
         int copies;
-        bool use_base = True;
+        string mode = "base";
     }
 
     constructor(hash<auto> opts, *HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
@@ -97,8 +117,21 @@ class CountingRestClientIo inherits RestClientIo {
 
     RestClient::AbstractRestClient copyWithUrl(string new_url) {
         ++copies;
-        if (use_base) {
-            return RestClientIo::copyWithUrl(new_url);
+        switch (mode) {
+            case "base":
+                return RestClientIo::copyWithUrl(new_url);
+            case "twice":
+                RestClientIo::copyWithUrl(new_url);
+                return RestClientIo::copyWithUrl(new_url);
+            case "first": {
+                RestClient::AbstractRestClient rv = RestClientIo::copyWithUrl(new_url);
+                RestClientIo::copyWithUrl(new_url);
+                return rv;
+            }
+            case "other":
+                RestClientIo::copyWithUrl(new_url);
+                # tls-options: none - a client that copyForOtherOrigin() refuses
+                return new RestClientIo(getConstructorOptions() + {"url": new_url}, getConnectionManager());
         }
         # tls-options: none - a copy that does not use RestClientIo::copyWithUrl(), which copyForOtherOrigin() refuses
         return new RestClientIo({"url": new_url});
@@ -133,6 +166,7 @@ class OtherOriginPingTest inherits QUnit::Test {
         addTestCase("copyForOtherOrigin() verifies another origin for every opt-out", \copyOptOuts());
         addTestCase("the client certificate is not presented to another origin", \clientCert());
         addTestCase("copyForOtherOrigin() makes the copy with the copyWithUrl() of a subclass", \subclassCopy());
+        addTestCase("a host that a response chose is verified", \hostRouter());
         set_return_value(main());
     }
 
@@ -431,8 +465,13 @@ class OtherOriginPingTest inherits QUnit::Test {
             # the same origin
             rc.copyForOtherOrigin(api.url);
             assertEq(2, rc.copies, "RestClient: the override made the copy of the same origin");
-            rc.use_base = False;
-            assertThrows("REST-COPY-ERROR", \rc.copyForOtherOrigin(), png.url);
+            # an override that does not return the copy that the first call of RestClient::copyWithUrl() made
+            foreach string mode in ("none", "twice", "other") {
+                rc.mode = mode;
+                assertThrows("REST-COPY-ERROR", \rc.copyForOtherOrigin(), png.url, "RestClient: " + mode);
+            }
+            rc.mode = "first";
+            refused(sub () { rc.copyForOtherOrigin(png.url).get("/ping"); }, "RestClient subclass: first copy");
         }
         {
             CountingRestClientIo rcio({"url": api.url, "token": "ping-token", "accept_all_certs": True});
@@ -443,8 +482,46 @@ class OtherOriginPingTest inherits QUnit::Test {
             refused(sub () { other.restGet("/ping"); }, "RestClientIo subclass");
             rcio.copyForOtherOrigin(api.url);
             assertEq(2, rcio.copies, "RestClientIo: the override made the copy of the same origin");
-            rcio.use_base = False;
-            assertThrows("REST-COPY-ERROR", \rcio.copyForOtherOrigin(), png.url);
+            foreach string mode in ("none", "twice", "other") {
+                rcio.mode = mode;
+                assertThrows("REST-COPY-ERROR", \rcio.copyForOtherOrigin(), png.url, "RestClientIo: " + mode);
+            }
+            rcio.mode = "first";
+            refused(sub () { cast<RestClientIo>(rcio.copyForOtherOrigin(png.url)).restGet("/ping"); },
+                "RestClientIo subclass: first copy");
+        }
+    }
+
+    #! the client of a host that a response chose (RestSchemaHostRouter) is verified: the opt-out and the pin of the
+    #! connection's client apply only to its own origin
+    hostRouter() {
+        checkPki();
+        hash<RestSchemaHostSourceInfo> src = <RestSchemaHostSourceInfo>{
+            "name": "shard",
+            "action": "list-shards",
+            "key_option": "shard",
+            "host_field": "host",
+            "allowed_host_suffixes": "127.0.0.1",
+        };
+        foreach hash<auto> tls in (originBound()) {
+            string what = sprintf("RestSchemaHostRouter: %y", tls.firstKey());
+            {
+                RestClient parent({"url": api.url, "token": "ping-token"} + tls, True);
+                RestSchemaHostRouter router(parent);
+                RestClient client = router.getClient(src, "a", string sub () { return png.url; });
+                refused(sub () { client.get("/ping"); }, what);
+            }
+            {
+                RestClientIo parent({"url": api.url, "token": "ping-token"} + tls);
+                on_exit parent.close();
+                RestSchemaHostRouter router(parent);
+                RestClientIo client = router.getClient(src, "a", string sub () { return png.url; });
+                refused(sub () { client.restGet("/ping"); }, what + ": RestClientIo");
+            }
+            RestClient parent({"url": api.url, "token": "ping-token", "ssl_ca_file": png.pki.ca_file} + tls, True);
+            RestSchemaHostRouter router(parent);
+            RestClient client = router.getClient(src, "a", string sub () { return png.url; });
+            accepted(sub () { client.get("/ping"); }, what + " with the CA file of the ping server");
         }
     }
 }
