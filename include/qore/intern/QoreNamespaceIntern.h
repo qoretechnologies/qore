@@ -229,8 +229,13 @@ struct TypedefEntry {
     }
 
     DLLLOCAL TypedefEntry(const TypedefEntry& old)
-            : loc(old.loc), parseTypeInfo(old.parseTypeInfo ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
-              typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported), from_module(old.from_module) {
+            : loc(old.loc), typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported),
+              from_module(old.from_module) {
+        // copied last, once every other member is made: the destructor does not run if the constructor throws, so
+        // an allocation made in the initializers would leak if a later initializer threw (ex: from_module)
+        if (old.parseTypeInfo) {
+            parseTypeInfo = new QoreParseTypeInfo(*old.parseTypeInfo);
+        }
     }
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
