@@ -537,9 +537,9 @@ hash<string, string> sub subclass_helpers(auto t) {
     private static hash<string, auto> hostView(AbstractTable t) {
         return {
             "name": t.getName(),
-            "columns": sort(keys t.describe()),
-            "indexes": sort(keys t.getIndexes()),
-            "constraints": sort(keys t.getConstraints()),
+            "columns": sort(t.describe().keys()),
+            "indexes": sort(t.getIndexes().keys()),
+            "constraints": sort(t.getConstraints().keys()),
             "pk": t.getPrimaryKey().empty(),
             "in db": t.inDb(),
             "temp": t.getTempScope(),
@@ -639,7 +639,7 @@ hash<string, string> sub subclass_helpers(auto t) {
             # the constraints of t_ref, read from another object: the lent object reads its constraints for the
             # calling code first, as its cache gets them then
             hash<string, auto> ref_before = {
-                "fks": sort(keys (new Table(ds, "t_ref")).getTable().getForeignConstraints()),
+                "fks": sort((new Table(ds, "t_ref")).getTable().getForeignConstraints().keys()),
                 "name": tref.getName(),
             };
             hash<string, auto> rv = p.callFunction("cache_targets", t, tref, connstr(name), child, name == "sqlite");
@@ -657,7 +657,7 @@ hash<string, string> sub subclass_helpers(auto t) {
             }
             assertEq(expected, rv, kind + ": cache targets");
             assertEq(before, hostView(t), kind + ": the host's table");
-            assertEq(ref_before, {"fks": sort(keys tref.getForeignConstraints()), "name": tref.getName()},
+            assertEq(ref_before, {"fks": sort(tref.getForeignConstraints().keys()), "name": tref.getName()},
                 kind + ": the host's t_ref");
             # the source constraints of the host's t_data: none was recorded
             list<auto> sources = ();
@@ -672,14 +672,14 @@ hash<string, string> sub subclass_helpers(auto t) {
             Tables tc = p.callFunction("own_cache", tref2, connstr(name), name == "sqlite");
             tref2.getForeignConstraints({"table_cache": tc});
             # its constraint (SQLite names a described foreign constraint itself)
-            assertEq(ref_before.fks, sort(keys tref2.getForeignConstraints()), kind + ": t_ref constraint");
+            assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": t_ref constraint");
             assertEq(1, ref_before.fks.size(), kind + ": one t_ref constraint");
             # SQLite drops no foreign constraint of an existing table: the drop fails before the check, and nothing
             # is changed
             assertEq(name == "sqlite" ? "UNSUPPORTED" : "PERMISSION-DENIED", p.callFunction("cache_drop_all", tc),
                 kind + ": the cache drops the constraint of a lent table");
             # the lent t_ref keeps its constraint
-            assertEq(ref_before.fks, sort(keys tref2.getForeignConstraints()), kind + ": the host's t_ref keeps its "
+            assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": the host's t_ref keeps its "
                 "constraint");
             ds.rollback();
         }
