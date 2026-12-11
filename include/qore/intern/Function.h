@@ -2995,6 +2995,20 @@ DLLLOCAL const qore_class_private* qore_class_private_get_new_copy(const qore_cl
 */
 DLLLOCAL void qore_class_copy_fault_point();
 #define QORE_CLASS_COPY_FAULT_POINT() qore_class_copy_fault_point()
+
+//! Calls \a f with \a arg with the fault point \a step of the copy chains armed in the current thread (qore#9051);
+//! debug builds only
+/** The fault points are numbered from 1 in the order in which the call reaches them; the fault point \a step throws
+    std::bad_alloc, which this function catches.
+
+    @param step the fault point at which the call fails; 0 for none (the fault points are counted)
+    @param f the function to call
+    @param arg the argument of \a f
+    @param fault set to true if \a f failed at the fault point, false if it returned
+
+    @return the number of fault points that the call reached
+*/
+DLLLOCAL int qore_class_copy_fault_run(int step, void (*f)(void*), void* arg, bool& fault);
 #else
 #define QORE_CLASS_COPY_FAULT_POINT()
 #endif

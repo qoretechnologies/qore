@@ -38,6 +38,15 @@
 #include <utility>
 #include <vector>
 
+#ifdef DEBUG
+// the fault point of the copy chains of a namespace (see qore_class_copy_fault_point() in Function.h), declared here
+// too, as this header does not include Function.h
+DLLLOCAL void qore_class_copy_fault_point();
+#define QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT() qore_class_copy_fault_point()
+#else
+#define QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT()
+#endif
+
 class QoreParseTypeInfo;
 typedef std::vector<QoreParseTypeInfo*> parse_type_vec_t;
 
@@ -161,13 +170,16 @@ public:
         // copied, which the object holds as raw pointers, are deleted here (qore#9051)
         try {
             if (old.cscope) {
+                QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT();
                 cscope = new NamedScope(*old.cscope);
             }
             if (old.wildcard_bound) {
+                QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT();
                 wildcard_bound = old.wildcard_bound->copy();
             }
             subtypes.reserve(old.subtypes.size());
             for (const auto& i : old.subtypes) {
+                QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT();
                 // the vector has room for the subtype, so nothing can fail once it is copied
                 subtypes.push_back(new QoreParseTypeInfo(*i));
             }

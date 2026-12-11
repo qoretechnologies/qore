@@ -645,6 +645,12 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink);
 
+    //! Returns the reference count of the variable: each reference to it in another namespace holds one (for the
+    //! fault-injection test of the copies of namespaces, qore#9051)
+    DLLLOCAL int referenceCount() const {
+        return reference_count();
+    }
+
     DLLLOCAL QoreValue eval() const;
 
     //! Returns the current thread's value of a thread_local variable that holds its value (not a reference to

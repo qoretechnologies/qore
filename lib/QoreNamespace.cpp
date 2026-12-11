@@ -2214,6 +2214,7 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
                 || (skip_user && !i->second->priv->builtin)) {
                 continue;
             }
+            QORE_CLASS_COPY_FAULT_POINT();
             std::unique_ptr<QoreNamespace> ns(i->second->copy(po));
             ns->priv->parent = &parent;
             assert(!ns->priv->root);
@@ -2234,6 +2235,7 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
             }
 
             // the map holds the namespace once it is inserted; one that cannot be inserted is deleted by the holder
+            QORE_CLASS_COPY_FAULT_POINT();
             last = nsmap.insert(last, nsmap_t::value_type(i->first, ns.get()));
             ns.release();
 
