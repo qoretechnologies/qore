@@ -3505,6 +3505,11 @@ public:
     }
 
     DLLLOCAL QoreNamespace* runtimeFindCreateNamespacePath(const qore_ns_private& ns, bool user, bool pub = false) {
+        // the root namespace of another Program has no path below the root: its counterpart is this root namespace
+        // (a re-exported symbol of the root namespace that a module's Program inherits, qore#9246)
+        if (ns.root) {
+            return rns;
+        }
         // get a list of namespaces from after the root (not including the root) to the current
         nslist_t nsl;
         ns.getNsList(nsl);
