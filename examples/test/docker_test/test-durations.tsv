@@ -3485,7 +3485,9 @@ examples/test/qore/debug/aot-reflective-frame/aot-reflective-frame.qtest	3.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir-call-forms/aot-toplevel-debug-ir-call-forms.qtest	4.0	2.0	-	-	-	-	-	-	10.0	2.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir-local-slots/aot-toplevel-debug-ir-local-slots.qtest	2.0	2.0	-	-	-	-	-	-	9.0	1.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir/aot-toplevel-debug-ir.qtest	1.0	1.0	-	-	-	-	-	-	8.0	1.0	1.0
-examples/test/qore/debug/data-breakpoints-members/data-breakpoints-members.qtest	18.0	12.0	-	-	-	9.0	-	-	335.0	10.0	10.0
+examples/test/qore/debug/data-breakpoints-members/DataBreakpointMembers-1.qtest	6.0	4.0	-	-	-	3.0	-	-	118.0	4.0	4.0
+examples/test/qore/debug/data-breakpoints-members/DataBreakpointMembers-2.qtest	6.0	4.0	-	-	-	3.0	-	-	107.0	3.0	3.0
+examples/test/qore/debug/data-breakpoints-members/DataBreakpointMembers-3.qtest	6.0	4.0	-	-	-	3.0	-	-	111.0	3.0	3.0
 examples/test/qore/debug/data-breakpoints-thread-local/data-breakpoints-thread-local.qtest	4.0	3.0	-	-	-	3.0	-	-	15.0	2.0	2.0
 examples/test/qore/debug/data-breakpoints/data-breakpoints.qtest	1.0	1.0	-	0.0	1.0	0.0	-	1.0	6.0	0.0	1.0
 examples/test/qore/debug/data-breakpoints/thread-local-data-breakpoints.qtest	0.0	1.0	-	0.0	1.0	1.0	-	1.0	4.0	0.0	0.0
