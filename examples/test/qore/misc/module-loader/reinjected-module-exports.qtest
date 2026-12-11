@@ -42,6 +42,18 @@ public namespace ReinjectedNoOriginTypedefNs {
     public typedef Names = list<string>;
 }
 
+public namespace ReinjectedNoOriginEnumTypedefNs {
+    public enum E : int {
+        A = 1,
+        B = 2,
+    }
+    public typedef EnumT = E;
+    public typedef MaybeEnum = *E;
+    public typedef EnumList = list<E>;
+    public typedef EnumCode = code<E(E)>;
+    public typedef EnumAlias = EnumT;
+}
+
 public namespace ReinjectedNoOriginFunctionNs {
     public int sub three() {
         return 3;
@@ -213,6 +225,10 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         });
         addTestCase("a reinjected module's typedefs that name its class, hashdecl and typedef are kept and exported",
             \declarationTypedefsReinjected());
+        addTestCase("a reinjected module's typedefs that name its enum are kept and exported",
+            \enumTypedefsReinjected());
+        addTestCase("a module that declares the parent's enum and the typedefs that name it again is loaded",
+            \noOriginEnumTypedefsKept());
         set_return_value(main());
     }
 
@@ -639,6 +655,72 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "\"infos\": (cast<%s::Infos>((new hash<%s::Info>(),)))[0].value, "
             "}", api, api, api, api, api, api, api))));
         assertEq({"apis": 1, "maybe": 2, "map": 1, "infos": 7}, call_function(user + "::value"));
+    }
+
+    #! The declarations of a namespace with an enum and the typedefs that name it: the enum itself, an or-nothing
+    #! enum, a list of the enum, a callable taking and returning it, and a typedef of such a typedef
+    private static string enumTypedefDecls() {
+        return "    public enum E : int {\n"
+            "        A = 1,\n"
+            "        B = 2,\n"
+            "    }\n"
+            "    public typedef EnumT = E;\n"
+            "    public typedef MaybeEnum = *E;\n"
+            "    public typedef EnumList = list<E>;\n"
+            "    public typedef EnumCode = code<E(E)>;\n"
+            "    public typedef EnumAlias = EnumT;\n";
+    }
+
+    #! A reinjected module's typedefs whose types name the module's enum
+    /** The inherited enum is a copy of the module's (each Program has its own declaration of an inherited enum), so
+        the redeclarations name another declaration of the same enum; they have the types of the inherited typedefs,
+        and the module exports them (qore#8975)
+    */
+    enumTypedefsReinjected() {
+        string api = "ReinjectedEnumTypedefApi";
+        string api_path = writeModule(api, moduleHeader(api) + sprintf("public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 1;\n"
+            "        }\n"
+            "    }\n"
+            "%s"
+            "}\n", api, enumTypedefDecls()));
+        load_module(api_path);
+        checkInherited(api);
+
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+
+        string user = "ReinjectedEnumTypedefUser";
+        string expr = "{"
+            "\"enum\": call_function(int sub (API::EnumT e) { return e == API::E::B ? 2 : 1; }, API::E::B), "
+            "\"maybe\": call_function(int sub (API::MaybeEnum e) { return exists e ? 1 : 0; }, API::E::A), "
+            "\"list\": call_function(int sub (API::EnumList l) { return l.size(); }, (API::E::A, API::E::B)), "
+            "\"code\": call_function(int sub (API::EnumCode c) { return c(API::E::B) == API::E::B ? 1 : 0; }, "
+            "API::E sub (API::E e) { return e; }), "
+            "\"alias\": call_function(int sub (API::EnumAlias e) { return e == API::E::A ? 1 : 0; }, API::E::A), "
+            "}";
+        load_module(writeModule(user, valueUserSource(user, api_path, replace(expr, "API", api))));
+        assertEq({"enum": 2, "maybe": 1, "list": 2, "code": 1, "alias": 1}, call_function(user + "::value"));
+    }
+
+    #! A module declares the enum that this Program's own code made and the typedefs that name it again
+    /** A Program created here inherits them; the module's declarations are the same, so the inherited ones are kept
+        in their place and the module loads (qore#8975)
+    */
+    noOriginEnumTypedefsKept() {
+        string ns = "ReinjectedNoOriginEnumTypedefNs";
+        string mod = "ReinjectedNoOriginEnumTypedefModule";
+        string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns,
+            enumTypedefDecls()));
+        Program pgm = inheritingProgram();
+        pgm.loadApplyToUserModule(mod_path, True);
+        assertEq(mod, get_module_hash(){mod}.name);
+        # the inherited typedefs type the Program's code
+        pgm.parse(sprintf("int sub probe() { %s::EnumList l = (%s::E::A, %s::E::B); %s::EnumAlias a = %s::E::B; "
+            "return l.size() + (a == %s::E::B ? 10 : 0); }", ns, ns, ns, ns, ns, ns), "probe");
+        assertEq(12, pgm.callFunction("probe"));
     }
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
