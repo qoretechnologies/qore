@@ -26,6 +26,11 @@ public namespace FixedVariantReader {
         *string read(string name) {
             return getenv(name);
         }
+
+        #! reads the environment with a variant found at run time: the argument has no type
+        *string readDyn(auto name) {
+            return getenv(name);
+        }
     }
 
     our code ReadEnv;

@@ -184,6 +184,33 @@ foreach hash<auto> kind in (Kinds.pairIterator()) {
     }
 }
 
+# a Program restricted without a sandbox that runs in a thread that the host's code started for sandboxed code, where
+# only the sandbox that the thread inherited governs, creates an object of the module's class: as for its caller
+# restricted without a sandbox, the module's code runs with its own options for it, also on the module's thread
+{
+    Program sandboxed(PO_MODERN | PO_NO_EXTERNAL_INFO);
+    SandboxManager sm();
+    sandboxed.setSandboxManager(sm);
+    sandboxed.parse("sub call_host(code c) { c(); }", "fixed-variant-external-info-host-api");
+    Program restricted(PO_MODERN | PO_NO_EXTERNAL_INFO);
+    restricted.parse("%requires FixedVariantReader
+object sub make() { return new FixedVariantReader::EnvReader(); }", "fixed-variant-external-info-inherited");
+    auto made;
+    code create = sub () { made = restricted.callFunction("make"); };
+    # the thread runs a call of the host's closure, not a closure created in the call of the sandboxed code
+    code start = int sub () { return background create(); };
+    int tid;
+    sandboxed.callFunction("call_host", sub () { tid = start(); });
+    thread_join(tid);
+    check("inherited/worker-object-fixed", "read",
+        res(auto sub () { return FixedVariantReader::read_env_object_worker(made, Name); }));
+    check("inherited/worker-object-dynamic", "read", res(auto sub () {
+        return FixedVariantReader::run_closure_in_worker(auto sub () { return made.readDyn(Name); });
+    }));
+    check("inherited/object-fixed", "read", res(auto sub () { return made.read(Name); }));
+    check("inherited/object-dynamic", "read", res(auto sub () { return made.readDyn(Name); }));
+}
+
 # the host's own calls
 check("host/fixed", "read", res(auto sub () { return FixedVariantReader::read_env(Name); }));
 check("host/dynamic", "read", res(auto sub () { return FixedVariantReader::read_env_dyn(Name); }));
