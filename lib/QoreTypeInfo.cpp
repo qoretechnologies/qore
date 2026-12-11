@@ -5650,6 +5650,16 @@ const QoreTypeInfo* QoreTypeParameterTypeInfo::getBoundTypeInfo() const {
     return nullptr;
 }
 
+bool QoreTypeInfo::returnsNothingImpl() const {
+    bool rv = parseReturnsInline(this, NT_NOTHING) != QTI_NOT_EQUAL;
+    // the bound of a type parameter type decides what it returns; other types return what their return specs, which
+    // never change, return
+    if (!getTypeParameterSourceType(this)) {
+        returns_nothing_cache.store(rv ? 1 : 0, std::memory_order_relaxed);
+    }
+    return rv;
+}
+
 const QoreTypeInfo* QoreTypeInfo::getTypeParameterSourceType(const QoreTypeInfo* ti) {
     if (!ti || ti->return_vec.size() > 2) {
         return nullptr;
@@ -10269,13 +10279,16 @@ struct QoreCallArgWeakTarget {
 }
 
 // the list or hash of a weak reference is held by \a weak_target with a reference of its own, or is a new empty one if
-// it was freed (qore#7198)
-static QORE_INTERN_ALWAYS_INLINE void qore_get_call_arg_container(const QoreValue& n, const QoreListNode*& l, const QoreHashNode*& h,
-        bool& untyped, QoreCallArgWeakTarget& weak_target) {
+// it was freed (qore#7198); returns false for a value that is not a container (a list, a hash or a buffer), whose match
+// is that of its value, so that the match of a scalar argument tests nothing more (qore#8993); \a ot is set to the
+// type of the value
+static QORE_INTERN_ALWAYS_INLINE bool qore_get_call_arg_container(const QoreValue& n, qore_type_t& ot,
+        const QoreListNode*& l, const QoreHashNode*& h, bool& untyped, QoreCallArgWeakTarget& weak_target) {
     l = nullptr;
     h = nullptr;
     untyped = false;
-    switch (n.getType()) {
+    ot = n.getType();
+    switch (ot) {
         case NT_LIST:
             l = n.get<const QoreListNode>();
             break;
@@ -10298,14 +10311,18 @@ static QORE_INTERN_ALWAYS_INLINE void qore_get_call_arg_container(const QoreValu
             break;
         }
 
+        case NT_BUFFER:
+            return true;
+
         default:
-            return;
+            return false;
     }
     if (h && h->getHashDecl()) {
         h = nullptr;
-        return;
+        return true;
     }
     untyped = !QoreTypeInfo::hasType(l ? l->getValueTypeInfo() : h->getValueTypeInfo());
+    return true;
 }
 
 // checks every element of an untyped container against the element type of a typed container parameter type, as
@@ -10359,9 +10376,9 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
         return true;
     }
     assert(h);
-    ConstHashIterator i(h);
-    while (i.next()) {
-        if (!check(i.get())) {
+    // the members are read in place: a hash iterator would allocate its state for each argument checked
+    for (const HashMember* m : qore_hash_private::get(*h)->member_list) {
+        if (!check(m->val)) {
             return false;
         }
     }
@@ -10389,15 +10406,70 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_is_softlist_fallback_list_spec(const 
     return &t > first && (&t - 1)->spec.getTypeSpec() == QTS_COMPLEXSOFTLIST;
 }
 
+// Container call-argument ranking (qore#8993): the run-time rules here and the parse-time rules in
+// QoreTypeInfo::parseAcceptsCallArg() must give the same score and quality for a value of the argument's type, so
+// that a call resolved at parse time and one resolved at run time select the same variant; change both together.
+//
+// Quality ranks variants with the same score (the higher, the better):
+//   6  the parameter's element type (or hashdecl) is the argument's own, and the container is converted only to
+//      the parameter's container type (an optional or inexact spec), or a buffer that needs no nullable copy
+//   5  required parameter: the argument's element type is the parameter's, or a base / parameterized hashdecl
+//   4  optional parameter (*T) of the same kind as 5, or an element type that the parameter's element type accepts
+//      with a conversion or as a subtype (inexact spec); *hash<string, T> is an exact spec, so for an argument of its
+//      type its score (QTI_IDENT) is above that of a generic parameter, and the quality decides only for the others
+//   3  plain container parameter (hash, list, buffer and their optional types)
+//   2  generic container parameter (hash<auto>, list<auto>), or a required typed parameter whose element type
+//      accepts the argument's but is not the same
+//   1  softlist<T> wrapping a value that is not a list, or an optional typed parameter whose element type accepts
+//      the argument's but is not the same
+// otherwise the quality is the score.
+//
+// Run time                                           Parse time
+//   qore_adjust_runtime_container_call_match()         the typed-container switch of parseAcceptsCallArg()
+//   qore_runtime_elem_type_accepted() (QTI_NEAR)       the element-type parseAccepts() branches there (QTI_NEAR)
+//   QoreTypeSpec::runtimeAcceptsValueImpl():           the softlist cap at the top of parseAcceptsCallArg() and
+//     softlist<T> wrapping gives QTI_NEAR                qore_softlist_wrap_runtime_near()
+//   the fold rule (QTI_AMBIGUOUS, quality = score)     may_not_match: the call is resolved at run time
+//   the value of an optional or union argument         qore_container_max_runtime_score() (max_result)
+//   runtimeFindVariantImpl(): score, then quality      parseFindVariant(): score, then the number of exact
+//     with the number of exact matches above 16 bits     matches, then quality, then the fewest parameters
+//     (qore_call_exact_match_bonus), then the fewest
+//     parameters
+
+// Ranks a typed container argument whose element type \a vti is not matched as an exact type by the typed container
+// accept spec \a t with the element type \a elem_ti (rv is not QTI_IDENT): the parameter's element type accepts the
+// argument's element type with a conversion or as a subtype; returns false if the match comes from the fold rule
+// (qore#8993).  The spec's match (QoreTypeSpec::runtimeAcceptsValueImpl()) already tested parseAccepts(elem_ti, vti):
+// a spec that matches such a type exactly returns QTI_IDENT, so QTI_AMBIGUOUS from an exact spec comes from the fold
+// rule only, and parseAccepts() is called only for an inexact spec, to learn whether the element type may not match
+static QORE_INTERN_ALWAYS_INLINE bool qore_runtime_elem_type_accepted(const QoreAcceptSpec& t,
+        const QoreTypeInfo* elem_ti, const QoreTypeInfo* vti, qore_type_result_e& rv, int& quality) {
+    if (t.exact || !vti || !QoreTypeInfo::hasType(vti)) {
+        return false;
+    }
+    if (QoreTypeInfo::equal(elem_ti, vti)) {
+        rv = QTI_NEAR;
+        quality = 6;
+        return true;
+    }
+    bool elem_mnm = false;
+    if (QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm) {
+        rv = QTI_NEAR;
+        quality = 4;
+        return true;
+    }
+    return false;
+}
+
 static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(const QoreTypeInfo* ti,
-        const QoreAcceptSpec& t, const QoreValue& n, const QoreListNode* l, const QoreHashNode* h,
+        const QoreAcceptSpec& t, const QoreValue& n, qore_type_t ot, const QoreListNode* l, const QoreHashNode* h,
         qore_type_result_e& rv, int& quality) {
     if (rv <= QTI_WILDCARD) {
         quality = rv;
         return;
     }
-    qore_type_t ot = n.getType();
-    const bool is_opt = QoreTypeInfo::parseReturnsInline(ti, NT_NOTHING) != QTI_NOT_EQUAL;
+    // whether the parameter is optional (*T) is read only where it ranks the match, and is cached on the type
+    auto is_opt = [ti] () -> bool { return QoreTypeInfo::returnsNothing(ti); };
     auto ts = t.spec.getTypeSpec();
 
     if (ot == NT_HASH || ot == NT_WEAKREF_HASH) {
@@ -10437,12 +10509,12 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
                     qore_type_result_e grv = qore_parameterized_hashdecl_accepts(param_hd, arg_hd, t_mnm, t_mnf);
                     if (grv != QTI_NOT_EQUAL) {
                         rv = QTI_NEAR;
-                        quality = (grv == QTI_IDENT) ? 6 : (is_opt ? 4 : 5);
+                        quality = (grv == QTI_IDENT) ? 6 : (is_opt() ? 4 : 5);
                         return;
                     }
                     if (!target->isParameterizedHashDecl() && source->isDescendantOf(*target)) {
                         rv = QTI_NEAR;
-                        quality = is_opt ? 4 : 5;
+                        quality = is_opt() ? 4 : 5;
                         return;
                     }
                     break;
@@ -10479,20 +10551,15 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
                 }
                 if (rv == QTI_IDENT) {
                     if (QoreTypeInfo::equal(elem_ti, vti)) {
-                        quality = is_opt ? 4 : 5;
+                        quality = is_opt() ? 4 : 5;
                     } else {
-                        quality = is_opt ? 1 : 2;
+                        quality = is_opt() ? 1 : 2;
                     }
                     return;
                 }
-                bool elem_mnm = false;
-                if (vti && QoreTypeInfo::hasType(vti) && QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm)
-                        && !elem_mnm) {
-                    rv = QTI_NEAR;
-                    quality = QoreTypeInfo::equal(elem_ti, vti) ? 6 : 4;
-                    return;
-                }
-                // fold / may_not_match conversion keeps QTI_AMBIGUOUS
+                // a typed hash spec is exact (hash<string, T> and *hash<string, T>), so any other match of a typed
+                // hash comes from the fold rule (see qore_runtime_elem_type_accepted())
+                assert(t.exact);
                 quality = rv;
                 return;
             }
@@ -10530,17 +10597,13 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
             }
             if (rv == QTI_IDENT) {
                 if (QoreTypeInfo::equal(elem_ti, vti)) {
-                    quality = is_opt ? 4 : 5;
+                    quality = is_opt() ? 4 : 5;
                 } else {
-                    quality = is_opt ? 1 : 2;
+                    quality = is_opt() ? 1 : 2;
                 }
                 return;
             }
-            bool elem_mnm = false;
-            if (vti && QoreTypeInfo::hasType(vti) && QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm)
-                    && !elem_mnm) {
-                rv = QTI_NEAR;
-                quality = QoreTypeInfo::equal(elem_ti, vti) ? 6 : 4;
+            if (qore_runtime_elem_type_accepted(t, elem_ti, vti, rv, quality)) {
                 return;
             }
             // fold / may_not_match conversion keeps QTI_AMBIGUOUS; softlist wrapping the list as a single element
@@ -10566,7 +10629,7 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
         bool needs_nullable_copy = false;
         if (qore_complex_buffer_accepts_runtime(t.spec.getComplexBuffer(), *n.get<const QoreBufferNode>(),
                 needs_nullable_copy)) {
-            quality = needs_nullable_copy ? (is_opt ? 4 : 5) : 6;
+            quality = needs_nullable_copy ? (is_opt() ? 4 : 5) : 6;
             rv = QTI_NEAR;
             return;
         }
@@ -10595,16 +10658,22 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArg(const QoreTypeInfo* ti, c
 template <typename MatchPolicy>
 qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* ti, const QoreValue& n, int& quality,
         bool& content_dependent, MatchPolicy policy) {
+    qore_type_t ot;
     const QoreListNode* l;
     const QoreHashNode* h;
     bool untyped;
     QoreCallArgWeakTarget weak_target;
-    qore_get_call_arg_container(n, l, h, untyped, weak_target);
-    // empty untyped containers keep the rule of issue #2647, and empty typed containers have no elements to check
-    if ((!l && !h) || (l ? l->empty() : h->empty()) || !hasType(ti)) {
-        qore_type_t ot = n.getType();
-        if (!hasType(ti) || untyped || (ot != NT_HASH && ot != NT_LIST && ot != NT_BUFFER
-                && ot != NT_WEAKREF_HASH && ot != NT_WEAKREF_LIST)) {
+    // a value that is not a container, and any value for a parameter without a type, has the match of its value
+    // (the fast path of scalar arguments, which tests nothing else)
+    if (!qore_get_call_arg_container(n, ot, l, h, untyped, weak_target) || !hasType(ti)) {
+        qore_type_result_e rv = policy.value(ti, n, true);
+        quality = rv;
+        return rv;
+    }
+    // empty untyped containers keep the rule of issue #2647, and empty typed containers have no elements to check;
+    // a hashdecl hash and a buffer are ranked by the spec that matches them (qore#8993)
+    if ((!l && !h) || (l ? l->empty() : h->empty())) {
+        if (untyped) {
             qore_type_result_e rv = policy.value(ti, n, true);
             quality = rv;
             return rv;
@@ -10616,7 +10685,7 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
                     quality = QTI_NOT_EQUAL;
                     return QTI_NOT_EQUAL;
                 }
-                qore_adjust_runtime_container_call_match(ti, t, n, l, h, rv, quality);
+                qore_adjust_runtime_container_call_match(ti, t, n, ot, l, h, rv, quality);
                 return rv;
             }
         }
@@ -10701,7 +10770,7 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
                 continue;
             }
         }
-        qore_adjust_runtime_container_call_match(ti, t, n, l, h, rv, quality);
+        qore_adjust_runtime_container_call_match(ti, t, n, ot, l, h, rv, quality);
         return rv;
     }
     quality = QTI_NOT_EQUAL;
@@ -13535,6 +13604,8 @@ static qore_type_result_e qore_container_max_runtime_score(const QoreTypeInfo* p
     return best;
 }
 
+// the parse-time counterpart of runtimeAcceptsCallArg() for containers: see the container call-argument ranking
+// table above qore_adjust_runtime_container_call_match(), which the rules here must follow (qore#8993)
 qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, const QoreTypeInfo* arg,
         bool& may_not_match, bool& may_need_filter, qore_type_result_e& max_result, int& quality,
         bool& container_rank, bool known_initial_assignment) {
@@ -13599,9 +13670,8 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
         if (sl_match < 0 && !is_typed_nonlist_container) {
             rc = first_rc;
             quality = first_rc;
-            if (max_result == QTI_IDENT || max_result > first_rc) {
-                max_result = first_rc;
-            }
+            // the best score at run time is the score of the earlier spec, as runtime matching stops there
+            max_result = first_rc;
             return rc;
         }
     } else if (rc == QTI_AMBIGUOUS && rts != QTS_COMPLEXLIST && rts != QTS_COMPLEXSOFTLIST && rts != QTS_EMPTYLIST

@@ -1091,6 +1091,12 @@ struct LexicalNativeCallMatchPolicy {
     }
 };
 
+// A match at run time ranks the variants by the sum of the scores of their parameters, then by the number of their
+// parameters matched exactly (QTI_IDENT), then by the quality, as parseFindVariant() ranks them (qore#8993): the number
+// of exact matches is counted in the quality above its 16 bits, so that runtimeFindVariantImpl() compares the score,
+// then the quality
+static constexpr int qore_call_exact_match_bonus = 1 << 16;
+
 template <typename MatchPolicy>
 QORE_INTERN_ALWAYS_INLINE QoreCallMatch match_call_arguments(const AbstractQoreFunctionVariant* variant,
         const AbstractFunctionSignature* sig, const QoreCallMatchInput& input, MatchPolicy policy) {
@@ -1140,11 +1146,9 @@ QORE_INTERN_ALWAYS_INLINE QoreCallMatch match_call_arguments(const AbstractQoreF
         // the bound above takes a parameter without a type to match with QTI_WILDCARD at most
         assert(rc <= QTI_WILDCARD || QoreTypeInfo::hasType(sig->getParamTypeInfo(pi)));
         if (t && rc != QTI_IGNORE) {
+            assert(rc > QTI_NOT_EQUAL && rc <= QTI_IDENT);
             match.score += rc;
-            // Pack nperfect (count of QTI_IDENT matches) in bits 16..30 so runtimeFindVariantImpl() ranks by
-            // (score, nperfect, quality, -num_params) identically to parseFindVariant() while keeping
-            // QoreCallMatch at 16 bytes (2 registers).
-            match.quality += quality + (rc == QTI_IDENT ? 0x10000 : 0);
+            match.quality += quality + (rc == QTI_IDENT ? qore_call_exact_match_bonus : 0);
         }
     }
     return match;
@@ -4865,7 +4869,9 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
         if (rc != QTI_IGNORE && pos_has_arg) {
             score += rc;
             quality += param_quality;
-            if (max_rc == QTI_UNASSIGNED || max_rc < rc) {
+            // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+            assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
+            if (max_rc == QTI_UNASSIGNED) {
                 max_rc = rc;
             }
             max_score += max_rc;
@@ -6573,7 +6579,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                     if (rc != QTI_IDENT && !param_container_rank) {
                         variant_all_container_exact = false;
                     }
-                    if (max_rc == QTI_UNASSIGNED || max_rc < rc) {
+                    // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+                    assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
+                    if (max_rc == QTI_UNASSIGNED) {
                         max_rc = rc;
                     }
                     max_pscore += max_rc;
@@ -7177,7 +7185,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                         if (rc != QTI_IDENT && !param_container_rank) {
                             variant_all_container_exact = false;
                         }
-                        if (max_rc == QTI_UNASSIGNED || max_rc < rc) {
+                        // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+                        assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
+                        if (max_rc == QTI_UNASSIGNED) {
                             max_rc = rc;
                         }
                         max_pscore += max_rc;
@@ -8361,7 +8371,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                         if (rc != QTI_IDENT && !param_container_rank) {
                             variant_all_container_exact = false;
                         }
-                        if (max_rc == QTI_UNASSIGNED || max_rc < rc) {
+                        // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+                        assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
+                        if (max_rc == QTI_UNASSIGNED) {
                             max_rc = rc;
                         }
                         max_pscore += max_rc;

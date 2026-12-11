@@ -4278,10 +4278,10 @@
     - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
       restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
       (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-    - overload resolution now prefers optional typed container parameters (\c *hash<Foo>, \c *hash<string, T>,
-      \c *list<T>, \c *buffer<T>) and base hashdecl parameters over generic and plain container parameters
-      (\c *hash<auto>, \c *list<auto>, \c *buffer) identically at parse time and run time (see
-      @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - overload resolution prefers optional typed and base hashdecl container parameters over plain ones, plain over
+      \c hash<auto>/\c list<auto>, and chooses between \c auto and \c softlist<auto> for a non-list the same way at
+      parse time and at run time (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false

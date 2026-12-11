@@ -273,8 +273,12 @@ static qore_type_result_e match_QTS_COMPLEXLIST(const QoreTypeSpec& self, QoreTy
         // fall down to next case
         default: {
             if (self.getTypeSpec() == QTS_COMPLEXSOFTLIST) {
-                // see if type matches the complex type
-                return match_type(self.getComplexList(), ctx.t.getTypeInfo(), ctx.may_not_match, ctx.may_need_filter);
+                // see if type matches the complex type; the best score at run time is set like for every other match,
+                // as parseAcceptsCallArg()'s callers rely on max_result >= the result
+                qore_type_result_e rv = match_type(self.getComplexList(), ctx.t.getTypeInfo(), ctx.may_not_match,
+                    ctx.may_need_filter);
+                ctx.max_result = (rv > QTI_NOT_EQUAL) ? QTI_IDENT : rv;
+                return rv;
             }
             break;
         }

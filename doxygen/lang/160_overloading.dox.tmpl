@@ -184,13 +184,24 @@ total(strs);    # calls total(list<string>), which gets a list<string>
     A variant whose binding would fail for the elements given is not selected; otherwise such a container is ranked
     by its type as before.  A typed container whose element type is the parameter's element type is not checked.
 
-    For a typed container argument (\c hash<Foo>, \c hash<string, T>, \c list<T>, or \c buffer<T>), overload
-    resolution ranks an optional typed container parameter (\c *hash<Foo>, \c *hash<string, T>, \c *list<T>,
-    \c *buffer<T>) and a compatible base @ref hashdecl "hashdecl" parameter above plain (\c hash, \c *hash,
-    \c list, \c *list, \c buffer, \c *buffer) and generic (\c hash<auto>, \c *hash<auto>, \c list<auto>,
-    \c *list<auto>) container parameters (and plain above generic) via tie-break quality at both parse time and run
-    time, while a required exact typed container parameter still ranks above an optional one and generic/plain
-    container primary scores remain unchanged for multi-parameter and varargs overloads.
+    For a typed container argument (\c hash<Foo>, \c hash<string, T>, \c list<T>, or \c buffer<T>), an optional
+    parameter of the argument's type (\c *hash<Foo>, \c *hash<string, T>, \c *list<T>, \c *buffer<T>) has at least
+    the score of a generic container parameter (\c hash<auto>, \c *hash<auto>, \c list<auto>, \c *list<auto>): the
+    same score for \c *hash<Foo>, \c *list<T> and \c *buffer<T>, and a higher one for \c *hash<string, T>, which
+    matches its argument type exactly.  With the same score, the match quality ranks them, at parse time and at run
+    time: the optional typed parameter and a compatible base
+    @ref hashdecl "hashdecl" parameter first, then a plain container parameter (\c hash, \c *hash, \c list,
+    \c *list, \c buffer, \c *buffer), then a generic one; a required parameter of the argument's type still ranks
+    above an optional one.  As this score counts in the sum of the scores of a variant, a variant with such an
+    optional parameter can be preferred to one that takes variable arguments or other parameter types: for arguments
+    of types \c int, \c string and \c hash<Foo>, <tt>f(int, *string, *hash<Foo>)</tt> is called rather than
+    <tt>f(int, string, ...)</tt>.
+
+    A \c softlist<auto> parameter matches a value that is not a list no better than an \c auto parameter does, so
+    with <tt>z(auto a)</tt> and <tt>z(softlist<auto> a)</tt> the variant declared first is called for <tt>z(1)</tt>,
+    whether the argument's type is known at parse time or only at run time.  When variants have the same score, the one
+    with more parameters that match the types of their arguments exactly is preferred, then the one whose arguments
+    match best, for a call resolved at parse time and for one resolved at run time alike.
 
     An empty untyped container is accepted by every typed container parameter, and is not checked, so the first such
     variant declared is called.  A hash argument is not converted to a @ref hashdecl "hashdecl" type, as an

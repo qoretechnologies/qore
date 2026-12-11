@@ -4,8 +4,10 @@
 #
 # Overload resolution must prefer optional typed container parameters (*hash<Foo>, *hash<string, T>, *list<T>,
 # *buffer<T>) over generic/plain container parameters (*hash<auto>, hash<auto>, *hash, hash, *list<auto>, list<auto>,
-# *list, list, *buffer, buffer) at both parse time and runtime, without lowering generic/plain container primary
-# scores (so varargs competitors like HttpServerUtil::makeResponse() stay intact) (qore#8993).
+# *list, list, *buffer, buffer) at both parse time and runtime: an optional typed container parameter has at least the
+# score of a generic one for an argument of its type (the same score for *hash<Foo>, *list<T> and *buffer<T>, a higher
+# one for *hash<string, T>, an exact match), and the match quality ranks them; HttpServerUtil::makeResponse() and its
+# varargs competitors keep their resolution (qore#8993).
 
 %modern
 %enable-all-warnings
@@ -31,6 +33,27 @@ hashdecl Bar {
 
 class ElemBase {}
 class ElemDerived inherits ElemBase {}
+
+# programs parsed by OptionalContainerOverloadTest::commitOf()
+const CommitHeader = "%new-style\n%require-types\n%strict-args\nhashdecl Foo { int a = 1; }\nclass R1 {}\nclass R2 {}\n";
+
+# the variant with the first parameter type (returning R1) wins by its match quality at parse time, whatever the
+# order of declaration
+const CommitCases = (
+    {"p1": "*hash<Foo>", "p2": "hash<auto>", "at": "hash<Foo>", "av": "hash<Foo>{}", "expect": "R1"},
+    {"p1": "*hash<Foo>", "p2": "*hash", "at": "hash<Foo>", "av": "hash<Foo>{}", "expect": "R1"},
+    {"p1": "hash", "p2": "hash<auto>", "at": "hash<Foo>", "av": "hash<Foo>{}", "expect": "R1"},
+    {"p1": "*list<int>", "p2": "list<auto>", "at": "list<int>", "av": "(1,)", "expect": "R1"},
+    {"p1": "*list<number>", "p2": "list", "at": "list<int>", "av": "(1,)", "expect": "R1"},
+    {"p1": "list", "p2": "list<auto>", "at": "list<int>", "av": "(1,)", "expect": "R1"},
+);
+
+# --- runtime ties are broken by the number of exact matches, as at parse time (both orders) ---
+string sub np_opt_first(*string a, softlist b) { return "*string,softlist"; }
+string sub np_opt_first(softstring a, auto b) { return "softstring,auto"; }
+
+string sub np_soft_first(softstring a, auto b) { return "softstring,auto"; }
+string sub np_soft_first(*string a, softlist b) { return "*string,softlist"; }
 
 auto sub id(auto x) { return x; }
 hash<Foo> sub get_foo_const() { return <Foo>{"a": 7}; }
@@ -107,6 +130,28 @@ string sub mp_buf_num(softlist a, softlist<int> b) { return "B"; }
 # --- HttpServerUtil::makeResponse() regression guard (varargs vs *hash<auto>) ---
 string sub mr_like(int code, string fmt, ...) { return "fmt"; }
 string sub mr_like(int code, *data body, *hash<auto> hdr) { return "body+hdr"; }
+
+# --- the documented example: the score of *hash<Foo> counts in the variant's sum (doxygen/lang/160_overloading) ---
+string sub doc_opt_va(int a, *string s, *hash<Foo> h) { return "opt"; }
+string sub doc_opt_va(int a, string s, ...) { return "varargs"; }
+
+string sub doc_va_opt(int a, string s, ...) { return "varargs"; }
+string sub doc_va_opt(int a, *string s, *hash<Foo> h) { return "opt"; }
+
+# --- union-typed arguments for softlist<T> parameters ---
+string sub sl_int(softlist<int> x) { return "SL"; }
+string sub sl_opt_float(*softlist<float> x) { return "SL"; }
+string sub sl_str(softlist<string> x) { return "SL"; }
+string sub sl_hash(softlist<hash<string, int>> x) { return "SL"; }
+class SoftlistUnionArg {
+    string m(softlist<int> x) { return "SL"; }
+}
+
+# --- auto and softlist<auto> for a value that is not a list: declaration order decides ---
+string sub auto_first(auto a) { return "auto"; }
+string sub auto_first(softlist<auto> a) { return "softlist"; }
+string sub softlist_first(softlist<auto> a) { return "softlist"; }
+string sub softlist_first(auto a) { return "auto"; }
 
 # --- parse-time and runtime agreement on multi-parameter ties (nperfect tie-break) ---
 string sub mp_agree(number x, *hash<Foo> y) { return "A"; }
@@ -515,6 +560,8 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         addTestCase("complex buffer overloads", \complexBufferOverloadTest());
         addTestCase("untyped container, union, and fold preservation", \untypedUnionAndFoldTest());
         addTestCase("reflection Type::isAssignableFrom stability", \reflectionTest());
+        addTestCase("parse-time commit by match quality", \parseTimeCommitTest());
+        addTestCase("runtime ties broken by exact matches", \exactMatchTieTest());
         set_return_value(main());
     }
 
@@ -630,6 +677,53 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         assertEq("body+hdr", mr_like(200, "ok", hdr));
         assertEq("body+hdr", r_mr(200, "ok", hdr));
         assertEq("body+hdr", call_function("mr_like", 200, "ok", hdr));
+
+        # the documented example: (int, *string, *hash<Foo>) is called rather than (int, string, ...) for arguments of
+        # types int, string and hash<Foo>, whichever is declared first, at parse time and at run time (the variable
+        # arguments variant was called before qore#8993)
+        {
+            hash<Foo> fh = <Foo>{};
+            auto afh = fh;
+            code r_doc = \doc_opt_va();
+            assertEq("opt", doc_opt_va(1, "s", fh));
+            assertEq("opt", doc_va_opt(1, "s", fh));
+            assertEq("opt", doc_opt_va(1, "s", afh));
+            assertEq("opt", doc_va_opt(1, "s", afh));
+            assertEq("opt", r_doc(1, "s", fh));
+            assertEq("opt", call_function("doc_va_opt", 1, "s", fh));
+            # without the hash argument the variable arguments variant still matches better
+            assertEq("varargs", doc_opt_va(1, "s"));
+            assertEq("varargs", doc_va_opt(1, "s"));
+            assertEq("varargs", call_function("doc_va_opt", 1, "s"));
+        }
+
+        # a union-typed argument for a softlist<T> parameter whose first union member does not match the element type
+        # (a debug build asserted on the best runtime score of the softlist parameter here)
+        {
+            union<string, int> si = 1;
+            union<float, int> fi = 1;
+            union<int, string> is = "a";
+            union<int, hash<string, int>> ih = {"a": 1};
+            assertEq("SL", sl_int(si));
+            assertEq("SL", sl_int(x: si));
+            assertEq("SL", sl_opt_float(fi));
+            assertEq("SL", sl_str(is));
+            assertEq("SL", sl_hash(ih));
+            assertEq("SL", (new SoftlistUnionArg()).m(si));
+            assertEq("SL", call_function("sl_int", si));
+        }
+
+        # auto and softlist<auto> score the same for a value that is not a list: the variant declared first is called,
+        # whether the argument's type is known at parse time or only at run time
+        {
+            auto av = 1;
+            assertEq("auto", auto_first(1));
+            assertEq("auto", auto_first(av));
+            assertEq("auto", call_function("auto_first", 1));
+            assertEq("softlist", softlist_first(1));
+            assertEq("softlist", softlist_first(av));
+            assertEq("softlist", call_function("softlist_first", 1));
+        }
 
         # Regression 2: parse-time and runtime dispatch MUST agree on (number, *hash<Foo>) vs (int, auto)
         hash<Foo> h = <Foo>{};
@@ -1246,5 +1340,99 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         assertEq(QTI_IDENT, (new Type("*softlist<int>")).isAssignableFrom(li));
         assertEq(QTI_AMBIGUOUS, (new Type("*list<int>")).isAssignableFrom(li));
         assertEq(QTI_AMBIGUOUS, (new Type("*buffer<int64>")).isAssignableFrom(b));
+    }
+
+    # a call committed at parse time has the return type of its variant; assigning it to the other variant's return
+    # type is a parse-time error, while a call resolved at run time is checked at run time: returns "R1" or "R2" for
+    # the variant that the call is committed to at parse time, or "runtime"
+    private string commitOf(string decls, string arg_decl, string call) {
+        return commitOfCode(decls + "sub t() { %s %s r = %s; }\n", arg_decl, call);
+    }
+
+    # the method m() of class G6 is pending until the abstract methods are resolved, as G6 inherits the abstract
+    # m(int) of G0 through G3 and C5's implementation of it, so the call in G6 is bound once they are resolved and
+    # its type is that of the variant of C5 that the arguments select (qore#7411,
+    # qore_class_private::parseAbstractMethodPendingReturnType())
+    private string pendingCommitOf(string mdecls, string arg_decl, string call) {
+        string code = "class G0 { abstract R1 m(int i); abstract R1 m(bool b); }\n"
+            "class G3 inherits G0 { R1 m(bool b) { return new R1(); } }\n"
+            "class C5 { R1 m(int i) { return new R1(); } " + mdecls + " }\n"
+            "class G6 inherits C5, G3 { t() { %s %s r = %s; } }\n";
+        return commitOfCode(code, arg_decl, call);
+    }
+
+    # returns the class of the variant that the call in \a code is committed to at parse time, or "runtime"; \a code
+    # is a format string for the argument declaration, the type of the result and the call
+    private string commitOfCode(string code, string arg_decl, string call) {
+        list<string> ok = ();
+        foreach string r in (("R1", "R2")) {
+            Program p(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            try {
+                p.parse(CommitHeader + sprintf(code, arg_decl, r, call), "commit");
+                push ok, r;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PARSE-TYPE-ERROR" || ex.desc !~ /lvalue for assignment/) {
+                    rethrow;
+                }
+            }
+        }
+        if (ok.size() == 2) {
+            return "runtime";
+        }
+        assertEq(1, ok.size(), call);
+        return ok[0];
+    }
+
+    parseTimeCommitTest() {
+        # the parameter's match quality decides between variants with the same score at parse time, so the call is
+        # committed at parse time to the variant that the run-time resolution would select (positional and method
+        # calls: parseFindVariant(), named calls: parseFindVariantNamed(), the type of a call of a method pending the
+        # resolution of abstract methods: parseFindVariantNoDiagnostics())
+        foreach hash<auto> c in (CommitCases) {
+            foreach bool first in ((True, False)) {
+                string v1 = sprintf("R1 sub f(%s x) { return new R1(); }\n", c.p1);
+                string v2 = sprintf("R2 sub f(%s x) { return new R2(); }\n", c.p2);
+                string decls = first ? v1 + v2 : v2 + v1;
+                string m1 = sprintf("R1 m(%s x) { return new R1(); }", c.p1);
+                string m2 = sprintf("R2 m(%s x) { return new R2(); }", c.p2);
+                string cdecl = sprintf("class C { %s %s }\n", first ? m1 : m2, first ? m2 : m1);
+                string arg = sprintf("%s a = %s;", c.at, c.av);
+                string label = sprintf("%s vs %s with %s (%s first)", c.p1, c.p2, c.at, first ? c.p1 : c.p2);
+                assertEq(c.expect, commitOf(decls, arg, "f(a)"), "positional: " + label);
+                assertEq(c.expect, commitOf(decls, arg, "f(x: a)"), "named: " + label);
+                assertEq(c.expect, commitOf(cdecl, arg, "(new C()).m(a)"), "method: " + label);
+                # the type of a pending call is found without the arguments' values, so an optional variant declared
+                # before the one selected could take an argument without a value, and the type is not known (also
+                # for m(*string) and m(string))
+                string pdecls = first ? m1 + " " + m2 : m2 + " " + m1;
+                string pexpect = (!first && c.p2 =~ /^\*/) ? "runtime" : c.expect;
+                assertEq(pexpect, pendingCommitOf(pdecls, arg, "m(a)"), "pending method: " + label);
+                assertEq(pexpect, pendingCommitOf(pdecls, arg, "self.m(a)"), "pending self method: " + label);
+            }
+        }
+    }
+
+    exactMatchTieTest() {
+        string s = "x";
+        list<auto> l = (1,);
+        list<int> li = (1,);
+        auto as = s;
+        auto al = l;
+        auto ali = li;
+        # parse time
+        assertEq("softstring,auto", np_opt_first(s, l));
+        assertEq("softstring,auto", np_soft_first(s, l));
+        assertEq("softstring,auto", np_opt_first(s, li));
+        assertEq("softstring,auto", np_soft_first(s, li));
+        # run time: both variants score 3 + 4 or 4 + 3; softstring,auto has the exact match of the list
+        assertEq("softstring,auto", np_opt_first(as, al));
+        assertEq("softstring,auto", np_soft_first(as, al));
+        assertEq("softstring,auto", np_opt_first(as, ali));
+        assertEq("softstring,auto", np_soft_first(as, ali));
+        # call references are resolved at run time
+        code c1 = \np_opt_first();
+        code c2 = \np_soft_first();
+        assertEq("softstring,auto", c1(s, l));
+        assertEq("softstring,auto", c2(s, l));
     }
 }
