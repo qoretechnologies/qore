@@ -48,8 +48,8 @@
           "message": "Kódovací modul pre sériovanie"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "Prijímať všetky serverové TLS certifikáty bez overenia (len pre testovanie; predvolené: True)"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "Prijímať všetky serverové TLS certifikáty bez overenia (len pre testovanie; predvolene sa server overuje)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
           "source": "Accept all certs",

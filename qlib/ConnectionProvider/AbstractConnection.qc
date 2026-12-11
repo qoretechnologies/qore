@@ -3548,7 +3548,7 @@ scheme://user:pass@hostname:port/path
         @return the \c proxy option, and the \c ssl_ca_file and \c ssl_ca_path options if they are non-empty
         strings: the CA locations that the clients of the connection give their connection managers (qore#9124)
     */
-    private static hash<auto> getCreatorProofOptions(*hash<auto> opts) {
+    private:internal static hash<auto> getCreatorProofOptions(*hash<auto> opts) {
         # "auto!": a literal hash would otherwise be narrowed to the type of its value
         hash<auto!> rv = {"proxy": opts.proxy};
         foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
