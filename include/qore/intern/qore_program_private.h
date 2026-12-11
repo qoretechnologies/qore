@@ -3045,10 +3045,6 @@ public:
     //! (atomic: the threads that already run a container Program's code read it while the loader sets it)
     std::atomic<bool> module_program{false};
 
-    //! set when any class or hashdecl is imported into this Program with reexport=true (or inherited via
-    //! inheritParseImports()), so getReexportImportSignature() can skip locking RootNS in the common case (qore#8988 fu6)
-    std::atomic<bool> has_reexport_imports{false};
-
     //! set for a Program created with Program::constructor(), which can be deleted before library cleanup: the
     //! declarations made in it are mortal bases of the types derived from them (issue #6419); not set for the main
     //! Program of an application or a module's Program, which live until cleanup
@@ -8553,8 +8549,11 @@ public:
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
 
-    //! Collects a sorted signature of non-system reexport-marked classes and hashdecls on \a pgm (qore#8988 fu6 B1)
-    /** Fast-paths with a single relaxed/acquire atomic check when \a pgm has no reexport imports.
+    //! Collects a sorted signature of non-system reexport-marked classes and hashdecls on \a pgm (qore#8988 fu6/fu7 B1)
+    /** Always scans \a pgm's root hashdecl and class indexes under RuntimeNamespaceReadLocker using the exact same
+        filter as inheritParseImports(), so every route by which a reexport-marked declaration can enter a Program
+        (importClass/importHashDecl, inheritParseImports, child-Program inheritance, module export, or AOT restore)
+        is reflected in the module-load failure cache key.
     */
     DLLLOCAL static void getReexportImportSignature(const QoreProgram* pgm,
             std::vector<std::tuple<char, std::string, uint64_t>>& out);

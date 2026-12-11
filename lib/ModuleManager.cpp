@@ -3882,6 +3882,7 @@ void QoreModuleManager::addStandardModulePaths() {
 
    // append user-module source directory
    moduleDirList.push_back(module_dir_prefix(qore_user_module_dir));
+   qore_clear_module_load_fail_cache();
 }
 
 void ModuleManager::addStandardModulePaths() {

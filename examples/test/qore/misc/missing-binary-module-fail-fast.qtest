@@ -74,6 +74,14 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \parseOptionMaskInvalidationTest());
         addTestCase("S1 (fu6): module registered during failing load prevents caching (M_GEN)",
             \midLoadGenBumpNotCachedTest());
+        addTestCase("B1 (fu7): child Program inheriting reexport-marked class/hashdecl isolates cache key (p_inh)",
+            \inheritedReexportKeyIsolationTest());
+        addTestCase("B1 (fu7): module export of reexport-marked class/hashdecl isolates cache key (pB_export)",
+            \moduleExportReexportKeyIsolationTest());
+        addTestCase("S1 (fu7): nested module inheriting reexport-marked import isolates cache key (p_nest)",
+            \nestedModuleReexportKeyIsolationTest());
+        addTestCase("S2 (fu7): distinct hashdecls with same name isolate cache key via instance_serial (p_hdid)",
+            \hashdeclIdentityReexportKeyIsolationTest());
         set_return_value(main());
     }
 
@@ -871,7 +879,7 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             "}\n"
             "public const C_PU2 = f_pu2();\n"
             "public int sub u_pu2() { return C_PU2; }\n", ready, ready));
-        Program mp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        Program mp(PO_NEW_STYLE);
         mp.parse(sprintf(
             "%%try-module %s/UserTransient8988.qm\n%%define MISS\n%%endtry\n"
             "%%requires %s/UserTransient8988.qm\n"
@@ -998,7 +1006,7 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         writeFile(dir + "/W_pb3_8988.qm",
             "%modern\nmodule W_pb3_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
             "public int sub w_pb3_val() { return 12; }\n");
-        Program mp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        Program mp(PO_NEW_STYLE);
         # Pre-load Y so Z advances cache generation and W triggers syncGen() under QMM.mutex (kills unfixed base)
         mp.parse(sprintf(
             "%%requires %s/Y_pb3_8988.qm\n"
@@ -1102,7 +1110,7 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
                 "public const C_U3_%s = f_u3_%s();\n"
                 "public int sub u3_val_%s() { return C_U3_%s; }\n",
                 mod_name, mode, ready, ready, bad_body, mode, mode, mode, mode));
-            Program mp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+            Program mp(PO_NEW_STYLE);
             mp.parse(sprintf(
                 "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
                 "%%requires %s/%s.qm\n"
@@ -1250,7 +1258,7 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
                 "}\n"
                 "public int sub sv_val_%s() { return KU3Sv_%s::x; }\n",
                 mod_name, mode, ready, ready, bad_body, mode, mode, mode, mode));
-            Program mp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+            Program mp(PO_NEW_STYLE);
             mp.parse(sprintf(
                 "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
                 "%%requires %s/%s.qm\n"
@@ -1297,7 +1305,7 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
                 "%%requires %s/%s.qm\n"
                 "public int sub outer_ucq_%s() { return inner_ucq_%s(); }\n",
                 outer_name, dir, inner_name, kind, kind));
-            Program mp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+            Program mp(PO_NEW_STYLE);
             mp.parse(sprintf(
                 "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
                 "%%requires %s/%s.qm\n"
@@ -1512,5 +1520,325 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         Program main_p(PO_NEW_STYLE);
         main_p.parse(sprintf("%%requires %s/HoldGen8988.qm\nint sub ok() { return 1; }\n", dir), "mgen-main");
         assertEq(1, main_p.callFunction("ok"), "M_GEN: mid-load module registration prevented caching stale failure");
+    }
+
+    inheritedReexportKeyIsolationTest() {
+        # B1 (fu7, p_inh): a child Program created without PO_NO_INHERIT_USER_CLASSES/_HASHDECLS inherits its parent's
+        # reexport-marked classes and hashdecls via RootNS copy without calling importClass/importHashDecl itself.
+        # Always computing getReexportImportSignature() from the root indexes keeps the child's cache key in sync.
+        string dir = tmp.path + "/pinh";
+        mkdir(dir);
+        writeFile(dir + "/MIxCls8988.qm",
+            "%modern\n"
+            "module MIxCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_cls() { NsIx8988::FooIx f(); return f.v(); }\n");
+        writeFile(dir + "/MIxCtrl8988.qm",
+            "%modern\n"
+            "module MIxCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_ctrl() { NsIx8988::FooIx f(); return f.v(); }\n");
+        writeFile(dir + "/MIxHd8988.qm",
+            "%modern\n"
+            "module MIxHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_hd() { hash<NsIx8988::HdIx> h(); return h.x; }\n");
+        writeFile(dir + "/MIxCtrlHd8988.qm",
+            "%modern\n"
+            "module MIxCtrlHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_ctrl_hd() { hash<NsIx8988::HdIx> h(); return h.x; }\n");
+
+        # Positive controls: child Programs inheriting reexport-marked FooIx / HdIx load dependent modules alone
+        {
+            Program ctrl_host(PO_NEW_STYLE);
+            ctrl_host.parse(sprintf(
+                "public namespace NsIx8988 {\n"
+                "    public class FooIx { public int v() { return 42; } }\n"
+                "    public hashdecl HdIx { int x = 99; }\n"
+                "}\n"
+                "list<int> sub run_ctrl() {\n"
+                "    Program pc(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+                "    pc.importClass('NsIx8988::FooIx', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    pc.parse(\"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxCtrl8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_ctrl();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\", 'pc');\n"
+                "    Program ph(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+                "    ph.importHashDecl('NsIx8988::HdIx', NOTHING, True);\n"
+                "    ph.parse(\"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxCtrlHd8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_ctrl_hd();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\", 'ph');\n"
+                "    return (pc.callFunction('mk'), ph.callFunction('mk'));\n"
+                "}\n", dir, dir), "pinh-ctrl");
+            assertEq((42, 99), ctrl_host.callFunction("run_ctrl"),
+                "p_inh control: children inheriting reexport-marked FooIx / HdIx load dependent modules alone");
+        }
+
+        writeFile(dir + "/InhHook8988.qm",
+            "%modern\n"
+            "module InhHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code inh_cb;\n");
+        writeFile(dir + "/HoldInh8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldInh8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { inh_cb(); };\n"
+            "}\n"
+            "%%requires %s/InhHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/InhHook8988.qm\n"
+            "public namespace NsIx8988 {\n"
+            "    public class FooIx { public int v() { return 42; } }\n"
+            "    public hashdecl HdIx { int x = 99; }\n"
+            "}\n"
+            "int sub ok() {\n"
+            "    inh_cb = sub () {\n"
+            "        # Class inheritance case: c0 fails (no FooIx), then c inherits reexport-marked FooIx from p2\n"
+            "        string mk_cls = \"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxCls8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_cls();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\";\n"
+            "        Program p0c(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+            "        p0c.parse(mk_cls, 'p0c');\n"
+            "        if (p0c.callFunction('mk') != -1) { throw 'SETUP-ERR', 'expected c0 to miss MIxCls8988'; }\n"
+            "        Program p2c(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+            "        p2c.importClass('NsIx8988::FooIx', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "        p2c.parse(mk_cls, 'p2c');\n"
+            "        if (p2c.callFunction('mk') != 42) { throw 'CHECK-ERR', 'child c replayed stale MIxCls8988 failure from c0'; }\n"
+            "        # Hashdecl inheritance case: c0h fails (no HdIx), then ch inherits reexport-marked HdIx from p2h\n"
+            "        string mk_hd = \"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxHd8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_hd();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\";\n"
+            "        Program p0h(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        p0h.parse(mk_hd, 'p0h');\n"
+            "        if (p0h.callFunction('mk') != -1) { throw 'SETUP-ERR', 'expected c0h to miss MIxHd8988'; }\n"
+            "        Program p2h(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        p2h.importHashDecl('NsIx8988::HdIx', NOTHING, True);\n"
+            "        p2h.parse(mk_hd, 'p2h');\n"
+            "        if (p2h.callFunction('mk') != 99) { throw 'CHECK-ERR', 'child ch replayed stale MIxHd8988 failure from c0h'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldInh8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir), "pinh-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_inh: child Program inheriting reexport-marked class/hashdecl does not replay stale failure");
+    }
+
+    moduleExportReexportKeyIsolationTest() {
+        # B1 (fu7, pB_export): when a Program %requires a module whose own Program inherited reexport-marked
+        # classes/hashdecls (Route B: module export), those declarations enter the requiring Program's root index
+        # via namespace merge without calling importClass/importHashDecl on it.  Always computing
+        # getReexportImportSignature() from the root indexes keeps the failure-cache key in sync.
+        string dir = tmp.path + "/pexp";
+        mkdir(dir);
+        writeFile(dir + "/MidExp8988.qm",
+            "%modern\n"
+            "module MidExp8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub mid_exp_ping() { return 1; }\n");
+        writeFile(dir + "/MExpCls8988.qm",
+            "%modern\n"
+            "module MExpCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_cls() { NsExp8988::FooExp f(); return f.v(); }\n");
+        writeFile(dir + "/MExpHd8988.qm",
+            "%modern\n"
+            "module MExpHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_hd() { hash<NsExp8988::HdExp> h(); return h.x; }\n");
+        writeFile(dir + "/MExpCtrlCls8988.qm",
+            "%modern\n"
+            "module MExpCtrlCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_ctrl_cls() { NsExp8988::FooExp f(); return f.v(); }\n");
+        writeFile(dir + "/MExpCtrlHd8988.qm",
+            "%modern\n"
+            "module MExpCtrlHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_ctrl_hd() { hash<NsExp8988::HdExp> h(); return h.x; }\n");
+
+        # Load MidExp8988 from a Program holding public reexport-marked FooExp and HdExp so MidExp8988 exports them;
+        # keep seed_host alive for the duration of the test so FooExp::v() can run in its declaring Program
+        Program seed_host(PO_NEW_STYLE);
+        seed_host.parse(sprintf(
+            "public namespace NsExp8988 {\n"
+            "    public class FooExp { public int v() { return 66; } }\n"
+            "    public hashdecl HdExp { int x = 88; }\n"
+            "}\n"
+            "int sub seed_mid() {\n"
+            "    Program ps(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "    ps.importClass('NsExp8988::FooExp', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "    ps.importHashDecl('NsExp8988::HdExp', NOTHING, True);\n"
+            "    ps.parse(\"%%requires %s/MidExp8988.qm\\nint sub ping() { return mid_exp_ping(); }\\n\", 'ps');\n"
+            "    return ps.callFunction('ping');\n"
+            "}\n", dir), "pexp-seed");
+        assertEq(1, seed_host.callFunction("seed_mid"),
+            "pB_export setup: MidExp8988 loaded with reexport-marked FooExp and HdExp");
+
+        # Positive control: isolated p3 requiring MidExp8988 alone loads MExpCtrlCls8988 and MExpCtrlHd8988
+        {
+            Program p3c(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS);
+            p3c.parse(sprintf(
+                "%%requires %s/MidExp8988.qm\n"
+                "%%try-module %s/MExpCtrlCls8988.qm\n%%define MISS_C\n%%endtry\n"
+                "%%try-module %s/MExpCtrlHd8988.qm\n%%define MISS_H\n%%endtry\n"
+                "list<int> sub vals() {\n"
+                "    int c = \n%%ifdef MISS_C\n-1\n%%else\nuse_exp_ctrl_cls()\n%%endif\n;\n"
+                "    int h = \n%%ifdef MISS_H\n-1\n%%else\nuse_exp_ctrl_hd()\n%%endif\n;\n"
+                "    return (c, h);\n"
+                "}\n", dir, dir, dir), "pexp-ctrl");
+            assertEq((66, 88), p3c.callFunction("vals"),
+                "pB_export control: Program receiving FooExp/HdExp via MidExp8988 loads dependent modules alone");
+        }
+
+        writeFile(dir + "/ExpHook8988.qm",
+            "%modern\n"
+            "module ExpHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code exp_cb;\n");
+        writeFile(dir + "/HoldExp8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldExp8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { exp_cb(); };\n"
+            "}\n"
+            "%%requires %s/ExpHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/ExpHook8988.qm\n"
+            "int sub ok() {\n"
+            "    exp_cb = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS;\n"
+            "        Program p1(po);\n"
+            "        p1.parse(\"%%try-module %s/MExpCls8988.qm\\n%%define MISS_C\\n%%endtry\\n%%try-module %s/MExpHd8988.qm\\n%%define MISS_H\\n%%endtry\\nlist<bool> sub misses() { return (\\n%%ifdef MISS_C\\nTrue\\n%%else\\nFalse\\n%%endif\\n, \\n%%ifdef MISS_H\\nTrue\\n%%else\\nFalse\\n%%endif\\n); }\\n\", 'p1');\n"
+            "        if (p1.callFunction('misses') != (True, True)) { throw 'SETUP-ERR', 'expected p1 to miss MExpCls8988 and MExpHd8988'; }\n"
+            "        Program p3(po);\n"
+            "        p3.parse(\"%%requires %s/MidExp8988.qm\\n%%try-module %s/MExpCls8988.qm\\n%%define MISS_C\\n%%endtry\\n%%try-module %s/MExpHd8988.qm\\n%%define MISS_H\\n%%endtry\\nlist<int> sub vals() { return (\\n%%ifdef MISS_C\\n-1\\n%%else\\nuse_exp_cls()\\n%%endif\\n, \\n%%ifdef MISS_H\\n-1\\n%%else\\nuse_exp_hd()\\n%%endif\\n); }\\n\", 'p3');\n"
+            "        if (p3.callFunction('vals') != (66, 88)) { throw 'CHECK-ERR', 'p3 replayed stale MExpCls8988/MExpHd8988 failure from p1'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldExp8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir, dir, dir, dir), "pexp-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "pB_export: Program receiving reexport-marked class/hashdecl via module export does not replay stale failure");
+    }
+
+    nestedModuleReexportKeyIsolationTest() {
+        # S1 (fu7, p_nest, kills FLAGINH): when p2 imports a reexport-marked class and loads module A2n whose own
+        # Program receives the import via inheritParseImports(), A2n's nested %requires of MRn must not replay p1's
+        # stale failure of MRn.
+        string dir = tmp.path + "/pnest";
+        mkdir(dir);
+        writeFile(dir + "/SrcNest8988.qm",
+            "%modern\n"
+            "module SrcNest8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public namespace NsNest8988 {\n"
+            "    public class FooNest { public int v() { return 55; } }\n"
+            "}\n");
+        writeFile(dir + "/MRn8988.qm",
+            "%modern\n"
+            "module MRn8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_nest() { NsNest8988::FooNest f(); return f.v(); }\n");
+        writeFile(dir + "/A1n8988.qm", sprintf(
+            "%%modern\n"
+            "module A1n8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/MRn8988.qm\n"
+            "public int sub a1n_val() { return use_nest(); }\n", dir));
+        writeFile(dir + "/A2n8988.qm", sprintf(
+            "%%modern\n"
+            "module A2n8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/MRn8988.qm\n"
+            "public int sub a2n_val() { return use_nest(); }\n", dir));
+        writeFile(dir + "/MRnCtrl8988.qm",
+            "%modern\n"
+            "module MRnCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_nest_ctrl() { NsNest8988::FooNest f(); return f.v(); }\n");
+        writeFile(dir + "/A2nCtrl8988.qm", sprintf(
+            "%%modern\n"
+            "module A2nCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/MRnCtrl8988.qm\n"
+            "public int sub a2n_ctrl_val() { return use_nest_ctrl(); }\n", dir));
+
+        # Positive control: p2 alone loads A2nCtrl8988 -> MRnCtrl8988
+        {
+            Program ctrl_host(PO_NEW_STYLE);
+            ctrl_host.parse(sprintf(
+                "%%requires %s/SrcNest8988.qm\n"
+                "int sub run_ctrl() {\n"
+                "    Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+                "    p.importClass('NsNest8988::FooNest', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    p.parse(\"%%requires %s/A2nCtrl8988.qm\\nint sub val() { return a2n_ctrl_val(); }\\n\", 'p');\n"
+                "    return p.callFunction('val');\n"
+                "}\n", dir, dir), "pnest-ctrl");
+            assertEq(55, ctrl_host.callFunction("run_ctrl"),
+                "p_nest control: nested module A2nCtrl8988 loads MRnCtrl8988 with inherited reexport import");
+        }
+
+        writeFile(dir + "/NestHook8988.qm",
+            "%modern\n"
+            "module NestHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code nest_cb;\n");
+        writeFile(dir + "/HoldNest8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldNest8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { nest_cb(); };\n"
+            "}\n"
+            "%%requires %s/NestHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/SrcNest8988.qm\n"
+            "%%requires %s/NestHook8988.qm\n"
+            "int sub ok() {\n"
+            "    nest_cb = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES;\n"
+            "        Program p1(po);\n"
+            "        p1.parse(\"%%try-module %s/A1n8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n\", 'p1');\n"
+            "        if (!p1.callFunction('miss')) { throw 'SETUP-ERR', 'expected p1 to miss A1n8988/MRn8988'; }\n"
+            "        Program p2(po);\n"
+            "        p2.importClass('NsNest8988::FooNest', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "        p2.parse(\"%%try-module %s/A2n8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\nint sub val() { return a2n_val(); }\\n\", 'p2');\n"
+            "        if (p2.callFunction('miss')) { throw 'CHECK-ERR', 'p2/A2n8988 replayed stale MRn8988 failure from p1'; }\n"
+            "        if (p2.callFunction('val') != 55) { throw 'CHECK-ERR', 'expected p2 a2n_val() == 55'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldNest8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir, dir), "pnest-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_nest: nested module A2n inheriting reexport import via inheritParseImports does not replay stale failure");
+    }
+
+    hashdeclIdentityReexportKeyIsolationTest() {
+        # S2 (fu7, p_hdid, kills HDID): two distinct hashdecls with the same namespace+name have different
+        # instance_serial values; a failure under the first must not replay when the second is reexported.
+        string dir = tmp.path + "/phdid";
+        mkdir(dir);
+        writeFile(dir + "/MHdid8988.qm",
+            "%modern\n"
+            "module MHdid8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_hdid() { hash<NsHdid8988::ItemHd> h = <NsHdid8988::ItemHd>{\"x\": 77}; return h.x; }\n");
+        writeFile(dir + "/HdidHook8988.qm",
+            "%modern\n"
+            "module HdidHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code hdid_cb;\n");
+        writeFile(dir + "/HoldHdid8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldHdid8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { hdid_cb(); };\n"
+            "}\n"
+            "%%requires %s/HdidHook8988.qm\n", dir));
+
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/HdidHook8988.qm\n"
+            "int sub ok() {\n"
+            "    hdid_cb = sub () {\n"
+            "        # src_bad defines NsHdid8988::ItemHd without field 'x' -> MHdid8988 fails to parse\n"
+            "        Program src_bad(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        src_bad.parse(\""
+            "public namespace NsHdid8988 { public hashdecl ItemHd { int a = 1; } }\\n"
+            "bool sub run_bad() {\\n"
+            "    Program p1(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\\n"
+            "    p1.importHashDecl('NsHdid8988::ItemHd', NOTHING, True);\\n"
+            "    p1.parse('%%try-module %s/MHdid8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n', 'p1');\\n"
+            "    return p1.callFunction('miss');\\n"
+            "}\\n\", 'src_bad');\n"
+            "        if (!src_bad.callFunction('run_bad')) { throw 'SETUP-ERR', 'expected p1 (bad ItemHd) to miss MHdid8988'; }\n"
+            "        # src_good defines a distinct NsHdid8988::ItemHd with field 'x' -> MHdid8988 must succeed\n"
+            "        Program src_good(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        src_good.parse(\""
+            "public namespace NsHdid8988 { public hashdecl ItemHd { int x = 77; } }\\n"
+            "int sub run_good() {\\n"
+            "    Program p2(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\\n"
+            "    p2.importHashDecl('NsHdid8988::ItemHd', NOTHING, True);\\n"
+            "    p2.parse('%%try-module %s/MHdid8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_hdid();\\n%%endif\\n}\\n', 'p2');\\n"
+            "    return p2.callFunction('val');\\n"
+            "}\\n\", 'src_good');\n"
+            "        if (src_good.callFunction('run_good') != 77) { throw 'CHECK-ERR', 'p2 (good ItemHd) replayed stale MHdid8988 failure from p1'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldHdid8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir), "phdid-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_hdid: distinct hashdecl with same name is isolated via instance_serial");
     }
 }

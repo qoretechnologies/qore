@@ -4442,9 +4442,6 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         qore_root_ns_private::runtimeImportClass(*RootNS, xsink, *tns, c, src_pgm, set_pub, new_name, inject,
             injectedClass, reexport);
     }
-    if (reexport && !*xsink) {
-        has_reexport_imports.store(true, std::memory_order_release);
-    }
 }
 
 void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_private& from_pgm, const char* path,
@@ -4505,9 +4502,6 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
     if (!*xsink) {
         qore_root_ns_private* rpriv = qore_root_ns_private::get(*RootNS);
         qore_ns_private::get(*tns)->hashDeclList.resolveExternalParentHashDecls(rpriv);
-        if (reexport) {
-            has_reexport_imports.store(true, std::memory_order_release);
-        }
     }
 }
 
@@ -4525,7 +4519,6 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
     // them in the child.  Conflicts are swallowed silently — a duplicate name
     // in the child means the child's own %requires chain or static namespace
     // already has the symbol indexed, which is what we want.
-    bool copied_any = false;
     for (const auto& i : parent_root->thdmap) {
         const TypedHashDecl* hd = i.second.obj;
         if (!hd) {
@@ -4540,9 +4533,6 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
         ExceptionSink xs;
         qore_root_ns_private::runtimeImportHashDecl(*child_RootNS, &xs, *tns, hd, &parent,
             CSP_UNCHANGED, nullptr, true);
-        if (!xs) {
-            copied_any = true;
-        }
         xs.clear();
     }
 
@@ -4560,13 +4550,7 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
         ExceptionSink xs;
         qore_root_ns_private::runtimeImportClass(*child_RootNS, &xs, *tns, c, &parent,
             CSP_UNCHANGED, nullptr, false, nullptr, true);
-        if (!xs) {
-            copied_any = true;
-        }
         xs.clear();
-    }
-    if (copied_any) {
-        child.priv->has_reexport_imports.store(true, std::memory_order_release);
     }
 
     (void)xsink;
@@ -4575,7 +4559,7 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
 void qore_program_private::getReexportImportSignature(const QoreProgram* pgm,
         std::vector<std::tuple<char, std::string, uint64_t>>& out) {
     out.clear();
-    if (!pgm || !pgm->priv->has_reexport_imports.load(std::memory_order_acquire)) {
+    if (!pgm) {
         return;
     }
     RootQoreNamespace* rns = pgm->priv->RootNS;
@@ -4598,8 +4582,8 @@ void qore_program_private::getReexportImportSignature(const QoreProgram* pgm,
             i.second.ns->getPath(full, true, true);
         }
         full += hd->getName();
-        out.emplace_back('H', std::move(full),
-            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hdp->getOrig())));
+        const typed_hash_decl_private* orig = hdp->getOrig();
+        out.emplace_back('H', std::move(full), orig ? orig->getInstanceSerial() : hdp->getInstanceSerial());
     }
     for (const auto& i : root->clmap) {
         const QoreClass* c = i.second.obj;
