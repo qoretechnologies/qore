@@ -11,11 +11,13 @@
 # compares in the same way: charset names, functional domain names, DBI option names and sandbox host patterns.
 #
 # The test sets the locale with dbg_set_ctype_locale(), so it needs a library with debugging, and a locale in which
-# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9 or tr_TR.UTF-8 (or az_AZ).  When none is installed, the test
-# makes tr_TR.ISO-8859-9 with localedef (from glibc's locale sources, which the Ubuntu CI images have) in a temporary
-# directory and points LOCPATH at it.  Without
-# either it is skipped (musl's tolower() does not depend on the locale, and macOS lowers 'I' to 'i' in its tr_TR
-# locales), unless QORE_TEST_REQUIRE_CTYPE_LOCALE is set, as the Ubuntu CI test jobs set it, which makes it fail.
+# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9 or tr_TR.UTF-8 (or az_AZ), in whose UTF-8 form tolower('I') is
+# 'I'.  It runs the checks of each test case in every such locale that it finds, once for each locale.  When an
+# ISO-8859-9 or a UTF-8 one is missing, it makes tr_TR.ISO-8859-9 and tr_TR.UTF-8 with localedef (from glibc's locale
+# sources, which the Ubuntu CI images have) in a temporary directory and points LOCPATH at it.  Without any it is
+# skipped (musl's tolower() does not depend on the locale, and macOS lowers 'I' to 'i' in its tr_TR locales), unless
+# QORE_TEST_REQUIRE_CTYPE_LOCALE is set, as the Ubuntu CI test jobs set it (examples/test/docker_test/test-ubuntu.sh,
+# which also installs both forms), which makes it fail instead, as does the lack of either form then.
 
 %modern
 
@@ -149,6 +151,8 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
     }
 
     private {
+        #! the locales that the checks run in (see findLocales()), and the one they run in now
+        list<string> locales = ();
         string locale;
         *string skip_reason;
         *string fail_reason;
@@ -157,16 +161,26 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
     }
 
     constructor() : Test("HttpTokenCasecmpLocaleTest", "1.0") {
-        addTestCase("Proxy-Authorization is not sent through a proxy tunnel", \tunnelTest());
-        addTestCase("a Connection: close request header is recognized", \connectionTest());
-        addTestCase("an Authorization request header replaces the URL's credentials", \authorizationTest());
-        addTestCase("a Transfer-Encoding request header is not given twice", \transferEncodingTest());
-        addTestCase("Transfer-Encoding and Connection response headers are recognized", \responseTest());
-        addTestCase("default headers are keyed without regard to ASCII case", \defaultHeadersTest());
-        addTestCase("charset names are found without regard to ASCII case", \charsetTest());
-        addTestCase("functional domain names are found without regard to ASCII case", \domainTest());
-        addTestCase("the DBI option name rule masks a value without regard to ASCII case", \dbiOptionTest());
-        addTestCase("sandbox host patterns match without regard to ASCII case", \sandboxHostTest());
+        addTestCase("Proxy-Authorization is not sent through a proxy tunnel",
+            sub () { eachLocale(\tunnelTest()); });
+        addTestCase("a Connection: close request header is recognized",
+            sub () { eachLocale(\connectionTest()); });
+        addTestCase("an Authorization request header replaces the URL's credentials",
+            sub () { eachLocale(\authorizationTest()); });
+        addTestCase("a Transfer-Encoding request header is not given twice",
+            sub () { eachLocale(\transferEncodingTest()); });
+        addTestCase("Transfer-Encoding and Connection response headers are recognized",
+            sub () { eachLocale(\responseTest()); });
+        addTestCase("default headers are keyed without regard to ASCII case",
+            sub () { eachLocale(\defaultHeadersTest()); });
+        addTestCase("charset names are found without regard to ASCII case",
+            sub () { eachLocale(\charsetTest()); });
+        addTestCase("functional domain names are found without regard to ASCII case",
+            sub () { eachLocale(\domainTest()); });
+        addTestCase("the DBI option name rule masks a value without regard to ASCII case",
+            sub () { eachLocale(\dbiOptionTest()); });
+        addTestCase("sandbox host patterns match without regard to ASCII case",
+            sub () { eachLocale(\sandboxHostTest()); });
         set_return_value(main());
     }
 
@@ -175,52 +189,92 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
             skip_reason = "the library has no debug builtins (dbg_set_ctype_locale())";
             return;
         }
-        findLocale();
-        if (!locale) {
-            # glibc reads LOCPATH when a locale is set, so a locale made here can be used in this process
+        locales = findLocales();
+        if (!hasForm(locales, "iso88599") || !hasForm(locales, "utf8")) {
+            # glibc reads LOCPATH when a locale is set, so a locale made here can be used in this process; as glibc
+            # then finds no installed locale, both forms are made
             locale_dir = new TmpDir("qore-ctype-locale-");
-            # the path is given in single quotes, with any single quote in it escaped for the shell
-            string path = replace(locale_dir.path + "/tr_TR.ISO-8859-9", "'", "'\\''");
-            int status;
-            string out = backquote(sprintf("localedef -i tr_TR -f ISO-8859-9 '%s' 2>&1", path), \status);
-            # an exit code of 1 means warnings, with the locale written: whether it is usable is checked by setting it
+            foreach list<string> form in (("ISO-8859-9", "tr_TR.ISO-8859-9"), ("UTF-8", "tr_TR.UTF-8")) {
+                # the path is given in single quotes, with any single quote in it escaped for the shell
+                string path = replace(locale_dir.path + "/" + form[1], "'", "'\\''");
+                int status;
+                string out = backquote(sprintf("localedef -i tr_TR -f %s '%s' 2>&1", form[0], path), \status);
+                # an exit code of 1 means warnings, with the locale written: whether it is usable is checked by setting
+                # it
+                if (status && m_options.verbose) {
+                    printf("localedef %s: exit code %d: %s\n", form[1], status, trim(out));
+                }
+            }
             setenv("LOCPATH", locale_dir.path);
-            findLocale();
-            if (!locale && m_options.verbose) {
-                printf("localedef: exit code %d: %s\n", status, trim(out));
+            list<string> made = findLocales();
+            if (made.size() > locales.size()) {
+                locales = made;
+            } else {
+                # the installed locales, if any, are found again
+                unsetenv("LOCPATH");
             }
         }
-        if (!locale) {
+        if (!locales) {
             string reason = "no locale in which the C library lowers 'I' to another byte than 'i' is installed or can "
-                "be made with localedef (ex: glibc's tr_TR.ISO-8859-9)";
+                "be made with localedef (ex: glibc's tr_TR.ISO-8859-9 or tr_TR.UTF-8)";
             if (ENV.QORE_TEST_REQUIRE_CTYPE_LOCALE) {
                 # the CI jobs require the locale, so that a pass means that the test ran
                 fail_reason = reason + ", and QORE_TEST_REQUIRE_CTYPE_LOCALE is set";
             } else {
                 skip_reason = reason + " (QORE_TEST_REQUIRE_CTYPE_LOCALE=1 fails the test instead)";
             }
+        } else if (ENV.QORE_TEST_REQUIRE_CTYPE_LOCALE && (!hasForm(locales, "iso88599") || !hasForm(locales, "utf8"))) {
+            # the CI jobs require both forms, so that a pass means that the checks ran in each
+            fail_reason = sprintf("QORE_TEST_REQUIRE_CTYPE_LOCALE is set, and the locales found (%s) are not both an "
+                "ISO-8859-9 and a UTF-8 locale", (foldl $1 + ", " + $2, locales));
         }
     }
 
-    globalTearDown() {
-        if (Option::HAVE_LIBRARY_DEBUGGING) {
-            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
-            call_function("dbg_set_ctype_locale", "C");
-        }
-    }
-
-    #! sets locale to the first of Locales in which tolower('I') is not 'i'
-    private findLocale() {
+    #! returns the locales of Locales in which tolower('I') is not 'i', each once (names of one locale are given once)
+    private list<string> findLocales() {
+        list<string> rv = ();
+        hash<string, bool> seen = {};
         foreach string name in (Locales) {
             # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
             *hash<auto> h = call_function("dbg_set_ctype_locale", name);
             if (h && h.tolower_I != ord("i")) {
-                locale = h.locale;
-                break;
+                string key = normalizeLocale(name);
+                if (!seen{key}) {
+                    seen{key} = True;
+                    push rv, h.locale;
+                }
             }
         }
         # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
         call_function("dbg_set_ctype_locale", "C");
+        return rv;
+    }
+
+    #! returns the name of a locale in one form for its spellings (ex: "tr_TR.UTF-8" and "tr_TR.utf8")
+    private static string normalizeLocale(string name) {
+        return replace(name.lwr(), "-", "");
+    }
+
+    #! returns True if one of the locales has the given character set ("iso88599" or "utf8")
+    private static bool hasForm(list<string> l, string charset) {
+        foreach string name in (l) {
+            if (normalizeLocale(name).find("." + charset) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! runs the checks of a test case in each locale found
+    private eachLocale(code c) {
+        checkRun();
+        foreach string l in (locales) {
+            locale = l;
+            if (m_options.verbose) {
+                printf("  in %s\n", l);
+            }
+            c();
+        }
     }
 
     #! fails or skips the test case if the test cannot run
