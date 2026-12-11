@@ -17,12 +17,16 @@ qore_ci_build_logged() {
     qore_ci_build_log=$1
     shift
     printf 'qore-ci-build-log source-dir=%s\n' "${QORE_SRC_DIR}" > "${qore_ci_build_log}"
-    # after the header: a log that cannot be written ends a set -e caller there, before a status file exists; in
-    # TMPDIR, also on macOS, whose mktemp without a template ignores it
+    # after the header, in TMPDIR (also on macOS, whose mktemp without a template ignores it).  A log that cannot be
+    # written ends a caller that calls the helper as a command of its own under set -e (test-macos.sh, build-perf.sh,
+    # build-separate-units.sh) at the header, before a status file exists; a caller that tests the helper's status
+    # (build.sh: "qore_ci_build_logged ... || build_rc=$?", in which set -e does not apply) runs the build, whose tee
+    # cannot write the log either, and gets "the build log is incomplete" with tee's status when the build passed, or
+    # "the build failed" with the build's own status when it failed; no status file is left in either case
     qore_ci_build_status=$(mktemp "${TMPDIR:-/tmp}/qore-ci-build-status.XXXXXX")
     qore_ci_build_tee_rc=0
-    # the group is a subshell of the pipe: set -e of the calling script (build.sh) would end it at a failed command,
-    # before its status is written, so it is turned off there
+    # the group is a subshell of the pipe: set -e of the calling script would end it at a failed command, before its
+    # status is written, so it is turned off there
     {
         set +e
         # GNU make groups the compiler output of each parallel target, including recursive makes started by CMake.

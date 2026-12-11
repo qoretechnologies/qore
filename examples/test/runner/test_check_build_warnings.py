@@ -501,8 +501,9 @@ class CiConfigTest(unittest.TestCase):
                 self.assertIn(command.split(";")[0].split()[1], lines[1])
 
     def test_logged_build_status_under_errexit(self):
-        # the build scripts run with set -e (build.sh) and call the helper without a condition: it still returns the
-        # command's status, which ends the script with it
+        # the build scripts that run with set -e and call the helper without a condition (test-macos.sh, build-perf.sh,
+        # build-separate-units.sh; build.sh tests its status instead): it still returns the command's status, which
+        # ends the script with it
         with tempfile.TemporaryDirectory(prefix="qore-cbw-log-") as tmp:
             log = Path(tmp) / "build.log"
             for shell in ("sh", "bash"):
@@ -552,16 +553,42 @@ class CiConfigTest(unittest.TestCase):
                                      shell)
                     self.assertNotIn("reached", result.stdout, shell)
                     self.assertEqual([], os.listdir(status), shell)
-                # the log file cannot be written (its directory does not exist): the header write ends the script
-                # under set -e, and no status file is left behind (it is made after the header)
+                # the log file cannot be written (its directory does not exist): called as a command of its own under
+                # set -e (test-macos.sh, build-perf.sh, build-separate-units.sh), the header write ends the script and
+                # the build does not run; with its status tested (build.sh's "|| build_rc=$?", in which set -e does
+                # not apply), the build runs and the helper reports the incomplete log with tee's status.  No status
+                # file is left behind in either case (it is made after the header)
+                missing = Path(tmp) / "missing" / "build.log"
                 result = subprocess.run(
                     [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
-                     f'qore_ci_build_logged "{Path(tmp) / "missing" / "build.log"}" sh -c "echo compiling"; '
-                     "echo reached"],
+                     f'qore_ci_build_logged "{missing}" sh -c "echo compiling"; echo reached'],
                     capture_output=True, text=True, env=env)
                 self.assertNotEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
                 self.assertNotIn("reached", result.stdout, shell)
                 self.assertNotIn("compiling", result.stdout, shell)
+                self.assertIn(str(missing), result.stderr, shell)
+                self.assertEqual([], os.listdir(status), shell)
+                result = subprocess.run(
+                    [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; build_rc=0; '
+                     f'qore_ci_build_logged "{missing}" sh -c "echo compiling" || build_rc=$?; '
+                     'echo "reached build_rc=$build_rc"'],
+                    capture_output=True, text=True, env=env)
+                self.assertEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                self.assertIn("compiling", result.stdout, shell)
+                self.assertRegex(result.stdout, r"the build log is incomplete \(tee exit ([1-9]\d*)\): sh -c echo "
+                                 r"compiling\nreached build_rc=\1\n", shell)
+                self.assertIn(str(missing), result.stderr, shell)
+                self.assertEqual([], os.listdir(status), shell)
+                # the same with a build that fails: its own status and message
+                result = subprocess.run(
+                    [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; build_rc=0; '
+                     f'qore_ci_build_logged "{missing}" sh -c "echo failing; exit 7" || build_rc=$?; '
+                     'echo "reached build_rc=$build_rc"'],
+                    capture_output=True, text=True, env=env)
+                self.assertEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                self.assertIn("the build failed (exit code 7): sh -c echo failing; exit 7\nreached build_rc=7\n",
+                              result.stdout, shell)
+                self.assertNotIn("the build log is incomplete", result.stdout, shell)
                 self.assertEqual([], os.listdir(status), shell)
                 # the status is never written: the group subshell of the pipe (the command's parent) is killed, which
                 # leaves the status file empty, or, after the command removed it, missing
