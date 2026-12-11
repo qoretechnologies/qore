@@ -239,7 +239,7 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(AssemblyAiRestClientBase::getOptions(opts), shared_mgr) {
-        eu_region = parse_url(getUrl()).host =~ /\.eu\.assemblyai\.com$/;
+        eu_region = parse_url(getUrl()).host =~ /\.eu\.assemblyai\.com\z/i;
     }
 
     #! Injects a custom sleeper closure (test seam)
@@ -253,12 +253,20 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
     #! Returns an authenticated client for a companion AssemblyAI service
     /** @param service one of llm-gateway, streaming, agents, sync, or dictation
         @return a client sharing the connection manager and its lifetime owner
-        @throw ASSEMBLYAI-CONFIG-ERROR an unknown service is requested
+        @throw ASSEMBLYAI-CONFIG-ERROR an unknown service is requested, or the connection's URL names a host that is not
+        an AssemblyAI host (a gateway): the key is never sent to a host that the owner did not name
 
         Regional services follow the transcript endpoint. Voice Agents currently publishes
         only its global endpoint. Copies retain all transport options and authentication.
     */
     AssemblyAiRestClientIo getServiceClient(string service) {
+        # the companion services are hosts of AssemblyAI: a connection whose URL names a host of its own (a gateway) has
+        # no such services, and the key must not go to the public ones that its owner did not name
+        string host = (parse_url(getUrl()).host ?? "").lwr();
+        if (host != "assemblyai.com" && host !~ /\.assemblyai\.com\z/) {
+            throw "ASSEMBLYAI-CONFIG-ERROR", sprintf("the connection's URL names a host of its own, which has no AssemblyAI "
+                "service %y; use a connection to AssemblyAI for it", service);
+        }
         bool eu = eu_region;
         hash<string, string> urls = {
             "llm-gateway": eu ? "https://llm-gateway.eu.assemblyai.com" : "https://llm-gateway.assemblyai.com",
@@ -671,13 +679,13 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
         hash<auto!> config = config0;
         *hash<auto!> opts = config.opts;
         string region = opts.region
-            ?? (RestConnection::getUrlHost(config.url) == "api.eu.assemblyai.com" ? "eu" : "us");
+            ?? ((RestConnection::getUrlHost(config.url) ?? "").lwr() == "api.eu.assemblyai.com" ? "eu" : "us");
         if (region != "us" && region != "eu") {
             throw "ASSEMBLYAI-CONFIG-ERROR", "region must be 'us' or 'eu'";
         }
         opts.region = region;
         config.opts = opts;
-        # a URL for a host other than the endpoint of the region is refused
+        # a URL that names a host of its own is kept; a placeholder is replaced by the endpoint of the region
         return RestConnection::endpointConfig(config,
             region == "eu" ? "assemblyai://api.eu.assemblyai.com" : DefaultUrl,
             ("assemblyai://api.eu.assemblyai.com", DefaultUrl));
@@ -736,7 +744,9 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            string canonical = opts.region == "eu" ? "assemblyai://api.eu.assemblyai.com" : DefaultUrl;
+            string canonical = RestConnection::selectEndpointUrl(url,
+                opts.region == "eu" ? "assemblyai://api.eu.assemblyai.com" : DefaultUrl,
+                ("assemblyai://api.eu.assemblyai.com", DefaultUrl), name);
             if (url != canonical) {
                 update.url = canonical;
             }

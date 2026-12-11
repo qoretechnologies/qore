@@ -277,7 +277,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
 
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, CohereRestConnection::fixPingOptions(options)) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (CohereRestClientBase::DefaultUrl,), name), attributes, CohereRestConnection::fixPingOptions(options)) {
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
@@ -310,8 +310,13 @@ public class CohereRestConnection inherits RestClient::RestConnection {
     #! Keeps automatically generated connection URLs at Cohere's fixed endpoint
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
-        if (update_options && url != DefaultUrl && url != CohereRestClientBase::DefaultUrl) {
-            doUpdateOptions(self, {"url": DefaultUrl});
+        if (update_options) {
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (CohereRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                doUpdateOptions(self, {"url": endpoint_url});
+            }
         }
     }
 

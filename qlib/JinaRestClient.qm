@@ -290,7 +290,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
 
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, JinaRestConnection::fixPingOptions(options)) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (JinaRestClientBase::DefaultUrl,), name), attributes, JinaRestConnection::fixPingOptions(options)) {
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
@@ -324,8 +324,13 @@ public class JinaRestConnection inherits RestClient::RestConnection {
     /** @param update_options the callback that persists corrected connection settings */
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
-        if (update_options && url != DefaultUrl && url != JinaRestClientBase::DefaultUrl) {
-            doUpdateOptions(self, {"url": DefaultUrl});
+        if (update_options) {
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (JinaRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                doUpdateOptions(self, {"url": endpoint_url});
+            }
         }
     }
 

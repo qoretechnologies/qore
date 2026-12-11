@@ -89,7 +89,9 @@ public class GroqRestClientTest inherits QUnit::Test {
             {"apikey": "test-key"});
         *hash<auto> updated;
         legacy.setUpdateOptionsCode(sub (hash<auto> options) { updated = options; });
-        assertEq({"url": GroqRestClient::GroqRestConnection::DefaultUrl}, updated);
+        # the constructor maps the placeholder, so the stored URL needs no update
+        assertNothing(updated);
+        assertEq(GroqRestClient::GroqRestConnection::DefaultUrl, legacy.getUrl());
         legacy.setUpdateOptionsCode(NOTHING);
         updated = NOTHING;
         conn.setUpdateOptionsCode(sub (hash<auto> options) { updated = options; });

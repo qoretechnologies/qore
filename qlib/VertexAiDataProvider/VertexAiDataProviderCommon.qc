@@ -126,7 +126,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         if (copts.restclient) {
             rest = copts.restclient;
         } else {
-            string url = sprintf("https://%s-aiplatform.googleapis.com", region);
+            string url = VertexAiRestClient::vertexApiUrl(region);
             # the server's TLS certificate and host name are verified with the system's CA certificates
             rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({"url": url, "data": "json"}));
         }

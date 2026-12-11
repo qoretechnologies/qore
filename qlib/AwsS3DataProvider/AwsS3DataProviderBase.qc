@@ -143,6 +143,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             if (!copts.aws_region.val()) {
                 throw "CONSTRUCTOR-ERROR", "missing the 'aws_region' option required for Amazon S3 communication";
             }
+            # the region builds the host that the signed requests go to
+            AwsRestClient::AwsRestClientBase::checkRegionName(copts.aws_region);
             rest = new AwsRestClient::AwsRestClientIo((copts.restclient_options ?? {}) + {
                 "url": sprintf("https://s3.%s.amazonaws.com", copts.aws_region),
                 # NOTE: "data" must stay "bin".  S3 object content is raw bytes; with the client left on its

@@ -11,6 +11,15 @@
 %requires RestClient
 %requires AwsRestClient
 %requires BedrockRestClient
+%requires AssemblyAiRestClient
+%requires ElevenLabsRestClient
+%requires QoreRagUtils
+%requires AwsTextractRestClient
+%requires VertexAiRestClient
+%requires BedrockDataProvider
+%requires AwsS3DataProvider
+%requires VertexAiDataProvider
+%requires GoogleDocumentAiRestClient
 
 %exec-class ConnectionUrlHostTest
 
@@ -91,6 +100,13 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         addTestCase("a URL that cannot be parsed raises the connection's error", \unparsableUrlTest());
         addTestCase("no other connection starts to ignore the host", \otherServicesTest());
         addTestCase("the helper's rules", \helperTest());
+        addTestCase("the update hooks keep a URL that names a host and replace only a placeholder", \updateHookTest());
+        addTestCase("the positional constructors map a placeholder as the configuration constructors do",
+            \positionalTest());
+        addTestCase("a scheme in upper case is the scheme", \schemeCaseTest());
+        addTestCase("the companion services of AssemblyAI are not reached through a gateway", \assemblyAiServicesTest());
+        addTestCase("the control-plane URL is derived from the endpoint of a region only", \controlPlaneTest());
+        addTestCase("a region that builds a host is validated wherever it does", \regionHostsTest());
         set_return_value(main());
     }
 
@@ -431,6 +447,231 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         assertEq("api.example.org", RestConnection::getUrlHost("https://api.example.org/x"));
         assertEq(NOTHING, RestConnection::getUrlHost("http://u:p4ss@[::1"));
         assertEq(NOTHING, RestConnection::getUrlHost(NOTHING));
+    }
+
+    #! a connection's update callback (which a platform runs when it loads or commits the connection) keeps the URL
+    updateHookTest() {
+        int hooks = 0;
+        foreach string scheme in (FixedEndpointSchemes) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            string endpoint = getEndpoint(info, scheme);
+            hash<auto> eh = parse_url(endpoint);
+            foreach hash<auto> c in (
+                {"url": scheme + "://gw.internal.example:8443", "keep": True},
+                {"url": scheme + "://localhost:9", "keep": True},
+                {"url": "http://gw.internal.example/v1", "keep": True},
+                {"url": eh.host + ".example.org", "keep": True, "scheme": scheme + "://"},
+                {"url": endpoint, "keep": False},
+                {"url": scheme + "://x", "keep": False},
+            ) {
+                string url = (c.scheme ?? "") + c.url;
+                foreach hash<auto> extra in ({}, {"custom_token_auth": True}) {
+                    object conn;
+                    try {
+                        conn = createConnection(info, url, extra);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # an option that the connection refuses with this one: the hook is not reached
+                        continue;
+                    }
+                    hash<auto> updates;
+                    conn.setUpdateOptionsCode(sub (hash<auto> opts) {
+                        updates += opts;
+                    });
+                    ++hooks;
+                    string w = sprintf("%s %y %y", scheme, url, extra);
+                    if (c.keep) {
+                        assertEq(NOTHING, updates.url, w + ": the hook replaced the URL");
+                    }
+                    hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
+                    if (updates.url) {
+                        uh = parse_url(AbstractConnection::getRealUrl(updates.url, info, scheme));
+                    }
+                    if (c.keep) {
+                        assertNeq(eh.host, uh.host, w);
+                    } else {
+                        assertEq(eh.host, uh.host, w);
+                    }
+                }
+            }
+        }
+        # the hooks of all the schemes ran, for the URLs and the options
+        assertGt(60, hooks);
+        # a region selects the endpoint of a placeholder, not of a URL that names a host
+        foreach hash<auto> c in (
+            {"scheme": "assemblyai", "opts": {"region": "eu"}, "ph": "assemblyai://x", "host": "api.eu.assemblyai.com"},
+            {"scheme": "elevenlabs", "opts": {"region": "eu"}, "ph": "elevenlabs://x",
+             "host": parse_url(ElevenLabsRestClient::ElevenLabsRestClientBase::EuUrl).host},
+        ) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(c.scheme);
+            foreach string url in (c.ph, c.scheme + "://gw.internal.example:8443") {
+                object conn = createConnection(info, url, c.opts);
+                hash<auto> updates;
+                conn.setUpdateOptionsCode(sub (hash<auto> opts) {
+                    updates += opts;
+                });
+                assertEq(NOTHING, updates.url, c.scheme + " " + url);
+            }
+        }
+    }
+
+    #! the constructors with a URL for the name of a connection map a placeholder and keep a host, as the others do
+    positionalTest() {
+        foreach string scheme in (FixedEndpointSchemes) {
+            if (scheme == "bedrock") {
+                continue;
+            }
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            string endpoint = getEndpoint(info, scheme);
+            hash<auto> opts = getRequiredOptions(info) + ExtraOptions{info.schemes.firstKey()};
+            foreach hash<auto> c in (
+                {"url": scheme + "://x", "host": parse_url(endpoint).host},
+                {"url": scheme + "://gw.internal.example:8443", "host": "gw.internal.example", "port": 8443},
+                {"url": scheme + "://localhost:9", "host": "localhost", "port": 9},
+            ) {
+                object conn = info.cls.newObject("pos-test", "", c.url, {"monitor": False}, opts);
+                hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
+                assertEq(c.host, uh.host, scheme + " " + c.url);
+                assertEq(c.port, uh.port, scheme + " " + c.url);
+            }
+        }
+    }
+
+    #! a scheme is not case sensitive: the URL does not lose its TLS
+    schemeCaseTest() {
+        foreach string scheme in (ai_schemes) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            foreach string url in ("://gateway.example.org:8443/base", "s://gateway.example.org:8443/base",
+                    "://gateway.example.org") {
+                string lower = AbstractConnection::getRealUrl(scheme + url, info, scheme);
+                assertEq(lower, AbstractConnection::getRealUrl(scheme.upr() + url, info, scheme), scheme + url);
+                assertEq(lower, AbstractConnection::getRealUrl(scheme.substr(0, 1).upr() + scheme.substr(1) + url, info,
+                    scheme), scheme + url);
+            }
+        }
+        # a gateway keeps the TLS of the scheme of its connection when the scheme is written in upper case
+        foreach string scheme in (FixedEndpointSchemes) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            string lower = getEffectiveUrl(createConnection(info, scheme + "://gateway.example.org:8443"), info, scheme);
+            string upper = getEffectiveUrl(createConnection(info, scheme.upr() + "://gateway.example.org:8443"), info,
+                scheme);
+            assertEq(parse_url(lower).protocol, parse_url(upper).protocol, scheme);
+            assertEq(parse_url(lower).host, parse_url(upper).host, scheme);
+        }
+        assertEq("https://x/y", AbstractConnection::getRealUrl("HTTPS://x/y", ConnectionSchemeCache::getSchemeEx(
+            "assemblyai"), "http"));
+        assertEq("http://x/y", AbstractConnection::getRealUrl("HTTP://x/y", ConnectionSchemeCache::getSchemeEx(
+            "assemblyai"), "http"));
+    }
+
+    #! the companion services of AssemblyAI are its hosts: a gateway has none, and the key does not go to them
+    assemblyAiServicesTest() {
+        hash<auto> opts = {"apikey": "placeholder", "ssl_verify_cert": False};
+        foreach string url in ("https://gw.internal.example:8443", "https://api.assemblyai.com.evil.example",
+                "https://localhost:9", "https://evilassemblyai.com", "https://x.assemblyai.com.example") {
+            AssemblyAiRestClientIo client({"url": url} + opts);
+            foreach string service in ("llm-gateway", "streaming", "agents", "sync", "dictation") {
+                assertThrows("ASSEMBLYAI-CONFIG-ERROR", \client.getServiceClient(), service, url + " " + service);
+            }
+        }
+        foreach hash<auto> c in (
+            {"url": "https://api.assemblyai.com", "service": "llm-gateway", "host": "llm-gateway.assemblyai.com"},
+            {"url": "https://API.ASSEMBLYAI.COM", "service": "sync", "host": "sync.us.assemblyai.com"},
+            {"url": "https://api.eu.assemblyai.com", "service": "llm-gateway", "host": "llm-gateway.eu.assemblyai.com"},
+            {"url": "https://API.EU.ASSEMBLYAI.COM", "service": "dictation", "host": "dictation.eu.assemblyai.com"},
+        ) {
+            AssemblyAiRestClientIo client({"url": c.url} + opts);
+            assertEq(c.host, parse_url(client.getServiceClient(c.service).getUrl()).host, c.url + " " + c.service);
+        }
+        # the region is read from the host in upper case too
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx("assemblyai");
+        object conn = createConnection(info, "assemblyai://API.EU.ASSEMBLYAI.COM");
+        assertEq("eu", conn.getConnectionOptions().region ?? conn.getInfo().opts.region);
+    }
+
+    #! only the runtime endpoint of an AWS region has a control-plane endpoint; no other host is derived from a URL
+    controlPlaneTest() {
+        foreach hash<auto> c in (
+            {"in": "https://bedrock-runtime.us-east-1.amazonaws.com", "out": "https://bedrock.us-east-1.amazonaws.com"},
+            {"in": "bedrock://bedrock-runtime.eu-west-1.amazonaws.com:443/x",
+             "out": "bedrock://bedrock.eu-west-1.amazonaws.com:443/x"},
+            {"in": "https://BEDROCK-RUNTIME.us-east-1.amazonaws.com", "out": "https://bedrock.us-east-1.amazonaws.com"},
+        ) {
+            assertEq(c.out.lwr(), BedrockRestConnection::getControlPlaneUrl(c.in).lwr(), c.in);
+        }
+        foreach string url in ("https://gw.bedrock-runtime.example.net", "https://bedrock-runtime.example.net:8443/a",
+                "https://bedrock-runtime.us-east-1.amazonaws.com.evil.example",
+                "https://bedrock-runtime.us-east-1.amazonaws.com@evil.example/",
+                "https://bedrock-runtime.x.amazonaws.com", "https://gateway.example.com/bedrock-runtime.us-east-1.amazonaws.com",
+                "https://localhost:8080", "https://bedrock-runtime.localhost:8080") {
+            assertEq(url, BedrockRestConnection::getControlPlaneUrl(url), url);
+        }
+        # the options of the control-plane client of a gateway name the gateway
+        assertEq("https://gw.bedrock-runtime.example.net", BedrockRestConnection::getControlPlaneOptions(
+            {"aws_region": "us-east-1"}, "https://gw.bedrock-runtime.example.net").url);
+    }
+
+    #! the clouds' region and location options build hosts that signed requests and tokens go to
+    regionHostsTest() {
+        list<string> bad = ("localhost:8080/#", "evil.example/#", "us-east-1.evil.example", "us-east-1\n", "x",
+            "US-EAST-1", strmul("a", 40) + "-east-1");
+        # the STS exchange of a role
+        foreach string region in (bad) {
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                AwsRestClientBase::assumeRole({"aws_keyid": "k", "aws_secret": "s", "aws_role_arn": "arn:aws:iam::1:role/r",
+                    "aws_sts_region": r});
+            }, region);
+        }
+        # Textract
+        foreach string region in (bad) {
+            assertThrows("AWS-TEXTRACT-CONFIG-ERROR", \AwsTextractRestClient::ensureTextractUrl(), ("", {"aws_region": region}),
+                region);
+        }
+        assertEq("https://textract.eu-west-1.amazonaws.com", AwsTextractRestClient::ensureTextractUrl("",
+            {"aws_region": "eu-west-1"}));
+        # the data providers and the LLM provider and embedder of Bedrock, and the S3 data provider
+        foreach string region in (bad) {
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                new BedrockDataProvider::BedrockDataProvider({"aws_region": r, "aws_keyid": "k", "aws_secret": "s"});
+            }, region);
+            assertThrows("CONNECTION-OPTION-ERROR", sub (string r) {
+                new AwsS3DataProvider::AwsS3DataProvider({"aws_region": r, "aws_keyid": "k", "aws_secret": "s"});
+            }, region);
+            assertThrows("LLM-CONFIG-ERROR", sub (string r) {
+                new BedrockLlmProvider(<LlmBackendConfig>{"mode": "bedrock", "model": "m",
+                    "provider_options": {"aws_region": r, "aws_keyid": "k", "aws_secret": "s"}}).getModels();
+            }, region);
+            assertThrows("EMBEDDER-CONFIG-ERROR", sub (string r) {
+                new BedrockEmbedder(cast<hash<QoreRagUtils::EmbedderConfig>>(<QoreRagUtils::EmbedderConfig>{
+                    "backend": "bedrock", "model": "amazon.titan-embed-text-v2:0",
+                    "options": {"aws_region": r, "aws_keyid": "k", "aws_secret": "s"}})).encode("x");
+            }, region);
+        }
+        # the longest name of a region (32 characters)
+        AwsRestClientBase::checkRegionName(strmul("a", 5) + "-" + strmul("b", 23) + "-12");
+        AwsRestClientBase::checkRegionName(strmul("a", 5) + "-" + strmul("b", 20) + "-12");
+        assertThrows("CONNECTION-OPTION-ERROR", \AwsRestClientBase::checkRegionName(), (strmul("a", 5) + "-"
+            + strmul("b", 24) + "-12",));
+        # the location of Vertex AI and the region of Document AI
+        foreach string location in ("evil.example/#", "us-central1\n", "localhost:8080", "a b", "") {
+            assertThrows("VERTEX-AI-CONFIG-ERROR", \VertexAiRestClient::vertexApiUrl(), location, location);
+            assertThrows("VERTEX-AI-CONFIG-ERROR", sub (string l) {
+                new VertexAiRestConnection("v", "", "vertex-ai://x", {"monitor": False}, {"gcp_region": l});
+            }, location);
+            assertThrows("VERTEX-AI-CONFIG-ERROR", sub (string l) {
+                new VertexAiDataProvider::VertexAiDataProvider({"gcp_project_id": "p", "gcp_region": l});
+            }, location);
+        }
+        foreach string location in ("evil.example/#", "us\n", "a b") {
+            assertThrows("GOOGLE-DOCUMENTAI-CONFIG-ERROR", \GoogleDocumentAiRestClientBase::buildUrl(), location,
+                location);
+        }
+        hash<ConnectionSchemeInfo> dinfo = ConnectionSchemeCache::getSchemeEx("google-documentai");
+        foreach string location in ("evil.example/#", "us\n", "a b", "evil.example") {
+            assertThrows("GOOGLE-DOCUMENTAI-CONFIG-ERROR", sub (string l) {
+                createConnection(dinfo, "google-documentai://x", {"gcp_region": l, "gcp_project_id": "p"});
+            }, location, location);
+        }
+        assertEq("https://europe-west4-aiplatform.googleapis.com", VertexAiRestClient::vertexApiUrl("europe-west4"));
     }
 
     #! returns the URL that a platform generates for the scheme's connection

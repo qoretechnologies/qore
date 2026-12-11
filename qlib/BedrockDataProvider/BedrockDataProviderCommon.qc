@@ -494,6 +494,8 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
             throw "CONSTRUCTOR-ERROR",
                 "BedrockDataProvider requires 'aws_region' when no 'restclient' is supplied";
         }
+        # the region builds the host that the signed requests go to
+        AwsRestClient::AwsRestClientBase::checkRegionName(copts.aws_region);
         hash<auto> opts = {
             "url": copts.runtime_url
                 ?? "https://" + sprintf(DefaultRuntimeHostPattern, copts.aws_region),

@@ -242,6 +242,10 @@ hash<string, string> locations = VertexAiRestClient::checkLocationOptions({
     @since VertexAiRestClient 1.0
 */
 public hash<string, string> sub checkLocationOptions(*hash<auto> opts, string region) {
+    # the region builds the host that the requests, with the bearer token, go to
+    if (!isLocationId(region)) {
+        throw "VERTEX-AI-CONFIG-ERROR", "the Vertex AI region (gcp_region) is not a location ID (ex: \"us-central1\")";
+    }
     auto endpoint_location = opts.gcp_endpoint_location;
     if (exists endpoint_location) {
         if (!isLocationId(endpoint_location)) {
@@ -278,7 +282,7 @@ public hash<string, string> sub checkLocationOptions(*hash<auto> opts, string re
     @since VertexAiRestClient 1.0
 */
 public bool sub isLocationId(auto value) {
-    return value.typeCode() == NT_STRING && value.val() && value.length() <= 64 && value =~ /^[a-z0-9-]+$/;
+    return value.typeCode() == NT_STRING && value.val() && value.length() <= 64 && value =~ /^[a-z0-9-]+\z/;
 }
 
 #! Refuses a model whose required location is not the region a client serves
@@ -320,6 +324,10 @@ public string sub vertexApiUrl(string location) {
     if (!location.val()) {
         throw "VERTEX-AI-CONFIG-ERROR",
             "Vertex AI location must not be empty";
+    }
+    # the location builds the host that the requests, with the bearer token, go to
+    if (!isLocationId(location)) {
+        throw "VERTEX-AI-CONFIG-ERROR", "the Vertex AI location is not a location ID (ex: \"us-central1\")";
     }
     switch (location) {
         case "global":

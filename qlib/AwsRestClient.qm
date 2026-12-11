@@ -41,7 +41,7 @@
 %requires AwsEventStream >= 1.1
 
 module AwsRestClient {
-    version = "1.5";
+    version = "1.4";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,13 +131,11 @@ printf("%Y\n", ans.body);
 
     @section Awsrestclientrelnotes Release Notes
 
-    @subsection awsrestclientv1_5 AwsRestClient v1.5
-    - the region of an @ref AwsRestClient::AwsS3RestConnection "AwsS3RestConnection" is checked: an \c aws_region
-      that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR, as it would build the host that
-      the signed requests go to (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
-      <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-
     @subsection awsrestclientv1_4 AwsRestClient v1.4
+    - an \c aws_region (and an \c aws_sts_region) that is not the name of an AWS region raises
+      \c CONNECTION-OPTION-ERROR, as it would build the host that the signed requests go to
+      (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - the clients and connections verify the TLS certificate and host name of their server by default, and the STS
       \c AssumeRole exchange verifies with the client's trust options; \c ssl_verify_cert @ref False "False" opts
       out (see @ref awsrestclient_tls_verification)
@@ -549,7 +547,9 @@ public class AwsRestClientBase {
                     sprintf("assumeRole requires %y in opts", field);
             }
         }
-        string region = opts.aws_sts_region ?? "us-east-1";
+        # the region builds the host that the signed request goes to
+        string region = AwsRestClientBase::checkRegionName(opts.aws_sts_region, NOTHING, "aws_sts_region")
+            ?? "us-east-1";
         string url = opts.aws_sts_endpoint
             ?? sprintf("https://sts.%s.amazonaws.com", region);
         string session_name = opts.aws_role_session_name ?? "qore-sdk-session";
@@ -1078,7 +1078,7 @@ public class AwsRestClientBase {
 
         @return @ref True if the region has the form of a name of an AWS region
 
-        @since AwsRestClient 1.5 (qore#9236)
+        @since AwsRestClient 1.4 (qore#9236)
     */
     static bool isRegionName(string region) {
         return region.size() <= 32 && regex(region, "^[a-z]{2,5}(-[a-z]+)+-[0-9]{1,2}\\z");
@@ -1087,18 +1087,19 @@ public class AwsRestClientBase {
     #! Returns the region if it has the form of the name of an AWS region, and raises an error if it does not
     /** @param region the region to check, which may not be set
         @param conn_name the name of the connection, for the error
+        @param option the name of the option that holds the region, for the error
 
         @return the region
 
         @throw CONNECTION-OPTION-ERROR the region does not have the form of the name of an AWS region; the message does not
         repeat it
 
-        @since AwsRestClient 1.5 (qore#9236)
+        @since AwsRestClient 1.4 (qore#9236)
     */
-    static *string checkRegionName(*string region, *string conn_name) {
+    static *string checkRegionName(*string region, *string conn_name, string option = "aws_region") {
         if (region.val() && !AwsRestClientBase::isRegionName(region)) {
-            throw "CONNECTION-OPTION-ERROR", sprintf("%sthe option \"aws_region\" is not the name of an AWS region "
-                "(ex: \"us-east-1\")", conn_name.val() ? sprintf("connection %y: ", conn_name) : "");
+            throw "CONNECTION-OPTION-ERROR", sprintf("%sthe option %y is not the name of an AWS region "
+                "(ex: \"us-east-1\")", conn_name.val() ? sprintf("connection %y: ", conn_name) : "", option);
         }
         return region;
     }

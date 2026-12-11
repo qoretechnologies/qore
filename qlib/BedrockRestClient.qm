@@ -187,6 +187,10 @@ hash<ChatResponse> r = p.chat((
       \c aws_region is used for a placeholder URL only (no host, \c "x" or the Bedrock endpoint of any region), and an
       \c aws_region that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - the control-plane URL is derived from the runtime endpoint of an AWS region only; the URL of a gateway is used
+      as it is, and no other host is derived from it (@ref BedrockRestClient::BedrockRestConnection::getControlPlaneUrl()
+      "getControlPlaneUrl()"); the region of the LLM provider, the embedder and the data provider is checked as the
+      connection's is
     - a structured-output schema (an OpenAI \c response_format json_schema,
       @ref QoreLlmUtils::LlmRequestOptions::output_schema "LlmRequestOptions::output_schema" or the schema of
       \c complete()) is enforced: natively with Converse \c outputConfig.textFormat for the models in
@@ -687,10 +691,17 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
     #! Returns the control-plane URL corresponding to a runtime client URL
     /** @param runtime_url Bedrock runtime endpoint URL
-        @return the matching Bedrock control-plane URL
+        @return the matching Bedrock control-plane URL for the runtime endpoint of an AWS region, and \a runtime_url
+        itself for any other URL (a gateway, which serves both)
     */
     static string getControlPlaneUrl(string runtime_url) {
-        return regex_subst(runtime_url, "bedrock-runtime\\.", "bedrock.");
+        # only the host of a Bedrock runtime endpoint of an AWS region has a control-plane endpoint: the URL of a
+        # gateway or any other host is used as it is, and never gives another host
+        *list<*string> m = (runtime_url =~ x/^([a-z][a-z0-9+.\-]*:\/\/)bedrock-runtime\.([a-z0-9\-]+)(\.amazonaws\.com)(?=[:\/?#]|\z)(.*)\z/is);
+        if (m && AwsRestClient::AwsRestClientBase::isRegionName(m[1].lwr())) {
+            return m[0] + "bedrock." + m[1] + m[2] + m[3];
+        }
+        return runtime_url;
     }
 
     #! Returns the options of a client of the control-plane endpoint from the options of a runtime client
@@ -2222,6 +2233,11 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 "provider_options.aws_region, supply a region-qualified url, "
                 "or set AWS_REGION / AWS_DEFAULT_REGION in the environment";
         }
+        # the region builds the host that the signed requests go to
+        if (!AwsRestClient::AwsRestClientBase::isRegionName(region)) {
+            throw "LLM-CONFIG-ERROR", "the AWS region of BedrockLlmProvider is not the name of an AWS region "
+                "(ex: \"us-east-1\")";
+        }
         return region;
     }
 
@@ -2459,6 +2475,11 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
                     throw "EMBEDDER-CONFIG-ERROR",
                         "BedrockEmbedder requires an AWS region — set "
                         "options.aws_region or AWS_REGION in the environment";
+                }
+                # the region builds the host that the signed requests go to
+                if (!AwsRestClient::AwsRestClientBase::isRegionName(region)) {
+                    throw "EMBEDDER-CONFIG-ERROR", "the AWS region of BedrockEmbedder is not the name of an AWS "
+                        "region (ex: \"us-east-1\")";
                 }
                 hash<auto!> opts;
                 opts.url = config.url

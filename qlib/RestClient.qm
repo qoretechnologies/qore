@@ -267,7 +267,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       to a hosted service (the AI providers with a public API, such as DeepSeek, Mistral, Groq, Fireworks, Together,
       Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl and Bedrock) use: the host, port and scheme of the
       URL of a configuration are used (a gateway or a local server), and only a platform's placeholder URL selects the
-      service's own endpoint, in place of the URL being ignored in silence
+      service's own endpoint, in place of the URL being ignored in silence; the update callbacks of those connections
+      apply the same rule (@ref RestClient::RestConnection::selectEndpointUrl() "selectEndpointUrl()"), and the
+      companion services of AssemblyAI are not reached through a gateway
       (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
       @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
@@ -8756,14 +8758,35 @@ public class RestConnection inherits AbstractRestConnection {
     static hash<auto> endpointConfig(hash<auto> config, string endpoint, *list<string> placeholders) {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL would throw
         hash<auto!> rv = config;
-        *string url = rv.url;
+        rv.url = RestConnection::selectEndpointUrl(rv.url, endpoint, placeholders, rv.name);
+        return rv;
+    }
+
+    #! returns the URL that a connection uses: its own when it names a host, the endpoint for a placeholder
+    /** the rule of @ref endpointConfig() for a URL that is already set, which an update hook
+        (@ref UpdateOptionsInterface::setUpdateOptionsCode()) applies when a host application loads or commits the
+        connection: a URL that names a host of its own is kept as it is, and only a placeholder is replaced
+
+        @param url the URL of the connection
+        @param endpoint the URL of the endpoint, as for @ref endpointConfig()
+        @param placeholders the URLs that are placeholders too, as for @ref endpointConfig()
+        @param name the name of the connection, for the error
+
+        @return the URL to use
+
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
+        password
+
+        @since %RestClient 2.7
+    */
+    static string selectEndpointUrl(*string url, string endpoint, *list<string> placeholders, *string name) {
         if (url.val()) {
             hash<auto> uh;
             try {
                 uh = parse_url(url);
             } catch (hash<ExceptionInfo> ex) {
                 # the message of the exception of parse_url() can hold the URL, with a password
-                throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", rv.name);
+                throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", name);
             }
             if (uh.host.val() && uh.host != "x") {
                 hash<auto> eh = parse_url(endpoint);
@@ -8776,16 +8799,14 @@ public class RestConnection inherits AbstractRestConnection {
                     hash<auto> ah = parse_url(known);
                     if (uh.host.lwr() == ah.host.lwr()
                         && port == (ah.port ?? RestConnection::getUrlDefaultPort(ah.protocol, ah))) {
-                        rv.url = endpoint;
-                        return rv;
+                        return endpoint;
                     }
                 }
                 # the URL names a host of its own
-                return rv;
+                return url;
             }
         }
-        rv.url = endpoint;
-        return rv;
+        return endpoint;
     }
 
     #! returns the port that a URL has when it names none

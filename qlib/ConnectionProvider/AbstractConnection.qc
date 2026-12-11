@@ -2774,21 +2774,16 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Returns the real URL for a connection URL
     static string getRealUrl(string url, hash<ConnectionSchemeInfo> info, string type) {
         string scheme = (url =~ x/^([^:]+)/)[0];
+        # a scheme is not case sensitive: "DEEPSEEKS://" is the scheme "deepseeks://", and must not be taken for a
+        # scheme without TLS, which would send the credentials of the connection in clear text
+        string lscheme = scheme.lwr();
         *hash<auto> rmap = map {$1.value: $1.key}, info.base_scheme_map.pairIterator();
-        if (*string real_scheme = rmap{scheme}) {
-            return regex_subst(url, "^" + scheme, real_scheme);
+        if (*string real_scheme = rmap{lscheme}) {
+            return real_scheme + url.substr(scheme.length());
         }
-        bool ssl;
-        # remove type if possible
-        if (url.equalPartial(type)) {
-            int len = type.length();
-            # set SSL if the scheme ends in an "s" after the expected scheme
-            ssl = url[len..len+3] == "s://";
-        } else {
-            ssl = (scheme =~ /s$/);
-        }
-        string targ = "http" + (ssl ? "s" : "");
-        return regex_subst(url, "^" + scheme, targ);
+        # a scheme of this type has TLS if it ends in an "s" after the type; any other scheme, if it ends in an "s"
+        bool ssl = lscheme.equalPartial(type) ? lscheme == type + "s" : (lscheme =~ /s$/);
+        return (ssl ? "https" : "http") + url.substr(scheme.length());
     }
 
     #! Called by get() for code restricted from the NETWORK domain before the connection's client is created
