@@ -2549,12 +2549,13 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     sendHTTPMessageWithCallback(), sendHTTPResponse() and sendHTTPResponseWithCallback()) (since %Qore 3.0).  A
     pseudo-header field can be given only for an HTTP/2 or HTTP/3 request (\c :authority, \c :method, \c :path,
     \c :protocol, \c :scheme); one is refused by the HTTP/1.1 methods of this class (a request or a response), and is
-    not sent by the HTTP/1.1 client poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a string value is sent as
-    UTF-8 text (a string in another encoding is converted to UTF-8, and one that cannot be converted is refused, as
-    over HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are not valid UTF-8, as
-    obs-text).  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
-    operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex: sendHTTPMessage() and
-    sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
+    not sent by the HTTP/1.1 client poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a
+    string value is sent as UTF-8 text (a string in another encoding is converted to UTF-8, and one that cannot be
+    converted is refused, as over HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are
+    not valid UTF-8, as obs-text).  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the
+    string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1
+    client poll operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex:
+    sendHTTPMessage() and sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
     @ref Qore::format_date() "format_date()" and an HTTP-date format) to send it.  A trailer section, over HTTP/1.1
     (ex: sendHTTPChunkedBodyTrailer() or a trailer callback) as over HTTP/2 and HTTP/3, cannot have a field whose
     name is not a token, or a field that frames or routes the message, is specific to the connection, or is

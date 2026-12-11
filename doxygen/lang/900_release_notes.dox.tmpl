@@ -1276,7 +1276,8 @@
     @par The HTTP/1.1 Send Methods of Socket Refuse a Header Field Name That Is Not an ASCII HTTP Token
     @ref Qore::Socket::sendHTTPMessage() "Socket::sendHTTPMessage()",
     @ref Qore::Socket::sendHTTPResponse() "Socket::sendHTTPResponse()" and their variants raise \c SOCKET-SEND-ERROR for
-    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name; see @ref socket_http_fields.
+    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name (earlier versions wrote such a
+    name as given), so an HttpServer handler response with such a header name is not sent; see @ref socket_http_fields.
 
     @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
     A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
