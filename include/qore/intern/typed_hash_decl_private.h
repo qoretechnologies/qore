@@ -272,10 +272,6 @@ public:
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
     }
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return getNamespace();
-    }
 
     //! The parent and the source of a copy
     DLLLOCAL void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const {
@@ -902,7 +898,8 @@ public:
         @param n the namespace being destroyed; only cleared if the back-pointer points at it
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        std::lock_guard<std::mutex> al(nsLock());
+        qore_decl_ns_clear_lock(nsLock(), name.c_str());
+        std::lock_guard<std::mutex> al(nsLock(), std::adopt_lock);
         if (ns_cell->ns.load(std::memory_order_relaxed) == n) {
             ns_cell->ns.store(nullptr, std::memory_order_release);
         }

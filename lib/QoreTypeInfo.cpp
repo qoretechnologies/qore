@@ -3545,12 +3545,6 @@ void qore_type_owner_get_refs_pending(const std::vector<QoreTypeOwner*>& all, st
     }
 }
 
-//! Returns the root namespace of a declaration, or nullptr if it has no namespace or one that is not attached
-static const qore_root_ns_private* type_owner_root(const QoreTypeOwner* o) {
-    const qore_ns_private* ns = o->getTypeOwnerNamespace();
-    return ns ? ns->getRoot() : nullptr;
-}
-
 const QoreProgram* qore_type_owner_ns_program(const qore_ns_private* ns) {
     return ns ? ns->getProgram() : nullptr;
 }
@@ -3564,6 +3558,11 @@ qore_program_id_t qore_type_owner_ns_program_id(const qore_ns_private* ns) {
 
 bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners, const qore_root_ns_private* root,
         qore_program_id_t own_pgm_id) {
+    // every caller passes the root namespace of a Program (that of the namespaces of declarations that the Program
+    // owns, of a Program-local hashdecl, or of the Program that imports a class), or nullptr: the declarations of the
+    // tree of root are those of its Program, so the root namespace of a declaration, which that Program clears under
+    // the lock of the declaration, is not read (qore#8591)
+    assert(!root || root->pgm);
     if (owners.empty() || type_owner_cleanup.load(std::memory_order_acquire)) {
         return true;
     }
@@ -3601,7 +3600,7 @@ bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners
                 }
                 // the declarations of the namespace tree of root: one root namespace is that of one Program, whose
                 // namespace of a class is not dereferenced, as the Program can destroy it in another thread (qore#8155)
-                if (root && (root->pgm ? n->getTypeOwnerProgram() == root->pgm : type_owner_root(n) == root)) {
+                if (root && n->getTypeOwnerProgram() == root->pgm) {
                     continue;
                 }
                 // or of the Program with the ID given, which no declaration of a deleted Program has (qore#8866)
@@ -9808,6 +9807,17 @@ static __attribute__((noinline)) bool qore_parameterized_class_types_equal(const
     return true;
 }
 
+static thread_local unsigned qore_enum_copy_identity_depth = 0;
+
+QoreEnumCopyIdentityHelper::QoreEnumCopyIdentityHelper() {
+    ++qore_enum_copy_identity_depth;
+}
+
+QoreEnumCopyIdentityHelper::~QoreEnumCopyIdentityHelper() {
+    assert(qore_enum_copy_identity_depth);
+    --qore_enum_copy_identity_depth;
+}
+
 bool QoreTypeSpec::operator==(const QoreTypeSpec& other) const {
     if (typespec != other.typespec)
         return false;
@@ -9839,7 +9849,10 @@ bool QoreTypeSpec::operator==(const QoreTypeSpec& other) const {
         case QTS_HARDREF:
              return true;
         case QTS_ENUM:
-            return uEd() == other.uEd();
+            // copies of the same original declaration are the same enum only under QoreEnumCopyIdentityHelper
+            return uEd() == other.uEd() || (qore_enum_copy_identity_depth
+                && qore_enum_decl_private::get(*uEd())->getDeclSeq()
+                    == qore_enum_decl_private::get(*other.uEd())->getDeclSeq());
     }
     return false;
 }

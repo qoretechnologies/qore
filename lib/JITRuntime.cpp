@@ -6741,11 +6741,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t obje
             method = qc->findStaticMethod(mname, access);
         }
         if (!method) {
-            // a static method of a class whose Program has been deleted is not found (qore#8592): the reference looks
-            // it up by name through the object when it is called, as the call through the object does
-            if (qc && qore_class_private::get(*qc)->ownerDeleted()) {
-                return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, mname)));
-            }
+            // the declared class is a class that the compiler knew, resolved by name in the running Program: a user
+            // class keeps its source Program, so qore_class_private::ownerDeleted() would need a builtin class added
+            // at run time whose data was first declared in the namespace of another Program that has since been
+            // deleted (qore#7540); such a reference is refused when it is made, and is never looked up by name through
+            // the object (qore#8592), which would not keep it bound to the declared class (qore#5990)
             xsink->raiseException("OBJECT-METHOD-REFERENCE-ERROR", "cannot resolve reference to static method "
                 "%s::%s()", qc ? qc->getName() : class_ref.c_str(), mname);
             return toBits(QoreValue());
@@ -6780,7 +6780,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t obje
                     runtime_get_class())) {
                 return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name, true)));
             }
-            // as in ParseObjectMethodReferenceNode::makeReferenceForClass() (qore#8592)
+            // a method of a class whose Program has been deleted is not found: in AOT-compiled code (this function is
+            // called only by the code that qcc compiles; in-process JIT code makes the reference with
+            // ParseObjectMethodReferenceNode::makeReference()), the reference looks the method up by name when it is
+            // called, and the call is refused as a direct call through the object is, as in
+            // ParseObjectMethodReferenceNode::makeReferenceForClass() (qore#8592)
             if (qore_class_private::get(*obj_class)->ownerDeleted()) {
                 return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name)));
             }

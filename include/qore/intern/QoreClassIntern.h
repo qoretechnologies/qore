@@ -5931,7 +5931,8 @@ public:
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         // under the lock under which the readers look up the Program that owns the namespace, which they cache (see
         // getNamespaceOwnerSlow()): the namespace is not destroyed until it is released
-        std::lock_guard<std::mutex> al(dataLock());
+        qore_decl_ns_clear_lock(dataLock(), name.c_str());
+        std::lock_guard<std::mutex> al(dataLock(), std::adopt_lock);
         if (decl_ns.load(std::memory_order_relaxed) == n) {
             // set first, as the readers test (hasNamespace() || !ns_deleted) and (!hasNamespace() && ns_deleted)
             // (qore#8155)
@@ -9459,10 +9460,6 @@ protected:
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return decl_ns.load(std::memory_order_acquire);
-    }
 
     //! The base classes (the special method list of the class holds a reference to each) and the source of an imported
     //! class

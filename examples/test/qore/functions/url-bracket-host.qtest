@@ -103,6 +103,10 @@ class UrlBracketHostTest inherits QUnit::Test {
             "http://[]/p",
             "http://[localhost]:80/",
             "http://[1.2.3.4]",
+            # a number in brackets is not a port on localhost (qore#8796)
+            "http://[80]",
+            "http://[8080]/x",
+            "http://[80]:81",
             "http://[%eth0]",
             "http://[fe80::1%]:80",
             "http://[::1::2]",
@@ -267,6 +271,17 @@ class UrlBracketHostTest inherits QUnit::Test {
             assertEq("http://user:<masked>@host:8080/p", hc.getSafeURL(), url);
             assertEq("http://user:pw@host:8080/p", hc.getURL(), url);
             assertEq("http://proxy:3128", hc.getSafeProxyURL(), url);
+        }
+        # a number in brackets is refused, not taken as a port on localhost (qore#8796)
+        foreach string url in ("http://[80]", "http://[8080]/x", "http://[80]:81") {
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () { new HTTPClient({"url": url}); }, NOTHING, url);
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () { new HTTPClient({"url": "http://host:1", "proxy": url}); },
+                NOTHING, url);
+            HTTPClient hc({"url": "http://host:8080/p", "proxy": "http://proxy:3128"});
+            assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setURL(), url, url);
+            assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setProxyURL(), url, url);
+            assertEq("http://host:8080/p", hc.getURL(), url);
+            assertEq("http://proxy:3128", hc.getProxyURL(), url);
         }
         # a valid host in brackets
         HTTPClient hc({"url": "http://[fe80::1%25eth0]:8080/p", "proxy": "http://[::1]:3128"});

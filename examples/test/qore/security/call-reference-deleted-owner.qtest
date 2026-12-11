@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-platform: macos - AOT compilation and linking of the worker with qcc and the AOT runtime of its method references
 
 # the "restrictedbuiltinprobe" test module (module-cpp-api/restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
 # is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not installed
@@ -10,6 +11,7 @@
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires ../../TestInterpreter.qm
 %requires ../../ExecModeHarness.qm
 
@@ -25,7 +27,9 @@
     reference is called directly, with named arguments, as a hash member or by builtin code, before its arguments are
     evaluated.  The controls: the references while the owner exists, those to a class of another %Program that still
     exists, and a reference that the owner's own code calls while the owner is being deleted.  The checks are in
-    call-reference-deleted-owner/call-reference-deleted-owner-worker.q, which is run in each execution mode.
+    call-reference-deleted-owner/call-reference-deleted-owner-worker.q, which is run in each execution mode and
+    compiled with qcc: code compiled with qcc makes its references through an object with a runtime function of its
+    own (qore_rt_create_object_method_ref_aot()), which the execution modes do not use.
 */
 class CallReferenceDeletedOwnerTest inherits QUnit::Test {
     public {
@@ -45,6 +49,7 @@ class CallReferenceDeletedOwnerTest inherits QUnit::Test {
         prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
             + " QORE_LIBDIR=" + quote(libdir) + " ";
         addTestCase("each execution mode", \testModes());
+        addTestCase("compiled with qcc", \testCompiled());
         set_return_value(main());
     }
 
@@ -95,5 +100,30 @@ class CallReferenceDeletedOwnerTest inherits QUnit::Test {
         }
         assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
             + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+
+    #! the worker compiled with qcc makes its references to the methods of the objects with the function of the
+    #! runtime for AOT code (qore_rt_create_object_method_ref_aot(), qore#8592); the Programs that it creates run in
+    #! the AST mode
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("call-ref-deleted-owner-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/worker-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", prefix, quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            # -b must be the first argument of a compiled program; the module loader's warnings are not output of the
+            # program (qore#7805)
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b ast", prefix,
+                quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq(expected(), r.stdout, sprintf("-O%s", opt));
+            assertEq("", r.stderr, sprintf("-O%s: stderr", opt));
+        }
     }
 }

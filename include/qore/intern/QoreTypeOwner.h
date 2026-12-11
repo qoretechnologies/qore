@@ -57,6 +57,20 @@ class qore_class_private;
 class QoreProgram;
 struct QoreTypeOwnerGroup;
 
+#ifdef DEBUG
+//! Takes \a m, the lock of the namespace of the class, hashdecl or enum \a name, for namespaceDeleted(), which the
+//! root namespace of a Program calls before it destroys its namespace tree (qore#8591)
+/** If another thread holds the lock (a reader of the namespace in another thread, or a declaration whose lock is the
+    same lock stripe), point 19 of qore_dbg_set_decl_path_hook() is reached with no lock held before it waits for it;
+    debug builds only
+*/
+DLLLOCAL void qore_decl_ns_clear_lock(std::mutex& m, const char* name);
+#else
+DLLLOCAL inline void qore_decl_ns_clear_lock(std::mutex& m, const char*) {
+    m.lock();
+}
+#endif
+
 //! A class, hashdecl or enum declaration, whose types can be named after it is destroyed (issue #5790)
 /** A value or an object refers to the declaration of its own type with a reference, but its types are also named
     with plain pointers: by a derived type built on them (\c list<*Foo>, \c Box<*Foo>, \c hash<string, Foo>,
@@ -236,12 +250,6 @@ public:
     //! Adds the declarations that the declaration's member, static variable and signature types name directly, and
     //! the binary module declarations that they name directly or through compound types (qore_type_owner_add_name())
     DLLLOCAL virtual void getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) const = 0;
-
-    //! Returns the namespace of the declaration, or nullptr if it has none (anymore)
-    /** Its root namespace tells the Program that owns a declaration that a binary module added to a Program
-        (qore_type_owner_take_runtime_refs(), qore#7680)
-    */
-    DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const = 0;
 
     //! Returns the Program that owns the namespace of the declaration, or nullptr if it has none (anymore) or one that
     //! no Program owns
@@ -507,10 +515,6 @@ public:
         owner->getTypeOwnerHeldRefs(refs);
     }
 
-    DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const {
-        return owner->getTypeOwnerNamespace();
-    }
-
     DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const {
         return qore_type_owner_program(owner);
     }
@@ -591,7 +595,7 @@ DLLLOCAL void qore_upgrade_program_local_derived_types(const type_vec_t& marked_
     runtime namespace write lock of \a root, if any; takes the type lock
 
     @param owners the declarations
-    @param root the root namespace of the declarations, whose declarations are not referenced, or nullptr
+    @param root the root namespace of a Program, whose declarations are not referenced, or nullptr
     @param own_pgm_id with no \a root, the ID of the Program whose declarations are not referenced, or 0: the Program
     that owns the namespace of an instance of a generic hashdecl made on a thread unknown to Qore, which cannot enter
     the namespace to read its root (qore#8866)

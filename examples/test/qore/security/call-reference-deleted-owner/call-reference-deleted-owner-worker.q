@@ -138,6 +138,8 @@ foreach hash<auto> i in ({"name": "restricted", "po": PO_NO_FILESYSTEM}, {"name"
     # method and to a method that the class does not have: refused as a direct call through the object is (qore#8592)
     check(n + "-fresh-static-ref-after", ProgramError, run(auto sub () { return call_all(\doo.staticPlainTouch()); }));
     check(n + "-fresh-unknown-ref-after", ProgramError, run(auto sub () { return call_all(\doo.noSuchMethod()); }));
+    # control: a static method of the user class; refused through the source Program of the user class, which does
+    # not depend on qore_class_private::ownerDeleted()
     check(n + "-fresh-user-static-ref-after", ProgramError, run(auto sub () { return call_all(\uo.staticFs()); }));
     check(n + "-direct-unknown", ProgramError, run(auto sub () { return call_object_method(doo, "noSuchMethod"); }));
     check(n + "-get-ref-after", ProgramError, run(auto sub () { return doo.getCallReference("fsTouch"); }));
