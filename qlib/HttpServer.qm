@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.8";
+    version = "1.7";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -511,7 +511,7 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
-    @section http1_8 HttpServer 1.8
+    @section http1_7 HttpServer 1.7
     - for code that may not read external information, the addresses of listeners are numeric addresses only, which
       are not resolved (see @ref httpserver_listener_addresses), and the test switches of the environment are not
       read
@@ -519,8 +519,6 @@ log("started listener on %s", lh.desc);
     - for code that may not read external information, a listener without an address and with a numeric port is
       bound to all addresses (see @ref httpserver_listener_addresses)
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
-
-    @section http1_7 HttpServer 1.7
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
       that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
