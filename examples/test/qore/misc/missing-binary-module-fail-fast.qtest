@@ -84,6 +84,8 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \hashdeclIdentityReexportKeyIsolationTest());
         addTestCase("S1 (fu8): distinct classes with same name isolate cache key via classID (p_clsid)",
             \classIdentityReexportKeyIsolationTest());
+        addTestCase("S1 (fu8): deep diamond with reexport-imported hashdecl/class stays bounded by attempt count (p3_reexport_diamond)",
+            \reexportTargetDiamondBoundedTest());
         set_return_value(main());
     }
 
@@ -1939,4 +1941,43 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             "p_clsid: distinct class with same name is isolated via classID");
     }
 
+    reexportTargetDiamondBoundedTest() {
+        # S1 (fu8, p3_reexport_diamond, kills M1 copy-serial): a Program holding a reexport-imported class and
+        # hashdecl requires a depth-12 flat diamond DAG (Fibonacci(13) = 233 leaf paths) whose leaf is missing.
+        # Every module Program in the DAG gets its own hashdecl copy via inheritParseImports(); keying by the
+        # original hashdecl's instance_serial (not the copy's own serial) keeps all nodes on one cache key so
+        # each module is attempted exactly once (bounded by attempt count, not wall time).
+        string dir = buildFlatDiamond("reex_diam", 12, "nonexistent_reex_leaf_8988");
+        Program host(PO_NEW_STYLE);
+        host.parse(sprintf(
+            "public namespace NsDiam8988 {\n"
+            "    public class ClsDiam { public int v() { return 1; } }\n"
+            "    public hashdecl HdDiam { int x = 1; }\n"
+            "}\n"
+            "hash<auto> sub run_diamond() {\n"
+            "    Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "    p.importClass('NsDiam8988::ClsDiam', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "    p.importHashDecl('NsDiam8988::HdDiam', NOTHING, True);\n"
+            "    try {\n"
+            "        p.parse(\"%%prepend-module-path \\\"%s\\\"\\n%%requires Flatreex_diam_0\\n\", 'reex-diamond');\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return {'err': ex.err, 'desc': ex.desc};\n"
+            "    }\n"
+            "    return {'err': '', 'desc': ''};\n"
+            "}\n", dir), "reex-diam-host");
+%ifdef QoreDebug
+        dbg_reset_module_load_attempts();
+%endif
+        hash<auto> res = host.callFunction("run_diamond");
+        assertEq("LOAD-MODULE-ERROR", res.err, "p3_reexport_diamond: missing leaf raises LOAD-MODULE-ERROR");
+        assertRegex("nonexistent_reex_leaf_8988", res.desc, "p3_reexport_diamond: error names missing leaf");
+%ifdef QoreDebug
+        assertEq(1, dbg_get_module_load_attempts("nonexistent_reex_leaf_8988"),
+            "p3_reexport_diamond: missing leaf attempted exactly once (kills M1 copy-serial)");
+        assertEq(1, dbg_get_module_load_attempts("Flatreex_diam_12"),
+            "p3_reexport_diamond: leaf user module attempted exactly once");
+        assertEq(1, dbg_get_module_load_attempts("Flatreex_diam_6"),
+            "p3_reexport_diamond: mid user module attempted exactly once");
+%endif
+    }
 }
