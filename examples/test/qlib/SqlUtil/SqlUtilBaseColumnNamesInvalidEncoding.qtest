@@ -156,6 +156,9 @@ class SqlUtilBaseColumnNamesInvalidEncodingTest inherits QUnit::Test {
     #! a "returning" column raises the KEY-ERROR of the lookup of an unknown column, as a valid unknown name does
     #! (a UTF-16 name raised ENCODING-CONVERSION-ERROR there)
     oracleReturning() {
+        if (!hasOracle()) {
+            testSkip("the oracle module is not loaded, and an OracleTable needs it");
+        }
         foreach string str in (invalidStrings()) {
             checkException("KEY-ERROR", "returning " + str.encoding(), getError(sub () {
                 new ColumnNamesOracleTable().returning({"returning": (str,)});
@@ -184,10 +187,14 @@ class SqlUtilBaseColumnNamesInvalidEncodingTest inherits QUnit::Test {
 
     upsertColumns() {
         string key = binary_to_string(<61ff>, "UTF-8");
-        foreach hash<auto> c in (
-                {"label": "Oracle", "table": new OracleTable(new ColumnNamesDatasource(), "t")},
-                {"label": "PostgreSQL", "table": new PgsqlTable(new ColumnNamesDatasource(), "t")},
-                ) {
+        list<hash<auto>> tables = (
+            {"label": "PostgreSQL", "table": new PgsqlTable(new ColumnNamesDatasource(), "t")},
+        );
+        # an OracleTable needs the oracle module
+        if (hasOracle()) {
+            tables += {"label": "Oracle", "table": new OracleTable(new ColumnNamesDatasource(), "t")};
+        }
+        foreach hash<auto> c in (tables) {
             AbstractTable t = c.table;
             checkException("UPSERT-ERROR", c.label + " upsert_columns", getError(sub () {
                 t.getUpsertClosure({"id": 1}, AbstractTable::UpsertInsertFirst, {"upsert_columns": (key,)});
@@ -280,6 +287,11 @@ class SqlUtilBaseColumnNamesInvalidEncodingTest inherits QUnit::Test {
         checkException("UPSERT-ERROR", "upsert_columns valid", getError(sub () {
             t.getUpsertClosure({"id": 1}, AbstractTable::UpsertInsertFirst, {"upsert_columns": ("zz",)});
         }), "'upsert_columns' contains the following columns not referenced in the row data: \\[\"zz\"\\]$");
+    }
+
+    #! returns True if the oracle module is loaded: the constructor of OracleTable reads its version
+    private static bool hasOracle() {
+        return exists get_module_hash().oracle;
     }
 
     #! checks an error: its code and its message, which is valid in its encoding
