@@ -252,21 +252,26 @@ struct ModuleLoadFailKey {
     QoreParseOptions caller_po_positive;
     bool caller_untrusted = false;
     bool caller_may_load_native = true;
+    int target_exec_mode = -1;
+    bool target_library_module = false;
     std::vector<std::string> prepended_paths;
     std::vector<std::string> appended_paths;
+    std::vector<std::tuple<char, std::string, uint64_t>> reexport_imports;
 
     bool operator<(const ModuleLoadFailKey& o) const {
         return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, aot_relief_dom,
             load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
             caller_sandboxed, caller_sb_pgm_id, caller_sm_id, caller_policy_sm_id, lift_sm_id,
             caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted,
-            caller_may_load_native, prepended_paths, appended_paths)
+            caller_may_load_native, target_exec_mode, target_library_module, prepended_paths, appended_paths,
+            reexport_imports)
             < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
                 o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
                 o.target_sandboxed, o.own_sm_id, o.creator_sm_id, o.caller_sandboxed, o.caller_sb_pgm_id,
                 o.caller_sm_id, o.caller_policy_sm_id, o.lift_sm_id, o.caller_po_unresolved,
                 o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.caller_may_load_native,
-                o.prepended_paths, o.appended_paths);
+                o.target_exec_mode, o.target_library_module, o.prepended_paths, o.appended_paths,
+                o.reexport_imports);
     }
 };
 
@@ -4484,6 +4489,12 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             }
             qore_program_private::getEffectiveModulePathLists(ctx_pgm, fail_key.prepended_paths,
                 fail_key.appended_paths);
+            qore_program_private::getReexportImportSignature(ctx_pgm, fail_key.reexport_imports);
+            qore_exec_mode_t em = QEM_AST;
+            if (qore_program_private::get(*ctx_pgm)->getInheritableExecMode(em)) {
+                fail_key.target_exec_mode = static_cast<int>(em);
+            }
+            fail_key.target_library_module = qore_program_private::get(*ctx_pgm)->library_module;
         }
         // Key by the calling code's sandbox identity as well as the target Program's (qore#8988 fu1 B1)
         qore_program_id_t caller_sb_pgm_id = 0;
@@ -4526,37 +4537,43 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         start_gen = cache->seen_gen;
         // Skip building the key on normal loads when the cache has no entries (qore#8988 fu1 S4)
         if (!cache->entries.empty()) {
-            fail_key = build_fail_key();
-            key_built = true;
-            auto it = cache->entries.find(fail_key);
-            if (it != cache->entries.end()) {
-                if (not_found) {
-                    *not_found = it->second.was_not_found;
-                }
-                if (it->second.ex_chain) {
-                    if (!it->second.replayed) {
-                        // First cache hit in this load scope: replay the stored (already bounded) exception chain
-                        // (QoreException's copy constructor already preserves arg, call stack, chained exceptions,
-                        // and per-node sandboxed-origin marks, including any mark carried by the suppression note;
-                        // qore#7004, qore#7232, qore#9179, qore#8988 fu3 S4).
-                        QoreException* copy = new QoreException(*it->second.ex_chain);
-                        qore_es_private::get(xsink)->insert(copy);
-                        it->second.replayed = true;
-                    } else {
-                        // Subsequent cache hits in this load scope: emit a single-exception copy of the head
-                        // exception with a "(failed earlier in this load)" suffix so cause, location, arg
-                        // (needed by qore#7004), redaction, and sandbox mark are preserved while keeping chains
-                        // bounded for both parse-time and runtime load_module() scopes (qore#9179).
-                        QoreException* copy = QoreException::copyOneWithDescSuffix(*it->second.ex_chain,
-                            " (failed earlier in this load)");
-                        if (it->second.err_sandboxed && !copy->isSandboxed()) {
-                            copy->sandboxed = true;
-                            copy->sandboxed_pgm_id = it->second.err_pgm_id;
+            try {
+                fail_key = build_fail_key();
+                key_built = true;
+                auto it = cache->entries.find(fail_key);
+                if (it != cache->entries.end()) {
+                    if (it->second.ex_chain) {
+                        if (!it->second.replayed) {
+                            // First cache hit in this load scope: replay the stored (already bounded) exception chain
+                            // (QoreException's copy constructor already preserves arg, call stack, chained exceptions,
+                            // and per-node sandboxed-origin marks, including any mark carried by the suppression note;
+                            // qore#7004, qore#7232, qore#9179, qore#8988 fu3 S4).
+                            QoreException* copy = new QoreException(*it->second.ex_chain);
+                            qore_es_private::get(xsink)->insert(copy);
+                            it->second.replayed = true;
+                        } else {
+                            // Subsequent cache hits in this load scope: emit a single-exception copy of the head
+                            // exception with a "(failed earlier in this load)" suffix so cause, location, arg
+                            // (needed by qore#7004), redaction, and sandbox mark are preserved while keeping chains
+                            // bounded for both parse-time and runtime load_module() scopes (qore#9179).
+                            QoreException* copy = QoreException::copyOneWithDescSuffix(*it->second.ex_chain,
+                                " (failed earlier in this load)");
+                            if (it->second.err_sandboxed && !copy->isSandboxed()) {
+                                copy->sandboxed = true;
+                                copy->sandboxed_pgm_id = it->second.err_pgm_id;
+                            }
+                            qore_es_private::get(xsink)->insert(copy);
                         }
-                        qore_es_private::get(xsink)->insert(copy);
                     }
+                    if (not_found) {
+                        *not_found = it->second.was_not_found;
+                    }
+                    return nullptr;
                 }
-                return nullptr;
+            } catch (const std::bad_alloc&) {
+                // OOM during cache lookup or replay copy: leave xsink and *not_found untouched and fall through to
+                // loadModuleInternBody() (qore#8988 fu6 S2).
+                key_built = false;
             }
         }
     }
@@ -7524,8 +7541,12 @@ int QoreModuleManager::setParseOptionMask(const QoreModuleParseOptionMask& mask,
     if (QoreModuleParseOptionMask::check(mask.strip, mask.add, xsink)) {
         return -1;
     }
-    std::lock_guard<std::mutex> lck(po_mask_lock);
-    po_mask = mask;
+    {
+        std::lock_guard<std::mutex> lck(po_mask_lock);
+        po_mask = mask;
+    }
+    // Changing the global module parse option mask can make previously failed loads succeed (qore#8988 fu6 S1)
+    qore_clear_module_load_fail_cache();
     return 0;
 }
 
