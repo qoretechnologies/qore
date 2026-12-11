@@ -256,6 +256,20 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     credentials (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()")
     (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
 
+    That client verifies the token server also under the process-wide \c Tolerant
+    TLS verification mode when the client has a verification setting or a pin, also one set with a method
+    (@ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates()",
+    @ref Qore::Socket::setSslVerifyMode() "setSslVerifyMode()",
+    @ref Qore::Socket::setSslPinnedCertificate() "setSslPinnedCertificate()").  It takes the trust options given as
+    options of the client (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), not CA certificates set with
+    @ref Qore::Socket::setSslCaLocations() "setSslCaLocations()" or
+    @ref Qore::Socket::setSslTrustStore() "setSslTrustStore()", which apply only to the client's own connection: a
+    token server that only such a CA verifies is refused, and the CA is given as an option to apply it to other
+    origins.  It sends the headers of the \c headers option of the client, without the credential headers, those
+    declared sensitive and those of the request's content, but not the headers added with
+    @ref RestClient::RestClient::addDefaultHeaders() "addDefaultHeaders()", and its request is not made through the
+    methods that a subclass of the client overrides.
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -304,7 +318,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin, so that a
       verification opt-out, a pinned certificate or a client certificate of the client, also one set with a method of
       @ref Qore::HTTPClient "HTTPClient", is not used for it and the client secret is never sent to a server that is
-      not verified
+      not verified; such a client verifies the token server also under the tolerant process-wide mode, takes the CA
+      certificates given as options (not those set with \c setSslCaLocations() or \c setSslTrustStore()) and sends
+      the non-credential headers of the \c headers option, without the default headers added with methods or the
+      overrides of a subclass (see @ref restclient_token_redirects)
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - added @ref RestClient::AbstractRestClient::copyForOtherOrigin() "AbstractRestClient::copyForOtherOrigin()",
       whose copy for another origin verifies its server without the opt-out, the pin and the client certificate of
@@ -4380,7 +4397,7 @@ hash<auto> ans = rest.del("/orders/1");
             if (!connection_tls_credentials) {
                 opts -= ("ssl_cert_path", "ssl_cert_data", "ssl_key_path", "ssl_key_data", "ssl_key_password");
             }
-            opts += rest_tls_options_for_url(saved_opts, getURL(), new_url);
+            opts += otherOriginTlsOptions(getURL(), new_url);
         }
         # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
         if (sealed_creds) {
@@ -5923,7 +5940,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return;
         }
         # the TLS options of this client for the origin of the token endpoint
-        hash<auto> opts = rest_tls_options_for_url(saved_opts, orig_url, token_url) + {
+        hash<auto> opts = otherOriginTlsOptions(orig_url, token_url) + {
             "url": token_url,
             "data": "url",
             "max_redirects": 0,
@@ -5932,6 +5949,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         };
         if (*string proxy = getProxyURL()) {
             opts.proxy = proxy;
+        }
+        # the headers given with the headers option, without credentials and the headers of the request's content
+        if (*hash<auto> hdr = getTokenRequestHeaders()) {
+            opts.headers = hdr;
         }
         if (sensitive_headers) {
             opts.sensitive_headers = keys sensitive_headers;
@@ -5944,6 +5965,51 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         # tls-options: none - the token endpoint of another origin, with the TLS options of rest_tls_options_for_url()
         return new RestClient(opts, True);
+    }
+
+    #! Returns the TLS options of this client for a client of another origin
+    /** The options of rest_tls_options_for_url() for the options of this client; a verification setting or a pin
+        set with a method of @ref Qore::HTTPClient "HTTPClient" (@ref Qore::Socket::acceptAllCertificates()
+        "acceptAllCertificates()", @ref Qore::Socket::setSslVerifyMode() "setSslVerifyMode()",
+        @ref Qore::Socket::setSslPinnedCertificate() "setSslPinnedCertificate()"), which the options do not have, turns
+        verification on for the other origin as the same setting given as an option does, whatever the process-wide
+        TLS verification mode (qore#9124)
+
+        @param orig_url the URL of this client
+        @param new_url the URL of the other origin
+    */
+    private:internal hash<auto> otherOriginTlsOptions(string orig_url, string new_url) {
+        hash<auto> rv = rest_tls_options_for_url(saved_opts, orig_url, new_url);
+        if (getAcceptAllCertificates() || isSslVerifyModeSet() || getSslPinnedCertificate()) {
+            if (!exists rv.ssl_verify_mode || !(rv.ssl_verify_mode.toInt() & SSL_VERIFY_PEER)) {
+                remove rv.ssl_verify_mode;
+                rv.ssl_verify_cert = True;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the headers of the \c headers option of this client for a token request to another origin
+    /** @return the headers given with the \c headers option, without the credential headers, those declared
+        sensitive for this client, and the headers of the content of a request (qore#9124)
+    */
+    private:internal *hash<auto> getTokenRequestHeaders() {
+        if (saved_opts.headers.typeCode() != NT_HASH) {
+            return;
+        }
+        # the headers that the token request sets itself
+        hash<string, bool> own = {
+            "accept": True, "accept-encoding": True, "content-encoding": True, "content-length": True,
+            "content-type": True, "host": True, "transfer-encoding": True,
+        };
+        hash<auto> rv;
+        foreach hash<auto> i in (saved_opts.headers.pairIterator()) {
+            if (RestDiagnostics::isSensitiveHeader(i.key, sensitive_headers) || own{i.key.lwr()}) {
+                continue;
+            }
+            rv{i.key} = i.value;
+        }
+        return rv;
     }
 
     #! Returns the TLS credentials of the connection of this client for a token endpoint of another origin

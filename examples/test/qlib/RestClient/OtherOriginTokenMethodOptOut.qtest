@@ -8,7 +8,9 @@
     (acceptAllCertificates(), setSslVerifyMode(), setCertificate() and setPrivateKey()), not with its options, apply
     only to the origin of the client as well: an OAuth2 token request to a token endpoint of another origin, blocking
     and non-blocking, is made with a client of its own, which verifies the endpoint and presents no client
-    certificate, so that the client secret is never sent to a server that is not verified (qore#9124).
+    certificate, so that the client secret is never sent to a server that is not verified (qore#9124).  The
+    endpoint is verified under the tolerant process-wide TLS verification mode too, as a verification setting or a pin
+    of the client, also one set with a method, turns verification on for another origin.
 */
 
 %modern
@@ -35,6 +37,8 @@ class ApiHandler inherits AbstractHttpRequestHandler {
 class TokenHandler inherits AbstractHttpRequestHandler {
     public {
         Counter hits();
+        #! the headers of the last token request
+        *hash<auto> last_hdr;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -43,6 +47,7 @@ class TokenHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
         }
         hits.inc();
+        last_hdr = hdr;
         return makeResponse(200, make_json({"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}),
             {"Content-Type": MimeTypeJson});
     }
@@ -68,6 +73,11 @@ class OtherOriginTokenMethodOptOutTest inherits QUnit::Test {
         addTestCase("a client certificate set with a method is not presented to another origin", \clientCert());
         addTestCase("a token endpoint on the origin of the client keeps the opt-out set with a method",
             \sameOrigin());
+        addTestCase("an opt-out or a pin set with a method does not apply to another origin in the tolerant mode",
+            \tolerant());
+        addTestCase("a CA set with a method is not used for another origin", \methodCa());
+        addTestCase("the token request to another origin sends the non-credential headers of the client",
+            \headers());
         set_return_value(main());
     }
 
@@ -205,6 +215,71 @@ class OtherOriginTokenMethodOptOutTest inherits QUnit::Test {
                 o.value(rc);
                 accepted(sub () { r.value(rc); }, what);
             }
+        }
+    }
+
+    #! the process-wide tolerant mode does not verify a server without a verification setting; an opt-out or a pin
+    #! set with a method still turns verification on for a token endpoint of another origin
+    tolerant() {
+        checkPki();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        hash<string, code> settings = optOuts() + {
+            "setSslPinnedCertificate()": sub (RestClient rc) { rc.setSslPinnedCertificate(api.pki.localhost_cert); },
+        };
+        foreach hash<auto> r in (tokenRequests().pairIterator()) {
+            # premise: a client without a verification setting follows the tolerant mode
+            RestClient plain(oauth2Options(tok.url + "/token"), True);
+            accepted(sub () { r.value(plain); }, r.key + ": no verification setting in the tolerant mode");
+        }
+        foreach hash<auto> o in (settings.pairIterator()) {
+            foreach hash<auto> r in (tokenRequests().pairIterator()) {
+                string what = sprintf("tolerant: %s: %s", o.key, r.key);
+                {
+                    RestClient rc(oauth2Options(tok.url + "/token"), True);
+                    o.value(rc);
+                    # premise: the setting applies to the client's own origin
+                    rc.setToken("Bearer", "x");
+                    assertEq(True, rc.get("/").body.ok, what + ": own origin");
+                    refused(sub () { r.value(rc); }, what);
+                }
+                RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_ca_file": tok.pki.ca_file}, True);
+                o.value(rc);
+                accepted(sub () { r.value(rc); }, what + " with the CA file of the token endpoint");
+            }
+        }
+    }
+
+    #! a CA set with a method applies to the client's own connection only: the token endpoint of another origin
+    #! that only that CA verifies is refused (fails closed); the CA given as an option verifies it
+    methodCa() {
+        checkPki();
+        foreach hash<auto> r in (tokenRequests().pairIterator()) {
+            {
+                RestClient rc(oauth2Options(tok.url + "/token"), True);
+                rc.setSslCaLocations(tok.pki.ca_file);
+                refused(sub () { r.value(rc); }, r.key + ": setSslCaLocations()");
+            }
+            RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_ca_file": tok.pki.ca_file}, True);
+            accepted(sub () { r.value(rc); }, r.key + ": ssl_ca_file");
+        }
+    }
+
+    #! the headers of the headers option are sent, without the credential headers and those declared sensitive
+    headers() {
+        checkPki();
+        foreach hash<auto> r in (tokenRequests().pairIterator()) {
+            RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_ca_file": tok.pki.ca_file,
+                "headers": {"X-Custom": "custom", "User-Agent": "token-ua", "Cookie": "c=secret",
+                    "X-Secret": "secret"}, "sensitive_headers": ("X-Secret",)}, True);
+            accepted(sub () { r.value(rc); }, r.key);
+            assertEq("custom", token_handler.last_hdr."x-custom", r.key + ": a header of the client");
+            assertEq("token-ua", token_handler.last_hdr."user-agent", r.key + ": the User-Agent of the client");
+            assertEq(NOTHING, token_handler.last_hdr.cookie, r.key + ": no credential header");
+            assertEq(NOTHING, token_handler.last_hdr."x-secret", r.key + ": no header declared sensitive");
+            assertRegex("application/x-www-form-urlencoded", token_handler.last_hdr."content-type",
+                r.key + ": the content type of the token request");
         }
     }
 }
