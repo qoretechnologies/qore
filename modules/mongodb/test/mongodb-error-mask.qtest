@@ -861,6 +861,32 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 }
             }
         }
+
+        # the driver's structured log (libmongoc 1.30.0 and later): while a client with an ambiguous URI exists, an
+        # entry gives its level, its component and the fixed text only, no field (a number, such as a port that a
+        # driver read from a part of the password, included): "4711" is such a part here
+        if (hasStructuredLog()) {
+            string key = sentinel + "k";
+            ErrorMongoServer server(serverText((key,)));
+            on_exit server.stop();
+            string uri = sprintf("mongodb://u:4711,%s@127.0.0.1:%d/?%s&tls=false", sentinel, server.getPort(),
+                Timeouts);
+            string out = runChild(PingCode, {"MASK_TEST_URI": uri, "MONGODB_LOG_ALL": "debug"});
+            assertFalse(leaks(out), "the structured log of an ambiguous client has a part of the sentinel");
+            string fixed_entry = "{ \"message\" : \"(a message of the MongoDB driver is not shown: the user "
+                "information of a client's URI is ambiguous)\" }";
+            int entries = 0;
+            foreach string line in (out.split("\n")) {
+                # the first entry of a client is written by the driver itself, before the client has the module's
+                # handler; it has no values of the URI
+                if (line =~ /^MONGODB_LOG / && line !~ /Client created/) {
+                    ++entries;
+                    assertTrue((line =~ x/^MONGODB_LOG [A-Za-z]+ [A-Za-z]+ (.*)$/)[0] == fixed_entry,
+                        "a structured log entry of an ambiguous client has a field");
+                }
+            }
+            assertGt(0, entries, "the driver wrote no structured log entry");
+        }
     }
 
     objectErrorTest() {

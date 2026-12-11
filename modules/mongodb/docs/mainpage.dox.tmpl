@@ -149,9 +149,11 @@ list<hash<auto>> docs = users.aggregate((
       <tt>@</tt> before the first <tt>/</tt> and reads none if there is none, and 1.x separates options with
       <tt>&</tt> only); an error of its parsing and every other error of its client give the operation and the fixed
       text <tt>the user information of the URI is ambiguous; percent-encode '@', '/', '?', ',' and ';' in user names
-      and passwords</tt> with the error's domain and code, and every log message of the driver is replaced with a
-      fixed text while its client exists (from before the driver parses it: a log message cannot be told to be about
-      one client)
+      and passwords</tt> with the error's domain and code; while such a client, or any of its databases, collections
+      or cursors, exists (from before the driver parses its connection string), every log message of the driver,
+      that of every client in the process, is replaced with a fixed text, and a structured log entry gives only its
+      level, its component and that text, as a log message cannot be told to be about one client.  Percent-encode
+      <tt>@</tt>, <tt>/</tt>, <tt>?</tt>, <tt>,</tt> and <tt>;</tt> in user names and passwords to avoid this
     - user names are not credentials and are not masked (as in the connection strings that Qore masks elsewhere);
       note that \c MONGODB-AWS takes the access key ID as the user name and \c MONGODB-X509 the subject of the
       certificate
@@ -177,7 +179,8 @@ list<hash<auto>> docs = users.aggregate((
     backslash), which is replaced too; a URI is given as its scheme only when its user information is ambiguous (see
     above), and when a host, the database or a value that would be given has an <tt>@</tt>, a backslash or a
     <tt>;</tt> (a driver before 2.0.0 does not end a value at a <tt>;</tt>, so that it can hold the options after
-    it), as is a URI with a legitimate <tt>@</tt> or <tt>;</tt> in an option value such as \c appName; so the
+    it), as is a URI with a legitimate <tt>@</tt> or <tt>;</tt> in an option value such as \c appName, and an option
+    that the module does not know (such as one of a later driver, which could be a credential) is left out; so the
     credentials cannot be retrieved from a client.
 
     @section mongodbsandbox Sandboxed Code

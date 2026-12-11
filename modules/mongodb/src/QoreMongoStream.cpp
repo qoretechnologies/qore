@@ -218,6 +218,16 @@ void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_ent
         line += ' ';
         line += component ? component : "?";
         line += ' ';
+        // while a client with an ambiguous URI exists, an entry gives its level, its component and a fixed text only:
+        // any field of it, numbers included (such as a port that the driver read from a part of a password), can be
+        // a part of that URI's password
+        if (qore_mongo_ambiguous_client_exists()) {
+            line += "{ \"message\" : \"" QORE_MONGO_AMBIGUOUS_LOG "\" }\n";
+            FILE* stream = qore_mongo_structured_log_stream();
+            fputs(line.c_str(), stream);
+            fflush(stream);
+            return;
+        }
         BsonHolder message(mongoc_structured_log_entry_message_as_bson(entry));
         if (!message.get()) {
             return;

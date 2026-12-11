@@ -265,6 +265,10 @@ bool isKnownMechanismProperty(const std::string& name) {
 }
 }
 
+bool QoreMongoErrorMask::isKnownOption(const std::string& name) {
+    return isKnownUriOption(lowerCase(name));
+}
+
 bool QoreMongoErrorMask::isAmbiguousText(const char* text) {
     if (!text) {
         return true;
@@ -736,7 +740,11 @@ std::string QoreMongoErrorMask::maskParsedUri(const mongoc_uri_t* uri) {
             std::string key_lc = lowerCase(key);
             // readPreferenceTags, readConcernLevel and compressors are not kept in the options by the driver (it keeps
             // them in its read preferences, read concern and compressors; libmongoc 1.26.0 to 2.5.10), so they are not
-            // given; a value of another type than a string, a number or a boolean is replaced
+            // given; a value of another type than a string, a number or a boolean is replaced; an option of a name
+            // that is not known here (such as a credential option of a later driver) is not given at all
+            if (!isKnownOption(key)) {
+                continue;
+            }
             std::string opt = qore_mongo_uri_encode(key);
             opt += '=';
             if (isCredentialOption(key_lc)) {
@@ -906,6 +914,18 @@ void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask) {
     mask_registry.erase(std::remove_if(mask_registry.begin(), mask_registry.end(),
         [](const std::weak_ptr<const QoreMongoErrorMask>& m) { return m.expired(); }), mask_registry.end());
     mask_registry.push_back(mask);
+}
+
+bool qore_mongo_ambiguous_client_exists() {
+    std::lock_guard<std::mutex> lock(mask_registry_lock);
+    for (const std::weak_ptr<const QoreMongoErrorMask>& m : mask_registry) {
+        if (qore_mongo_error_mask_t mask = m.lock()) {
+            if (mask->isAmbiguous()) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 std::string qore_mongo_mask_log_message(const std::string& message) {

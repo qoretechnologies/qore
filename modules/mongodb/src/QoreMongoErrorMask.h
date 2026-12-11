@@ -80,11 +80,14 @@ constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
     A URI whose text is ambiguous (isAmbiguous()) can have a part of its password in any part of the driver's
     reading of it, and so in any text of the driver: then no text of the driver is given, neither in the errors of
     the client (describe() gives the operation and \c QORE_MONGO_AMBIGUOUS_URI, with the error's domain and code)
-    nor in the driver's log, of which every message is replaced by \c QORE_MONGO_AMBIGUOUS_LOG while the client
-    exists, from before the driver parses its URI.  For another URI, the text between the first \c ":" after the
-    scheme and the first \c "@" is a credential as a whole and in each part between \c "/", \c "?", \c ",",
-    \c "&", \c ";", \c "=" and \c ":", and so are the name and the value of an option that the driver does not know
-    (text that it read as an option, such as a part of a credential after a \c "&" that is not percent-encoded).
+    nor in the driver's log, of which every message, of every client in the process, is replaced by
+    \c QORE_MONGO_AMBIGUOUS_LOG while the client (or any of its databases, collections or cursors, which share the
+    mask) exists, from before the driver parses its URI; a structured log entry then gives its level, its component
+    and that text only.  Percent-encoding '@', '/', '?', ',' and ';' in user names and passwords avoids this.  For
+    another URI, the text between the first \c ":" after the scheme and the first \c "@" is a credential as a whole
+    and in each part between \c "/", \c "?", \c ",", \c "&", \c ";", \c "=" and \c ":", and so are the name and
+    the value of an option that the driver does not know (text that it read as an option, such as a part of a
+    credential after a \c "&" that is not percent-encoded).
 
     A mask is not changed after its creation and can be shared by the objects of a client.
 */
@@ -113,6 +116,10 @@ public:
         @param uri the driver's parse of it, or nullptr if there is none (yet)
     */
     DLLLOCAL static bool isAmbiguous(const char* text, const mongoc_uri_t* uri);
+
+    //! Returns true if the name (in any case) is that of a URI option of libmongoc 1.26.0 to 2.5.10; maskParsedUri()
+    //! gives no other option, as its value could be a credential (of a later driver, for example)
+    DLLLOCAL static bool isKnownOption(const std::string& name);
 
     //! Returns true if the URI of the mask is ambiguous (isAmbiguous())
     DLLLOCAL bool isAmbiguous() const {
@@ -218,6 +225,10 @@ typedef std::shared_ptr<const QoreMongoErrorMask> qore_mongo_error_mask_t;
 /** @throw std::bad_alloc if memory cannot be allocated
 */
 DLLLOCAL void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask);
+
+//! Returns true if a client with an ambiguous URI exists (QoreMongoErrorMask::isAmbiguous()): then no log message
+//! of the driver is given, of any client, but a fixed text
+DLLLOCAL bool qore_mongo_ambiguous_client_exists();
 
 //! Returns a log message of the driver masked with the credentials of every client that exists
 /** The credentials of all clients are marked in the text before any is replaced, so that a credential that contains

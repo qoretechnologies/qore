@@ -194,8 +194,12 @@ MongoDatabase MongoClient::getDatabase(string name) {
     <tt>@</tt>, a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first <tt>@</tt>, a <tt>;</tt>, or an
     <tt>@</tt> but no user name and no password in the driver's parse; see @ref mongodberrors), and when a host, the
     database or a value that would be given has an <tt>@</tt>, a <tt>\\</tt> or a <tt>;</tt>; so is a URI with a
-    legitimate <tt>@</tt> or <tt>;</tt> in an option value, such as \c appName.  So the credentials cannot be
-    retrieved from the client.
+    legitimate <tt>@</tt> or <tt>;</tt> in an option value, such as \c appName.  An option that the module does not
+    know (such as one of a later driver, which could be a credential) is left out.  So the credentials cannot be
+    retrieved from the client.  For a client of an ambiguous URI, and while it or any of its databases, collections
+    or cursors exists, the driver's errors and the log messages of the driver for every client in the process are
+    replaced by fixed texts (see @ref mongodberrors); percent-encode <tt>@</tt>, <tt>/</tt>, <tt>?</tt>, <tt>,</tt>
+    and <tt>;</tt> in user names and passwords to avoid this.
 
     @par Example:
     @code{.py}

@@ -630,6 +630,35 @@ std::vector<std::string> clientTexts(const std::string& str, bool& parsed) {
     return texts;
 }
 
+// an option that the module does not know is not given by getUri(), name or value: a later driver's credential
+// option would otherwise be given; the drivers of today keep no such option, so one is added to a parsed URI's
+// options, as a later driver would keep it
+void unknownOptions() {
+    require(QoreMongoErrorMask::isKnownOption("appName") && QoreMongoErrorMask::isKnownOption("TLSCAFILE"),
+        "a known option is not known");
+    require(!QoreMongoErrorMask::isKnownOption("zzFuturePassword"), "an unknown option is known");
+    Uri uri("mongodb://h/?appName=a&replicaSet=rs");
+    require(uri.uri != nullptr, "the URI does not parse");
+    bson_t* opts = const_cast<bson_t*>(mongoc_uri_get_options(uri.uri));
+    require(BSON_APPEND_UTF8(opts, "zzfuturepassword", "va~lq2"), "the option cannot be added");
+    std::string masked = QoreMongoErrorMask::maskParsedUri(uri.uri);
+    require(!containsNoCase(masked, "va~lq2") && !containsNoCase(masked, "zzfuturepassword"),
+        "getUri() gives an unknown option: " + masked);
+    require(masked.find("appname=a") != std::string::npos && masked.find("replicaset=rs") != std::string::npos,
+        "getUri() does not give the known options: " + masked);
+
+    // the name and the value of an option that the driver does not know are credentials in the error and log masks,
+    // in a URI that the driver parses and in one that it does not
+    for (const char* str : {"mongodb://h/?zzopt=va~lue9&appName=a", "mongodb://h/?zzopt=va~lue9&tls=notabool"}) {
+        Uri parsed(str);
+        QoreMongoErrorMask mask(str, parsed.uri);
+        for (const char* part : {"va~lue9", "VA~LUE9", "zzopt"}) {
+            std::string text = mask.mask((std::string("x ") + part + " y").c_str());
+            require(text == "x *** y", std::string("the mask of \"") + str + "\" gives \"" + text + "\"");
+        }
+    }
+}
+
 // a password with a '/' and then a '?', '&' or '=' before the only '@': a 1.x driver reads no user information, and
 // the parts of the password as the database, option names and option values, which it gives in its errors and
 // warnings; such a URI is ambiguous, and no text of the driver is given for it: its parse error has a fixed text, and
@@ -896,6 +925,7 @@ int main() {
         maskedUris();
         maskedUriCorpus();
         ambiguousClientTexts();
+        unknownOptions();
         unparsedCredentials();
         parsedCredentials();
         structuredLogMismatch();
