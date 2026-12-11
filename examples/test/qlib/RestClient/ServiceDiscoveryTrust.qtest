@@ -19,6 +19,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
+%requires FsUtil
 %requires QUnit
 %requires HttpServer
 %requires Mime
@@ -229,18 +230,31 @@ class ServiceDiscoveryTrustTest inherits QUnit::Test {
         checkPki();
         string child = get_script_dir() + DirSep + "ServiceDiscoveryTrustChild.q";
         # the default trust of the child process is the CA of the discovery server
-        string cmd = sprintf("SSL_CERT_FILE='%s' '%s' '%s' '%s' 2>/dev/null", disco.pki.ca_file,
-            TestInterpreter::qore_interpreter(), child, disco.url);
+        # the standard error of the child, which holds any warnings of the module loader, is kept apart from its
+        # output and given with a failure
+        TmpDir tmp("service-discovery-trust-");
+        string err_file = tmp.path + DirSep + "child.err";
+        string cmd = sprintf("SSL_CERT_FILE='%s' '%s' '%s' '%s' 2>'%s'", disco.pki.ca_file,
+            TestInterpreter::qore_interpreter(), child, disco.url, err_file);
         int hits = handler.hits.getCount();
         string out = backquote(cmd);
-        hash<auto> rv = parse_json(trim(out));
+        string err = is_file(err_file) ? ReadOnlyFile::readTextFile(err_file) : "";
+        *hash<auto> rv;
+        try {
+            rv = parse_json(trim(out));
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(False, sprintf("the child process wrote no result: %s: %s; output: %y; standard error: %y",
+                ex.err, ex.desc, out, err));
+            return;
+        }
         foreach string call in ("CDS", "Confluence") {
             foreach string opts in ("none", "opt-out") {
                 string key = call + ": " + opts;
-                assertTrue(exists rv{key}.url, sprintf("%s: %y", key, rv{key}));
+                assertTrue(exists rv{key}.url, sprintf("%s: %y; standard error of the child: %y", key, rv{key}, err));
             }
         }
-        assertEq(hits + 4, handler.hits.getCount(), "the discovery server was reached by the child process");
+        assertEq(hits + 4, handler.hits.getCount(), sprintf("the discovery server was reached by the child process; "
+            "standard error of the child: %y", err));
     }
 
     #! the clients and connections discover with their own trust options: the discovery succeeds with the CA file of
