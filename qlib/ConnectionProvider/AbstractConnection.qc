@@ -782,15 +782,16 @@ conn.checkSandboxAccess(True);
         host's own code that restricted code calls answers for itself: a host that hands restricted code such a
         function or method of its own grants what it returns.
 
-        For restricted code, the method returns @ref True after refusing the code that a sandbox does not restrict as
-        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" judges it (code that parse options
-        restrict, and code that a sandbox governs that trusts it with uncontrolled APIs), unless its program is the
-        owner, as @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" lets such code through; it
-        fails closed: an object whose owner is unknown refuses such code.  The
-        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" call that follows decides for the code
-        that a sandbox restricts and for tenants (also for the library code that acts for them, and for a class that
-        they declared, which it refuses): it must be made by the method that returns the secret itself, as its
-        decision reads the frame of the method that calls it, so this method cannot make it.
+        For restricted code, the method returns @ref True after refusing non-owners that @ref
+        Qore::SandboxManager::isRestricted() "isRestricted()" does not catch — code that parse options restrict (such as
+        \c PO_NO_NETWORK, \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, or \c PO_NO_EXTERNAL_INFO) and code governed by a
+        sandbox that trusts it with uncontrolled APIs — itself, before
+        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" is reached; it fails closed: an object
+        whose owner is unknown refuses such code.  The @ref Qore::SandboxManager::checkSecretAccess()
+        "checkSecretAccess()" call that follows decides for sandboxed callers and tenants (also for the library code
+        that acts for them, and for a class that they declared, which it refuses): it must be made by the method that
+        returns the secret itself, as its decision reads the frame of the method that calls it, so this method cannot
+        make it.
 
         A copy of the object keeps the owner of the object that it copies, a deserialized object is owned by the code
         that deserializes it (which holds what was serialized), and an object that the object creates to share what it
@@ -2696,7 +2697,7 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return True;
         }
-        if (!SandboxManager::isRestricted()) {
+        if (!SandboxManager::isRestricted() && SandboxManager::callerMayReceiveHostSecrets()) {
             return False;
         }
         *int caller = SandboxManager::getCallerProgramId();
