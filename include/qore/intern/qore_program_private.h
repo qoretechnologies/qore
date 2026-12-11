@@ -5164,6 +5164,8 @@ public:
     // call must push the current program on the stack and pop it afterwards
     DLLLOCAL int internParsePending(ExceptionSink* xsink, std::string_view code, const char* label,
             const char* orig_src = nullptr, int offset = 0, bool standard_parse = true) {
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         // the scoped options of the parse end with it in any case
         ParseOverlayScope pos(*this);
         // the Program is being parsed: no thread can enter it (incThreadCount()); a parse with beginParse() has set it
@@ -5632,6 +5634,8 @@ public:
     DLLLOCAL void parse(FILE *fp, const char* name, ExceptionSink* xsink, ExceptionSink* wS, int wm,
             bool nested = false, QoreParseCreatorSandbox* outer_pcs = nullptr) {
         assert(xsink);
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         printd(5, "QoreProgram::parse(fp: %p, name: %s, xsink: %p, wS: %p, wm: %d)\n", fp, name, xsink, wS, wm);
 
         // if already at the end of file, then return
@@ -8544,6 +8548,15 @@ public:
      */
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
+
+    //! Collects a sorted signature of non-system reexport-marked classes and hashdecls on \a pgm (qore#8988 fu6/fu7 B1)
+    /** Always scans \a pgm's root hashdecl and class indexes under RuntimeNamespaceReadLocker using the exact same
+        filter as inheritParseImports(), so every route by which a reexport-marked declaration can enter a Program
+        (importClass/importHashDecl, inheritParseImports, child-Program inheritance, module export, or AOT restore)
+        is reflected in the module-load failure cache key.
+    */
+    DLLLOCAL static void getReexportImportSignature(const QoreProgram* pgm,
+            std::vector<std::tuple<char, std::string, uint64_t>>& out);
 
     //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
     //! thread

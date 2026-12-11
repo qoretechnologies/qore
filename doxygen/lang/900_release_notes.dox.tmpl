@@ -120,6 +120,12 @@
     constructor-less base are parse errors — drop the duplicate entry or the arguments (see
     @ref base_class_constructor_args "constructor argument lists"; <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
 
+    @par Module Load Failures Memoized Within a Parse or Load
+    System module-load and parse failures are memoized for the outermost parse or load on the thread (stored chains are
+    capped, and hits after the first replay emit the first error marked as failed earlier); files fixed after a failed
+    @ref requires "%requires", @ref try-module "%try-module", or @ref Qore::Program::loadModule() are unseen until the
+    session ends or a module, path, or module parse-option mask changes (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>, <a href="https://github.com/qoretechnologies/qore/issues/9179">issue 9179</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via

@@ -16,6 +16,7 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDir
 entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDirList
 gate - lib/ModuleManager.cpp QoreModuleManager::checkShadowingLoad
 gate - lib/ModuleManager.cpp QoreModuleManager::issueRuntimeCmd
+gate - lib/ModuleManager.cpp QoreModuleManager::loadModuleIntern
 gate - lib/ModuleManager.cpp QoreModuleManager::loadSeparatedModule
 gate - lib/ModuleManager.cpp QoreModuleManager::loadUserModuleFromPath
 entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath

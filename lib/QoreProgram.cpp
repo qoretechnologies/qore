@@ -4554,6 +4554,53 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
     (void)xsink;
 }
 
+void qore_program_private::getReexportImportSignature(const QoreProgram* pgm,
+        std::vector<std::tuple<char, std::string, uint64_t>>& out) {
+    out.clear();
+    if (!pgm) {
+        return;
+    }
+    RootQoreNamespace* rns = pgm->priv->RootNS;
+    if (!rns) {
+        return;
+    }
+    qore_root_ns_private* root = qore_root_ns_private::get(*rns);
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnrl(*root);
+    for (const auto& i : root->thdmap) {
+        const TypedHashDecl* hd = i.second.obj;
+        if (!hd) {
+            continue;
+        }
+        const typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        if (!hdp->isReexport() || hdp->isSystem()) {
+            continue;
+        }
+        std::string full;
+        if (i.second.ns) {
+            i.second.ns->getPath(full, true, true);
+        }
+        full += hd->getName();
+        const typed_hash_decl_private* orig = hdp->getOrig();
+        out.emplace_back('H', std::move(full), orig ? orig->getInstanceSerial() : hdp->getInstanceSerial());
+    }
+    for (const auto& i : root->clmap) {
+        const QoreClass* c = i.second.obj;
+        if (!c) {
+            continue;
+        }
+        if (!qore_class_private::isReexport(*c) || c->isSystem()) {
+            continue;
+        }
+        std::string full;
+        if (i.second.ns) {
+            i.second.ns->getPath(full, true, true);
+        }
+        full += c->getName();
+        out.emplace_back('C', std::move(full), static_cast<uint64_t>(c->getID()));
+    }
+    std::sort(out.begin(), out.end());
+}
+
 namespace {
 //! Appends the directories of \a source that \a target does not have to \a target
 void qore_append_unique_module_paths(std::vector<std::string>& target, const std::vector<std::string>& source) {

@@ -819,6 +819,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     }
 
     if (xsink.isEvent()) {
+        qore_module_load_mark_user_code_ran();
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.

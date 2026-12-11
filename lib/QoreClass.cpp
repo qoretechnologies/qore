@@ -21370,6 +21370,7 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
         } catch (std::bad_alloc&) {
         }
         if (copy) {
+            qore_module_load_mark_user_code_ran();
             qore_es_private::get(*xsink)->insert(copy);
             return -1;
         }
@@ -21448,6 +21449,7 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
         init_xsink.clear();
         return 0;
     }
+    qore_module_load_mark_user_code_ran();
     // the exceptions are kept for the first accesses that waited for this run (qore#7880); a copy that cannot be made
     // leaves them without one, and they run the initializer themselves
     try {
