@@ -7646,6 +7646,13 @@ public:
     //! set in the state cached in MemberInitGen::code if any member in the member initialization list has an
     //! initializer
     static constexpr int8_t QCMI_HAS_INITIALIZER = 4;
+    //! set in the state cached in MemberInitGen::code if every class that declares a member initialized with code in
+    //! the list had the source Program of the class when the state was computed
+    /** A class's source Program is set when it is created and is only cleared, when the Program releases the class
+        (deleteClassData()): with the bit set, the thread runs in the Program of every such class if it runs in the
+        Program of the class (see memberInitInDeclaringPrograms())
+    */
+    static constexpr int8_t QCMI_SAME_PGM = 8;
 
     //! returns the cached state of the member initialization list \a mig: getMemberInitCode() and
     //! QCMI_HAS_INITIALIZER
@@ -7712,9 +7719,10 @@ public:
     //! returns true if the thread runs in the Program of every class that declares a member initialized with code in
     //! \a mig, with the Program's options (the common case): the initializers then run as the code of the class's
     //! methods would, without entering a Program (see initMembersInDeclaringPrograms())
-    /** @param mic the code state of the list (QCMI_CODE_MASK): 1 if only the class declares such members
+    /** @param state the state of the list (getMemberInitState()), with code (QCMI_CODE_MASK): 1 if only the class
+        declares such members; QCMI_SAME_PGM if all of the classes that do have the class's source Program
     */
-    DLLLOCAL bool memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t mic) const;
+    DLLLOCAL bool memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t state) const;
 
     //! initializes the members of an object, the initializers of each class run in the class's Program as the code
     //! of its methods runs, whoever creates the object; see initMembers()

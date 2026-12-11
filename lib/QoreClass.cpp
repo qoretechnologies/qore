@@ -4315,6 +4315,23 @@ int8_t qore_class_private::computeMemberInitCode(const MemberInitGen& mig) const
     if (has_initializer) {
         rv |= QCMI_HAS_INITIALIZER;
     }
+    // whether every class that declares a member initialized with code has the class's source Program: then the thread
+    // runs in the Program of each of them if it runs in the class's (see memberInitInDeclaringPrograms()), as a source
+    // Program is only ever cleared; a class without its source Program is never in this state
+    if (rv & QCMI_CODE_MASK) {
+        if (const QoreProgram* p = spgm.load()) {
+            bool same = true;
+            for (auto& i : mig.list) {
+                if (i.info->initIsCode() && i.info->getClass()->spgm.load() != p) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                rv |= QCMI_SAME_PGM;
+            }
+        }
+    }
     mig.code.store(rv, std::memory_order_relaxed);
     return rv;
 }
@@ -4399,7 +4416,7 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
         QoreHideCallSiteHelper hide_call_site(true);
         // the initializers of a class are the code of the class: they run in its Program, as its methods do, also for
         // an object that the code of another Program creates (an object of a module's class, or of a subclass of it)
-        if (!memberInitInDeclaringPrograms(mig, mic)) [[unlikely]] {
+        if (!memberInitInDeclaringPrograms(mig, state)) [[unlikely]] {
             return initMembersInDeclaringPrograms(mig, o, need_scan, spgm_info, xsink);
         }
         // the source Programs of the classes that declare the members must be kept while their initializers are
@@ -4664,10 +4681,11 @@ int qore_class_private::enterProgramForMemberInit(QoreMemberInitProgramHolder& h
     return *xsink ? -1 : 0;
 }
 
-bool qore_class_private::memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t mic) const {
+bool qore_class_private::memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t state) const {
     // only the Program matters: an initializer runs with the runtime options of its declaration (see initMember())
     const QoreProgram* current = runtime_get_current_call_program();
-    if (mic == 1) {
+    // only the class declares such members, or all of the classes that do have its Program
+    if ((state & QCMI_CODE_MASK) == 1 || (state & QCMI_SAME_PGM)) {
         return isSourceProgram(current);
     }
     const qore_class_private* last_cls = nullptr;
@@ -4704,7 +4722,10 @@ QORE_INTERN_NOINLINE int qore_class_private::initMembersInDeclaringPrograms(cons
     for (auto& i : mig.list) {
         if (i.info->initIsCode()) {
             const qore_class_private* decl_cls = i.info->getClass();
-            if (decl_cls != entered_cls) {
+            // a class with the source Program of the class whose initializers ran before runs in the Program entered
+            // for it, which is entered from the code that creates the object as it would be for this class
+            if (decl_cls != entered_cls && (!entered_cls || !decl_cls->spgm.load()
+                    || decl_cls->spgm.load() != entered_cls->spgm.load())) {
                 // the Program of the previous class is left first, so that the next is entered from the code that
                 // creates the object
                 icph.reset();
