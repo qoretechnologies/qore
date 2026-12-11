@@ -1042,6 +1042,9 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
 
     @section schema_v1_9_0 Schema Module v1.9.0
+    - code whose sandbox refuses SQL text gives a schema and migration steps as at the \c untrusted access level: the
+      SQL source of database objects and raw SQL migration steps raise \c DB-SANDBOX-ERROR, and the structured actions
+      still work (see @ref schema_upgrade_access; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - code whose sandbox refuses SQL text creates no object of a subclass of
       @ref Schema::AbstractSchema "AbstractSchema" or @ref Schema::MigrationExecutor "MigrationExecutor" that
       sandboxed code declares (\c DB-SANDBOX-ERROR), as their methods run in the library's SQL paths

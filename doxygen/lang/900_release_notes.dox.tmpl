@@ -736,6 +736,11 @@
     \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
     @ref sqlutil_sandbox_connection_sql_text; issue #8977).
 
+    @par A Lent SqlUtil Table Is Not Changed Without the Database by Code That Does Not Own It
+    The \c sql_callback_executed option of the SqlUtil table methods (ex: \c getRenameSql()), also through the Table
+    wrapper and a Tables cache, and \c rename(), \c setInDb() and \c setTempScope() raise \c PERMISSION-DENIED for
+    the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
     @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
     The members that hold their table, database object or statement are \c private:internal; \c getTable() of
     AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of

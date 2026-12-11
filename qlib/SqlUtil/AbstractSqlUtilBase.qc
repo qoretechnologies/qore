@@ -745,19 +745,12 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         return sqlutil_caller_owns_object_connection(ds_owner, ds) || callerMayUseConnectionNotOwner();
     }
 
-    # returns True if code that does not own this object or its connection may use the connection: code that is
-    # neither restricted (also from database access) nor code of a tenant
+    # returns True if code that does not own this object or its connection may use the connection: code with access of
+    # its own to the application's data; sqlutil_caller_lacks_host_data_access() is True for restricted code, code that
+    # may not access a database and the code of a tenant (code that mixes the code of several tenants included, see
+    # sqlutil_caller_is_tenant())
     private:internal bool callerMayUseConnectionNotOwner() {
-        if (sqlutil_caller_lacks_host_data_access()) {
-            return False;
-        }
-        # a tenant: the code of a sandbox with an isolation domain; getCallerIsolationDomain() raises
-        # SANDBOX-ISOLATION-ERROR when the calling code mixes the code of several tenants, which may not use it either
-        try {
-            return !exists SandboxManager::getCallerIsolationDomain();
-        } catch (hash<ExceptionInfo> ex) {
-            return False;
-        }
+        return !sqlutil_caller_lacks_host_data_access();
     }
 
     #! Returns @ref True if the code that the library acts for may give SQL text to run on this object's connection

@@ -219,6 +219,9 @@ on_error table1.rollback();
 
 
     @section tablemapperv1_3_1 TableMapper v1.3.1
+    - the SQL statement of an @ref TableMapper::SqlStatementOutboundMapper "SqlStatementOutboundMapper" is SQL text of
+      the caller: code whose sandbox refuses SQL text, and a tenant on a connection that it was only lent, raise
+      \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - code whose sandbox refuses SQL text creates no object of a subclass of the module's table and statement
       mappers and their iterators that sandboxed code declares (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)

@@ -1877,6 +1877,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
       raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - the record creation methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider" also raise a
+      sandbox or security policy denial (such as \c DB-SANDBOX-ERROR) with its own code, not wrapped in
+      \c CREATE-RECORD-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - the \c TYPE-OPTION-ERROR of @ref DataProvider::AbstractDataProviderType::setOptions() "setOptions()" for an option
       of the wrong type now shows a plain value, as
@@ -1901,13 +1904,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DpqlSandboxDenialErrorCodes "DataProvider::DpqlSandboxDenialErrorCodes" so callers can
       detect and inspect this contract
       (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
-    - the record creation, update and delete methods of
+    - the record update and delete methods of
       @ref DataProvider::AbstractDataProvider "AbstractDataProvider" raise a sandbox or security policy denial (one
       of @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes" or a code that it describes,
-      such as \c TABLE-ACCESS-DENIED or \c DB-SANDBOX-ERROR) with its own code, not wrapped in
-      \c CREATE-RECORD-ERROR, \c UPDATE-RECORDS-ERROR or \c DELETE-RECORDS-ERROR
-      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      such as \c TABLE-ACCESS-DENIED) with its own code, not wrapped in \c UPDATE-RECORDS-ERROR or
+      \c DELETE-RECORDS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed a bug where resolving the connection of an app action with a connection scheme
       (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
       with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module
