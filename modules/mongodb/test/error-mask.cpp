@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -511,6 +512,11 @@ void maskedUris() {
         {"mongodb://h/?gssapiServiceName=s;tlsCertificateKeyFilePassword=se~ke", {"se~ke"}, {"mongodb://***"}},
         // a value with a ';' in the driver's parse (here percent-encoded) is not given either
         {"mongodb://h/?appName=x%3Bse~kf", {"se~kf"}, {"mongodb://***"}},
+        // a '\' in a host, the database or a value in the driver's parse (here percent-encoded), and a user name with
+        // a ':' (here percent-encoded): the URI is given as its scheme only, or the user name replaced
+        {"mongodb://h/?appName=a%5Cbq~w", {"bq~w"}, {"mongodb://***"}},
+        {"mongodb://h/d%5Cdq~v", {"dq~v"}, {"mongodb://***"}},
+        {"mongodb://us%3Axq~z@h/", {"xq~z"}, {"mongodb://***@h"}},
         {"mongodb://u@host/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
             "CANONICALIZE_HOST_NAME:true,SERVICE_REALM:realm", {},
             {"authmechanism=GSSAPI", "SERVICE_NAME:svc", "SERVICE_REALM:realm"}},
@@ -607,23 +613,32 @@ void captureLog(mongoc_log_level_t, const char*, const char* message, void*) {
     captured_logs.push_back(qore_mongo_mask_log_message(message));
 }
 
-// the texts that a client gives for a URI, created as MongoClient's constructor creates it: the mask of the text is
-// registered before the driver parses it, then the mask of the parse replaces it; the description of a parse error,
-// the driver's log messages while it parses the URI, and getUri()
-std::vector<std::string> clientTexts(const std::string& str, bool& parsed) {
+// frees a parsed URI
+struct ParsedUriDeleter {
+    void operator()(mongoc_uri_t* uri) const {
+        mongoc_uri_destroy(uri);
+    }
+};
+
+// the texts that a client gives for a URI, parsed as MongoClient's constructor parses it
+// (QoreMongoErrorMask::parseClientUri()): the description of the exception of a refused URI or of a parse error,
+// the driver's log messages while it parses the URI, and getUri(); accepted is set if the URI is accepted
+std::vector<std::string> clientTexts(const std::string& str, bool& accepted) {
     captured_logs.clear();
     std::vector<std::string> texts;
-    qore_mongo_error_mask_t mask = std::make_shared<const QoreMongoErrorMask>(str.c_str(), nullptr);
-    qore_mongo_register_error_mask(mask);
-    Uri uri(str);
-    parsed = uri.uri != nullptr;
-    if (!parsed) {
-        texts.push_back(describe(*mask, "failed to parse MongoDB URI", uri.error, true));
+    ExceptionSink xsink;
+    qore_mongo_error_mask_t mask;
+    std::unique_ptr<mongoc_uri_t, ParsedUriDeleter> uri(QoreMongoErrorMask::parseClientUri(str.c_str(), {}, mask,
+        &xsink));
+    accepted = uri != nullptr;
+    if (!accepted) {
+        require(static_cast<bool>(xsink), "a URI is neither accepted nor refused: " + str);
+        QoreStringDataHelper desc(xsink.getExceptionDesc());
+        texts.push_back(desc ? std::string(desc.c_str(), desc.size()) : std::string());
+        xsink.clear();
     } else {
-        qore_mongo_error_mask_t parsed_mask = std::make_shared<const QoreMongoErrorMask>(str.c_str(), uri.uri);
-        qore_mongo_register_error_mask(parsed_mask);
-        mask = parsed_mask;
-        texts.push_back(QoreMongoErrorMask::maskParsedUri(uri.uri));
+        require(!xsink && mask, "an accepted URI has an exception or no mask: " + str);
+        texts.push_back(QoreMongoErrorMask::maskParsedUri(uri.get()));
     }
     texts.insert(texts.end(), captured_logs.begin(), captured_logs.end());
     captured_logs.clear();
@@ -661,8 +676,8 @@ void unknownOptions() {
 
 // a password with a '/' and then a '?', '&' or '=' before the only '@': a 1.x driver reads no user information, and
 // the parts of the password as the database, option names and option values, which it gives in its errors and
-// warnings; such a URI is ambiguous, and no text of the driver is given for it: its parse error has a fixed text, and
-// every log message of the driver is replaced while its client exists
+// warnings; such an ambiguous URI is refused before the driver parses it, with a fixed text, and the driver logs
+// nothing about it
 void ambiguousClientTexts() {
     const char* uris[] = {
         "mongodb://u:1/x?ab~c1@127.0.0.1",
@@ -673,43 +688,24 @@ void ambiguousClientTexts() {
         "mongodb://u:1/x?appName=ab~c1&zz=y@127.0.0.1/",
         "mongodb://u:1/x?w=ab~c1@127.0.0.1",
         "mongodb://u:1/x?tls=ab~c1@127.0.0.1",
+        "mongodb://u:1234/?tlsCAFile=/etc/ab~c1@127.0.0.1",
+        "mongodb://127.0.0.1:1/?appName=a;ab~c1",
     };
     for (const char* str : uris) {
         require(QoreMongoErrorMask::isAmbiguousText(str), std::string("not ambiguous: ") + str);
-        bool parsed;
-        std::vector<std::string> texts = clientTexts(str, parsed);
-        for (const std::string& text : texts) {
-            for (const char* part : {"ab~c", "b~c1"}) {
-                require(!containsNoCase(text, part), std::string("a text of the client of \"") + str
-                    + "\" has a part of the password: \"" + text + "\"");
-            }
-        }
-        if (!parsed) {
-            require(texts[0].find("failed to parse MongoDB URI: " QORE_MONGO_AMBIGUOUS_URI " (domain ") == 0,
-                std::string("the parse error of \"") + str + "\" is not the fixed text: " + texts[0]);
-        } else {
-            require(texts[0] == "mongodb://***", std::string("getUri() of \"") + str + "\": " + texts[0]);
-        }
-        for (size_t i = 1; i < texts.size(); ++i) {
-            require(texts[i] == QORE_MONGO_AMBIGUOUS_LOG, std::string("a log message of the driver for \"") + str
-                + "\" is not the fixed text: " + texts[i]);
-        }
+        bool accepted;
+        std::vector<std::string> texts = clientTexts(str, accepted);
+        require(!accepted, std::string("an ambiguous URI is accepted: ") + str);
+        require(texts.size() == 1 && texts[0] == QORE_MONGO_REFUSED_URI, std::string("the refusal of \"") + str
+            + "\" is not the fixed text alone: " + texts[0]);
     }
-    // a later error of a client with an ambiguous URI: the driver's text is not given
+    // a mask of an ambiguous URI (which no client has) gives no text of the driver in an error
     Uri uri("mongodb://u:1/x?appName=ab~c1&zz=y@127.0.0.1/");
     QoreMongoErrorMask mask("mongodb://u:1/x?appName=ab~c1&zz=y@127.0.0.1/", uri.uri);
     require(mask.isAmbiguous(), "the mask of an ambiguous URI is not ambiguous");
     std::string desc = describe(mask, "ping failed", makeError("server error with ab~c1", 3, 4), false);
     require(desc == "ping failed: " QORE_MONGO_AMBIGUOUS_URI " (domain 3, code 4)",
         "a later error of an ambiguous client: " + desc);
-    // the driver's log while such a client exists, and after
-    qore_mongo_error_mask_t amask = std::make_shared<const QoreMongoErrorMask>("mongodb://u:1/x?zz@h", nullptr);
-    qore_mongo_register_error_mask(amask);
-    require(qore_mongo_mask_log_message("any message") == QORE_MONGO_AMBIGUOUS_LOG,
-        "a log message while a client with an ambiguous URI exists");
-    amask.reset();
-    require(qore_mongo_mask_log_message("any message") == "any message",
-        "a log message after the client with an ambiguous URI is gone");
     // the rules
     const std::pair<const char*, bool> rules[] = {
         {"mongodb://u:p@h/", false}, {"mongodb://h/?appName=a", false}, {"mongodb://u:p@a@h/", true},
@@ -720,6 +716,104 @@ void ambiguousClientTexts() {
     for (const auto& r : rules) {
         require(QoreMongoErrorMask::isAmbiguousText(r.first) == r.second, std::string("ambiguity of ") + r.first);
     }
+}
+
+// the driver's log messages about one client (in a QoreMongoLogScope of its mask, as the module calls the driver for
+// it) are masked with that client's credentials only: another client's password cannot change them; a message
+// outside a scope is masked with the credentials of every client, and its client's mask masks its structured log
+// entries (QoreMongoErrorMask::maskLog())
+void clientLogScopes() {
+    std::string tenant_str = "mongodb://u:Unsupported@127.0.0.1:1/";
+    std::string host_str = "mongodb://u:ho~st9@127.0.0.1:1/?zzhostopt=1";
+    Uri tenant_uri(tenant_str), host_uri(host_str);
+    require(tenant_uri.uri && host_uri.uri, "the URIs do not parse");
+    qore_mongo_error_mask_t tenant = std::make_shared<const QoreMongoErrorMask>(tenant_str.c_str(), tenant_uri.uri);
+    qore_mongo_error_mask_t host = std::make_shared<const QoreMongoErrorMask>(host_str.c_str(), host_uri.uri);
+    qore_mongo_register_error_mask(tenant);
+    qore_mongo_register_error_mask(host);
+    std::string message = "Unsupported URI option \"zzhostopt\" ho~st9";
+    {
+        QoreMongoLogScope scope(host.get());
+        std::string masked = qore_mongo_mask_log_message(message);
+        require(masked == "Unsupported URI option \"***\" ***", "a message about one client is masked with "
+            "another's credentials: " + masked);
+        {
+            // scopes nest
+            QoreMongoLogScope inner(tenant.get());
+            masked = qore_mongo_mask_log_message(message);
+            require(masked == "*** URI option \"zzhostopt\" ho~st9", "a message in a nested scope: " + masked);
+        }
+        masked = qore_mongo_mask_log_message(message);
+        require(masked == "Unsupported URI option \"***\" ***", "the scope is not restored: " + masked);
+    }
+    // a client's credential that contains another of its credentials is masked whole in a message about it
+    {
+        std::string inner = "in~ner7";
+        std::string outer = "pre" + inner + "post~x9~";
+        std::string str = "mongodb://u:" + inner + "@127.0.0.1:1/?tlsCertificateKeyFilePassword=" + outer;
+        Uri uri(str);
+        require(uri.uri != nullptr, "the URI does not parse");
+        QoreMongoErrorMask nested(str.c_str(), uri.uri);
+        QoreMongoLogScope scope(&nested);
+        std::string masked = qore_mongo_mask_log_message("x " + outer + " y " + inner + " z");
+        require(masked == "x *** y *** z", "nested credentials of a client: " + masked);
+    }
+    // outside a scope: every client's credentials
+    std::string masked = qore_mongo_mask_log_message(message);
+    require(masked == "*** URI option \"***\" ***", "a message outside a scope: " + masked);
+    // a structured log entry's text, with its client's mask
+    masked = host->maskLog(message);
+    require(masked == "Unsupported URI option \"***\" ***", "a structured log text of a client: " + masked);
+    masked = tenant->maskLog(message);
+    require(masked == "*** URI option \"zzhostopt\" ho~st9", "a structured log text of another client: " + masked);
+    // the warnings that the driver logs while it parses a client's URI are masked with that URI's mask only
+    captured_logs.clear();
+    bool accepted;
+    std::vector<std::string> texts = clientTexts("mongodb://127.0.0.1:1/?Unsupported=1&zzother=1", accepted);
+    require(accepted, "a URI with unknown options is refused");
+    bool warned = false;
+    for (size_t i = 1; i < texts.size(); ++i) {
+        // the tenant's password does not mask the driver's own words; the unknown options are masked
+        if (texts[i].find("URI option") != std::string::npos) {
+            warned = true;
+            require(texts[i].find("zzother") == std::string::npos, "an unknown option is not masked: " + texts[i]);
+        }
+    }
+    require(warned || texts.size() == 1, "no warning of the unknown options was checked");
+}
+
+// a URI with a host that a sandbox of the calling program does not allow is refused (NETWORK-ACCESS-DENIED, a
+// fixed text) before the client's mask is registered: code that may not connect anywhere registers no mask, which
+// would mask the driver's log messages that no client's scope gives
+void sandboxedHosts() {
+    QoreSandboxManager* deny = new QoreSandboxManager();
+    deny->network().setDefaultPolicy(false);
+    QoreSandboxManager* allow = new QoreSandboxManager();
+    allow->network().setDefaultPolicy(true);
+    for (const char* str : {"mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/",
+            "mongodb://u:e@[::1]:1/", "mongodb://u:e@127.0.0.1:1,db.example.invalid:2/"}) {
+        size_t before = qore_mongo_registered_mask_count();
+        ExceptionSink xsink;
+        qore_mongo_error_mask_t mask;
+        std::unique_ptr<mongoc_uri_t, ParsedUriDeleter> uri(QoreMongoErrorMask::parseClientUri(str, {nullptr, deny},
+            mask, &xsink));
+        require(!uri && !mask, std::string("a URI with a denied host is accepted: ") + str);
+        QoreStringDataHelper err(xsink.getExceptionErr());
+        QoreStringDataHelper desc(xsink.getExceptionDesc());
+        require(err && std::string(err.c_str(), err.size()) == "NETWORK-ACCESS-DENIED" && desc
+            && std::string(desc.c_str(), desc.size()) == QORE_MONGO_DENIED_HOST,
+            std::string("the refusal of a denied host is not the fixed text: ") + str);
+        xsink.clear();
+        require(qore_mongo_registered_mask_count() == before, std::string("a mask is registered for a denied host: ")
+            + str);
+        // an allowed host: the mask is registered
+        std::unique_ptr<mongoc_uri_t, ParsedUriDeleter> allowed(QoreMongoErrorMask::parseClientUri(str, {allow},
+            mask, &xsink));
+        require(allowed && mask && !xsink, std::string("a URI with an allowed host is refused: ") + str);
+        require(qore_mongo_registered_mask_count() == before + 1, std::string("no mask is registered: ") + str);
+    }
+    deny->deref(nullptr);
+    allow->deref(nullptr);
 }
 
 // a deterministic corpus of URIs built from atoms and the separators and escapes that the driver reads specially; the
@@ -787,7 +881,7 @@ void maskedUriCorpus() {
         {"gssapiServiceName=svc,AWS_SESSION_TOKEN:", true},
         {"authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:", true}};
     const std::vector<std::string> suffixes = {"", "&appName=a@b", "&appName=pub-name"};
-    size_t parsed = 0, total = 0;
+    size_t accepted = 0, refused = 0, total = 0;
     for (const std::string& prefix : prefixes) {
         for (const auto& option : options) {
             for (const CorpusValue& value : values) {
@@ -797,14 +891,20 @@ void maskedUriCorpus() {
                     std::string str = prefix + (prefix.back() == '&' || prefix.back() == '?' ? "" : "?") + option.first
                         + value.value + suffix;
                     ++total;
-                    // getUri(), the description of a parse error and the driver's log messages while it parses
-                    bool is_parsed;
-                    std::vector<std::string> texts = clientTexts(str, is_parsed);
-                    if (!is_parsed) {
+                    // getUri(), the description of the exception of a refused URI or of a parse error, and the
+                    // driver's log messages while it parses; an ambiguous URI is refused with the fixed text alone
+                    bool is_accepted;
+                    std::vector<std::string> texts = clientTexts(str, is_accepted);
+                    if (!is_accepted) {
                         require(QoreMongoErrorMask::maskUri(str) == "mongodb://***",
-                            "the mask of an unparsed URI is not its scheme only: " + str);
+                            "the mask of a URI that a client does not accept is not its scheme only: " + str);
                     } else {
-                        ++parsed;
+                        ++accepted;
+                    }
+                    if (QoreMongoErrorMask::isAmbiguousText(str.c_str())) {
+                        ++refused;
+                        require(!is_accepted && texts.size() == 1 && texts[0] == QORE_MONGO_REFUSED_URI,
+                            "an ambiguous URI of the corpus is not refused with the fixed text alone: " + str);
                     }
                     for (const std::string& text : texts) {
                         for (const std::string& atom : atoms) {
@@ -818,9 +918,12 @@ void maskedUriCorpus() {
             }
         }
     }
-    require(parsed > total / 4, "too few URIs of the corpus were parsed: " + std::to_string(parsed) + " of "
+    // most URIs of the corpus are ambiguous (a password with separators, an '@' in an option value), or refused by
+    // the driver; a driver that parses none would test nothing
+    require(accepted > total / 50, "too few URIs of the corpus were accepted: " + std::to_string(accepted) + " of "
         + std::to_string(total));
-    std::printf("corpus: %zu URIs, %zu parsed by libmongoc %s\n", total, parsed, mongoc_get_version());
+    std::printf("corpus: %zu URIs, %zu accepted, %zu refused as ambiguous, with libmongoc %s\n", total, accepted,
+        refused, mongoc_get_version());
 }
 
 // the mask of a URI that is not parsed yet (for the driver's warnings while it parses it) has the credentials as the
@@ -925,6 +1028,8 @@ int main() {
         maskedUris();
         maskedUriCorpus();
         ambiguousClientTexts();
+        clientLogScopes();
+        sandboxedHosts();
         unknownOptions();
         unparsedCredentials();
         parsedCredentials();

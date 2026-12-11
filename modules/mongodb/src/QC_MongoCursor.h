@@ -56,6 +56,7 @@ public:
     //! Destructor
     DLLLOCAL virtual ~QoreMongoCursor() {
         if (cursor) {
+            QoreMongoLogScope log_scope(mask.get());
             mongoc_cursor_destroy(cursor);
         }
     }
@@ -77,6 +78,7 @@ public:
     //! Close the cursor
     DLLLOCAL void close() {
         if (cursor) {
+            QoreMongoLogScope log_scope(mask.get());
             mongoc_cursor_destroy(cursor);
             cursor = nullptr;
         }

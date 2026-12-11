@@ -324,6 +324,13 @@ RUN_TESTS_ARGS=""
 if [ "${QORE_CI_RUN_TESTS_VERBOSE:-}" = "1" ]; then
     RUN_TESTS_ARGS="-v"
 fi
+# the C++ tests of the mongodb module, with its URI corpus against the libmongoc of the image, as the RPM specs'
+# %check runs them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944)
+qore_ci_suite "mongodb module C++ tests" gosu qore:qore env \
+    QORE_TEST_DIRS="${QORE_TEST_DIRS:-}" \
+    CI_NODE_INDEX="${CI_NODE_INDEX:-}" \
+    LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH:-}" \
+    "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build" "${MAKE_JOBS:-4}"
 # the root helper through which run_tests.sh captures the native call stacks of the processes of a test that exceeds
 # its time limit (see ci-stack-capture.sh): the tests run as qore, whose debugger yama's ptrace_scope may not let attach
 . "${QORE_SRC_DIR}/test/docker_test/ci-stack-capture.sh"

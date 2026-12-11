@@ -202,6 +202,14 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         #! a client is destroyed before its server stops: the driver ends its sessions then, and waits for the reply
         const Timeouts = "serverSelectionTimeoutMS=3000&connectTimeoutMS=3000&socketTimeoutMS=3000";
 
+        #! the description of the exception of the MongoClient constructor for a URI with a host that the sandbox
+        #! does not allow
+        const DeniedHostDesc = "the sandbox of the calling program does not allow a host of the MongoDB URI";
+
+        #! the description of the exception of the MongoClient constructor for an ambiguous URI
+        const RefusedDesc = "the MongoDB URI is refused: the user information of the URI is ambiguous; "
+            "percent-encode '@', '/', '?', ',' and ';' in user names and passwords";
+
         #! the code of a child process: a client of the URI in MASK_TEST_URI (and one of MASK_TEST_URI2 if it is set)
         #! pings the server; the driver logs the failure of the end of the sessions of each when it is destroyed
         const PingCode = "list<MongoClient> clients = map new MongoClient($1), (ENV.MASK_TEST_URI, "
@@ -246,12 +254,13 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         addTestCase("the driver's log messages give no credential", \logMessageTest());
         addTestCase("a credential that the driver's cut leaves partly in a text is masked", \cutTextTest());
         addTestCase("the driver's structured log gives no credential", \structuredLogTest());
-        addTestCase("a credential that contains another client's is masked whole in log messages",
-            \nestedCredentialLogTest());
         addTestCase("a credential escaped in the structured log's JSON text is masked", \jsonEscapedLogTest());
         addTestCase("the values of public mechanism properties are not masked", \publicPropertyLogTest());
         addTestCase("getUri() gives no credential", \getUriTest());
-        addTestCase("a client of an ambiguous URI gives no text of the driver", \ambiguousUriTest());
+        addTestCase("an ambiguous URI is refused with no text of the driver", \ambiguousUriTest());
+        addTestCase("the TLS file of an ambiguous URI is not checked", \ambiguousTlsFileTest());
+        addTestCase("a client's log messages are masked with its own credentials only", \clientLogIsolationTest());
+        addTestCase("code whose sandbox allows no host cannot create a client", \deniedHostTest());
         addTestCase("driver versions are compared by their numbers", \versionTest());
         set_return_value(main());
     }
@@ -340,9 +349,12 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
     }
 
     #! the output of a child process that runs the code of \a code with the given environment (stdout and stderr)
-    /** The child runs with the interpreter options of this process (its execution mode, --enable-debug)
+    /** The child runs with the interpreter options of this process (its execution mode, --enable-debug); its exit
+        status must be \a expected_status (every child of this test ends normally: a crash of a child, which would
+        not change its output, fails the test).  The child writes no core file: it holds the test's credentials (the
+        sentinel), which a core file left behind would keep; a crash is reported by the exit status.
     */
-    private string runChild(string code, hash<string, string> env) {
+    private string runChild(string code, hash<string, string> env, int expected_status = 0) {
         TmpDir tmp();
         string script = tmp.path + DirSep + "client.q";
         File f();
@@ -352,8 +364,43 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         string env_str = foldl $1 + " " + $2, (map sprintf("%s='%s'", $1.key, $1.value), env.pairIterator());
         string opts = foldl $1 + " " + $2, (map sprintf("'%s'", $1),
             TestInterpreter::interpreter_options(get_script_path()));
-        return backquote(sprintf("%s '%s' %s '%s' 2>&1", env_str, TestInterpreter::qore_interpreter(), opts ?? "",
-            script));
+        int status;
+        string out = backquote(sprintf("ulimit -c 0; %s '%s' %s '%s' 2>&1", env_str,
+            TestInterpreter::qore_interpreter(), opts ?? "", script), \status);
+        # the output is not given in the message, as it could have the sentinel
+        assertEq(expected_status, status, "the exit status of a child process");
+        return out;
+    }
+
+    #! if the driver writes past the end of a text that it cuts in a base64 (binary) value of a structured log entry:
+    #! libmongoc 1.30.0 to 1.30.8 and 2.0.0 to 2.5.1 (fixed in 1.30.9 and 2.5.2, NEWS: "Fix possible unsafe
+    #! truncation when logging base64"): mcommon_string_append_base64_encode() copies the whole last base64 unit (4
+    #! characters) where only the 1 to 3 that fit are kept, past the buffer that it grew to the cut's length
+    private static bool driverCutsBase64Unsafely() {
+        return (driverVersionAtLeast(1, 30, 0) && !driverVersionAtLeast(1, 30, 9))
+            || (driverVersionAtLeast(2, 0, 0) && !driverVersionAtLeast(2, 5, 2));
+    }
+
+    #! the ranges of the lengths that cut a document of the structured log in a base64 value: for each document that
+    #! the output's entries give as JSON text (the "command" and "reply" of command entries), each (start, end) of the
+    #! base64 text of a binary value in it, which a cut at a length between them (exclusive) is in
+    private static list<list<int>> base64CutRanges(string out) {
+        list<list<int>> rv = ();
+        foreach string doc in (out =~ x/"(?:command|reply)" : "((?:[^"\\]|\\.)*)"/g) {
+            # the document's JSON text as the driver made it: the entry's JSON escapes its quotes and backslashes
+            doc = regex_subst(doc, "\\\\(.)", "$1", RE_Global);
+            int pos = 0;
+            while ((pos = doc.find("\"base64\" : \"", pos)) >= 0) {
+                int start = pos + 12;
+                int end = doc.find("\"", start);
+                if (end < 0) {
+                    break;
+                }
+                push rv, (start, end);
+                pos = end;
+            }
+        }
+        return rv;
     }
 
     #! returns the length that the driver cuts its error texts to, measured with a client without credentials, which
@@ -596,8 +643,30 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         # "...": the reply, with the credential in a note, is cut at each character of the credential
         server.setNote(key);
         on_exit server.setNote();
+        # with a driver that writes past a text that it cuts in a base64 value (driverCutsBase64Unsafely()), the
+        # lengths that cut a logged document there are not used: the driver's own handler of its structured log would
+        # crash as well
+        list<list<int>> unsafe_cuts = ();
+        if (driverCutsBase64Unsafely()) {
+            out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug",
+                "MONGODB_LOG_MAX_DOCUMENT_LENGTH": "unlimited"});
+            unsafe_cuts = base64CutRanges(out);
+            assertTrue(unsafe_cuts.size() > 0, "no logged document has a binary value");
+        }
         int shortened;
-        for (int len = 10; len <= 70; ++len) {
+        int skipped = 0;
+        for (int len = 10; len <= 75; ++len) {
+            bool unsafe = False;
+            foreach list<int> range in (unsafe_cuts) {
+                if (len > range[0] && len < range[1]) {
+                    unsafe = True;
+                    break;
+                }
+            }
+            if (unsafe) {
+                ++skipped;
+                continue;
+            }
             string label = sprintf("a reply shortened to %d characters", len);
             out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug",
                 "MONGODB_LOG_MAX_DOCUMENT_LENGTH": len.toString()});
@@ -608,19 +677,8 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             }
         }
         assertGt(0, shortened, "no shortened reply was masked before its \"...\"");
-    }
-
-    #! two clients, the credential of one containing the other's: the log messages give no part of either
-    nestedCredentialLogTest() {
-        string a = sentinel + "a";
-        string b = "pre" + a + "post~x9~";
-        ErrorMongoServer server(serverText((b,)));
-        on_exit server.stop();
-        string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, a), "MASK_TEST_URI2": keyUri(server, b)});
-        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
-        assertTrue(out =~ /endSessions/, "the driver logged no failure");
-        assertFalse(hasPart(out, b), "a log message has a part of the outer credential");
-        assertFalse(leaks(out), "a log message has a part of the sentinel");
+        # the lengths that are not used are those of the base64 values only
+        assertLt(66 / 2, skipped, "most lengths are not used");
     }
 
     #! the structured log gives replies as JSON text, in which a quote and a backslash of a credential are escaped
@@ -648,15 +706,15 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         assertFalse(leaks(out), "a structured log entry has a part of the sentinel");
     }
 
-    #! the values of the authMechanismProperties properties that never carry secrets are given in log messages, which
-    #! are masked with the credentials of every client
+    #! the values of the authMechanismProperties properties that never carry secrets are given in log messages: no
+    #! client's mask replaces them (a client's log messages are masked with its own credentials only, and the other
+    #! clients' do not change them)
     publicPropertyLogTest() {
         string key = sentinel + "k";
         string svc = "pubsvc" + (rand() % 1000000);
         string realm = "pubrealm" + (rand() % 1000000);
         string token = sentinel + "t";
-        # the server's text has the session token of the other client too, which its mask replaces
-        ErrorMongoServer server(serverText((key, token)) + sprintf(" service %s realm %s", svc, realm));
+        ErrorMongoServer server(serverText((key,)) + sprintf(" service %s realm %s", svc, realm));
         on_exit server.stop();
         # a GSSAPI client with public properties and a MONGODB-AWS client with a session token exist (they never
         # connect) while the driver logs the failure of the end of the sessions of a client of the server
@@ -728,6 +786,11 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 ("mongodb://***",),
             # a value with a ';' in the driver's parse (here percent-encoded) is not given either
             sprintf("mongodb://127.0.0.1/?appName=x%%3B%s", key): ("mongodb://***",),
+            # a '\' in a value or the database in the driver's parse (here percent-encoded), and a user name with a
+            # ':' (here percent-encoded): the URI is given as its scheme only, or the user name replaced
+            sprintf("mongodb://127.0.0.1/?appName=x%%5C%s", key): ("mongodb://***",),
+            sprintf("mongodb://127.0.0.1/d%%5C%s", key): ("mongodb://***",),
+            sprintf("mongodb://us%%3A%s@127.0.0.1/", key): ("mongodb://***@127.0.0.1",),
             # an option value with '@' and no user information: the driver may have ended a user information there, so
             # the URI is given as its scheme only
             sprintf("mongodb://127.0.0.1/?appName=a@b&authMechanismProperties=AWS_SESSION_TOKEN:%s", token):
@@ -802,20 +865,26 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             # the label never gives the sentinel
             string label = replace(i.key, sentinel, "<S>");
             MongoClient client;
+            bool is_ambiguous = ambiguous(i.key);
             try {
                 client = new MongoClient(i.key);
             } catch (hash<ExceptionInfo> ex) {
-                # only the URI without a '/' before its options, and only by a driver before 1.28.0, a URI with a
-                # '&' or '\' in its mechanism properties or options, or with an '@' in an option value and no user
-                # information, by a driver from 2.0.0 on, and a URI with more than one '@' or with a '/', '?' or ','
-                # before its '@', may be refused, with no part of the credential
-                assertTrue((i.key =~ /@127\.0\.0\.1\?appName=a$/ && !driverVersionAtLeast(1, 28, 0))
-                    || (i.key =~ /(%26|%5C|\\|appName=a@b)/ && driverVersionAtLeast(2, 0, 0))
-                    || i.key =~ /@.*@/ || i.key =~ /^mongodb:\/\/[^@]*[\/?,][^@]*@/ || i.key =~ /;/,
-                    "a URI is refused: " + label);
                 assertFalse(leaks(ex.desc), "the refusal gives a part of the sentinel: " + label);
+                # an ambiguous URI is refused with the fixed text (the C++ test checks its masked form)
+                if (is_ambiguous) {
+                    assertTrue(ex.err == "MONGODB-CLIENT-ERROR" && ex.desc == RefusedDesc,
+                        "an ambiguous URI is not refused with the fixed text: " + label);
+                    continue;
+                }
+                # only the URI without a '/' before its options, and only by a driver before 1.28.0, a URI with a
+                # '&' or '\' in its mechanism properties or options by a driver from 2.0.0 on, and a URI with a '\'
+                # in its database (libmongoc 1.26.0), may be refused by the driver, with no part of the credential
+                assertTrue((i.key =~ /@127\.0\.0\.1\?appName=a$/ && !driverVersionAtLeast(1, 28, 0))
+                    || (i.key =~ /(%26|%5C|\\)/ && driverVersionAtLeast(2, 0, 0)) || i.key =~ /\/d%5C/,
+                    "a URI is refused: " + label);
                 continue;
             }
+            assertFalse(is_ambiguous, "an ambiguous URI is accepted: " + label);
             string uri = client.getUri();
             assertFalse(leaks(uri), "getUri() gives a part of the sentinel: " + label);
             foreach string part in (i.value) {
@@ -824,10 +893,28 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         }
     }
 
+    #! if a URI is ambiguous, as the module's rules (a), (d) and (e) read it: more than one '@', a '/', '?' or ','
+    #! between "://" and the first '@', or a ';'
+    private static bool ambiguous(string uri) {
+        if (uri.find(";") >= 0) {
+            return True;
+        }
+        int at = uri.find("@");
+        if (at < 0) {
+            return False;
+        }
+        if (uri.find("@", at + 1) >= 0) {
+            return True;
+        }
+        int start = uri.find("://");
+        start = (start >= 0 && start < at) ? start + 3 : 0;
+        return exists (uri.substr(start, at - start) =~ x/([\/?,])/)[0];
+    }
+
     #! a password with a '/' and then a '?', '&' or '=' before the only '@': a driver before 2.0.0 reads no user
     #! information, and the parts of the password as the database, option names and option values, which it gives in
-    #! its errors and warnings; for such an ambiguous URI, the client gives no text of the driver: its parse error
-    #! has a fixed text, and the driver's log messages are replaced while it exists (stdout and stderr of a child)
+    #! its errors and warnings; such an ambiguous URI is refused before the driver parses it, with a fixed text, and
+    #! the driver logs nothing about it (stdout and stderr of a child)
     ambiguousUriTest() {
         list<string> tmpls = (
             "mongodb://u:1/x?<S>@127.0.0.1",
@@ -836,9 +923,11 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             "mongodb://u:1/x?compressors=<S>@127.0.0.1",
             "mongodb://u:1/x?readPreferenceTags=<S>@127.0.0.1",
             "mongodb://u:1/x?appName=<S>&zz=y@127.0.0.1/",
+            "mongodb://127.0.0.1:1/?appName=a;<S>",
         );
         foreach string tmpl in (tmpls) {
             string uri = withSentinel(tmpl);
+            assertTrue(ambiguous(uri), tmpl + ": not ambiguous");
             string out = runChild("try {\n"
                 "    MongoClient client(ENV.MASK_TEST_URI);\n"
                 "    stdout.printf(\"URI %s\\n\", client.getUri());\n"
@@ -846,46 +935,95 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 "    stdout.printf(\"ERR %s: %s\\n\", ex.err, ex.desc);\n"
                 "}\n", {"MASK_TEST_URI": uri});
             assertFalse(leaks(out), tmpl + ": the client's output has a part of the sentinel");
-            if (out =~ /^ERR /m) {
-                assertTrue(out =~ /^ERR MONGODB-CLIENT-ERROR: failed to parse MongoDB URI: the user information /m
-                    && out =~ /of the URI is ambiguous; percent-encode .* \(domain [0-9]+, code [0-9]+\)$/m,
-                    tmpl + ": the parse error is not the fixed text");
-            } else {
-                assertTrue(out =~ /^URI mongodb:\/\/\*\*\*$/m, tmpl + ": getUri() is not the scheme only");
-            }
-            # every log line of the driver is the fixed text
-            foreach string line in (out.split("\n")) {
-                if (line =~ /mongoc/i) {
-                    assertTrue(line =~ /a message of the MongoDB driver is not shown/,
-                        tmpl + ": a log message of the driver is given");
-                }
-            }
+            assertEq("ERR MONGODB-CLIENT-ERROR: " + RefusedDesc, trim(out), tmpl + ": the refusal is not the fixed "
+                "text alone, or the driver logged");
         }
+    }
 
-        # the driver's structured log (libmongoc 1.30.0 and later): while a client with an ambiguous URI exists, an
-        # entry gives its level, its component and the fixed text only, no field (a number, such as a port that a
-        # driver read from a part of the password, included): "4711" is such a part here
+    #! S2: a TLS file of an ambiguous URI (which a driver before 2.0.0 reads from a part of the password) is never
+    #! checked against the sandbox, whose error would give its path: the URI is refused before
+    ambiguousTlsFileTest() {
+        string code = "*hash<ExceptionInfo> sub make_client(string uri) {\n"
+            "    try {\n"
+            "        MongoClient client(uri);\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex;\n"
+            "    }\n"
+            "}\n";
+        Program pgm(PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.parse("%requires mongodb\n" + code, "ambiguous_tls_file_test");
+        TmpDir root();
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(root.path);
+        sm.addNetworkAllowedHost("127.0.0.1");
+        pgm.setSandboxManager(sm);
+        string uri = withSentinel("mongodb://u:1234/?tlsCAFile=/etc/<S>@127.0.0.1");
+        assertTrue(ambiguous(uri), "the URI is not ambiguous");
+        *hash<ExceptionInfo> ex = pgm.callFunction("make_client", uri);
+        assertEq("MONGODB-CLIENT-ERROR", ex.err, "the client of an ambiguous URI with a TLS file is not refused");
+        assertTrue(ex.desc == RefusedDesc, "the refusal is not the fixed text");
+        assertFalse(leaks(ex.desc), "the refusal has a part of the sentinel");
+        assertFalse(leaks(sprintf("%y", ex.arg)), "the refusal's argument has a part of the sentinel");
+    }
+
+    #! code whose sandbox allows no host cannot create a client (a fixed error), and so registers no mask that would
+    #! mask the driver's log messages
+    deniedHostTest() {
+        string code = "*hash<ExceptionInfo> sub make_client(string uri) {\n"
+            "    try {\n"
+            "        MongoClient client(uri);\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex;\n"
+            "    }\n"
+            "}\n";
+        Program pgm(PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.parse("%requires mongodb\n" + code, "denied_host_test");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        pgm.setSandboxManager(sm);
+        foreach string uri in ("mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/") {
+            *hash<ExceptionInfo> ex = pgm.callFunction("make_client", uri);
+            assertEq("NETWORK-ACCESS-DENIED", ex.err, uri + ": a client of a denied host is created");
+            assertEq(DeniedHostDesc, ex.desc, uri + ": the refusal is not the fixed text");
+        }
+    }
+
+    #! S1: the driver's log messages about one client are masked with its own credentials only: another client's
+    #! password does not change them (a client that exists while another one is created and used)
+    clientLogIsolationTest() {
+        # a warning that the driver logs while it parses a URI with an unknown option
+        string code = "MongoClient tenant(\"mongodb://u:Unsupported@127.0.0.1:1/\");\n"
+            "MongoClient host(\"mongodb://127.0.0.1:1/?zzhostopt=1\");\n"
+            "stdout.printf(\"CREATED\\n\");\n";
+        string out = runChild(code, {"MASK_TEST_NONE": "1"});
+        assertTrue(out =~ /CREATED/, "the clients were not created");
+        assertTrue(out =~ /Unsupported URI option/, "another client's password masks a warning about a client");
+        assertFalse(out =~ /zzhostopt/, "a client's unknown option is not masked");
+
+        # a one-letter password of another client masks nothing of a client's warning
+        code = "MongoClient tenant(\"mongodb://u:e@127.0.0.1:1/\");\n"
+            "MongoClient host(\"mongodb://127.0.0.1:1/?replicaSet=a&replicaSet=b\");\n"
+            "stdout.printf(\"CREATED\\n\");\n";
+        out = runChild(code, {"MASK_TEST_NONE": "1"});
+        assertTrue(out =~ /CREATED/, "the clients were not created");
+        assertTrue(out =~ /Overwriting previously provided value/,
+            "a one-letter password of another client masks a warning about a client");
+
+        # the structured log (libmongoc 1.30.0 and later): the entries of a client are masked with its own
+        # credentials only
         if (hasStructuredLog()) {
             string key = sentinel + "k";
             ErrorMongoServer server(serverText((key,)));
             on_exit server.stop();
-            string uri = sprintf("mongodb://u:4711,%s@127.0.0.1:%d/?%s&tls=false", sentinel, server.getPort(),
-                Timeouts);
-            string out = runChild(PingCode, {"MASK_TEST_URI": uri, "MONGODB_LOG_ALL": "debug"});
-            assertFalse(leaks(out), "the structured log of an ambiguous client has a part of the sentinel");
-            string fixed_entry = "{ \"message\" : \"(a message of the MongoDB driver is not shown: the user "
-                "information of a client's URI is ambiguous)\" }";
-            int entries = 0;
-            foreach string line in (out.split("\n")) {
-                # the first entry of a client is written by the driver itself, before the client has the module's
-                # handler; it has no values of the URI
-                if (line =~ /^MONGODB_LOG / && line !~ /Client created/) {
-                    ++entries;
-                    assertTrue((line =~ x/^MONGODB_LOG [A-Za-z]+ [A-Za-z]+ (.*)$/)[0] == fixed_entry,
-                        "a structured log entry of an ambiguous client has a field");
-                }
-            }
-            assertGt(0, entries, "the driver wrote no structured log entry");
+            # the other client has no server (nothing listens on port 1), so that no reply of the server, which has
+            # the key, is logged for it
+            string tenant_uri = sprintf("mongodb://u:Command@127.0.0.1:1/?%s&tls=false", Timeouts);
+            out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MASK_TEST_URI2": tenant_uri,
+                "MONGODB_LOG_COMMAND": "debug"});
+            assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+            assertTrue(out =~ /^MONGODB_LOG [A-Za-z]+ command \{.*Command failed/m,
+                "another client's password masks a structured log entry of a client");
+            assertFalse(leaks(out), "a structured log entry has a part of the sentinel");
         }
     }
 

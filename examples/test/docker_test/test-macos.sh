@@ -323,6 +323,10 @@ export QORE_TEST_JOBS
 . ./test/docker_test/ci-resource-report.sh
 qore_ci_resource_report "before the tests"
 
+# the C++ tests of the mongodb module, with its URI corpus against the libmongoc of the machine, as the RPM specs'
+# %check runs them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944)
+qore_ci_suite "mongodb module C++ tests" ./test/docker_test/run-mongodb-cpp-tests.sh "${BUILD_DIR}" "${MAKE_JOBS}"
+
 # Run the test suite (QORE_TEST_OPTS is read from the environment by run_tests.sh)
 qore_ci_suite "Qore tests (run_tests.sh)" ./run_tests.sh
 qore_ci_resource_report "after the tests"

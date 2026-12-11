@@ -31,6 +31,8 @@
 // CID_MONGODATABASE and QC_MONGODATABASE are defined in QC_MongoDatabase.cpp (generated from .qpp)
 
 QoreHashNode* QoreMongoDatabase::runCommand(const QoreHashNode* command, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!database) {
         xsink->raiseException("MONGODB-DATABASE-ERROR", "database not initialized");
         return nullptr;
