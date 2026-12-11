@@ -12,8 +12,8 @@
 # of the object or of its connection still changes it.  The other checks of this round: a driver's database class whose
 # getTableImpl() leaves out "datasource_of" gives no table that is the borrower's (qore#8977), hasColumn() is forwarded
 # by the Table wrapper, the private helpers that give a statement or rename the object are private:internal, and a
-# method call reference that call_function() runs gives a borrower no connection (expected once qore#9172 is fixed;
-# skipped while it is present).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# method call reference that call_function() runs gives a borrower no connection (qore#9172).  Runs on SQLite, and on
+# PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -105,7 +105,7 @@ hash<string, auto> sub retarget(object t) {
 }
 
 # the changes through a call reference that call_function() runs (not through the frame of the caller)
-# (the methods that take SQL text are refused by a check that qore#9172 bypasses: the change is refused all the same)
+# (the methods that take SQL text are also refused by the check of SQL text, which qore#9172 bypassed before its fix)
 hash<string, string> sub call_function_changes(AbstractTable t, AbstractTable tmpl) {
     hash<auto> o = opt();
     return {
@@ -275,9 +275,9 @@ hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref,
         Tables tc();
         tc.add("t_data", (new Table(own, "t_data")).getTable());
         tc.add("t_ref", lent_ref);
-        # the description objects of a lent table are refused to the calling code, except through call_function()
-        # while qore#9172 is not fixed; the lent table then refuses the name of the target of its constraint, so the
-        # constraint does not become a source constraint in the cache, which the drop would remove from t_ref
+        # the description objects of a lent table are refused to the calling code, also through call_function()
+        # (qore#9172): the constraint does not become a source constraint in the cache, which the drop would remove
+        # from t_ref (the cache check itself is the route of cache_drop_all())
         call_function(\lent_ref.getForeignConstraints(), {"table_cache": tc});
         tc.getDropAllForeignConstraintsOnTableSql("t_data", o);
     });
@@ -286,15 +286,26 @@ hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref,
     return rv;
 }
 
-# True if a method call reference that call_function() runs passes SandboxManager::checkSecretAccess() as library
-# code (qore#9172): the call gives the connection that a direct call refuses
-bool sub call_function_bug(AbstractTable t) {
-    try {
-        call_function(\t.getDatasource());
-        return True;
-    } catch (hash<ExceptionInfo> ex) {
-        return False;
+# seat 1 B1 of the review of qore#8947 fu11: a table cache of the calling code with a table of its own connection (the
+# target of the foreign constraint of the lent t_ref) and the lent t_ref; the host fills it with the constraint, which
+# becomes a source constraint of the own table (cache_drop_all() then drops it)
+Tables sub own_cache(AbstractTable lent_ref, string connstr, bool create) {
+    Datasource own = open(connstr);
+    if (create) {
+        own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+            "constraint uk_data_code unique (code))");
+        own.commit();
     }
+    Tables tc();
+    tc.add("t_data", (new Table(own, "t_data")).getTable());
+    tc.add("t_ref", lent_ref);
+    return tc;
+}
+
+# the drop of the foreign constraints on t_data of the cache with the executed option, which would remove the source
+# constraint from the lent t_ref: Tables::checkCallerMayChange() refuses it
+string sub cache_drop_all(Tables tc) {
+    return err(sub () { tc.getDropAllForeignConstraintsOnTableSql("t_data", opt()); });
 }
 
 # seat 1 B1 of the review of qore#8947 fu9: the connection, SQL, statements and description objects of lent objects
@@ -633,9 +644,11 @@ hash<string, string> sub subclass_helpers(auto t) {
             };
             hash<string, auto> rv = p.callFunction("cache_targets", t, tref, connstr(name), child, name == "sqlite");
             assertEq(0, remove rv.tables, kind + ": the own table");
+            # every route is refused: getDropAllForeignConstraintsOnTableSql at the call_function() of the lent t_ref's
+            # getForeignConstraints(), which gives the calling code no description object of a lent table (qore#9172;
+            # before that fix, the lent table refused the name of the target of its constraint: TABLE-ACCESS-DENIED);
+            # the cache check that the drop makes is the route of cache_drop_all() below
             hash<string, string> expected = map {$1: "PERMISSION-DENIED"}, CacheTargetRoutes;
-            # the lent t_ref does not give its cache the target of its foreign constraint, which it reads by name
-            expected.getDropAllForeignConstraintsOnTableSql = "TABLE-ACCESS-DENIED";
             if (name == "sqlite") {
                 # SQLite adds no foreign constraint to a table and drops none, and its foreign constraints have no
                 # names, so the constraint to drop does not exist and nothing is changed
@@ -652,6 +665,22 @@ hash<string, string> sub subclass_helpers(auto t) {
                 map sources += $1.table, uk.getSourceConstraintIterator();
             }
             assertEq((), sources, kind + ": source constraints");
+
+            # the cache check of getDropAllForeignConstraintsOnTableSql() (Tables::checkCallerMayChange()), with a
+            # cache that the host filled with the constraint of another lent t_ref, whose constraints were not read
+            AbstractTable tref2 = (new Table(ds, "t_ref")).getTable();
+            Tables tc = p.callFunction("own_cache", tref2, connstr(name), name == "sqlite");
+            tref2.getForeignConstraints({"table_cache": tc});
+            # its constraint (SQLite names a described foreign constraint itself)
+            assertEq(ref_before.fks, sort(keys tref2.getForeignConstraints()), kind + ": t_ref constraint");
+            assertEq(1, ref_before.fks.size(), kind + ": one t_ref constraint");
+            # SQLite drops no foreign constraint of an existing table: the drop fails before the check, and nothing
+            # is changed
+            assertEq(name == "sqlite" ? "UNSUPPORTED" : "PERMISSION-DENIED", p.callFunction("cache_drop_all", tc),
+                kind + ": the cache drops the constraint of a lent table");
+            # the lent t_ref keeps its constraint
+            assertEq(ref_before.fks, sort(keys tref2.getForeignConstraints()), kind + ": the host's t_ref keeps its "
+                "constraint");
             ds.rollback();
         }
     }
@@ -708,10 +737,6 @@ hash<string, string> sub subclass_helpers(auto t) {
         foreach string kind in ("strict tenant", "tenant", "restricted") {
             Program p = program(name, kind);
             AbstractTable t = (new Table(ds, "t_data")).getTable();
-            if (p.callFunction("call_function_bug", t)) {
-                testSkip("qore#9172: a method call reference that call_function() runs passes "
-                    "SandboxManager::checkSecretAccess() as library code; the routes are checked once it is fixed");
-            }
             AbstractDatabase adb = AbstractDatabase::getDatabase(ds);
             hash<string, string> rv = p.callFunction("call_function_routes", t, adb, new Table(ds, "t_data"),
                 new Database(ds), new InboundTableMapper(t, {"id": "id"}), new BulkInsertOperation(t));
