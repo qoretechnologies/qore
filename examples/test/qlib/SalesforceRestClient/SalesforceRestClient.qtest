@@ -734,9 +734,11 @@ class SalesforceTest inherits QUnit::Test {
             "oauth2_client_secret": "secret",
         }).url);
 
-        # a token and an instance URL but no URL: the org's instance, not the login host --
-        # without this a directly-constructed tokened client would talk to the wrong host
-        assertEq(Instance, SalesforceRestClientBase::getOptions({
+        # a token and an instance URL but no URL: the login host too; the instance URL is given by
+        # the login server and is another origin, which the client reaches as one (setApi(),
+        # getApiClient()): as its URL, an opt-out added to the options later would apply to it
+        # (qore#9124)
+        assertEq(Login, SalesforceRestClientBase::getOptions({
             "oauth2_client_id": "id",
             "oauth2_client_secret": "secret",
             "token": "tok",

@@ -28,7 +28,7 @@
 %requires Util >= 3.0
 %requires Logger
 %requires HttpClientIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 

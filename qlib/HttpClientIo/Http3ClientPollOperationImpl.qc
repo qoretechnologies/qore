@@ -72,6 +72,36 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Mutex stream_listener_mutex();
     }
 
+    private:internal {
+        #! The test hook that submitRequest() and submitRequestWithChannel() call right before they submit a request
+        #! to the QUIC session (see dbgSetBeforeQuicSubmitHook(); qore#9137): not readable by subclasses
+        static *code<nothing(Http3ClientPollOperation)> dbg_before_quic_submit_hook;
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that submitRequest() and submitRequestWithChannel() call right before they submit a
+    #! request to the QUIC session
+    /** For tests (qore#9137): the hook is process-wide (it is called by every HTTP/3 client poll operation in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build
+        of the library
+
+        @param hook the hook, called with the operation in the submitting thread after the connection and the
+        operation were found ready and right before the request is submitted to the QUIC session (which the I/O
+        thread of the connection runs), or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetBeforeQuicSubmitHook(*code<nothing(Http3ClientPollOperation)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the before-QUIC-submit hook of HTTP/3 client poll "
+            "operations", hook);
+        dbg_before_quic_submit_hook = hook;
+    }
+    #! @endcond
+%endif
+
     #! Submits a request to the QUIC layer, waiting briefly for stream ID credit if needed
     /** QUIC stream limits are cumulative, not just active-stream based.  A fast
         sequential caller can consume the peer's advertised stream ID credit
@@ -351,6 +381,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Socket sock = Http3ClientPollOperationBase::getSocket();
         int stream_id;
         try {
+            # test hook (a debug build of the library only; see dbgSetBeforeQuicSubmitHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_quic_submit_hook) {
+                try { dbg_before_quic_submit_hook(self); } catch () {}
+            }
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
         } catch () {
@@ -498,6 +532,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Socket sock = Http3ClientPollOperationBase::getSocket();
         int stream_id;
         try {
+            # test hook (a debug build of the library only; see dbgSetBeforeQuicSubmitHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_quic_submit_hook) {
+                try { dbg_before_quic_submit_hook(self); } catch () {}
+            }
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
         } catch () {

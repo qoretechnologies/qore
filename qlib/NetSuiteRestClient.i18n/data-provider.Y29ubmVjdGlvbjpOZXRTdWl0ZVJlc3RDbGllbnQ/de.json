@@ -35,6 +35,18 @@
           "source": "The logout / deauthorize URL for OAuth2 tokens",
           "message": "Die Abmelde- oder Deauthentifizierungs-URL für OAuth2-Token"
         },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.desc": {
+          "source": "The NetSuite account ID that a login response gave (set automatically after a login); the URL of the account is another origin than the URL of the connection: the TLS options of the connection that apply only to its origin (a verification opt-out, a pinned certificate) are not used for it; ignored with `account_id`",
+          "message": "Die NetSuite-Konto-ID, die eine Anmeldeantwort geliefert hat (wird nach einer Anmeldung automatisch gesetzt); die URL des Kontos ist ein anderer Ursprung als die URL der Verbindung: die TLS-Optionen der Verbindung, die nur für ihren Ursprung gelten (ein Abschalten der Überprüfung, ein angeheftetes Zertifikat), werden dafür nicht verwendet; wird mit `account_id` ignoriert"
+        },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.display_name": {
+          "source": "NetSuite login account ID",
+          "message": "NetSuite-Anmeldekonto-ID"
+        },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.short_desc": {
+          "source": "The NetSuite account ID that a login response gave",
+          "message": "Die NetSuite-Konto-ID, die eine Anmeldeantwort geliefert hat"
+        },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Oracle NetSuite REST API",
           "message": "Eine Verbindung zur Oracle NetSuite REST-API"

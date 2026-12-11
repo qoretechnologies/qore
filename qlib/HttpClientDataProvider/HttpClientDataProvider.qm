@@ -129,6 +129,10 @@ module HttpClientDataProvider {
       @ref DataProvider::AbstractDataProvider::getErrorNames() "AbstractDataProvider::getErrorNames()" writes it,
       where it gave its invalid bytes; the module requires DataProvider 3.14
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a data provider created from an @ref Qore::HTTPClient "HTTPClient" keeps the client's CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), and the TLS options are checked with
+      @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - added the \c ssl_pinned_cert constructor option, and a data provider created from an
       @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned server certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)

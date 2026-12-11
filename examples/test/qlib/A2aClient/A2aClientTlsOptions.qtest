@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the HTTP client connection manager
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires ConnectionProvider
+%requires Logger
+%requires DataProvider
+%requires JsonRpcHandler
+%requires A2aClient
+%requires A2aServerHandler
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class A2aClientTlsOptionsTest
+
+class TlsA2aHandler inherits A2aServerHandler {
+    constructor() : A2aServerHandler(new Logger("a2a", LoggerLevel::getLevelError()), {
+        "name": "TlsAgent",
+        "description": "an agent of the TLS client options test",
+        "url": "https://127.0.0.1",
+        "version": "1.0",
+        "capabilities": <A2aAgentCapabilities>{},
+        "defaultInputModes": ("text/plain",),
+        "defaultOutputModes": ("text/plain",),
+        "skills": (<A2aAgentSkill>{
+            "id": "echo",
+            "name": "Echo",
+            "description": "Echoes messages back",
+        },),
+    }) {
+        setMessageHandler(auto sub (hash<auto> task_info, hash<auto> msg) {
+            return {"role": "agent", "parts": ({"type": "text", "text": "ok"},)};
+        });
+    }
+}
+
+class A2aClientTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("A2aClient TLS client options", "1.0") {
+        addTestCase("constructor options", \constructorOptions());
+        addTestCase("connection options", \connectionOptions());
+        addTestCase("options kept by close()", \reconnect());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsA2aHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static send(A2aClient::A2aClient c) {
+        hash<auto> task = c.sendMessage({"role": "user", "parts": ({"type": "text", "text": "hi"},)});
+        if (!exists task.id) {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", task);
+        }
+    }
+
+    constructorOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "A2aClient", sub (string url, hash<auto> opts) {
+            A2aClient::A2aClient c(url, opts);
+            on_exit c.close();
+            send(c);
+        });
+        m.run();
+    }
+
+    connectionOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "A2aConnection", sub (string url, hash<auto> opts) {
+            A2aConnection conn("a2a-tls", "", regex_subst(url, "^https:", "a2as:"), {}, opts);
+            A2aClient::A2aClient c = conn.get(False);
+            on_exit c.close();
+            send(c);
+        });
+        m.connection = True;
+        m.run();
+    }
+
+    reconnect() {
+        checkPki();
+        # the trust store is the only trust: the client reaches the server after close() only if it is kept
+        A2aClient::A2aClient c(s.url, {"ssl_trust_store": s.pki.trustStore()});
+        send(c);
+        c.close();
+        send(c);
+        c.close();
+        # a wrong pin is refused also after close(), when the chain is trusted
+        A2aClient::A2aClient p(s.url, {"ssl_ca_file": s.pki.ca_file, "ssl_pinned_cert": s.pki.other_cert});
+        for (int i = 0; i < 2; ++i) {
+            try {
+                send(p);
+                fail("a wrong pin was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("(?i)pinned", ex.err + ": " + ex.desc);
+            }
+            p.close();
+        }
+    }
+}

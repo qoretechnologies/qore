@@ -51,6 +51,19 @@ class TlsPeer inherits AbstractHttpRequestHandler {
     }
 }
 
+# A server on an origin that no configuration names: counts the requests that reach it
+class CountingPeer inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hits.inc();
+        return makeResponse(200, "{\"access_token\":\"diagnostic-token\",\"token_type\":\"Bearer\"}",
+            {"Content-Type": "application/json"});
+    }
+}
+
 # A service can expose its OAuth options under service-specific names and compute its ping URL.
 class EffectiveEndpointConnection inherits RestConnection {
     constructor(string url, hash<auto> options) : RestConnection("effective", "", url, {}, options) {
@@ -304,7 +317,11 @@ class RestConnectionTlsTest inherits QUnit::Test {
         string token_url = sprintf("https://127.0.0.1:%d/token", addMtlsListener(tokens));
         server.waitForAsyncIo();
         tokens.waitForAsyncIo();
-        hash<auto> opts = tlsOptions(tmp) + {"oauth2_grant_type": "client_credentials",
+        # the token endpoint is another origin, where the verification opt-out does not apply (qore#9124): its
+        # server is verified with the test certificate, which is self-signed
+        hash<auto> opts = tlsOptions(tmp) + {
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
+            "oauth2_grant_type": "client_credentials",
             "oauth2_client_id": "client", "oauth2_client_secret": "secret",
             "oauth2_token_url": alternate ? main_url + "/token" : token_url};
         if (uppercase) {
@@ -320,8 +337,10 @@ class RestConnectionTlsTest inherits QUnit::Test {
         assertEq("Bearer test-token", conn.get().restGet("/resource").body);
         hash<auto> refresh = async_client.startOAuth2PollRefreshToken();
         assertEq("/token", refresh.path);
-        assertTrue(refresh.rcio.getConnectionManager() == async_client.getConnectionManager(),
-            "poll refresh uses the same origin-bound transport");
+        # the token endpoint is another origin, which the opt-out of the client does not apply to: the poll refresh
+        # uses a transport of its own, with the credentials bound to their origins (qore#9124)
+        assertFalse(refresh.rcio.getConnectionManager() == async_client.getConnectionManager(),
+            "poll refresh to another origin uses a transport of its own");
         RestClient client = conn.get(False);
         RestClient sibling = cast<RestClient>(client.copyWithUrl(token_url));
         sibling.setURL(main_url);
@@ -344,6 +363,24 @@ class RestConnectionTlsTest inherits QUnit::Test {
                     ("change", conn, other + "/alt", "oauth2_alt_token_url", async));
             }
         }
+
+        # a server on the origin that restricted code chose gets no request: the token request, with the client
+        # secret, is refused before it is made, by the synchronous and the asynchronous client (qore#9124)
+        HttpServer diag(<HttpServerOptionInfo>{"idle_threads": 2, "min_idle_handler_threads": 1});
+        on_exit diag.stop();
+        CountingPeer diag_peer();
+        diag.setDefaultHandler("diagnostic", diag_peer);
+        string diag_url = sprintf("https://127.0.0.1:%d", diag.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+        diag.waitForAsyncIo();
+        foreach bool async in (False, True) {
+            assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", \caller.callFunction(),
+                ("change", conn, diag_url + "/token", option, async), sprintf("diagnostic origin (async: %y)", async));
+            assertEq(0, diag_peer.hits.getCount(), sprintf("the diagnostic server got no request (async: %y)", async));
+        }
     }
 
     pingEndpoint() {
@@ -358,7 +395,9 @@ class RestConnectionTlsTest inherits QUnit::Test {
         string ping_url = sprintf("https://127.0.0.1:%d/ping", addMtlsListener(pings));
         server.waitForAsyncIo();
         pings.waitForAsyncIo();
-        hash<auto> opts = tlsOptions(tmp) + {"ping_method": "GET"};
+        # the ping endpoint is another origin, where the verification opt-out does not apply (qore#9124)
+        hash<auto> opts = tlsOptions(tmp) + {"ping_method": "GET",
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem))};
         RestConnection conn("ping", "", main_url, {}, opts + {"ping_path": ping_url});
         Program caller(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         caller.parse("hash<auto> sub ping(object conn) { return conn.ping(); }", "restricted-ping");

@@ -1,0 +1,197 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of HTTP connections, synchronous and asynchronous
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires SmtpClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class HttpConnectionTlsClientOptionsTest
+
+class TlsOkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/plain"}, "body": "ok"};
+    }
+}
+
+class HttpConnectionTlsClientOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("HttpConnection TLS client options", "1.0") {
+        addTestCase("async connection options", \asyncOptions());
+        addTestCase("sync connection options", \syncOptions());
+        addTestCase("getAsyncTlsManagerOptions()", \managerOptions());
+        addTestCase("connection scheme options", \schemeOptions());
+        addTestCase("client certificate over each transport", \transports());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsOkHandler());
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    asyncOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "HttpConnection::getAsync()", sub (string url, hash<auto> opts) {
+            HttpConnection conn("http-tls", "", url, {}, opts);
+            HttpClientIo::HttpClientConnectionManager mgr = conn.getAsync(False);
+            on_exit mgr.closeAll();
+            hash<auto> rv = mgr.request(url, "GET", "/");
+            if (rv.status_code != 200) {
+                throw "TEST-ERROR", sprintf("unexpected response: %y", rv.status_code);
+            }
+        });
+        m.connection = True;
+        m.run();
+    }
+
+    syncOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "HttpConnection::get()", sub (string url, hash<auto> opts) {
+            HttpConnection conn("http-tls", "", url, {}, opts);
+            HTTPClient hc = conn.get(False);
+            on_exit hc.disconnect();
+            hc.get("/");
+        });
+        m.connection = True;
+        m.trust();
+        m.pin();
+        m.clientCertificate();
+    }
+
+    managerOptions() {
+        checkPki();
+        # the client certificate and key are loaded, also in DER format
+        string der_cert = s.pki.dir + "/client.der";
+        string der_key = s.pki.dir + "/client-key.der";
+        assertEq(0, system(sprintf("openssl x509 -in '%s' -outform der -out '%s' >/dev/null 2>&1", s.client_cert_file,
+            der_cert)));
+        assertEq(0, system(sprintf("openssl pkey -in '%s' -outform der -out '%s' >/dev/null 2>&1", s.client_key_file,
+            der_key)));
+        on_exit {
+            unlink(der_cert);
+            unlink(der_key);
+        }
+        foreach hash<auto> i in ({"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file},
+                {"ssl_cert_path": der_cert, "ssl_cert_der": True, "ssl_key_path": der_key, "ssl_key_der": True},
+                {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key}) {
+            hash<auto> rv = HttpConnection::getAsyncTlsManagerOptions(i + {"ssl_ca_file": s.pki.ca_file});
+            assertTrue(rv.client_cert instanceof SSLCertificate);
+            assertTrue(rv.client_pk instanceof SSLPrivateKey);
+            assertEq(s.pki.ca_file, rv.ssl_ca_file);
+            HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(
+                rv));
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(s.mtls_url, "GET", "/").status_code);
+        }
+        # a location that cannot be read is named by its option, not by its path (qore#9124)
+        foreach hash<auto> i in ({"opt": "ssl_cert_path", "opts": {"ssl_cert_path": s.pki.dir + "/missing.pem"}},
+                {"opt": "ssl_key_path", "opts": {"ssl_cert_data": s.client_cert,
+                    "ssl_key_path": s.pki.dir + "/missing.key"}},
+                {"opt": "ssl_cert_path", "opts": {"ssl_cert_path": s.pki.dir + "/missing.der", "ssl_cert_der": True}},
+                {"opt": "ssl_key_path", "opts": {"ssl_cert_data": s.client_cert,
+                    "ssl_key_path": "file://" + s.pki.dir + "/missing.key"}}) {
+            string what = sprintf("%y", i.opts);
+            bool read = False;
+            try {
+                HttpConnection::getAsyncTlsManagerOptions(i.opts);
+                read = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string text = sprintf("%s %s %y", ex.err, ex.desc, ex.arg);
+                assertEq("FILE-OPEN2-ERROR", ex.err, what);
+                assertRegex(i.opt, ex.desc, what);
+                assertRegex("No such file or directory", ex.desc, what);
+                assertEq(-1, text.find(s.pki.dir), what + ": the path is not given: " + text);
+                assertEq(-1, text.find("missing"), what + ": the file name is not given: " + text);
+            }
+            assertFalse(read, what);
+        }
+        # the data precedes the path, as with HTTPClient
+        hash<auto> rv = HttpConnection::getAsyncTlsManagerOptions({"ssl_cert_data": s.client_cert,
+            "ssl_cert_path": s.pki.dir + "/missing.pem"});
+        assertTrue(rv.client_cert instanceof SSLCertificate);
+        # the proof options
+        assertEq({"proxy": NOTHING, "ssl_ca_file": "/ca.pem", "ssl_ca_path": NOTHING},
+            HttpConnection::getAsyncProofOptions({}, {"ssl_ca_file": "/ca.pem"}));
+        # no opt-out: refused with the option's name
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_verify_cert", \HttpConnection::getAsyncTlsManagerOptions(),
+            ({"ssl_verify_cert": False}, False));
+        assertEq(SSL_VERIFY_NONE,
+            HttpConnection::getAsyncTlsManagerOptions({"ssl_verify_cert": False}).ssl_verify_mode);
+    }
+
+    schemeOptions() {
+        hash<auto> options = HttpConnection::ConnectionScheme.options;
+        foreach string opt in ("ssl_ca_file", "ssl_ca_path", "ssl_trust_store") {
+            assertTrue(options.hasKey(opt), opt);
+        }
+        # the connection types whose clients do not take them do not offer them
+        foreach string opt in (HttpConnection::TrustOptionNames) {
+            assertFalse(FtpConnection::ConnectionScheme.options.hasKey(opt), "ftp: " + opt);
+            assertFalse(SmtpConnection::ConnectionScheme.options.hasKey(opt), "smtp: " + opt);
+        }
+    }
+
+    #! The client certificate of a connection manager over each transport, whose server requires one: the protocol is
+    #! fixed, so that each transport is checked whatever wins a protocol race
+    transports() {
+        checkPki();
+        foreach string proto in ("h2", "h3") {
+            hash<auto> tls = HttpConnection::getAsyncTlsManagerOptions({"ssl_ca_file": s.pki.ca_file});
+            hash<auto> cert = HttpConnection::getAsyncTlsManagerOptions({"ssl_cert_data": s.client_cert,
+                "ssl_key_data": s.client_key});
+            {
+                HttpClientIo::HttpClientConnectionManager mgr(
+                    cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(tls + {"protocol": proto}));
+                on_exit mgr.closeAll();
+                try {
+                    mgr.request(s.mtls_h3_url, "GET", "/");
+                    fail(proto + ": accepted without a client certificate");
+                } catch (hash<ExceptionInfo> ex) {
+                    string msg = sprintf("%s: %s: %s (%s:%d)", proto, ex.err, ex.desc, ex.file, ex.line);
+                    if (proto == "h3") {
+                        # the server's refusal with its certificate-required alert (TLS alert 116): the error of the
+                        # connection (HTTPCLIENT-CONNECT-ERROR), also when the server ends the session after the
+                        # stream of the request was reserved (qore#9137), or the error of the session's end as it is
+                        # when the request was submitted before the I/O thread found the end (qore#7011)
+                        assertRegex("^(HTTPCLIENT-CONNECT-ERROR: connection closed: )?HTTP3-PEER-CLOSE: "
+                            + ".*TLS alert 116: certificate required", ex.err + ": " + ex.desc, msg);
+                    } else {
+                        # the server's refusal with its certificate-required alert, or, when the request is written
+                        # after the server closed the connection and before the alert is read, the failed write
+                        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, msg);
+                        assertRegex("SOCKET-SSL-ERROR: .*(alert certificate required"
+                            + "|SSL_write\\(\\): .*(Broken pipe|Connection reset by peer))", ex.desc, msg);
+                    }
+                }
+            }
+            HttpClientIo::HttpClientConnectionManager mgr(
+                cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(tls + cert + {"protocol": proto}));
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(s.mtls_h3_url, "GET", "/").status_code, proto + ": accepted");
+        }
+    }
+}

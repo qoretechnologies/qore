@@ -48,8 +48,8 @@
           "message": "Codificatore di serializzazione"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "Accetta tutti i certificati TLS del server senza convalida (solo per test; predefinito: True)"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "Accetta tutti i certificati TLS del server senza convalida (solo per test; per impostazione predefinita il server viene verificato)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
           "source": "Accept all certs",

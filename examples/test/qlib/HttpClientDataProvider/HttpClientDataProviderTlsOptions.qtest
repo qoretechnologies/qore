@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories and trust stores of the connection manager of an HTTP client data provider
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires HttpClientDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class HttpClientDataProviderTlsOptionsTest
+
+class TlsOkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/plain"}, "body": "ok"};
+    }
+}
+
+class HttpClientDataProviderTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("HttpClientDataProvider TLS client options", "1.0") {
+        addTestCase("CA certificates of a synchronous client", \fromClient());
+        addTestCase("constructor options", \constructorOptions());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsOkHandler());
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private request(hash<auto> opts) {
+        HttpClientIo::HttpClientConnectionManager mgr = HttpClientDataProviderBase::getHttpConnectionManager(opts);
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.request(opts.url, "GET", "/").status_code);
+    }
+
+    #! a data provider created from a synchronous client keeps its CA certificates (qore#9124)
+    fromClient() {
+        checkPki();
+        foreach hash<auto> i in ({"ssl_ca_file": s.pki.ca_file}, {"ssl_ca_path": s.pki.ca_path},
+                {"ssl_trust_store": s.pki.trustStore()}) {
+            string opt = i.firstKey();
+            HTTPClient http({"url": s.url, "ssl_verify_cert": True} + i);
+            hash<auto> opts = HttpClientDataProviderBase::getOptionsFromClient(http);
+            assertTrue(exists opts{opt}, opt);
+            request(opts);
+        }
+        # without them, the server is not trusted
+        HTTPClient http({"url": s.url, "ssl_verify_cert": True});
+        try {
+            request(HttpClientDataProviderBase::getOptionsFromClient(http));
+            fail("an untrusted server was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("(?i)certificate|verif", ex.err + ": " + ex.desc);
+        }
+    }
+
+    constructorOptions() {
+        checkPki();
+        # the pin, the client certificate and an invalid option
+        request({"url": s.url, "ssl_pinned_cert": s.pki.localhost_cert});
+        request({"url": s.mtls_url, "ssl_pinned_cert": s.pki.localhost_cert, "ssl_cert_location": s.client_cert_file,
+            "ssl_key_location": s.client_key_file});
+        assertThrows("CONSTRUCTOR-ERROR", "ssl_verify_cert", \HttpClientDataProviderBase::getHttpConnectionManager(),
+            {"url": s.url, "ssl_verify_cert": "not-a-bool"});
+        assertThrows("CONSTRUCTOR-ERROR", "ssl_pinned_cert", \HttpClientDataProviderBase::getHttpConnectionManager(),
+            {"url": s.url, "ssl_pinned_cert": "not-a-certificate"});
+    }
+}

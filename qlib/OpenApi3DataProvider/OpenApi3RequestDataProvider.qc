@@ -475,6 +475,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
     #! Returns a REST client for HTTP operations
     private AbstractRestClient getRestClient() {
         if (!rest) {
+            # tls-options: none - the schema's target without a client; no TLS options
             rest = new RestClientIo({
                 "url": schema.getTargetUrl(),
                 "validator": schema,

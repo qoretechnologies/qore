@@ -34,7 +34,7 @@
 
 %requires(reexport) WebSocketUtil >= 1.0
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 %requires(reexport) DataProvider
 %requires(reexport) Logger
 %requires AsyncSocketIo
@@ -382,6 +382,16 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - the client presents the client certificate and key of its TLS options (\c ssl_cert_path, \c ssl_cert_data,
+      \c ssl_key_path, \c ssl_key_data, and their DER and password forms), which were ignored; they are read when the
+      client is created (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - an invalid value of the \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store or
+      \c ssl_pinned_cert option is refused when the client is created, where it failed at the first connect, with an
+      error that names the option and not the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the data provider of a WebSocket connection takes the connection's client, with all the options of the
+      connection, where it created a client from a selection without the TLS options
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
       scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
@@ -2017,6 +2027,12 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         */
         *HttpClientIo::HttpClientCreatorProof creator_proof;
 
+        #! the client certificate and its private key of the TLS options, as manager options
+        /** Read when the client is created, by the code that creates it, and given to every connection manager of the
+            client (\c client_cert and \c client_pk; qore#9124)
+        */
+        hash<auto> client_tls = {};
+
         #! HttpClientIo connection manager for fully async H2/H3 connections
         /** Created lazily when connecting via HTTP/2. Manages the H2 connection
             lifecycle, protocol negotiation, and async I/O controller registration.  Not visible to subclasses: a
@@ -2024,6 +2040,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             @since WebSocketClient 2.4
         */
         *HttpClientIo::HttpClientConnectionManager hcio_mgr;
+
+        #! True if the TLS options changed after @ref hcio_mgr was created (see tlsOptionsChanged(); qore#9124)
+        bool hcio_mgr_stale;
     }
 
     private:internal {
@@ -2466,7 +2485,12 @@ WebSocketClient ws(\event(), {
         @ref Qore::SSLCertificate "SSLCertificate" object or a certificate in PEM format) pins the certificate of the
         server: the server is accepted if and only if its certificate is the pinned one, without verifying the
         certificate chain and the host name, and the pin takes precedence over the other TLS options (see
-        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert")
+        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "HttpClientConnectionManagerOptions::ssl_pinned_cert");
+        the client certificate (\c ssl_cert_data, or else \c ssl_cert_path, with \c ssl_cert_der for a DER file) and its
+        private key (\c ssl_key_data, or else \c ssl_key_path, with \c ssl_key_der and \c ssl_key_password) are read
+        when the client is created, by the code that creates it, and are presented to every server that asks for a
+        client certificate (see @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
+        "HttpConnection::getAsyncTlsManagerOptions()"; qore#9124)
         - \c asyncapi: the path or URL to an AsyncAPI schema file for message validation; only used if
           \a validator is not provided (see the @ref asyncapiintro "AsyncApi" module)
         - \c asyncapi_channel: the channel name to use for AsyncAPI validation; required if \a asyncapi or
@@ -2505,6 +2529,8 @@ WebSocketClient ws(\event(), {
             current thread's execution to another thread (default value: @ref Qore::thread_yield())
 
         @throw WEBSOCKET-ERROR unknown scheme, missing 'url' key in option hash; invalid option value
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid, when a client certificate or key is given; the
+        exception names the option but not its value
 
         @since
         - WebSocketClient 1.6 added the \c yield option
@@ -4326,6 +4352,14 @@ ws.setEventQueue();
         http_opts += opts;
         url = getString(opts, "url", True);
 
+        # the client certificate and key are read now, by the code that creates the client, as HTTPClient reads them
+        # (qore#9124)
+        if (opts.ssl_cert_path.val() || opts.ssl_cert_data.val() || opts.ssl_key_path.val()
+                || opts.ssl_key_data.val()) {
+            hash<auto> tls_mgr_opts = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);
+            client_tls = tls_mgr_opts{("client_cert", "client_pk")};
+        }
+
         # the TLS options must be boolean values (a bool, an int or a boolean string); they are kept as bool
         # values, which the client's checks of an opt-out take (qore#8875)
         foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
@@ -4333,6 +4367,9 @@ ws.setEventQueue();
                 http_opts{opt} = HttpClientIo::http_client_bool_option(opt, http_opts{opt}, "WEBSOCKET-ERROR");
             }
         }
+        # the other TLS options are checked now, as the connection manager that the client creates when it connects
+        # checks them, so that a client with an invalid value is refused when it is created (qore#9124)
+        WebSocketClient::checkTlsOptions(http_opts);
 
         if (http_opts.hasKey("yield")) {
             if (!http_opts.yield.callp()) {
@@ -6759,6 +6796,68 @@ ws.setEventQueue();
         cid = seq.next();
     }
 
+    #! Returns @ref True if the client has a client certificate or key in its TLS options
+    /** @since WebSocketClient 2.5 (qore#9124)
+    */
+    private bool hasClientCertificate() {
+        return client_tls.client_cert || client_tls.client_pk || http_opts.ssl_cert_path.val()
+            || http_opts.ssl_cert_data.val() || http_opts.ssl_key_path.val() || http_opts.ssl_key_data.val();
+    }
+
+    #! Removes the client certificate and key from the TLS options of the later connections of the client
+    /** For a subclass whose client connects to a URL of another origin than the one that it was given, to which the
+        client certificate of its options is not presented (qore#9124)
+
+        @since WebSocketClient 2.5
+    */
+    private removeClientCertificate() {
+        client_tls = {};
+        remove http_opts{"ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+            "ssl_key_der", "ssl_key_password"};
+        tlsOptionsChanged();
+    }
+
+    #! Makes the next connection of the client use the TLS options as changed by a subclass
+    /** A subclass that changes the TLS options of the client (\c http_opts) for its next connection, such as for a URL
+        of another origin, calls it, so that a connection manager that was created with the options before is not used
+        for the next connection (qore#9124); the end of a connection, also of one that failed, discards its manager
+        already, so this is defence in depth for a manager that a connection would otherwise keep
+
+        @since WebSocketClient 2.5
+    */
+    private tlsOptionsChanged() {
+        hcio_mgr_stale = True;
+    }
+
+    #! Checks the TLS options of the client that its connection manager takes (qore#9124)
+    /** @param opts the options of the client
+
+        @throw WEBSOCKET-ERROR \c ssl_verify_mode is not an integer or is negative, \c ssl_ca_file or \c ssl_ca_path
+        is not a string, or \c ssl_trust_store is not an @ref Qore::SSLTrustStore "SSLTrustStore" object; the
+        exception names the option and the type of the value, never the value
+        @throw HTTPCLIENT-OPTION-ERROR \c ssl_pinned_cert is not a certificate (see
+        @ref HttpClientIo::http_client_ssl_pinned_cert() "http_client_ssl_pinned_cert()")
+    */
+    private static checkTlsOptions(hash<auto> opts) {
+        if (exists opts.ssl_verify_mode && (opts.ssl_verify_mode.typeCode() != NT_INT || opts.ssl_verify_mode < 0)) {
+            throw "WEBSOCKET-ERROR", sprintf("the \"ssl_verify_mode\" option must be a non-negative integer (an "
+                "SSL_VERIFY_* constant); got type %y", opts.ssl_verify_mode.fullType());
+        }
+        foreach string opt in ("ssl_ca_file", "ssl_ca_path") {
+            if (exists opts{opt} && opts{opt}.typeCode() != NT_STRING) {
+                throw "WEBSOCKET-ERROR", sprintf("the %y option must be a string; got type %y", opt,
+                    opts{opt}.fullType());
+            }
+        }
+        if (exists opts.ssl_trust_store && !(opts.ssl_trust_store instanceof SSLTrustStore)) {
+            throw "WEBSOCKET-ERROR", sprintf("the \"ssl_trust_store\" option must be an SSLTrustStore object; got "
+                "type %y", opts.ssl_trust_store.fullType());
+        }
+        if (exists opts.ssl_pinned_cert) {
+            HttpClientIo::http_client_ssl_pinned_cert(opts.ssl_pinned_cert);
+        }
+    }
+
     #! Returns True if SSL certificate verification is disabled
     /** @since WebSocketClient 2.5
     */
@@ -6817,6 +6916,8 @@ ws.setEventQueue();
         # verification mode, and the CA and trust-store options are passed on; when none is given, the manager's
         # defaults apply
         mgr_opts += HttpClientIo::http_client_tls_manager_options(http_opts);
+        # the client certificate and key (qore#9124)
+        mgr_opts += client_tls;
         if (!exists http_opts.ssl_verify_mode && http_opts.ssl_verify_cert.typeCode() == NT_BOOLEAN
                 && !http_opts.ssl_verify_cert) {
             mgr_opts.accept_all_certs = True;
@@ -6837,6 +6938,13 @@ ws.setEventQueue();
     /** @param force_protocol override protocol selection
     */
     private ensureHcioMgr(*string force_protocol) {
+        # a manager created with TLS options that changed since is not used for a new connection (qore#9124)
+        if (hcio_mgr_stale) {
+            hcio_mgr_stale = False;
+            if (*HttpClientIo::HttpClientConnectionManager old = remove hcio_mgr) {
+                old.closeAll();
+            }
+        }
         if (!hcio_mgr) {
             # the code that created the client decides (qore#7262)
             hcio_mgr = creator_proof
@@ -8177,7 +8285,10 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
     }
 
     #! returns an WebSocketClientDelayedDataProvider object for this connection
-    /** @param constructor_options any additional constructor options for the data provider
+    /** The provider's client is created with every option of the connection, also its TLS options (the CA
+        certificates, the trust store, the pinned certificate, the client certificate and the verification options)
+
+        @param constructor_options any additional constructor options for the data provider
 
         @return an WebSocketClientDelayedDataProvider object for this connection
 
@@ -8187,10 +8298,12 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);
+        # the provider's client is the connection's client, with every option of the connection, also its TLS client
+        # options, which a selection of its options dropped (qore#9124)
+        # tls-options: none - the provider takes the connection's client, which has every option of the connection
         return new WebSocketClientDelayedDataProvider({
-            "url": src.url,
-        } + src.opts{"async_io", "connect_timeout", "data", "headers", "http_version", "max_redirects", "password", "proxy",
-            "reconnect", "timeout", "token", "token_type", "username"});
+            "wsclient": cast<WebSocketClientWithSerialization>(cast<WebSocketConnectionObject>(src).getImpl(False)),
+        });
     }
 
     #! returns @ref True, as the connection returns a data provider with the \c getDataProvider() method

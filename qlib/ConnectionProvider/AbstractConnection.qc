@@ -3534,10 +3534,29 @@ scheme://user:pass@hostname:port/path
         setChildCapabilities();
         setRealUrl(url);
         # the proof of the code that creates the connection, bound to the URL that its clients use (its real URL: the
-        # HTTP URL of an HTTP-based connection, whatever its scheme) and its proxy (qore#7262)
-        creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(real_url ?? url, {"proxy": opts.proxy});
+        # HTTP URL of an HTTP-based connection, whatever its scheme), its proxy (qore#7262) and its CA locations, which
+        # its clients give their connection managers (qore#9124)
+        creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(real_url ?? url,
+            AbstractConnection::getCreatorProofOptions(opts));
         # the target that restricted code that is lent the connection is confined to (qore#7327)
         creator_target = getLentTarget();
+    }
+
+    #! Returns the options that the creator proof of a connection is bound to
+    /** @param opts the options of the connection
+
+        @return the \c proxy option, and the \c ssl_ca_file and \c ssl_ca_path options if they are non-empty
+        strings: the CA locations that the clients of the connection give their connection managers (qore#9124)
+    */
+    private:internal static hash<auto> getCreatorProofOptions(*hash<auto> opts) {
+        # "auto!": a literal hash would otherwise be narrowed to the type of its value
+        hash<auto!> rv = {"proxy": opts.proxy};
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
+            if (opts{opt}.typeCode() == NT_STRING && opts{opt} !== "") {
+                rv{opt} = opts{opt};
+            }
+        }
+        return rv;
     }
 
     #! Called by the constructor to set the real URL
@@ -3719,7 +3738,7 @@ scheme://user:pass@hostname:port/path
         # the deserializing code is the creator of the connection, also of the classes that its options name
         creator_may_load_classes = AbstractConnection::getCreatorMayLoadClasses();
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
-            {"proxy": members.opts.proxy});
+            AbstractConnection::getCreatorProofOptions(members.opts));
         creator_program_id = SandboxManager::getCallerProgramId();
         checkCreation(members.name);
         # the transient and internal members are the deserializing process's own, never the serialized data's

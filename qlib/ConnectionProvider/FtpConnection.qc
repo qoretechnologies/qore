@@ -72,7 +72,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames) + {
+            # FtpClient takes none of the CA and trust store options of HTTP connections (qore#9124)
+            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
+                - HttpConnection::TrustOptionNames) + {
                 "password": <ConnectionOptionInfo>{
                     "display_name": "Password",
                     "short_desc": "Sets the password for authentication",

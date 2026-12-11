@@ -18,6 +18,8 @@ hashdecl JinaRecordedRequest {
     string path;
     auto body;
     hash<auto> headers;
+    #! whether the connection manager of the client does not verify its server
+    bool opt_out = False;
 }
 
 class JinaCallLog {
@@ -73,6 +75,7 @@ class FakeJinaRestClientIo inherits JinaRestClient::JinaRestClientIo {
             "url": getUrl().toString(), "method": method, "path": path,
             "body": body.val() ? parse_json(body.toString()) : NOTHING,
             "headers": (getDefaultHeaders() ?? {}) + (hdr ?? {}),
+            "opt_out": getConnectionManager().hasTlsVerificationOptOut(),
         });
         return <RestClient::RestResponseInfo>{"status_code": 200, "body": response};
     }
@@ -114,6 +117,7 @@ public class JinaDataProviderTest inherits QUnit::Test {
         addTestCase("model and account reference data", \referenceTest());
         addTestCase("Reader and Search headers, uploads, and host isolation", \readerTest());
         addTestCase("Segmenter, vision, and DeepSearch requests", \contentTest());
+        addTestCase("the Reader, Search and DeepSearch hosts are verified without the opt-out", \otherOriginTest());
         addTestCase("JSONL downloads and malformed responses", \downloadTest());
         addTestCase("invalid inputs never reach transport", \invalidInputTest());
         addTestCase("transport errors are not retried", \errorTest());
@@ -369,6 +373,28 @@ public class JinaDataProviderTest inherits QUnit::Test {
         assertEq("example.com", last().headers."X-Site");
         p.getChildProvider("list-models").doRequest();
         assertEq("https://api.jina.ai", last().url, "Reader routing does not mutate the API client");
+    }
+
+    #! the Reader, Search and DeepSearch hosts are other origins than the API host: the TLS verification opt-out of
+    #! the connection applies only to the API host (qore#9124)
+    private otherOriginTest() {
+        foreach hash<auto> opt_out in ({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string what = sprintf("%y", opt_out);
+            FakeJinaRestClientIo::Log.reset({"code": 200, "data": {}});
+            JinaDataProvider::JinaDataProvider p(new FakeJinaRestClientIo({"apikey": "fixture-key"} + opt_out));
+            p.getChildProvider("list-models").doRequest();
+            assertEq("https://api.jina.ai", last().url, what);
+            assertTrue(last().opt_out, what + ": premise: the opt-out applies to the API host");
+            p.getChildProvider("read-url").doRequest({"url": "https://example.com"});
+            assertEq("https://r.jina.ai", last().url, what);
+            assertFalse(last().opt_out, what + ": the Reader host is verified");
+            p.getChildProvider("search-web").doRequest({"q": "qore"});
+            assertEq("https://s.jina.ai", last().url, what);
+            assertFalse(last().opt_out, what + ": the Search host is verified");
+            p.getChildProvider("deep-search").doRequest({"messages": ({"role": "user", "content": "Hello"},)});
+            assertEq("https://deepsearch.jina.ai", last().url, what);
+            assertFalse(last().opt_out, what + ": the DeepSearch host is verified");
+        }
     }
 
     private contentTest() {

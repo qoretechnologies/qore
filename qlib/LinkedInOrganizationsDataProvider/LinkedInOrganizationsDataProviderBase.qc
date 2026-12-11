@@ -120,7 +120,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
             },
             # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
             "url_path_mask_source": rest,
-        }, rest.getConnectionManager());
+        # the TLS options of this provider's client for its own origin: its trust and the pin of the shared
+        # connection manager, which checks the connections (qore#9124)
+        } + rest.getTlsOptionsForUrl(rest.getUrl()), rest.getConnectionManager());
     }
 
     #! Returns the reference data types supported by this provider

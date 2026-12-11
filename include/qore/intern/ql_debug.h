@@ -725,6 +725,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! QoreCallDispatcher::workerLoop() checked spop_obj->isCurrent() and is about to call abort() on the poll
     //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
     AbortBeforeCall,
+    //! a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it records the error
+    //! and marks the connection closed (the I/O thread, with no lock held; armed for the operation's object;
+    //! qore#9137)
+    Http3SessionEnded,
     //! the number of hold points
     Count,
 };

@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%exec-class HttpClientTlsClientOptionsTest
+
+#! the checks of http_client_tls_client_options() (qore#9124)
+class HttpClientTlsClientOptionsTest inherits QUnit::Test {
+    public {
+        const Secret = "not-an-option-value-secret-9124";
+    }
+
+    constructor() : QUnit::Test("http_client_tls_client_options()", "1.0") {
+        addTestCase("valid options", \valid());
+        addTestCase("invalid options", \invalid());
+        addTestCase("no verification opt-out", \noOptOut());
+        set_return_value(main());
+    }
+
+    valid() {
+        SSLTrustStore store = new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem));
+        SSLCertificate cert(TestCertificates::CertPem);
+        hash<auto> opts = {
+            "url": "https://127.0.0.1",
+            "timeout": 10s,
+            "ssl_verify_cert": "true",
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "accept_all_certs": False,
+            "ssl_ca_file": "/ca.pem",
+            "ssl_ca_path": "/ca",
+            "ssl_trust_store": store,
+            "ssl_pinned_cert": TestCertificates::CertPem,
+            "ssl_cert_path": "/cert.pem",
+            "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_cert_der": 0,
+            "ssl_key_path": "/key.pem",
+            "ssl_key_data": binary(TestCertificates::KeyPem),
+            "ssl_key_der": "no",
+            "ssl_key_password": "pw",
+        };
+        hash<auto> rv = http_client_tls_client_options(opts);
+        # only the TLS client options are returned
+        assertEq(sort(HttpClientTlsOptions), sort(keys rv));
+        # booleans are converted; the other values are kept
+        assertEq(True, rv.ssl_verify_cert);
+        assertEq(False, rv.accept_all_certs);
+        assertEq(False, rv.ssl_cert_der);
+        assertEq(False, rv.ssl_key_der);
+        assertEq("/ca.pem", rv.ssl_ca_file);
+        assertTrue(rv.ssl_trust_store == store);
+        assertTrue(rv.ssl_pinned_cert instanceof SSLCertificate);
+        assertEq(cert.getPEM(), rv.ssl_pinned_cert.getPEM());
+        assertEq("pw", rv.ssl_key_password);
+        # an empty path is no path
+        assertEq({}, http_client_tls_client_options({"ssl_ca_file": "", "ssl_cert_path": ""}));
+        assertEq({}, http_client_tls_client_options());
+        # the options for a connection manager
+        hash<auto> mgr = http_client_tls_manager_options(rv);
+        assertEq(SSL_VERIFY_PEER, mgr.ssl_verify_mode);
+        assertEq("/ca", mgr.ssl_ca_path);
+    }
+
+    invalid() {
+        foreach hash<auto> i in ({"ssl_verify_cert": Secret}, {"accept_all_certs": Secret}, {"ssl_cert_der": Secret},
+                {"ssl_key_der": Secret}, {"ssl_verify_mode": Secret}, {"ssl_ca_file": (Secret,)},
+                {"ssl_ca_path": {"x": Secret}}, {"ssl_cert_path": 1}, {"ssl_key_path": 2.0},
+                {"ssl_cert_data": {"x": Secret}}, {"ssl_key_data": (Secret,)}, {"ssl_key_password": (Secret,)},
+                {"ssl_trust_store": Secret}, {"ssl_trust_store": new Mutex()}, {"ssl_pinned_cert": Secret},
+                {"ssl_pinned_cert": binary(Secret)}, {"ssl_pinned_cert": new Mutex()}) {
+            string opt = i.firstKey();
+            foreach *string err in ((NOTHING, "CUSTOM-ERROR")) {
+                string expected = err ?? "HTTPCLIENT-OPTION-ERROR";
+                try {
+                    if (err) {
+                        http_client_tls_client_options(i, True, err);
+                    } else {
+                        http_client_tls_client_options(i);
+                    }
+                    fail(sprintf("%s: accepted", opt));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(expected, ex.err, opt);
+                    assertRegex(opt, ex.desc, opt);
+                    assertFalse(ex.desc.find(Secret) >= 0, opt + ": the value is not shown");
+                    assertFalse(sprintf("%y", ex.arg).find(Secret) >= 0, opt + ": the value is not in the argument");
+                }
+            }
+        }
+    }
+
+    noOptOut() {
+        # trust, pin, CA and client certificate pass, as does verification on
+        hash<auto> ok = {
+            "ssl_verify_cert": True,
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "accept_all_certs": False,
+            "ssl_ca_file": "/ca.pem",
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
+            "ssl_pinned_cert": TestCertificates::CertPem,
+            "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem,
+        };
+        assertEq(keys ok, keys http_client_tls_client_options(ok, False));
+        # a mode with SSL_VERIFY_PEER and other bits verifies the server
+        assertEq(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, http_client_tls_client_options(
+            {"ssl_verify_mode": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT}, False).ssl_verify_mode);
+        # an opt-out is refused, by its name
+        foreach hash<auto> i in ({"ssl_verify_cert": False}, {"ssl_verify_cert": "0"}, {"accept_all_certs": True},
+                {"accept_all_certs": "yes"}, {"ssl_verify_mode": SSL_VERIFY_NONE},
+                # a mode without SSL_VERIFY_PEER does not verify the server either
+                {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT}) {
+            string opt = i.firstKey();
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "option \"" + opt + "\" turns the verification",
+                \http_client_tls_client_options(), (ok + i, False), opt);
+            assertThrows("DEEL-ERROR", "option \"" + opt + "\"", \http_client_tls_client_options(),
+                (i, False, "DEEL-ERROR"), opt);
+            # with the default, the opt-out is passed
+            assertEq(1, http_client_tls_client_options(i).size(), opt);
+        }
+    }
+}

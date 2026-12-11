@@ -71,8 +71,11 @@ public hashdecl RerankerConfig {
     int timeout_ms = 60000;
     #! HTTP mode: the TLS options of the HTTP client
     /** The server's TLS certificate and host name are verified by default, with the system's CA certificates;
-        these options give a private CA (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) or the explicit
-        opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
+        these options give a private CA (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path), the certificate
+        pinned for the server (\c ssl_pinned_cert), the client certificate and its key (\c ssl_cert_path,
+        \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data, \c ssl_key_password; see
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions") or the explicit opt-out
+        (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
         \c SSL_VERIFY_NONE); other keys are ignored; see
         @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
     */
@@ -607,13 +610,14 @@ public class CrossEncoderReranker {
             rest_mutex.lock();
             on_exit rest_mutex.unlock();
             if (!rest_client) {
-                # the server's TLS certificate and host name are verified unless tls_options opts out
+                # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
+                # certificate and host name are verified unless they opt out
                 rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
                     "url": url,
                     "connect_timeout": connect_timeout_ms,
                     "timeout": timeout_ms,
                     "data": "json",
-                } + tls_options{RestClient::ServiceTlsOptions}));
+                } + HttpClientIo::http_client_tls_client_options(tls_options)));
             }
         }
     }

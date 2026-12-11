@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the HTTP client connection manager of an AG-UI agent
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires ConnectionProvider
+%requires AgUi
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class AgUiTlsClientOptionsTest
+
+#! answers every run with the events of a run that starts and finishes
+class TlsAgUiHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+            "body": "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"t\",\"runId\":\"r\"}\n\n"
+                "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t\",\"runId\":\"r\"}\n\n",
+        };
+    }
+}
+
+class AgUiTlsClientOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("AgUi TLS client options", "1.0") {
+        addTestCase("agent options", \agentOptions());
+        addTestCase("connection options", \connectionOptions());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsAgUiHandler());
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static run(AgUiHttpAgent agent) {
+        hash<AgUiRunState> st = agent.run(<AgUiRunAgentInput>{"threadId": "t", "runId": "r"});
+        if (st.threadId != "t") {
+            throw "TEST-ERROR", sprintf("unexpected run state: %y", st);
+        }
+    }
+
+    agentOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "AgUiHttpAgent", sub (string url, hash<auto> opts) {
+            run(new AgUiHttpAgent(url + "/agent", opts));
+        });
+        m.run();
+        # the options of the connection manager are kept
+        run(new AgUiHttpAgent(s.url + "/agent", {"ssl_verify_mode": SSL_VERIFY_PEER, "ssl_ca_file": s.pki.ca_file}));
+    }
+
+    connectionOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "AgUiConnection", sub (string url, hash<auto> opts) {
+            AgUiConnection conn("agui-tls", "", regex_subst(url, "^https:", "aguis:") + "/agent", {}, opts);
+            run(conn.get(False));
+        });
+        m.connection = True;
+        m.run();
+    }
+}

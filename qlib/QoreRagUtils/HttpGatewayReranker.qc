@@ -33,6 +33,10 @@ public namespace QoreRagUtils {
     - \c api_key (optional): sent as \c Authorization: \c Bearer
     - \c model (optional): forwarded in the request body
     - \c batch_size (optional, default 50): maximum documents sent per request
+    - the TLS client options in \c options (optional): the CA certificates (\c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the client certificate and its key, and an
+      explicit verification opt-out (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"); the
+      server's TLS certificate and host name are verified unless they opt out
 
     @par Expected response shape
     @code{.unparsed}
@@ -211,11 +215,12 @@ public class HttpGatewayReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                # the server's TLS certificate and host name are verified unless the options opt out
+                # the TLS client options of the options, with the client certificate (qore#9124); the server's TLS
+                # certificate and host name are verified unless they opt out
                 rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
                     "url": config.url,
                     "data": "json",
-                } + config.options{RestClient::ServiceTlsOptions}));
+                } + HttpClientIo::http_client_tls_client_options(config.options)));
             }
         }
     }
