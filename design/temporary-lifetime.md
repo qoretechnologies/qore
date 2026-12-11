@@ -141,8 +141,8 @@ path is evaluated (`QoreScopedEvalHolder::pinBorrowed()`), or before the tempora
 statement of its own are released, and so is the key of a hash literal while its value is evaluated.  An operand
 that a later operand of the same operator can free is pinned the same way (`QoreBorrowedValuePin`) when the later
 operand is evaluated: the start index of a range (`l[a..b]`), the offset and length of `extract` and `splice`, and the
-key of `hmap` and `hmapselect`; the list operand of `hmap` and `hmapselect` gets a reference of its own while it is
-iterated.
+key of `hmap` and `hmapselect`; the list operand of `hmap` and `hmapselect`, a list or an `AbstractIterator` object,
+gets a reference of its own while it is iterated, as the operand of `map` does.
 
 The left operand is held only while its operator runs; an object that a variable reads through a weak reference is held
 by the statement as well (`QoreStatementTempScope::holdWeakRead()`), as a weak reference, when the read gives it

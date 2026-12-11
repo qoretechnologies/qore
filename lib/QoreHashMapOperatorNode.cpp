@@ -211,6 +211,10 @@ QoreValue QoreHashMapOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
     ValueEvalOptimizedRefHolder arg_lst(e[2], xsink);
     if (*xsink || arg_lst->isNothing())
         return QoreValue();
+    // a list or an iterator object read from a variable is borrowed, and the code of an element can assign the
+    // variable, which would free the list or the iterator being iterated: it gets a reference of its own, as the map
+    // operator takes one; a single value is taken with a reference anyway (qore#8997)
+    arg_lst.ensureReferencedValue();
 
     // try to find a common value type, if any
     bool vcommon = false;
@@ -274,9 +278,6 @@ QoreValue QoreHashMapOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
             }
         }
     } else { // List of values
-        // a list read from a variable is borrowed, and the code of an element can assign the variable, which would
-        // free the list being iterated: it gets a reference of its own, as the map operator takes one (qore#8997)
-        arg_lst.ensureReferencedValue();
         ConstListIterator li(arg_lst->get<const QoreListNode>());
         while (li.next()) {
             // set offset in thread-local data for "$#"
