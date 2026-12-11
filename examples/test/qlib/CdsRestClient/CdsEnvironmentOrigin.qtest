@@ -20,6 +20,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
+%requires FsUtil
 %requires QUnit
 %requires HttpServer
 %requires Mime
@@ -38,6 +39,34 @@ class EnvHandler inherits AbstractHttpRequestHandler {
             *data body) {
         hits.inc();
         return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The discovery server: answers with the environment server of the test
+class DiscoveryHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+        string env_url;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hits.inc();
+        return makeResponse(200, make_json({"value": ({"Url": env_url, "UniqueName": "org1"},)}),
+            {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The URL of the discovery server of the test
+our string DiscoveryUrl;
+
+#! A CDS client whose discovery after its login is made to the discovery server of the test
+class TestDiscoveringCdsRestClient inherits CdsRestClient {
+    constructor(hash<auto> opts) : CdsRestClient(opts, True) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
     }
 }
 
@@ -74,8 +103,15 @@ class CdsEnvironmentOriginTest inherits QUnit::Test {
     private {
         *TlsClientOptionsServer conf;
         *TlsClientOptionsServer env;
+        *TlsClientOptionsServer disco;
         EnvHandler conf_handler();
         EnvHandler env_handler();
+        DiscoveryHandler disco_handler();
+        *TmpDir tmp;
+        #! a CA file with the CA of the discovery server
+        string disco_ca_file;
+        #! a CA file with the CAs of the discovery server and of the environment server
+        string both_ca_file;
     }
 
     constructor() : QUnit::Test("CDS environment origin", "1.0") {
@@ -86,6 +122,7 @@ class CdsEnvironmentOriginTest inherits QUnit::Test {
         addTestCase("a copy for the environment is verified", \copyTest());
         addTestCase("the options of the environment", \environmentOptionsTest());
         addTestCase("a connection moved to the environment", \connectionTest());
+        addTestCase("the environment that the discovery gives after a login is verified", \discoveredTest());
         set_return_value(main());
     }
 
@@ -96,12 +133,27 @@ class CdsEnvironmentOriginTest inherits QUnit::Test {
         if (!TlsClientOptionsServer::unavailable()) {
             conf = new TlsClientOptionsServer(conf_handler, MimeTypeJson);
             env = new TlsClientOptionsServer(env_handler, MimeTypeJson);
+            disco = new TlsClientOptionsServer(disco_handler, MimeTypeJson);
+            disco_handler.env_url = env.url;
+            DiscoveryUrl = disco.url;
+            tmp = new TmpDir("cds-environment-origin-");
+            disco_ca_file = tmp.path + "/disco.pem";
+            both_ca_file = tmp.path + "/both.pem";
+            foreach hash<auto> i in ({disco_ca_file: disco.pki.ca_pem, both_ca_file: disco.pki.ca_pem + env.pki.ca_pem}
+                    .pairIterator()) {
+                File f();
+                f.open2(i.key, O_CREAT | O_EXCL | O_WRONLY, 0600);
+                f.write(i.value);
+                f.close();
+            }
         }
     }
 
     globalTearDown() {
         delete conf;
         delete env;
+        delete disco;
+        delete tmp;
     }
 
     private checkPki() {
@@ -232,6 +284,51 @@ class CdsEnvironmentOriginTest inherits QUnit::Test {
             CdsRestClientBase::getEnvironmentOptions(inst, {"ssl_verify_mode": SSL_VERIFY_NONE}));
         foreach hash<auto> opts in ({"ssl_pinned_cert": "x"}, {"ssl_cert_path": "/x"}, {"ssl_cert_data": "x"}) {
             assertEq(inst - "url", CdsRestClientBase::getEnvironmentOptions(inst, opts), sprintf("%y", keys opts));
+        }
+    }
+
+    #! the environment that the discovery gives after the login of a client is another origin: it is verified without
+    #! an opt-out, and an opt-out or a pin that the client has before the discovery does not apply to it; a connection
+    #! moved to the environment takes its URL as its configured URL, to which options set on it later apply
+    discoveredTest() {
+        checkPki();
+        hash<auto> tok = {"access_token": "tok", "token_type": "Bearer"};
+        list<hash<auto>> cases = (
+            {"what": "no opt-out"},
+            {"what": "ssl_verify_cert False", "opts": {"ssl_verify_cert": False}},
+            {"what": "accept_all_certs True", "opts": {"accept_all_certs": True}},
+            {"what": "acceptAllCertificates(True)", "method": True},
+            {"what": "a pin of the configured origin", "opts": {"ssl_pinned_cert": disco.pki.localhost_cert}},
+        );
+        foreach hash<auto> c in (cases) {
+            # the client trusts the discovery server only: the environment server is reached only without verification
+            foreach bool with_ca in (False, True) {
+                string what = sprintf("%s%s", c.what, with_ca ? ": with the CA of the environment" : "");
+                *hash<auto> updated;
+                TestDiscoveringCdsRestClient rc({
+                    "url": "https://" + CdsRestClientBase::GlobalDiscoveryHost,
+                    "update_options": sub (hash<auto> h) { updated += h; },
+                    "oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret",
+                    "ssl_ca_file": with_ca ? both_ca_file : disco_ca_file,
+                } + c.opts);
+                if (c.method) {
+                    rc.acceptAllCertificates(True);
+                }
+                int dhits = disco_handler.hits.getCount();
+                rc.gotOAuth2LoginInfo(tok);
+                # premise: the discovery was made, and the client is on the environment
+                assertEq(dhits + 1, disco_handler.hits.getCount(), what + ": premise: discovery");
+                assertEq("org1", updated.organization, what + ": premise: discovery");
+                assertEq(env.url, rc.getURL().substr(0, env.url.length()), what + ": premise: on the environment");
+                if (with_ca) {
+                    int hits = env_handler.hits.getCount();
+                    assertEq(True, rc.get("accounts").body.ok, what);
+                    assertEq(hits + 1, env_handler.hits.getCount(), what + ": the environment server was reached");
+                } else {
+                    refused(sub () { rc.get("accounts"); }, what);
+                }
+            }
         }
     }
 

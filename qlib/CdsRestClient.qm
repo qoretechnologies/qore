@@ -128,6 +128,22 @@ printf("%Y\n", ans.body);
     service, so an environment that has already been chosen is left alone and a token refresh does not pay
     for the call again, and a failed discovery never breaks an otherwise successful authorization.
 
+    @subsection cdsrestclient_discovery_tls The TLS Settings and the Discovered Environment
+
+    The environment that the discovery gives is chosen by a server, and at the login that discovers it, it is
+    another origin than the URL of the client: a client pointed at it verifies its server with the trust options of
+    the client (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA certificates without them),
+    without the verification opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs, a
+    \c ssl_verify_mode without \c SSL_VERIFY_PEER) and the pin that the client has for its own URL, and a client
+    with a client certificate fails its login with \c REST-ORIGIN-TLS-ERROR (qore#9124).
+
+    After the discovery, the environment's URL is the \c url of the connection: the URL that the connection shows,
+    that the user can change, and its configured URL, which its clients take for their own origin.  The TLS options
+    of the connection that are moved with it are made to verify it (see
+    @ref CdsRestClient::CdsRestClientBase::getEnvironmentOptions() "getEnvironmentOptions()"), and a verification
+    opt-out or a pin that is added to the options of the connection afterwards applies to the environment, as it
+    does to any URL that the user gives.
+
     @section cdsrestclientrelnotes Release Notes
 
     @subsection cdsrestclientv2_2 CdsRestClient v2.2
@@ -140,7 +156,9 @@ printf("%Y\n", ans.body);
       of an opt-out, and is not moved with a pinned certificate or a client certificate (see
       @ref CdsRestClient::CdsRestClientBase::getEnvironmentOptions() "getEnvironmentOptions()"); a connection or
       option set saved before with the environment's URL as its \c url keeps it as its configured origin: save it
-      again or give the discovery URL to get this behaviour; the discovery service is verified with the trust options
+      again or give the discovery URL to get this behaviour; after the discovery, the environment's URL is the
+      configured \c url of the connection, and a verification opt-out or a pin added to its options later applies to
+      it (see @ref cdsrestclient_discovery_tls); the discovery service is verified with the trust options
       of the client or connection (its CA options or trust store), whatever the process-wide TLS verification mode,
       without its verification opt-out, pin or client certificate (see
       @ref CdsRestClient::CdsRestClientBase::discoverInstanceOptions() "discoverInstanceOptions()")
@@ -811,6 +829,10 @@ public class CdsRestClientBase {
     - \c err: will be the hex error code from Dynamics (ex: \c 0x8006088a)
     - \c desc: the exception message (ex: <tt>Resource not found for the segment 'WhoAmi'.</tt>)
     - \c arg: the error hash from the server plus a \c decoded_body argument with any decoded message body
+
+    The environment that the discovery gives after a login is another origin than the URL of the client, verified
+    without the opt-out and the pin of the client; after the discovery, the environment's URL is the configured
+    \c url of the connection, and options added to it later apply to it (see @ref cdsrestclient_discovery_tls)
 */
 public class CdsRestClient inherits RestClient::RestClient, CdsRestClientBase {
 
@@ -1366,6 +1388,10 @@ public class CdsRestConnection inherits RestClient::RestConnection {
 }
 
 #! For REST connections to Microsoft Dynamics
+/** A connection without a URL discovers its environment after its authorization (see @ref cdsrestclient_discovery);
+    the environment's URL then becomes the configured \c url of the connection, and a verification opt-out or a pin
+    added to its options afterwards applies to it (see @ref cdsrestclient_discovery_tls)
+*/
 public class DynamicsRestConnection inherits CdsRestConnection {
     public {
         #! Connection entry info
@@ -1651,6 +1677,10 @@ public class BusinessCentralRestConnection inherits CdsRestConnection {
 }
 
 #! CDS REST client for non-blocking I/O
+/** The environment that the discovery gives after a login is returned as the options to update and is not the URL
+    of this client, whose URL is immutable; after the discovery, the environment's URL is the configured \c url of
+    the connection, and options added to it later apply to it (see @ref cdsrestclient_discovery_tls)
+*/
 public class CdsRestClientIo inherits RestClientIo::RestClientIo, CdsRestClientBase {
     private:internal {
         #! API version
