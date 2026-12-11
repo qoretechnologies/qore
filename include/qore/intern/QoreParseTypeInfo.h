@@ -154,13 +154,31 @@ public:
         setName();
     }
 
-    DLLLOCAL QoreParseTypeInfo(const QoreParseTypeInfo& old) : tname(old.tname),
-            cscope(old.cscope ? new NamedScope(*old.cscope) : nullptr), or_nothing(old.or_nothing),
-            has_explicit_subtypes(old.has_explicit_subtypes), wildcard_type_arg(old.wildcard_type_arg),
-            wildcard_kind(old.wildcard_kind), wildcard_bound(old.wildcard_bound ? old.wildcard_bound->copy() : nullptr) {
-        // copy subtypes
-        for (const auto& i : old.subtypes)
-            subtypes.push_back(new QoreParseTypeInfo(*i));
+    DLLLOCAL QoreParseTypeInfo(const QoreParseTypeInfo& old) : tname(old.tname), cscope(nullptr),
+            or_nothing(old.or_nothing), has_explicit_subtypes(old.has_explicit_subtypes),
+            wildcard_type_arg(old.wildcard_type_arg), wildcard_kind(old.wildcard_kind) {
+        // the destructor does not run if the constructor throws: the scope, the bound and the subtypes that it
+        // copied, which the object holds as raw pointers, are deleted here (qore#9051)
+        try {
+            if (old.cscope) {
+                cscope = new NamedScope(*old.cscope);
+            }
+            if (old.wildcard_bound) {
+                wildcard_bound = old.wildcard_bound->copy();
+            }
+            subtypes.reserve(old.subtypes.size());
+            for (const auto& i : old.subtypes) {
+                // the vector has room for the subtype, so nothing can fail once it is copied
+                subtypes.push_back(new QoreParseTypeInfo(*i));
+            }
+        } catch (...) {
+            delete cscope;
+            for (auto& i : subtypes) {
+                delete i;
+            }
+            delete wildcard_bound;
+            throw;
+        }
     }
 
     DLLLOCAL ~QoreParseTypeInfo() {
