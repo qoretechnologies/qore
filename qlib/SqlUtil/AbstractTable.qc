@@ -2246,7 +2246,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
 
         @throw err the column name is not valid in its encoding
     */
-    private checkColumnNameEncoding(string err, auto cname, *string op, *string obj_name, string what = "column") {
+    private:internal checkColumnNameEncoding(string err, auto cname, *string op, *string obj_name, string what = "column") {
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname)) {
             throw err, sprintf("%s%s %s %s: the %s name is not valid in its encoding", getDesc(),
                 op ? sprintf(" %s %s", op, DataProvider::AbstractDataProvider::getErrorName(obj_name)) : "", what,
@@ -2264,7 +2264,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
 
         @throw err the name is not valid in its encoding
     */
-    private checkObjectNameEncoding(string err, string what, string name) {
+    private:internal checkObjectNameEncoding(string err, string what, string name) {
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(name)) {
             throw err, sprintf("%s: the %s name is not valid in its encoding", getDesc(), what);
         }
