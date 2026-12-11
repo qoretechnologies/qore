@@ -4,11 +4,13 @@
 
 # the worker of program-embedded-logic-static.qtest (qore#9125): a static method of a class that inherits the
 # functional domain of a builtin class, called through a call reference, call_static_method(),
-# call_static_method_args() or the reflection API, which resolve the method at run time, is refused to code
-# restricted from the domain, as the parse-time check refuses a typed call; takes the execution mode of the Programs
-# that it creates as its argument and prints one "<caller>.<case>=ok" line per check, or "<caller>.<case>=<the
-# difference>"; needs the directory of the test module and the qlib directory in QORE_MODULE_DIR, so that the modules
-# are library modules
+# call_static_method_args() or the reflection API, which resolve the method at run time, or through the C++ API with
+# a variant that the caller fixes (QoreObject::evalStaticMethodVariant(), called by the "restrictedbuiltinprobe" test
+# module), is refused to code restricted from the domain, as the parse-time check refuses a typed call; takes the
+# execution mode of the Programs that it creates as its argument and prints one "<caller>.<case>=ok" line per check,
+# or "<caller>.<case>=<the difference>"; needs the directory of the test module and the qlib directory in
+# QORE_MODULE_DIR, so that the modules are library modules, and the build's module directory of restrictedbuiltinprobe
+# (run_tests.sh puts it there)
 
 %modern
 %no-child-restrictions
@@ -30,6 +32,7 @@ const CallerSource = "
 %requires reflection
 %requires DebugProgramControl
 %requires PelProbeStatic
+%requires restrictedbuiltinprobe
 
 auto sub run(code c) {
     try {
@@ -54,6 +57,19 @@ auto sub call(string route, string cls, string method, list<auto> args) {
         case \"reflection\": return run(auto sub () { return (new StaticMethod(cls, method)).callArgs(args); });
     }
     throw \"UNKNOWN-ROUTE\", route;
+}
+
+# the static method of the class of each object through the C++ API, with the first variant fixed by the caller,
+# without and with a class context
+hash<auto> sub capi(object locked, object plain) {
+    return {
+        \"locked\": run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(locked, \"value\", True, False); }),
+        \"locked-ctx\": run(auto sub () {
+            return RestrictedBuiltinProbe::objStaticCall(locked, \"value\", True, True);
+        }),
+        \"plain\": run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(plain, \"value\", True, False); }),
+        \"plain-ctx\": run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(plain, \"value\", True, True); }),
+    };
 }
 
 hash<auto> sub t(string route, Program given) {
@@ -129,4 +145,10 @@ foreach hash<auto> i in (Callers.pairIterator()) {
         check(name + ".locked", i.value.locked, r.locked);
         check(name + ".plain", 2, r.plain);
     }
+    # the objects are created here, as the restricted callers cannot create an object of Locked
+    hash<auto> r = c.callFunction("capi", new PelProbeStatic::Locked(), new PelProbeStatic::Plain());
+    check(i.key + ".capi.locked", i.value.locked, r.locked);
+    check(i.key + ".capi.locked-ctx", i.value.locked, r."locked-ctx");
+    check(i.key + ".capi.plain", 2, r.plain);
+    check(i.key + ".capi.plain-ctx", 2, r."plain-ctx");
 }

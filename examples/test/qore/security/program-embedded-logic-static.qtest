@@ -15,16 +15,18 @@
 #! The static methods of a class that inherits the functional domain of a builtin class (qore#9125)
 /** A static method of a Qore class that inherits the functional domain of a builtin class is refused to code
     restricted from the domain when the call is resolved at run time (through a call reference,
-    call_static_method(), call_static_method_args() or the reflection API), as a typed call is refused when the code
-    is parsed: DebugProgramControl::setTimeZone(), of a class that inherits DebugProgram, is refused to code without
-    PO_ALLOW_DEBUGGER and to code with PO_NO_EMBEDDED_LOGIC, and the static method of a class of a test module that
-    inherits Mutex to code with PO_NO_THREAD_CLASSES.  The checks are in
-    program-embedded-logic-static/program-embedded-logic-static-worker.q, which is run in each execution mode.
+    call_static_method(), call_static_method_args() or the reflection API, or through the C++ API with a variant that
+    the caller fixes), as a typed call is refused when the code is parsed: DebugProgramControl::setTimeZone(), of a
+    class that inherits DebugProgram, is refused to code without PO_ALLOW_DEBUGGER and to code with
+    PO_NO_EMBEDDED_LOGIC, and the static method of a class of a test module that inherits Mutex to code with
+    PO_NO_THREAD_CLASSES.  The checks are in program-embedded-logic-static/program-embedded-logic-static-worker.q,
+    which is run in each execution mode.
 */
 class ProgramEmbeddedLogicStaticTest inherits QUnit::Test {
     public {
-        #! the number of checks of the worker: four for each of the four routes of each of the five callers
-        const Checks = 4 * 4 * 5;
+        #! the number of checks of the worker: four for each of the four routes of each of the five callers, and four
+        #! for the C++ API calls of each caller
+        const Checks = 4 * 4 * 5 + 4 * 5;
     }
 
     private {

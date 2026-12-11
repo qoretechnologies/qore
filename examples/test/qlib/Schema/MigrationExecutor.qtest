@@ -420,9 +420,11 @@ auto sub t(AbstractDatasource ds, string script) {
             p.parse(code, i.key);
             RecordingDatasource ds("pgsql", "PostgreSQL");
             auto rv = p.callFunction("t", ds, script);
-            assertEq(i.value ? "PERMISSION-DENIED" : "PARSE-EXCEPTION", rv.split(":")[0], i.key + ": " + rv);
+            # a restricted caller's script step is refused by executeStep() (qore#9216) before executeScript()'s own
+            # check (qore#9125), which MigrationExecutorEmbeddedLogic.qtest tests through a subclass
+            assertEq(i.value ? "MIGRATION-ACCESS-ERROR" : "PARSE-EXCEPTION", rv.split(":")[0], i.key + ": " + rv);
             if (i.value) {
-                assertRegex("EMBEDDED_LOGIC", rv, i.key);
+                assertRegex("\"script\"", rv, i.key);
             }
             assertEq((), ds.sql, i.key);
         }

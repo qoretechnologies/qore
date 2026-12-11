@@ -12,7 +12,8 @@
 
 %exec-class ProgramEmbeddedLogicModulesTest
 
-#! The methods of the EMBEDDED_LOGIC domain in library module code that code restricted from the domain calls (qore#9125)
+#! The methods of the EMBEDDED_LOGIC domain in library module code that code restricted from the domain calls
+#! (qore#9125)
 /** Library module code is checked against its own options when it is parsed, so a typed call of a method of the
     domain in it is allowed whoever calls it; a call that is resolved at run time is checked against the restrictions
     of a sandboxed caller as well, unless the module declares the domain.  The modules of the language that create

@@ -70,10 +70,14 @@ public class DebugMcpProgramControl inherits DebugProgramControl::DebugProgramCo
 */
 public class DebugMcpLocalSession inherits DebugMcpSession {
     public {
-        #! the debugger
-        DebugMcpProgramControl dpc;
         #! delivers the answers of stopped threads to the commands that wait for them
         ResponseSync sync();
+    }
+
+    private:internal {
+        #! the debugger, which reaches every Program of the process; private:internal, as the session is a debugger
+        #! that only code allowed the domains of a debugger creates (see constructor(); qore#9125)
+        DebugMcpProgramControl dpc;
     }
 
     private {
@@ -84,7 +88,7 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
         #! counts the thread that runs the program
         Counter running();
         #! True if the output of the process is captured by the session
-        bool capturing;
+        bool capturing = False;
         #! the thread that runs the program
         int programTid;
         #! True when the thread that runs the program left it, so that the program ends
@@ -96,7 +100,11 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     }
 
     #! Creates the session
-    constructor(*Logger::LoggerInterface logger) : DebugMcpSession(logger) {
+    /** The session is a debugger of every Program of the process (its commands read and change their data, as
+        launch() runs a script), so code restricted from the \c DEBUGGER or \c EMBEDDED_LOGIC functional domain cannot
+        create it, also not through a subclass (qore#9125)
+    */
+    constructor(*Logger::LoggerInterface logger) [dom=DEBUGGER,EMBEDDED_LOGIC] : DebugMcpSession(logger) {
         dpc = new DebugMcpProgramControl(self, logger);
     }
 
@@ -177,6 +185,11 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     #! Returns @ref True if no program runs
     public bool isProgramEnded() {
         return !running.getCount();
+    }
+
+    #! Returns @ref True if the session captures the output of the process (from launch() until close())
+    public bool isCapturingOutput() {
+        return capturing;
     }
 
     #! Launches a script in the debugger; it pauses at its start

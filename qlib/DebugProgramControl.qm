@@ -93,7 +93,8 @@ module DebugProgramControl {
     @subsection dc_v0_1_4 v0.1.4
     - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass
       @ref DebugProgramControl::DebugProgramControl "DebugProgramControl", a @ref Qore::DebugProgram "DebugProgram"
-      that controls other Programs (see @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      that controls other Programs (see @ref sandbox_program_capability;
+      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
     - @ref DebugProgramControl::DebugProgramControl::setTimeZone() "DebugProgramControl::setTimeZone()" requires the
       @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain of the calling code
       (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)

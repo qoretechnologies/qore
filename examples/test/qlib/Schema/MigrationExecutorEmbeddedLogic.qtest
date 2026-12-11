@@ -52,7 +52,54 @@ class CallRecordingDatasource inherits Datasource {
 
 #! A migration script is code that the caller names: it is not parsed for code restricted with PO_NO_EMBEDDED_LOGIC,
 #! as with Util's %EVAL= (qore#9125); the refusal comes before the executor uses the datasource
+/** Two routes: a migration (MigrationExecutor::executeStep(), which refuses the step first with
+    MIGRATION-ACCESS-ERROR, qore#9216), and a subclass that calls MigrationExecutor::executeScript() itself, which
+    executeStep() does not guard and which refuses the script with PERMISSION-DENIED (qore#9125)
+*/
 class MigrationExecutorEmbeddedLogicTest inherits QUnit::Test {
+    public {
+        #! the code of the caller of each route, by the name of the route; t() returns the error or "ran"
+        const Routes = {
+            "migration": "%requires Schema
+string sub t(AbstractDatasource ds, string script) {
+    Schema::MigrationExecutor me(ds);
+    try {
+        me.executeMigrations(({\"version\": \"2.0\", \"pre_align\": ({\"action\": \"script\", \"id\": \"s\",
+            \"file\": script},)},), \"1.0\", \"2.0\", \"pre_align\");
+        return \"ran\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+",
+            "subclass": "%requires Schema
+class S inherits Schema::MigrationExecutor {
+    constructor(AbstractDatasource ds) : Schema::MigrationExecutor(ds) {
+    }
+
+    go(string script) {
+        executeScript({\"action\": \"script\", \"id\": \"s\", \"file\": script}, NOTHING);
+    }
+}
+string sub t(AbstractDatasource ds, string script) {
+    S s(ds);
+    try {
+        s.go(script);
+        return \"ran\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+",
+        };
+
+        #! the error of a restricted caller, by route
+        const RestrictedErrors = {
+            "migration": "MIGRATION-ACCESS-ERROR",
+            "subclass": "PERMISSION-DENIED",
+        };
+    }
+
     constructor() : QUnit::Test("MigrationExecutorEmbeddedLogicTest", "1.0", \ARGV) {
         addTestCase("script steps: not run for code restricted from embedded logic", \scriptTest());
         set_return_value(main());
@@ -69,32 +116,25 @@ class MigrationExecutorEmbeddedLogicTest inherits QUnit::Test {
         # the script does not parse: the error shows that it is parsed for unrestricted code only
         f.write("sub migrate(AbstractDatasource ds) { ds.execRaw(\"migrated\") + }\n");
         f.close();
-        string code = "%requires Schema
-string sub t(AbstractDatasource ds, string script) {
-    Schema::MigrationExecutor me(ds);
-    try {
-        me.executeMigrations(({\"version\": \"2.0\", \"pre_align\": ({\"action\": \"script\", \"id\": \"s\",
-            \"file\": script},)},), \"1.0\", \"2.0\", \"pre_align\");
-        return \"ran\";
-    } catch (hash<ExceptionInfo> ex) {
-        return ex.err + \": \" + ex.desc;
-    }
-}
-";
-        foreach hash<auto> i in ({"restricted": PO_NO_EMBEDDED_LOGIC, "unrestricted": 0}.pairIterator()) {
-            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | i.value);
-            p.parse(code, i.key);
-            CallRecordingDatasource ds();
-            string rv = p.callFunction("t", ds, script);
-            if (i.value) {
-                assertEq("PERMISSION-DENIED", rv.split(":")[0], i.key + ": " + rv);
-                assertRegex("EMBEDDED_LOGIC", rv, i.key);
-                # refused before the executor used the datasource
-                assertEq((), ds.calls, i.key);
-            } else {
-                assertEq("PARSE-EXCEPTION", rv.split(":")[0], i.key + ": " + rv);
-                # the script step's transaction is rolled back on the error
-                assertEq(("rollback",), ds.calls, i.key);
+        foreach hash<auto> r in (Routes.pairIterator()) {
+            foreach hash<auto> i in ({"restricted": PO_NO_EMBEDDED_LOGIC, "unrestricted": 0}.pairIterator()) {
+                string label = sprintf("%s, %s", r.key, i.key);
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | i.value);
+                p.parse(r.value, label);
+                CallRecordingDatasource ds();
+                string rv = p.callFunction("t", ds, script);
+                if (i.value) {
+                    assertEq(RestrictedErrors{r.key}, rv.split(":")[0], label + ": " + rv);
+                    if (r.key == "subclass") {
+                        assertRegex("EMBEDDED_LOGIC", rv, label);
+                    }
+                    # refused before the executor used the datasource
+                    assertEq((), ds.calls, label);
+                } else {
+                    assertEq("PARSE-EXCEPTION", rv.split(":")[0], label + ": " + rv);
+                    # the script step's transaction is rolled back on the error
+                    assertEq(("rollback",), ds.calls, label);
+                }
             }
         }
     }

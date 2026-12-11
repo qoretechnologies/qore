@@ -171,8 +171,8 @@ $env:QORE_DATASOURCE_PROVIDERS="MyDatasourceProvider;OtherDatasourceProvider"
 
     @subsection datasourceprovider_1_3 DatasourceProvider 1.3
     - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
-      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see @ref sandbox_program_capability;
-      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @subsection datasourceprovider_1_2 DatasourceProvider 1.2
     - added @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()", which also returns a snapshot bound to a

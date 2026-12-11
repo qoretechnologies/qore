@@ -3,6 +3,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+# the Programs of the tests of the domains of a session have only the options that they are given
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -20,6 +22,9 @@
 %endtry
 
 %exec-class DebugMcpServerTest
+
+#! a global of this Program, which a session refused to a caller cannot read or change (see sessionDomainTest())
+our int SessionDomainGlobal;
 
 #! A session attached to a debug server whose callback for the end of the connection waits at a gate (qore#8542)
 /** The client releases its connection before it calls the callback, so while the callback waits, a command is sent
@@ -161,6 +166,8 @@ public class DebugMcpServerTest inherits QUnit::Test {
             \remoteClosedBeforeSendTest());
         addTestCase("tools of the server", \toolListTest());
         addTestCase("a subclass of a local session cannot run a Program", \runProgramTest());
+        addTestCase("a local session is refused to code restricted from the domains of a debugger",
+            \sessionDomainTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
         addTestCase("the time that a tool waits for a thread to pause", \timeoutTest());
@@ -340,6 +347,53 @@ class S inherits DebugMcpLocalSession {
     }
 }", "probe"), sprintf("po: %d", po));
         }
+    }
+
+    #! a local session is a debugger of every Program of the process (qore#9125): code restricted from EMBEDDED_LOGIC
+    #! and code without PO_ALLOW_DEBUGGER cannot create one, also not dynamically or through a subclass, and code that
+    #! is given one cannot read its debugger
+    sessionDomainTest() {
+        const string Code = "%requires DebugMcpServer
+class S inherits DebugMcpLocalSession {
+}
+auto sub dynamic() {
+    object o = create_object(\"DebugMcpServer::DebugMcpLocalSession\");
+    return o.doCommandImpl({\"cmd\": \"program//list\"});
+}
+auto sub subclass() {
+    S s();
+    return s.doCommandImpl({\"cmd\": \"program//list\"});
+}
+";
+        # the domain that each caller is refused
+        hash<string, hash<auto>> callers = {
+            "embedded logic": {"po": PO_NO_EMBEDDED_LOGIC | PO_ALLOW_DEBUGGER, "dom": "EMBEDDED_LOGIC"},
+            "no debugger": {"po": 0, "dom": "DEBUGGER"},
+        };
+        SessionDomainGlobal = 7;
+        foreach hash<auto> i in (callers.pairIterator()) {
+            string err = sprintf("method .*DebugMcpLocalSession::constructor\\(.*functional domain: %s", i.value.dom);
+            Program typed(PO_NEW_STYLE | i.value.po);
+            assertThrows("PARSE-EXCEPTION", err, \typed.parse(), ("%requires DebugMcpServer
+auto sub t() {
+    DebugMcpLocalSession s();
+    return s.doCommandImpl({\"cmd\": \"program//list\"});
+}", "typed"), i.key);
+
+            Program c(PO_NEW_STYLE | i.value.po);
+            c.parse(Code, "dynamic");
+            assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("dynamic",), i.key + ": dynamic");
+            assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("subclass",), i.key + ": subclass");
+
+            # a session that other code gives it: its debugger is private
+            Program given(PO_NEW_STYLE | i.value.po);
+            assertThrows("PARSE-EXCEPTION", "illegal access to private member 'dpc'", \given.parse(),
+                ("%requires DebugMcpServer
+auto sub t(DebugMcpLocalSession s) {
+    return s.dpc.processCommand({\"id\": 1}, {\"cmd\": \"program//list\"});
+}", "given"), i.key + ": given");
+        }
+        assertEq(7, SessionDomainGlobal);
     }
 
 %ifdef NoProcess
