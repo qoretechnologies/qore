@@ -221,10 +221,13 @@ class CsvHelper {
                                         h.timezone = new TimeZone(fh.value);
                                     } catch (hash<ExceptionInfo> ex) {
                                         # the value is described, not written: it can be a string that is not
-                                        # valid in its encoding (qore#9006)
+                                        # valid in its encoding (qore#9006); the error's description repeats it, so
+                                        # it is given only for a valid value
                                         throw errname, sprintf("%s: field %s \"timezone\" attribute: invalid time "
-                                            "zone %s: %s", fld_errs, fname,
-                                            DataProvider::AbstractDataProvider::getErrorValue(fh.value), ex.err);
+                                            "zone %s: %s%s", fld_errs, fname,
+                                            DataProvider::AbstractDataProvider::getErrorValue(fh.value), ex.err,
+                                            DataProvider::AbstractDataProvider::isEncodingInvalid(fh.value)
+                                                ? "" : ": " + ex.desc);
                                     }
                                     break;
                                 }
@@ -255,6 +258,13 @@ class CsvHelper {
                                         h{fh.key} = fh.value;
                                         break;
                                     case "index":
+                                        # a string that is not valid in its encoding is not converted, which raises for
+                                        # UTF-16 (qore#9006)
+                                        if (DataProvider::AbstractDataProvider::isEncodingInvalid(fh.value)) {
+                                            throw errname, sprintf("%s: field %s \"%s\" does not contain an integer "
+                                                "value; got %s", fld_errs, fname, fh.key,
+                                                DataProvider::AbstractDataProvider::getErrorValue(fh.value));
+                                        }
                                         if (int(fh.value) != fh.value)
                                             throw errname, sprintf("%s: field %s \"%s\" does not contain an integer value; %n vs. %s", fld_errs, fname, fh.key, int(fh.value),
                                                 DataProvider::AbstractDataProvider::getErrorValue(fh.value));

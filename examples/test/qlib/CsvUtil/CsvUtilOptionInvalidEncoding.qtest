@@ -92,7 +92,8 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
         # valid values are given and accepted as before
         checkException("CSVFILEWRITER-ERROR", "writer timezone valid", getError(sub () {
             new CsvFileWriter("/dev/null", {"timezone": "Zz/Zz"});
-        }), "^invalid time zone \"Zz/Zz\" given for option \"timezone\": TZINFO-ERROR$");
+        }), "^invalid time zone \"Zz/Zz\" given for option \"timezone\": TZINFO-ERROR: unknown time zone region "
+            "\"Zz/Zz\"$");
         checkException("CSVFILEWRITER-ERROR", "writer number_format valid", getError(sub () {
             new CsvFileWriter("/dev/null", {"number_format": ".."});
         }), "^invalid number format \"..\" in option \"number_format\": the thousands and decimal separators are ");
@@ -125,6 +126,11 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
             checkException("ABSTRACTCSVITERATOR-ERROR", "field mask " + e, getError(sub () {
                 new CsvDataIterator("a,b", {"fields": {"a": {"type": "int", "mask": str}}});
             }), "the \"mask\" attribute of field \"a\": the mask is not valid in its encoding$");
+            # the index of a field in a multi-type spec: comparing it to its integer value raised
+            # ENCODING-CONVERSION-ERROR (UTF-16), and invalid UTF-8 was taken as index 0
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field index " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"x": {"a": {"index": str}}}, {});
+            }), "field \"a\" \"index\" does not contain an integer value; got " + Value + "$");
             # converting the header to lower case raised INVALID-ENCODING
             checkException("ABSTRACTCSVITERATOR-ERROR", "field header tolwr " + e, getError(sub () {
                 new CsvDataIterator("a,b", {"fields": {"a": {"header": str}}, "tolwr": True});
@@ -153,9 +159,14 @@ class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
         }), "the header of field " + Name + " is not valid in its encoding and cannot be converted to lower case");
         checkException("ABSTRACTCSVITERATOR-ERROR", "field timezone valid", getError(sub () {
             new CsvDataIterator("a,b", {"fields": {"a": {"type": "date", "timezone": "Zz/Zz"}}});
-        }), "field \"a\" \"timezone\" attribute: invalid time zone \"Zz/Zz\": TZINFO-ERROR$");
+        }), "field \"a\" \"timezone\" attribute: invalid time zone \"Zz/Zz\": TZINFO-ERROR: unknown time zone "
+            "region \"Zz/Zz\"$");
         assertEq("CsvDataIterator", new CsvDataIterator("a,b", {"fields": {"a": {"type": "date",
             "timezone": "Europe/Prague", "header": "A"}}, "tolwr": True}).className());
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field index valid", getError(sub () {
+            new CsvDataIterator("a,b", {"x": {"a": {"index": "1.5"}}}, {});
+        }), "field \"a\" \"index\" does not contain an integer value; 1 vs. \"1.5\"$");
+        assertEq("CsvDataIterator", new CsvDataIterator("a,b", {"x": {"a": {"index": "0"}}}, {}).className());
         checkException("ABSTRACTCSVITERATOR-ERROR", "field attribute name", getError(sub () {
             new CsvDataIterator("a,b", {"fields": {"a": {key: 1}}});
         }), "unknown field attribute value " + Name + " given for field \"a\" \\(supported attribute values: ");

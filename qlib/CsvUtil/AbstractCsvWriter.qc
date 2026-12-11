@@ -418,9 +418,11 @@ public namespace CsvUtil {
                         try {
                             timezone = new TimeZone(i.value);
                         } catch (hash<ExceptionInfo> ex) {
-                            # the error's description repeats the value, which is described instead (qore#9006)
-                            throw errname, sprintf("invalid time zone %s given for option %y: %s",
-                                DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key, ex.err);
+                            # the error's description repeats the value, which is described instead; the description
+                            # is given only for a value that is valid in its encoding (qore#9006)
+                            throw errname, sprintf("invalid time zone %s given for option %y: %s%s",
+                                DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key, ex.err,
+                                DataProvider::AbstractDataProvider::isEncodingInvalid(i.value) ? "" : ": " + ex.desc);
                         }
                         break;
                     }
