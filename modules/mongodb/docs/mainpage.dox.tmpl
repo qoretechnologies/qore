@@ -164,8 +164,11 @@ list<hash<auto>> docs = users.aggregate((
     cursors, and in each of their operations), and the entries of the client's structured log.  A log message that
     the driver logs outside such a call, which cannot be told to be about one client, is masked with the credentials
     of every client that exists, the credentials of all clients at once; a client's credentials are kept for this
-    only once the sandbox of the code that creates it (if any) has allowed its hosts, so that code that may not
-    connect anywhere cannot create a client (\c NETWORK-ACCESS-DENIED).  The \c MONGODB_LOG_ALL,
+    only once the sandbox of the code that creates it (if any) has allowed its hosts (\c NETWORK-ACCESS-DENIED
+    otherwise): a numeric host as its connection would be checked, a host name if the sandbox could allow a
+    connection to it (a matching allowed host pattern, an allowed IP range or a default allow; every address that
+    it resolves to is checked when the client connects), and a Unix domain socket never, so that code whose sandbox
+    allows no connection at all cannot create a client.  The \c MONGODB_LOG_ALL,
     \c MONGODB_LOG_COMMAND, \c MONGODB_LOG_TOPOLOGY, \c MONGODB_LOG_SERVER_SELECTION and \c MONGODB_LOG_CONNECTION
     environment variables turn on the driver's structured log with libmongoc 1.30.0 or later (an older driver has no
     structured log; warnings are written also without them): the module writes its entries where the driver would

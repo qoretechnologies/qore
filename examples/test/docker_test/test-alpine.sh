@@ -194,6 +194,8 @@ else
             cmake .. -DCMAKE_BUILD_TYPE=debug \
                 "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
             make -j${MAKE_JOBS}
+            # the mongodb module's C++ tests, while the objects are there (see run-mongodb-cpp-tests.sh)
+            "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${QORE_SRC_DIR}/build" "${MAKE_JOBS}"
             make install
             echo "Debug build complete"
         ) &
@@ -227,6 +229,8 @@ else
         cmake .. -DCMAKE_BUILD_TYPE=debug \
             "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
         make -j${MAKE_JOBS}
+        # the mongodb module's C++ tests, while the objects are there (see run-mongodb-cpp-tests.sh)
+        "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${QORE_SRC_DIR}/build" "${MAKE_JOBS}"
         make install
         cd ${QORE_SRC_DIR}
         echo "Debug build complete"
@@ -359,12 +363,13 @@ echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 TEST_RC=0
 # the C++ tests of the mongodb module, with its URI corpus against the libmongoc of the image, as the RPM specs'
-# %check runs them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944)
+# %check runs them: the build job built them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944), and nothing
+# is built here
 qore_ci_suite "mongodb module C++ tests" gosu qore:qore env \
     QORE_TEST_DIRS="${QORE_TEST_DIRS:-}" \
     CI_NODE_INDEX="${CI_NODE_INDEX:-}" \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH:-}" \
-    "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build" "${MAKE_JOBS:-4}"
+    "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build"
 # the root helper through which run_tests.sh captures the native call stacks of the processes of a test that exceeds
 # its time limit (see ci-stack-capture.sh): the tests run as qore, whose debugger yama's ptrace_scope may not let attach
 . "${QORE_SRC_DIR}/test/docker_test/ci-stack-capture.sh"

@@ -791,7 +791,8 @@ void sandboxedHosts() {
     QoreSandboxManager* allow = new QoreSandboxManager();
     allow->network().setDefaultPolicy(true);
     for (const char* str : {"mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/",
-            "mongodb://u:e@[::1]:1/", "mongodb://u:e@127.0.0.1:1,db.example.invalid:2/"}) {
+            "mongodb://u:e@[::1]:1/", "mongodb://u:e@127.0.0.1:1,db.example.invalid:2/",
+            "mongodb://u:e@%2Ftmp%2Fm.sock/", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/"}) {
         size_t before = qore_mongo_registered_mask_count();
         ExceptionSink xsink;
         qore_mongo_error_mask_t mask;
@@ -806,11 +807,24 @@ void sandboxedHosts() {
         xsink.clear();
         require(qore_mongo_registered_mask_count() == before, std::string("a mask is registered for a denied host: ")
             + str);
-        // an allowed host: the mask is registered
+        // under a sandbox that allows everything: the mask is registered, but for a Unix domain socket, which is
+        // never allowed under a sandbox
+        bool unix_socket = strstr(str, "%2F") != nullptr;
         std::unique_ptr<mongoc_uri_t, ParsedUriDeleter> allowed(QoreMongoErrorMask::parseClientUri(str, {allow},
             mask, &xsink));
-        require(allowed && mask && !xsink, std::string("a URI with an allowed host is refused: ") + str);
-        require(qore_mongo_registered_mask_count() == before + 1, std::string("no mask is registered: ") + str);
+        if (unix_socket) {
+            require(!allowed && xsink, std::string("a Unix domain socket is allowed under a sandbox: ") + str);
+            xsink.clear();
+            require(qore_mongo_registered_mask_count() == before, std::string("a mask is registered: ") + str);
+        } else {
+            require(allowed && mask && !xsink, std::string("a URI with an allowed host is refused: ") + str);
+            require(qore_mongo_registered_mask_count() == before + 1, std::string("no mask is registered: ") + str);
+        }
+        // without a sandbox, every URI is accepted
+        mask.reset();
+        std::unique_ptr<mongoc_uri_t, ParsedUriDeleter> unsandboxed(QoreMongoErrorMask::parseClientUri(str, {nullptr},
+            mask, &xsink));
+        require(unsandboxed && mask && !xsink, std::string("a URI is refused without a sandbox: ") + str);
     }
     deny->deref(nullptr);
     allow->deref(nullptr);

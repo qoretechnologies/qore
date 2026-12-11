@@ -956,8 +956,10 @@ bool QoreMongoErrorMask::checkUriHosts(const mongoc_uri_t* uri, QoreSandboxManag
         return policy.network().checkHostname(srv, 0, QSEC_NET_TCP);
     }
     for (const mongoc_host_list_t* host = mongoc_uri_get_hosts(uri); host; host = host->next) {
+        // a Unix domain socket is refused under a sandbox: no network policy applies to it, and the module's stream
+        // cannot connect to one in any case (its host is resolved as a network host)
         if (host->family == AF_UNIX) {
-            continue;
+            return false;
         }
         struct sockaddr_storage addr;
         memset(&addr, 0, sizeof addr);

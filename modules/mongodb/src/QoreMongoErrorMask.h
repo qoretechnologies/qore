@@ -138,9 +138,11 @@ public:
     //! Returns true if every host of a parsed URI is allowed by the network policy of a sandbox
     /** A numeric host is checked as its connection would be (QoreSandboxManager::checkNetworkAccess()), a host name
         and the SRV host name by the host name check that comes before a connection
-        (QoreNetworkSecurityManager::checkHostname()), with the host's port (none for an SRV host name); a Unix
-        domain socket is left to the check of its connection.  The final check of every address that a host name
-        resolves to is made when the client connects.
+        (QoreNetworkSecurityManager::checkHostname()), with the host's port (none for an SRV host name); a host name
+        passes this check when the policy could allow a connection to it (a matching allowed host pattern, an allowed
+        IP range or a default allow), and the final check of every address that it resolves to is made when the
+        client connects.  A Unix domain socket is not allowed: no network policy applies to it (and the module's
+        stream cannot connect to one).
     */
     DLLLOCAL static bool checkUriHosts(const mongoc_uri_t* uri, QoreSandboxManager& policy);
 

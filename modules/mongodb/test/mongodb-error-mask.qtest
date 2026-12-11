@@ -648,9 +648,16 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         # crash as well
         list<list<int>> unsafe_cuts = ();
         if (driverCutsBase64Unsafely()) {
-            out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug",
-                "MONGODB_LOG_MAX_DOCUMENT_LENGTH": "unlimited"});
-            unsafe_cuts = base64CutRanges(out);
+            # the ranges are measured in two runs, which must give the same: the documents' layout does not change
+            # from run to run (a session id has a fixed length), so the lengths of the runs below cut them the same
+            list<auto> runs = ();
+            for (int i = 0; i < 2; ++i) {
+                out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug",
+                    "MONGODB_LOG_MAX_DOCUMENT_LENGTH": "unlimited"});
+                push runs, base64CutRanges(out);
+            }
+            assertEq(runs[0], runs[1], "the base64 values of the logged documents are not at the same places");
+            unsafe_cuts = runs[0];
             assertTrue(unsafe_cuts.size() > 0, "no logged document has a binary value");
         }
         int shortened;
@@ -981,7 +988,9 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(False);
         pgm.setSandboxManager(sm);
-        foreach string uri in ("mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/") {
+        # a Unix domain socket, alone and with a TCP host, is never allowed under a sandbox
+        foreach string uri in ("mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/",
+                "mongodb://u:e@%2Ftmp%2Fm.sock/", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/") {
             *hash<ExceptionInfo> ex = pgm.callFunction("make_client", uri);
             assertEq("NETWORK-ACCESS-DENIED", ex.err, uri + ": a client of a denied host is created");
             assertEq(DeniedHostDesc, ex.desc, uri + ": the refusal is not the fixed text");

@@ -88,6 +88,10 @@ if [ "${build_rc}" != 0 ]; then
 fi
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${QORE_SRC_DIR}/build"
 
+# the mongodb module's C++ tests, which the test jobs run from the artifact: they are built here, while the objects are
+# there (see run-mongodb-cpp-tests.sh)
+"${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${QORE_SRC_DIR}/build" "${MAKE_JOBS}" || exit 1
+
 # Remove intermediate object files to reduce artifact size
 find . -name "*.o" -delete 2>/dev/null || true
 

@@ -212,6 +212,8 @@ cmake .. "${generator[@]}" \
 # Build; the compiler output is kept in build.log for check-build-warnings (see ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
 qore_ci_build_logged "${BUILD_DIR}/build.log" cmake --build "${BUILD_DIR}" --parallel "${MAKE_JOBS}"
+# the mongodb module's C++ tests (see run-mongodb-cpp-tests.sh)
+./test/docker_test/run-mongodb-cpp-tests.sh --build "${BUILD_DIR}" "${MAKE_JOBS}"
 qore_ccache_finish
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
 
@@ -325,7 +327,7 @@ qore_ci_resource_report "before the tests"
 
 # the C++ tests of the mongodb module, with its URI corpus against the libmongoc of the machine, as the RPM specs'
 # %check runs them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944)
-qore_ci_suite "mongodb module C++ tests" ./test/docker_test/run-mongodb-cpp-tests.sh "${BUILD_DIR}" "${MAKE_JOBS}"
+qore_ci_suite "mongodb module C++ tests" ./test/docker_test/run-mongodb-cpp-tests.sh "${BUILD_DIR}"
 
 # Run the test suite (QORE_TEST_OPTS is read from the environment by run_tests.sh)
 qore_ci_suite "Qore tests (run_tests.sh)" ./run_tests.sh
