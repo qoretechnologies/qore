@@ -6507,6 +6507,10 @@
       @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
       a pattern or layout that an event being formatted in this or another thread still uses, which could crash
       (<a href="https://github.com/qoretechnologies/qore/issues/8061">issue 8061</a>)
+    - @ref httpserverintro "HttpServer" module: a certificate reload
+      (@ref HttpServer::HttpServer::reloadListenerCertificate() "reloadListenerCertificate()") reads its files without
+      holding the server's listener lock, so a slow file system no longer delays adding, stopping or querying listeners
+      (<a href="https://github.com/qoretechnologies/qore/issues/9134">issue 9134</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

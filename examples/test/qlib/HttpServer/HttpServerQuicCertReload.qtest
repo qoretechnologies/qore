@@ -32,9 +32,135 @@
 %requires Mime
 %requires HttpServerUtil
 %requires HttpServer
+%requires FileLocationHandler
 %requires ../../ServiceTlsTestPki.qm
 
 %exec-class HttpServerQuicCertReloadTest
+
+#! The location scheme of BlockingFileHandler
+const BlockingScheme = "quiccertreloadtest";
+
+#! A server that keeps its listener objects, so that a test can check them
+#! A listener whose applyCertificate() can be made to fail
+class TestHttpListener inherits HttpListener {
+    public {
+        #! applyCertificate() raises TEST-APPLY-ERROR while it is True
+        bool fail_apply;
+    }
+
+    constructor(HttpServer server, code<nothing(...)> handleRequest, int id, Sequence ss,
+            *hash<HttpListenerOptionInfo> opts) : HttpListener(server, handleRequest, id, ss, opts) {
+    }
+
+    applyCertificate(hash<HttpCertInfo> info) {
+        if (fail_apply) {
+            throw "TEST-APPLY-ERROR", "the test makes the listener refuse the certificate";
+        }
+        HttpListener::applyCertificate(info);
+    }
+}
+
+class TestHttpServer inherits HttpServer {
+    public {
+        #! the listeners that the server created, by ID
+        hash<string, HttpListener> listener_objects;
+    }
+
+    private:internal {
+        #! the server creates TestHttpListener objects
+        bool test_listeners;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, bool test_listeners = False) : HttpServer(opts) {
+        self.test_listeners = test_listeners;
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        HttpListener l = test_listeners
+            ? new TestHttpListener(server, \handleRequest(), id, seqSessions, info)
+            : HttpServer::getListener(server, id, info);
+        listener_objects{id} = l;
+        return l;
+    }
+}
+
+#! A location handler for local files whose read of a file can be held after it has read the file
+/** With it, a test holds a certificate reload while it reads its files, and checks what the server does meanwhile
+*/
+class BlockingFileHandler inherits AbstractFileLocationHandler {
+    private:internal {
+        Mutex m();
+        #! the location whose next read is held
+        *string hold_location;
+        #! decremented when the held read has read the file
+        *Counter read;
+        #! the held read returns when it is zero
+        *Counter release;
+    }
+
+    #! The next read of the given location reads it, decrements \a read and returns when \a release is zero
+    hold(string location, Counter read, Counter release) {
+        AutoLock al(m);
+        hold_location = location;
+        self.read = read;
+        self.release = release;
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        string rv = ReadOnlyFile::readTextFile(location);
+        *Counter read;
+        *Counter release;
+        {
+            AutoLock al(m);
+            if (location == hold_location) {
+                remove hold_location;
+                read = remove self.read;
+                release = remove self.release;
+            }
+        }
+        if (read) {
+            read.dec();
+            # the test releases the read; a test that fails before it does is not kept waiting forever
+            if (release.waitForZero(120s)) {
+                throw "BLOCKING-HANDLER-ERROR", sprintf("the read of %y was not released", location);
+            }
+        }
+        return rv;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return ReadOnlyFile::readBinaryFile(location);
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED", "not supported";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
 
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -49,7 +175,7 @@ class OkHandler inherits AbstractHttpRequestHandler {
 #! An HTTPS listener with its QUIC (HTTP/3) listener, and the files of its certificate
 class ListenerPair {
     public {
-        HttpServer server;
+        TestHttpServer server;
         int tcp_id;
         string tcp_name;
         int quic_id;
@@ -60,7 +186,7 @@ class ListenerPair {
     }
 }
 
-#! Tests the certificate reload of the QUIC listener that a server creates for an HTTPS listener (issue #9046)
+#! Tests the certificate reload of QUIC listeners (issues #9046 and #9134)
 /** The certificate of the listeners is checked with new client connections that pin a certificate: a connection is
     accepted if and only if the server's certificate is the pinned one
 */
@@ -68,6 +194,8 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
     private {
         *TmpDir tmp;
         *ServiceTlsPki pki;
+        #! the handler of BlockingScheme locations
+        BlockingFileHandler blocking_handler();
         #! the certificate and key that the listeners start with
         string cert_a;
         string key_a;
@@ -87,6 +215,14 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         addTestCase("concurrent reloads", \concurrentReloadTest());
         addTestCase("a reload from a corrupt file", \corruptFileTest());
         addTestCase("open connections across a reload", \openConnectionTest());
+        addTestCase("a QUIC listener added with certificate locations", \standaloneLocationTest(), (True,));
+        addTestCase("a QUIC listener added with only certificate locations", \standaloneLocationTest(), (False,));
+        addTestCase("the certificate objects of the listeners after a reload", \certificateObjectTest());
+        addTestCase("the files of a reload are read without the listener lock", \outsideLockTest());
+        addTestCase("a listener stopped while its files are read", \stoppedDuringReadTest());
+        addTestCase("overlapping reloads", \overlappingReloadTest());
+        addTestCase("a reload whose certificate is refused", \failedApplyTest());
+        addTestCase("addQuicListener() locations of code restricted from the file system", \sandboxLocationTest());
         set_return_value(main());
     }
 
@@ -94,6 +230,7 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         if (ServiceTlsPki::unavailable() || !Option::HAVE_HTTP3) {
             return;
         }
+        FileLocationHandler::registerHandler(BlockingScheme, blocking_handler);
         tmp = new TmpDir("quic-cert-reload-");
         pki = new ServiceTlsPki(tmp.path);
         cert_a = pki.localhost_cert;
@@ -286,6 +423,236 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         checkCert(p, cert_b, "after the reload with open connections");
     }
 
+    #! A QUIC listener added with the locations of its certificate files reloads its certificate from them
+    /** @param with_objects the listener is given the certificate objects as well
+    */
+    standaloneLocationTest(bool with_objects) {
+        ListenerPair p();
+        p.server = makeServer();
+        on_exit p.server.stop();
+        makeFiles(p);
+        writeCert(p, cert_a, key_a);
+        hash<HttpListenerOptionInfo> opts = getLocations(p, False);
+        opts.node = "127.0.0.1";
+        if (with_objects) {
+            opts += {"cert": new SSLCertificate(cert_a), "key": new SSLPrivateKey(key_a)};
+        }
+        hash<auto> h = p.server.addQuicListener(opts);
+        p.server.waitForAsyncIo(20s);
+        p.quic_id = h.id;
+        p.quic_name = p.server.getListenerInfo(h.id).name;
+        p.port = h.port;
+        checkH3Cert(p, cert_a, "before the reload");
+
+        writeCert(p, cert_b, key_b);
+        p.server.reloadListenerCertificate(p.quic_id);
+        checkH3Cert(p, cert_b, "after the reload by ID");
+
+        writeCert(p, cert_a, key_a);
+        p.server.reloadListenerCertificateName(p.quic_name);
+        checkH3Cert(p, cert_a, "after the reload by name");
+    }
+
+    #! The listeners of a pair return the certificate that they serve after a reload
+    certificateObjectTest() {
+        ListenerPair p = makePair(True);
+        on_exit p.server.stop();
+        checkObjects(p, cert_a, key_a, "before the reload");
+
+        writeCert(p, cert_b, key_b);
+        p.server.reloadListenerCertificate(p.tcp_id);
+        checkObjects(p, cert_b, key_b, "after the reload of the TCP listener");
+
+        writeCert(p, cert_a, key_a);
+        p.server.reloadListenerCertificateName(p.quic_name);
+        checkObjects(p, cert_a, key_a, "after the reload of the QUIC listener");
+    }
+
+    #! While a reload reads its files, listeners are added, queried and stopped
+    outsideLockTest() {
+        ListenerPair p = makePair(True, True);
+        on_exit p.server.stop();
+        writeCert(p, cert_b, key_b);
+
+        Counter release(1);
+        Counter done();
+        Queue errors();
+        on_exit assertEq(0, done.waitForZero(120s), "the reload returns");
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        startHeldReload(p, release, done, errors);
+
+        # the reload holds its read: the listener lock must be free
+        Counter op_done(1);
+        Queue op_errors();
+        background listenerOps(p, op_done, op_errors);
+        int rc = op_done.waitForZero(60s);
+        release.dec();
+        assertEq(0, rc, "listeners are added, queried and stopped while a reload reads its files");
+        assertEq(0, done.waitForZero(120s), "the reload returns");
+        assertEq(0, op_done.waitForZero(120s), "the listener calls return");
+        assertEq((), map op_errors.get(), xrange(op_errors.size()));
+        assertEq((), map errors.get(), xrange(errors.size()));
+        checkCert(p, cert_b, "after the reload");
+    }
+
+    private listenerOps(ListenerPair p, Counter op_done, Queue op_errors) {
+        on_exit op_done.dec();
+        try {
+            p.server.getListenerInfo(p.tcp_id);
+            p.server.getListenerInfoName(p.quic_name);
+            hash<auto> info = p.server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+            p.server.stopListenerID(info.id);
+        } catch (hash<ExceptionInfo> ex) {
+            op_errors.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
+    #! A listener stopped while the files of its reload are read: the reload raises an error
+    stoppedDuringReadTest() {
+        ListenerPair p = makePair(True, True);
+        on_exit p.server.stop();
+        writeCert(p, cert_b, key_b);
+
+        Counter release(1);
+        Counter done();
+        Queue errors();
+        on_exit assertEq(0, done.waitForZero(120s), "the reload returns");
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        startHeldReload(p, release, done, errors);
+
+        p.server.stopListenerID(p.tcp_id);
+        release.dec();
+        assertEq(0, done.waitForZero(120s), "the reload returns");
+        list<string> errs = map errors.get(), xrange(errors.size());
+        assertEq(1, errs.size());
+        assertRegex(sprintf("^INVALID-LISTENER-ERROR: listener \"%s\" \\(id %d\\) was stopped while its certificate "
+            "was reloaded", p.tcp_name, p.tcp_id), errs[0] ?? "");
+    }
+
+    #! When reloads of a listener overlap, the certificate of the reload that started last is served
+    overlappingReloadTest() {
+        ListenerPair p = makePair(True, True);
+        on_exit p.server.stop();
+
+        # the first reload reads the second certificate and is held
+        writeCert(p, cert_b, key_b);
+        Counter release(1);
+        Counter done();
+        Queue errors();
+        on_exit assertEq(0, done.waitForZero(120s), "the held reload returns");
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        startHeldReload(p, release, done, errors);
+
+        # a reload that starts later reads the first certificate and gives it to the listeners
+        writeCert(p, cert_a, key_a);
+        p.server.reloadListenerCertificate(p.quic_id);
+        checkCert(p, cert_a, "after the later reload");
+
+        # the held reload returns without giving the listeners its older certificate
+        release.dec();
+        assertEq(0, done.waitForZero(120s), "the held reload returns");
+        assertEq((), map errors.get(), xrange(errors.size()));
+        checkCert(p, cert_a, "after the held reload");
+        checkObjects(p, cert_a, key_a, "after the held reload");
+    }
+
+    #! A reload whose certificate the listener refuses does not make an older reload that is still reading skip its own
+    failedApplyTest() {
+        ListenerPair p = makePair(True, True, True);
+        on_exit p.server.stop();
+
+        # the first reload reads the second certificate and is held
+        writeCert(p, cert_b, key_b);
+        Counter release(1);
+        Counter done();
+        Queue errors();
+        on_exit assertEq(0, done.waitForZero(120s), "the held reload returns");
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        startHeldReload(p, release, done, errors);
+
+        # a reload that starts later fails to give its certificate to the listener
+        writeCert(p, cert_a, key_a);
+        TestHttpListener tl = p.server.listener_objects{p.tcp_id};
+        tl.fail_apply = True;
+        assertThrows("TEST-APPLY-ERROR", \p.server.reloadListenerCertificate(), p.tcp_id);
+        tl.fail_apply = False;
+
+        # the held reload gives the listeners its certificate
+        release.dec();
+        assertEq(0, done.waitForZero(120s), "the held reload returns");
+        assertEq((), map errors.get(), xrange(errors.size()));
+        checkCert(p, cert_b, "after the held reload");
+        checkObjects(p, cert_b, key_b, "after the held reload");
+    }
+
+    #! Code restricted from the file system cannot give addQuicListener() a location, nor learn about the file
+    /** The location is refused before it is read: the error never tells whether the file exists or what it holds
+    */
+    sandboxLocationTest() {
+        TestHttpServer server = makeServer();
+        on_exit server.stop();
+        string dir = tmp.path + DirSep + get_random_string();
+        mkdir(dir, 0700);
+        string garbage = dir + DirSep + "garbage.pem";
+        {
+            File f();
+            f.open2(garbage, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write("not a certificate");
+        }
+        string missing = dir + DirSep + "missing.pem";
+
+        Program p(PO_NO_FILESYSTEM);
+        p.parse("%modern
+*hash<auto> sub add_quic(object server, hash<auto> opts) {
+    try {
+        server.addQuicListener(opts);
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+", "quic-cert-loc-sandbox");
+
+        int count = server.getListeners().size();
+        foreach string loc in ((garbage, missing)) {
+            foreach bool with_objects in ((False, True)) {
+                hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "cert_loc": loc,
+                    "key_loc": loc,
+                };
+                if (with_objects) {
+                    opts += {"cert": new SSLCertificate(cert_a), "key": new SSLPrivateKey(key_a)};
+                }
+                string what = sprintf("%s file, %s certificate objects", loc == garbage ? "a garbage" : "a missing",
+                    with_objects ? "with" : "without");
+                *hash<auto> err = p.callFunction("add_quic", server, opts);
+                assertEq("PERMISSION-DENIED", err.err, what + ": " + (err ? err.err + ": " + err.desc : "no error"));
+            }
+        }
+        assertEq(count, server.getListeners().size(), "no listener was added");
+    }
+
+    #! Checks the certificate and private key objects of the listeners of a pair
+    private checkObjects(ListenerPair p, string cert, string key, string what) {
+        string cert_pem = (new SSLCertificate(cert)).getPEM();
+        string key_pem = (new SSLPrivateKey(key)).getPEM();
+        foreach hash<auto> i in ({"TCP": p.tcp_id, "QUIC": p.quic_id}.pairIterator()) {
+            HttpListener l = p.server.listener_objects{i.value};
+            assertEq(cert_pem, l.getSslCertificateObject().getPEM(), sprintf("%s: the %s listener's certificate",
+                what, i.key));
+            assertEq(key_pem, l.getSslPrivateKey().getPEM(), sprintf("%s: the %s listener's private key", what,
+                i.key));
+        }
+    }
+
     #! Reloads the pair's certificate by the QUIC listener's ID and name and by the TCP listener's ID
     private reloadLoop(ListenerPair p, int t, Counter done, Queue errors) {
         on_exit done.dec();
@@ -303,21 +670,25 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
     }
 
     #! Returns a server with a handler for every request
-    private HttpServer makeServer() {
+    private TestHttpServer makeServer(bool test_listeners = False) {
         Logger logger("quic-cert-reload", LoggerLevel::getLevelInfo());
         if (m_options.verbose > 2) {
             logger.addAppender(new StdoutAppender());
         }
-        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        TestHttpServer server(<HttpServerOptionInfo>{"logger": logger}, test_listeners);
         server.setDefaultHandler("ok", new OkHandler());
         server.waitForAsyncIo(20s);
         return server;
     }
 
     #! Starts an HTTPS listener with its QUIC listener on 127.0.0.1, with the certificate in files or not
-    private ListenerPair makePair(bool from_files) {
+    /** @param from_files the listener has the locations of its certificate files
+        @param blocking the locations are BlockingScheme locations, whose reads a test can hold
+        @param test_listeners the server creates TestHttpListener objects
+    */
+    private ListenerPair makePair(bool from_files, bool blocking = False, bool test_listeners = False) {
         ListenerPair p();
-        p.server = makeServer();
+        p.server = makeServer(test_listeners);
         on_error p.server.stop();
         hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -328,12 +699,9 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
             "enable_h3": True,
         };
         if (from_files) {
-            string dir = tmp.path + DirSep + get_random_string();
-            mkdir(dir, 0700);
-            p.cert_file = dir + DirSep + "cert.pem";
-            p.key_file = dir + DirSep + "key.pem";
+            makeFiles(p);
             writeCert(p, cert_a, key_a);
-            opts += {"cert_loc": p.cert_file, "key_loc": p.key_file};
+            opts += getLocations(p, blocking);
         }
         hash<auto> info = p.server.addListener(opts);
         p.server.waitForAsyncIo(20s);
@@ -347,6 +715,46 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         p.quic_name = quic[0].name;
         assertEq(p.port, quic[0].port, "the QUIC listener has the TCP listener's port");
         return p;
+    }
+
+    #! Sets the names of new certificate and key files in a directory of their own
+    private makeFiles(ListenerPair p) {
+        string dir = tmp.path + DirSep + get_random_string();
+        mkdir(dir, 0700);
+        p.cert_file = dir + DirSep + "cert.pem";
+        p.key_file = dir + DirSep + "key.pem";
+    }
+
+    #! Returns the listener options with the locations of the pair's files, with BlockingScheme or as paths
+    private hash<HttpListenerOptionInfo> getLocations(ListenerPair p, bool blocking) {
+        string prefix = blocking ? BlockingScheme + "://" : "";
+        return <HttpListenerOptionInfo>{"cert_loc": prefix + p.cert_file, "key_loc": prefix + p.key_file};
+    }
+
+    #! Starts a reload of the pair's TCP listener by its ID in the background, whose read of the private key file is
+    #! held until \a release is zero; returns when the file has been read
+    /* the key file is read last: the held reload has read both files, so files that the test writes while it is held
+       do not give it a certificate and a key that do not match */
+    /** @param p the pair, started with BlockingScheme locations
+        @param release the read returns when it is zero
+        @param done decremented when the reload has returned
+        @param errors the error of the reload, if any, is pushed on it
+    */
+    private startHeldReload(ListenerPair p, Counter release, Counter done, Queue errors) {
+        Counter read(1);
+        blocking_handler.hold(p.key_file, read, release);
+        done.inc();
+        background heldReload(p, done, errors);
+        assertEq(0, read.waitForZero(60s), "the reload reads the certificate and private key files");
+    }
+
+    private heldReload(ListenerPair p, Counter done, Queue errors) {
+        on_exit done.dec();
+        try {
+            p.server.reloadListenerCertificate(p.tcp_id);
+        } catch (hash<ExceptionInfo> ex) {
+            errors.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
     }
 
     private writeCert(ListenerPair p, string cert, string key) {
@@ -371,6 +779,17 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         assertNothing(h1Error(p.port, cert), what + ": HTTP/1.1 with the expected certificate pinned");
         assertRegex("pinned certificate", h1Error(p.port, other) ?? "",
             what + ": HTTP/1.1 with the other certificate pinned");
+    }
+
+    #! Checks that new HTTP/3 connections get the given certificate and not the other one, and the listener's objects
+    private checkH3Cert(ListenerPair p, string cert, string what) {
+        string other = cert == cert_a ? cert_b : cert_a;
+        assertNothing(h3Error(p.port, cert), what + ": HTTP/3 with the expected certificate pinned");
+        assertRegex("pinned certificate", h3Error(p.port, other) ?? "",
+            what + ": HTTP/3 with the other certificate pinned");
+        assertEq((new SSLCertificate(cert)).getPEM(),
+            p.server.listener_objects{p.quic_id}.getSslCertificateObject().getPEM(),
+            what + ": the listener's certificate");
     }
 
     #! Returns the error of an HTTP/3 request in a new connection with the given certificate pinned, if any
