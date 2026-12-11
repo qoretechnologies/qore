@@ -3464,8 +3464,6 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - the \c %%E{VAR} field of a file appender's names gives no host environment for code restricted from external
-        information (see @ref logger_v1_1; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3749,8 +3747,6 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
-      - the functions that read host information for their caller give code restricted from external information none
-        of it (see @ref util_3_0; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises

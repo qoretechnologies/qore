@@ -783,14 +783,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
             *hash<auto> headers, *Logger::LoggerInterface logger) {
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
-        try {
-            return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
-                getPingHeaders() + headers, logger);
-        } catch (hash<ExceptionInfo> ex) {
-            # as getImpl(): a file that the operation reads is refused by the calling code's policy (qore#9177)
-            checkCallerFileRefusal(ex);
-            rethrow;
-        }
+        return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
+            getPingHeaders() + headers, logger);
     }
 
     #! Returns True if the client that get() creates is bound to the connection's creator (qore#7262)
