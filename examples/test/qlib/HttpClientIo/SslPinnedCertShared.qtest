@@ -26,6 +26,9 @@
 
 %exec-class SslPinnedCertSharedTest
 
+#! OpenSSL's X509_V_ERR_IP_ADDRESS_MISMATCH: the certificate is not valid for the IP address of the server
+const TlsVerifyIpMismatch = 64;
+
 #! Records the messages logged
 class LogCapture inherits LoggerAppenderWithLayout {
     private {
@@ -72,7 +75,7 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
         addTestCase("RestClientIo: the blocking OAuth2 token request uses the pin", \blockingTokenTest());
         addTestCase("RestClientIo: the async OAuth2 token client uses the pin of a shared connection manager",
             \sharedManagerTokenTest());
-        addTestCase("redirects are followed with the pin", \redirectTest());
+        addTestCase("redirects and the pin", \redirectTest());
         addTestCase("the pin applies to the target server through a CONNECT proxy", \proxyTest());
         addTestCase("a copy of a pinned manager for another server keeps its other options", \copyWithTlsOptionsTest());
         addTestCase("a copy of a manager logs to its current logger with its masks", \copyLoggerTest());
@@ -330,32 +333,51 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
 
     redirectTest() {
         SSLCertificate other(pki.other_cert);
-        # a redirect to another server, whose certificate is not the pinned one, also a certificate that is valid for
-        # its CA and the host name (with ssl_ca_file), fails closed
+        # a redirect to another server, whose certificate is not the pinned one but is valid for its CA and for the
+        # host name
         string to_trusted = sprintf("/redirect/localhost/%d", ep.trusted.port);
-        # a redirect to another origin (host name) of the pinned server is followed
+        # a redirect to another origin (the IP address) of the pinned server, whose certificate is not valid for it
         string to_other_ip = sprintf("/redirect/127.0.0.1/%d", ep.other.port);
         hash<auto> base = {"url": url("other"), "connect_timeout": 10s, "timeout": 20s, "max_redirects": 5};
+        # HTTPClient and RestClient: the pin applies only to the origin of the request; another origin that a redirect
+        # leads to is verified with the client's CA settings instead (qore#9201)
         foreach string version in (("1.1", "2.0")) {
             hash<auto> o = base + {"http_version": version, "http3_mode": "disabled", "ssl_pinned_cert": other,
                 "ssl_ca_file": pki.ca_file};
-            assertRegex("pinned certificate", errorOf(sub () {
+            {
                 HTTPClient hc(o);
-                hc.get(to_trusted);
-            }) ?? "", "HTTPClient " + version + ": a redirect to another server");
-            HTTPClient hc(o);
-            hash<auto> info;
-            hc.get(to_other_ip, NOTHING, \info);
-            assertEq(1, info.redirects.size(), "HTTPClient " + version + ": a redirect to another origin of the "
-                "pinned server");
-            assertRegex("pinned certificate", errorOf(sub () {
+                hash<auto> info;
+                hc.get(to_trusted, NOTHING, \info);
+                assertEq(1, info.redirects.size(), "HTTPClient " + version + ": a redirect to another server that "
+                    "the CA verifies");
+            }
+            try {
+                HTTPClient hc(o);
+                hc.get(to_other_ip);
+                fail("HTTPClient " + version + ": a redirect to another origin of the pinned server whose "
+                    "certificate is not valid for its host succeeded");
+            } catch (hash<ExceptionInfo> ex) {
+                # the certificate is issued by the CA, but not for the IP address of the other origin: a host name or
+                # IP address mismatch (X509_V_ERR_HOSTNAME_MISMATCH, X509_V_ERR_IP_ADDRESS_MISMATCH)
+                *int code = tls_verify_error(ex);
+                assertTrue(code == TlsVerifyHostMismatch || code == TlsVerifyIpMismatch, "HTTPClient " + version
+                    + ": the certificate is verified at another origin: " + tls_error_text(ex));
+                assertFalse(tls_error_text(ex) =~ /pinned certificate/, "HTTPClient " + version + ": no pin at "
+                    "another origin");
+            }
+            assertNothing(errorOf(sub () {
                 RestClient rc(o, True);
                 rc.get(to_trusted);
-            }) ?? "", "RestClient " + version + ": a redirect to another server");
+            }), "RestClient " + version + ": a redirect to another server that the CA verifies");
         }
-        assertEq(0, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "no redirected request reaches the "
-            "server whose certificate is not pinned");
-        assertTrue((select ep.other.getLog(), $1.path =~ /^\/?ok/).size() > 0, "the redirects to the pinned server");
+        # only the requests of HTTPClient and RestClient, which are verified with the CA, reach the server whose
+        # certificate is not pinned (qore#9201)
+        assertEq(4, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "the redirected requests that reach "
+            "the server whose certificate is not pinned");
+        # the redirects to another origin (the IP address) of the pinned server are verified there without the pin,
+        # and its certificate is not valid for that address (qore#9124, qore#9201)
+        assertEq(0, (select ep.other.getLog(), $1.path =~ /^\/?ok/).size(), "no redirected request reaches the "
+            "pinned server at another origin");
         # RestClientIo: the pin applies only to the origin of the client; the target of a redirect to another origin
         # is verified with the trust options of the client, without the pin (qore#9124)
         {
@@ -365,13 +387,13 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
             assertFalse((err ?? "") =~ /pinned certificate/, "RestClientIo without trust: no pin");
             assertRegex("certificate verify failed", errorOf(sub () { rest.restDoRequest("GET", to_other_ip); }) ?? "",
                 "RestClientIo without trust: a redirect to another origin of the pinned server");
-            assertEq(0, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo without trust: no "
-                "redirected request reaches the server that is not verified");
+            assertEq(4, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo without trust: the "
+                "count stays at 4, as no further redirected request reaches the server that is not verified");
         }
         RestClientIo rest(base + {"ssl_pinned_cert": other, "ssl_ca_file": pki.ca_file, "http_version": "1.1"});
         assertEq(200, rest.restDoRequest("GET", to_trusted).status_code,
             "RestClientIo with the trust of the CA: a redirect to another server");
-        assertEq(1, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo with the trust of the CA: "
+        assertEq(5, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "RestClientIo with the trust of the CA: "
             "the redirected request reaches the verified server");
     }
 

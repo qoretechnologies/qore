@@ -463,6 +463,7 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     |Method|a 303 response is followed with \c GET (a \c HEAD request stays \c HEAD); a \c POST request redirected with 301 or 302 is changed to \c GET; 307 and 308 repeat the request with its method and body
     |Body|a request changed to \c GET is sent without its body and without its \c Content-* and \c Transfer-Encoding headers; a request body that was streamed cannot be sent again, so a redirect that would repeat it raises \c HTTP-CLIENT-REDIRECT-ERROR
     |Credentials|the \c Host request header and every request header that carries credentials (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()"): \c Authorization, including an \c Authorization header built from the client URL, \c Cookie, the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", the headers whose names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared with the \c sensitive_headers option or @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()", are sent only to the origin (scheme, host, and port) of the original request, and again if the redirect chain returns there; \c Proxy-Authorization belongs to the proxy and is kept; authentication challenges from other origins are not answered; user information in a redirect location is never used
+    |TLS|a redirect to another origin than that of the original request is not made with the settings of the client that bind its TLS connections to that origin: a verification opt-out (\c ssl_verify_cert @ref False "False", @ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates()", or a verification mode without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER") and the certificate pinned with \c ssl_pinned_cert do not apply there, so the server is verified with the default CA certificates or the CA settings of the client (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) and the request fails if it cannot be, and the client certificate and key are not presented there, unless they were supplied as objects with the origins that they may be presented at (a redirect to an origin that is not in that list is refused for them); the connections that the client made with these settings are never used for such a redirect, and a redirect back to the original origin uses them again; the TLS connection to an HTTPS proxy for such a redirect is made with the same settings, so the proxy must be verifiable with them too; with any of these settings, the other origin is verified also under the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", while a client with none of them follows the process-wide mode at every origin, as for its direct requests (since %Qore 3.0, issue #9201)
     |Target host|a redirect to a host that contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-REDIRECT-ERROR
     |UNIX domain sockets|a request can only be redirected to a UNIX domain socket (\c http://socket=...) if it is itself on a UNIX domain socket; a redirect from a network server to a socket raises \c HTTP-CLIENT-REDIRECT-ERROR
     |Sandbox|the connection for a redirected request is subject to the @ref Qore::SandboxManager "sandbox" that governed the start of the request, also when a poll operation is driven by the async I/O controller
@@ -524,7 +525,7 @@ foreach hash<HttpRedirectInfo> hop in (info.redirects) {
     |Target host|a URL whose host contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-URL-ERROR
     |UNIX domain sockets|a request can only select a UNIX domain socket target (\c http://socket=...) if the client is itself on a UNIX domain socket
     |Transport|the target decides its own transport: a plaintext target never uses HTTP/3 or ALPN, so a client configured for TLS sends to it with HTTP/1; see @ref httpclient_http3
-    |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; see @ref httpclient_redirects
+    |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; it is also the original origin for the TLS settings of redirects, so a redirect from it to another origin, also to the origin of the client's URL, is made without the client's TLS settings that are bound to an origin; see @ref httpclient_redirects
     |Client|the client's URL and configuration are never changed
     |Error messages|the URL is given in error messages with its password and its query and fragment values masked, as for redirects (see @ref httpclient_redirects)
 
@@ -772,9 +773,11 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       for its CA and the host name, with a \c SOCKET-SSL-ERROR exception that says that the certificate does not
       match the pinned certificate; the pin takes precedence over \c ssl_verify_cert, the trust options and the
       process-wide TLS verification mode, applies to HTTP/1.1, HTTP/2 and HTTP/3 connections, also to the TLS
-      connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; redirects are
-      followed with the pin, so a redirect to a server whose certificate is not the pinned certificate fails with the
-      pinned certificate mismatch, also a redirect to another origin; the configuration (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
+      connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; the pin
+      applies to the origin of a request and to a redirect to the same origin, where a server whose certificate is
+      not the pinned certificate fails with the pinned certificate mismatch, and not to another origin that a redirect
+      leads to, whose server is verified instead (see @ref httpclient_redirects); the configuration
+      (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
       the serialization of the client give it in PEM format (in DER format as a binary value if the PEM encoding
       fails) (since %Qore 3.0; see
       @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()")
@@ -787,7 +790,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       (the certificate chain and the host name); if @ref False "False", the server is not verified; if not given,
       the process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server
       by default (since %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
-      verify the server); the value must be a \c bool, an \c int or a boolean string as described in
+      verify the server); @ref False "False" applies only to the origin of a request, not to another origin that a
+      redirect leads to (see @ref httpclient_redirects); the value must be a \c bool, an \c int or a boolean string as described in
       @ref httpclient_bool_strings
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)
