@@ -7361,9 +7361,15 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             new_opts.validator = new NullRestSchemaValidator(logger);
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
-        # options (qore#7327)
-        return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
-            .getImpl(False, new_opts)));
+        # options (qore#7327); a class of the connection family that overrides getImpl() creates it with the calling
+        # code's file system policy, whose refusal is converted here, for every class (qore#9177)
+        try {
+            return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
+                .getImpl(False, new_opts)));
+        } catch (hash<ExceptionInfo> ex) {
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! gets options
@@ -8305,16 +8311,24 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
         hash<auto> opts = getConnectionOptions(rtopts);
-        hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
-        RestClient rc = credentials.cert || credentials.key
-            ? new RestClient(opts, !connect, credentials)
-            : new RestClient(opts, !connect);
-        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's that
-        # it was created for (qore#7864)
-        if (isRestrictedBorrower()) {
-            rc.setSecretOwner(getCreatorProgramId());
+        try {
+            hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
+            RestClient rc = credentials.cert || credentials.key
+                ? new RestClient(opts, !connect, credentials)
+                : new RestClient(opts, !connect);
+            # the tokens, headers and options of the client are the connection creator's, not the restricted
+            # borrower's that it was created for (qore#7864)
+            if (isRestrictedBorrower()) {
+                rc.setSecretOwner(getCreatorProgramId());
+            }
+            return rc;
+        } catch (hash<ExceptionInfo> ex) {
+            # a file that the client reads (a certificate, a key) is refused by the calling code's file system policy:
+            # the error does not name it, wherever the client is created: get(), getAsync(), the ping and the polling
+            # operations of the connection (qore#9177)
+            checkCallerFileRefusal(ex);
+            rethrow;
         }
-        return rc;
     }
 
     #! Returns an async-I/O-capable REST client supporting HTTP/1.x, HTTP/2, and HTTP/3
