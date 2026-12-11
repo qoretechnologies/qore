@@ -31,11 +31,12 @@ public namespace BedrockDataProvider {
     The control-plane client shares the connection manager of the runtime client unless the runtime's requests are
     checked with a pinned certificate (\c ssl_pinned_cert of the client or of its shared connection manager) or the
     runtime's manager does not verify its server (\c accept_all_certs, or a \c ssl_verify_mode without
-    \c SSL_VERIFY_PEER): the pin and the opt-out are given for the runtime server, so a control-plane endpoint of
-    another origin gets a connection manager of its own
-    (@ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"), with the proxy,
-    timeouts, limits, redirect and other settings of the runtime's manager, and its TLS options without the pin and
-    without a verification opt-out (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()");
+    \c SSL_VERIFY_PEER) or presents a client certificate (\c client_cert, \c client_pk): the pin, the opt-out and the
+    client certificate are given for the runtime server, so a control-plane endpoint of another origin gets a
+    connection manager of its own
+    (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()"), with the proxy,
+    timeouts, limits, redirect and other settings of the runtime's manager, and its TLS options without the pin,
+    without a verification opt-out and without the client certificate (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()");
     when the runtime's manager has no trust option, the control plane is verified with the trust options of the
     client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "getTlsOptionsForUrl()"), and always verified,
     whatever the process-wide TLS verification mode (qore#8723, qore#9124).
@@ -49,7 +50,8 @@ public namespace BedrockDataProvider {
     functional domain, or code for which the manager is bound to the runtime's target) does not get a copy: the
     control-plane client of a router that it creates uses the runtime's manager, which checks the control-plane
     requests with the runtime's pin and binding, when it pins a certificate; a runtime's manager that does not verify
-    its server is not used for the control plane, and the router is not created (\c PERMISSION-DENIED).  @ref close() closes the idle connections of the control plane's own
+    its server or that presents a client certificate is not used for the control plane, and the router is not created
+    (\c PERMISSION-DENIED).  @ref close() closes the idle connections of the control plane's own
     manager without shutting it down, so the control plane stays usable.  The logger and the URL path mask set on the
     router (setLogger(), setUrlPathMask()) are set on the control-plane client too.
 */
@@ -294,28 +296,31 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         hash<auto> tls_opts = getTlsOptionsForUrl(control_opts.url);
         HttpClientIo::HttpClientConnectionManager mgr = getConnectionManager();
         hash<auto> mgr_tls = mgr.getTlsOptions();
-        # a manager that does not verify its server does so for the runtime's origin only (qore#9124)
-        bool mgr_opt_out = mgr_tls.accept_all_certs
-            || (exists mgr_tls.ssl_verify_mode && !(mgr_tls.ssl_verify_mode.toInt() & SSL_VERIFY_PEER));
-        if ((!mgr.getSslPinnedCertificate() && !mgr_opt_out)
+        # a manager that does not verify its server does so for the runtime's origin only, and presents its client
+        # certificate to the runtime's origin only (qore#9124)
+        bool mgr_opt_out = mgr.hasTlsVerificationOptOut();
+        bool mgr_cert = mgr.hasClientCertificate();
+        if (!mgr.hasOriginBoundTlsOptions()
                 || HttpUtil::HttpRedirectFollower::isSameOrigin(getUrl(), control_opts.url)) {
             control_mgr = NOTHING;
             control = new AwsRestClient::AwsRestClientIo(control_opts + tls_opts, mgr);
             return;
         }
-        # the manager checks every server with its pin, or does not verify its server, so the control-plane client
-        # of another origin gets a manager of its own: a copy of the runtime's manager, with its proxy, timeouts,
-        # limits and other settings, whose TLS options are those of the runtime's manager for another origin; the
-        # trust options of the client apply when the manager has none
+        # the manager checks every server with its pin, does not verify its server, or presents a client certificate
+        # to every server, so the control-plane client of another origin gets a manager of its own: a copy of the
+        # runtime's manager for another origin, with its proxy, timeouts, limits and other settings, whose TLS
+        # options are those of the runtime's manager for another origin, without its client certificate; the trust
+        # options of the client apply when the manager has none
         if (!mgr_tls{RestClient::ServiceTlsTrustOptions}.empty()) {
             tls_opts -= RestClient::ServiceTlsTrustOptions;
         }
         try {
-            control_mgr = mgr.copyWithTlsOptions(RestClient::rest_tls_options_for_url(tls_opts + mgr_tls, getUrl(),
+            control_mgr = mgr.copyForOtherOrigin(RestClient::rest_tls_options_for_url(tls_opts + mgr_tls, getUrl(),
                 control_opts.url));
         } catch (hash<ExceptionInfo> ex) {
-            # a manager that does not verify its server is not used for the control plane (qore#9124)
-            if (ex.err != "PERMISSION-DENIED" || mgr_opt_out) {
+            # a manager that does not verify its server, or that presents a client certificate, is not used for the
+            # control plane (qore#9124)
+            if (ex.err != "PERMISSION-DENIED" || mgr_opt_out || mgr_cert) {
                 rethrow;
             }
             # the code that creates the router may not copy the runtime's manager (code that a sandbox restricts and

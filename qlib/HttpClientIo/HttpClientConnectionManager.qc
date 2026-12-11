@@ -4492,6 +4492,18 @@ printf("%d connection(s) migrated\n", migrated);
         return opts.accept_all_certs || (exists opts.ssl_verify_mode && !(opts.ssl_verify_mode & SSL_VERIFY_PEER));
     }
 
+    #! Returns @ref True if this manager presents a client certificate or key to every server that it connects to
+    /** These are the \c client_cert and \c client_pk options, not the credentials bound to origins with
+        \c origin_tls_credentials, which are presented to their origins only
+
+        @return @ref True if this manager has a client certificate or key of its own
+
+        @since HttpClientIo 1.0 (qore#9124)
+    */
+    bool hasClientCertificate() {
+        return exists opts.client_cert || exists opts.client_pk;
+    }
+
     #! Returns @ref True if this manager has TLS options that apply only to the origin that they are given for
     /** These are a verification opt-out (see @ref hasTlsVerificationOptOut()), a pinned certificate
         (\c ssl_pinned_cert) and a client certificate or key (\c client_cert, \c client_pk) of the options of the

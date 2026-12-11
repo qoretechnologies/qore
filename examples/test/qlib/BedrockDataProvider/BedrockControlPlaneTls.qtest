@@ -28,6 +28,7 @@
 %requires Logger
 %requires json
 %requires HttpClientIo
+%requires HttpServer
 %requires RestClient
 %requires RestClientIo
 %requires AwsRestClient
@@ -96,6 +97,19 @@ class LogCapture inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Answers every request of an endpoint that requires a client certificate, and counts them
+class MtlsHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hits.inc();
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
 #! Gives the tests the control-plane client of a routing client
 class BedrockRouterProbe inherits BedrockDataProvider::BedrockEndpointRestClientIo {
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
@@ -158,6 +172,8 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         addTestCase("a copy of a lent router made by a borrower masks its control plane", \copyMaskBorrowerTest());
         addTestCase("the STS exchange of a router with a role is made once, with the runtime's TLS options",
             \stsTest());
+        addTestCase("the client certificate of the runtime is not presented to the control plane", \clientCertTest());
+        addTestCase("the control plane of a copy for another origin is verified", \copyForOtherOriginTest());
         set_return_value(main());
     }
 
@@ -781,6 +797,80 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         # a connection without a verification setting gives none: the control plane follows the process-wide mode
         assertEq(NOTHING, BedrockRestClient::BedrockRestConnection::getControlPlaneOptions(opts, runtime_url)
             .ssl_verify_cert, "unpinned connection without a setting");
+    }
+
+    #! the client certificate of the runtime client is presented to the runtime's origin only: the control plane of
+    #! another origin, which requires a client certificate, gets a manager without it (qore#9124)
+    clientCertTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        MtlsHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("tls-mtls", LoggerLevel::getLevelError()),
+        });
+        on_exit {
+            server.stop();
+            delete server;
+        }
+        server.setDefaultHandler("all", handler);
+        int port = add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+            "get_remote_certs": True,
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            "enable_h3": False,
+        });
+        string control_url = sprintf("https://localhost:%d", port);
+        hash<auto> opts = AwsOpts + {
+            "url": ep.trusted.url,
+            "bedrock_control_url": control_url,
+            "ssl_ca_file": pki.ca_file,
+            "ssl_cert_data": pki.other_cert,
+            "ssl_key_data": pki.other_key,
+            "http_version": "1.1",
+        };
+        BedrockRouterProbe rc(opts);
+        on_exit rc.close();
+        assertTrue(rc.getConnectionManager().hasClientCertificate(), "premise: the runtime presents a certificate");
+        assertFalse(rc.controlClient().getConnectionManager() == rc.getConnectionManager(),
+            "the control plane has a manager of its own");
+        assertFalse(rc.controlClient().getConnectionManager().hasClientCertificate(),
+            "the control plane's manager has no client certificate");
+        int before = handler.hits.getCount();
+        *hash<ExceptionInfo> err = request(rc, ControlPath);
+        assertTrue(exists err, "the control plane is refused without a client certificate");
+        assertEq(before, handler.hits.getCount(), "the control-plane server answered no request");
+        # the runtime, of the runtime's origin, is reached with the certificate
+        before = ep.trusted.getHits();
+        assertEq(NOTHING, request(rc, RuntimePath));
+        assertEq(before + 1, ep.trusted.getHits(), "the runtime is reached");
+    }
+
+    #! the copy of a router for another origin is constructed with a manager that verifies its server: a control
+    #! plane on the origin of the copy, which shares the copy's manager, is verified (qore#9124)
+    copyForOtherOriginTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        foreach hash<auto> i in ({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string label = sprintf("copy with %y", i);
+            BedrockRouterProbe rc(AwsOpts + {
+                "url": ep.other.url,
+                "bedrock_control_url": ep.unknown.url + "/ctl",
+                "ssl_ca_file": pki.ca_file,
+            } + i);
+            on_exit rc.close();
+            BedrockRouterProbe copy = rc.copyForOtherOrigin(ep.unknown.url);
+            on_exit copy.close();
+            assertTrue(copy.controlClient().getConnectionManager() == copy.getConnectionManager(),
+                label + ": the control plane shares the manager of the copy");
+            assertFalse(copy.getConnectionManager().hasTlsVerificationOptOut(), label + ": no opt-out");
+            int before = ep.unknown.getHits();
+            *hash<ExceptionInfo> err = request(copy, ControlPath);
+            assertEq(18, err ? tls_verify_error(err) : NOTHING, label + ": " + (err ? tls_error_text(err) : ""));
+            assertEq(before, ep.unknown.getHits(), label + ": no request is answered");
+        }
     }
 
     #! Makes a control-plane and a runtime request with the client and checks that each reached its server

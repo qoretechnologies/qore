@@ -1559,7 +1559,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         foreach hash<auto> entry in (candidates) {
             try {
                 UnstructuredRestConnection::pingApi(
-                    cast<UnstructuredRestClientIo>(client.copyWithUrl(entry.candidate_url)));
+                    cast<UnstructuredRestClientIo>(client.copyForOtherOrigin(entry.candidate_url)));
             } catch (hash<ExceptionInfo> ex) {
                 # an unreachable or broken deployment must not stop the remaining ones being tried
                 rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url), ex.err);
