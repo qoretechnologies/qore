@@ -11,9 +11,37 @@
 %requires DataStreamClient
 %requires DiscordRestClient
 %requires GoogleRestClient
+%requires JsonRpcConnection
 %requires RestClient
+%requires ServerSentEventClient
+%requires WebSocketClient
+%requires YamlRpcClient
 
 %exec-class FilesystemConnectionLentTest
+
+#! A connection whose ping raises the raw refusal of the file system policy that names a host path, as a connection
+#! class of a module that reads a file in its own ping would
+class RawRefusalConnection inherits ConnectionProvider::HttpConnection {
+    constructor(string name, string description, string url, hash<auto> attributes, hash<auto> options)
+            : HttpConnection(name, description, url, attributes, options) {
+    }
+
+    private pingImpl() {
+        throw "FILESYSTEM-ACCESS-DENIED", sprintf("the file system policy refuses %y", FilesystemConnectionLentTest::HostPath);
+    }
+}
+
+#! A REST connection of a module that creates its client itself, as the REST connections of the modules do (Chroma,
+#! Ollama, Weaviate, ...): it does not call the base class's getImpl(), which converts a refusal of the caller's policy
+class OverridingRestConnection inherits RestClient::RestConnection {
+    constructor(string name, string description, string url, hash<auto> attributes, hash<auto> options)
+            : RestConnection(name, description, url, attributes, options) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RestClient(getConnectionOptions(rtopts), !connect);
+    }
+}
 
 #! A file connection that the host lent to sandboxed code does not reveal the host's directory to it (qore#9177) and
 #! gives it its information (qore#9178)
@@ -115,6 +143,10 @@ string sub get_subtypes(object conn) {
 ";
 
 class FilesystemConnectionLentTest inherits QUnit::Test {
+    public {
+        const HostPath = "/host/secret/cert.pem";
+    }
+
     private {
         #! the directory of the host's connection
         string dir;
@@ -126,6 +158,14 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
         addTestCase("get() and getAsync() of the connections that read files do not name them", \fileOptionsTest());
         addTestCase("the ping and the poll operations of the connections that read files do not name them and do not "
             "change their state", \pingAndPollTest());
+        addTestCase("the polling ping with ping options of the connections that read files names no file",
+            \pingOptionsTest());
+        addTestCase("a REST connection that overrides getImpl() names no file in its poll operations",
+            \overridingRestTest());
+        addTestCase("the polling ping of the WebSocket and SSE connections names no file", \wsSseTest());
+        addTestCase("a raw refusal in a connection's own ping is converted for a borrower", \rawRefusalPingTest());
+        addTestCase("an unsupported async request of a borrower changes no state of a file connection",
+            \unsupportedAsyncStateTest());
         addTestCase("a refusal of the borrower's own policy changes no state of the host's connection",
             \policyRefusalTest());
         addTestCase("the host's own ping names its file", \hostPingTest());
@@ -199,6 +239,11 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
         );
     }
 
+    #! returns the state of the connection that its users see
+    private hash<auto> getState(AbstractConnection conn) {
+        return {"status": conn.status, "up": conn.up, "last_check": conn.last_check};
+    }
+
     #! checks that what a borrower was told names no host path and is the error of a refusal
     private checkNoHostPath(string what, string res) {
         assertEq("CONNECTION-ERROR", res.substr(0, 16), what + ": " + res);
@@ -220,10 +265,13 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
     fileOptionsTest() {
         foreach AbstractConnection conn in (getFileOptionConnections()) {
             foreach bool connect in (False, True) {
+                hash<auto> before = getState(conn);
                 string res = getBorrower().callFunction("get_dir", conn, connect);
                 checkNoHostPath(conn.name + " get(" + connect + ")", res);
+                checkState(conn.name + " get(" + connect + ")", conn, before);
                 res = getBorrower().callFunction("get_async", conn, connect);
                 checkNoHostPath(conn.name + " getAsync(" + connect + ")", res);
+                checkState(conn.name + " getAsync(" + connect + ")", conn, before);
             }
         }
     }
@@ -253,6 +301,119 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
                 checkState(what + " startPollRequest()", conn, before);
             }
         }
+    }
+
+    #! the polling ping and the client of a poll operation of a connection for a borrower: no path, no state change
+    private checkPollRefused(string what, AbstractConnection conn) {
+        hash<auto> before = getState(conn);
+        foreach bool no_external_info in (False, True) {
+            Program p = getBorrower(no_external_info);
+            string w = sprintf("%s (no external info: %y)", what, no_external_info);
+            checkNoHostPath(w + " startPollConnect()", p.callFunction("start_poll", conn));
+            checkState(w + " startPollConnect()", conn, before);
+            checkNoHostPath(w + " getPollImpl()", p.callFunction("get_poll_impl", conn));
+            checkState(w + " getPollImpl()", conn, before);
+            checkNoHostPath(w + " ping(True)", p.callFunction("ping_conn", conn, True));
+            checkState(w + " ping(True)", conn, before);
+            string res = p.callFunction("ping_conn", conn, False);
+            assertEq("ping: CONNECTION-ERROR", res.substr(0, 22), w + " ping(False): " + res);
+            assertFalse(res.find(dir) != -1, w + " ping(False) names the host's path: " + res);
+            assertFalse(res.find("cert.pem") != -1, w + " ping(False) names the host's file: " + res);
+            checkState(w + " ping(False)", conn, before);
+            # some connections create their async client on demand: no error, but never a host path
+            string ares = p.callFunction("get_async", conn);
+            if (ares != "ok") {
+                checkNoHostPath(w + " getAsync()", ares);
+            }
+            checkState(w + " getAsync()", conn, before);
+        }
+    }
+
+    pingOptionsTest() {
+        # with ping_method and ping_path, the polling ping creates its operation from the connection's options
+        hash<auto> o = {
+            "ssl_cert_path": dir + "/cert.pem",
+            "ssl_key_path": dir + "/key.pem",
+            "ping_method": "GET",
+            "ping_path": "/ping",
+        };
+        hash<auto> a = {"monitor": False};
+        foreach AbstractConnection conn in (
+                new ConnectionProvider::HttpConnection("http-ping", "", "https://127.0.0.1:1", a, o),
+                new RestClient::RestConnection("rest-ping", "", "https://127.0.0.1:1", a, o),
+                new JsonRpcConnection::JsonRpcConnection("json-ping", "", "https://127.0.0.1:1", a, o),
+                new YamlRpcClient::YamlRpcConnection("yaml-ping", "", "https://127.0.0.1:1", a, o),
+                new DataStreamClient::DataStreamConnection("ds-ping", "", "https://127.0.0.1:1", a, o),
+            ) {
+            checkPollRefused(conn.name, conn);
+        }
+    }
+
+    overridingRestTest() {
+        # the connections of the modules that create their client in getImpl(), with and without ping options
+        hash<auto> o = {"ssl_cert_path": dir + "/cert.pem", "ssl_key_path": dir + "/key.pem"};
+        hash<auto> a = {"monitor": False};
+        checkPollRefused("override", new OverridingRestConnection("rest-override", "", "https://127.0.0.1:1", a, o));
+        checkPollRefused("override-ping", new OverridingRestConnection("rest-override-ping", "",
+            "https://127.0.0.1:1", a, o + {"ping_method": "GET", "ping_path": "/ping"}));
+    }
+
+    wsSseTest() {
+        hash<auto> o = {"ssl_cert_path": dir + "/cert.pem", "ssl_key_path": dir + "/key.pem"};
+        hash<auto> a = {"monitor": False};
+        foreach AbstractConnection conn in (
+                new WebSocketClient::WebSocketConnectionObject("ws-poll", "", "wss://127.0.0.1:1", a, o),
+                new ServerSentEventClient::ServerSentEventConnection("sse-poll", "", "https://127.0.0.1:1", a, o),
+            ) {
+            hash<auto> before = getState(conn);
+            foreach bool no_external_info in (False, True) {
+                Program p = getBorrower(no_external_info);
+                string w = sprintf("%s (no external info: %y)", conn.name, no_external_info);
+                checkNoHostPath(w + " startPollConnect()", p.callFunction("start_poll", conn));
+                checkState(w + " startPollConnect()", conn, before);
+                # the borrower's network policy may refuse before a file is read: any refusal names no host path
+                string res = p.callFunction("ping_conn", conn, True);
+                assertFalse(res.find(dir) != -1, w + " ping(True) names the host's path: " + res);
+                assertFalse(res.find("cert.pem") != -1, w + " ping(True) names the host's file: " + res);
+                checkState(w + " ping(True)", conn, before);
+                res = p.callFunction("ping_conn", conn, False);
+                assertFalse(res.find(dir) != -1, w + " ping(False) names the host's path: " + res);
+                assertFalse(res.find("cert.pem") != -1, w + " ping(False) names the host's file: " + res);
+                checkState(w + " ping(False)", conn, before);
+            }
+        }
+    }
+
+    rawRefusalPingTest() {
+        # a raw refusal of the file system policy in a connection's own ping: converted for the borrower, no state change
+        RawRefusalConnection conn("raw-refusal", "", "http://127.0.0.1:1", {"monitor": False}, {});
+        hash<auto> before = getState(conn);
+        Program p = getBorrower();
+        string res = p.callFunction("ping_conn", conn, True);
+        assertEq("CONNECTION-ERROR", res.substr(0, 16), res);
+        assertFalse(res.find("/host/secret") != -1, "ping(True) names the path: " + res);
+        checkState("ping(True)", conn, before);
+        res = p.callFunction("ping_conn", conn, False);
+        assertEq("ping: CONNECTION-ERROR", res.substr(0, 22), res);
+        assertFalse(res.find("/host/secret") != -1, "ping(False) names the path: " + res);
+        checkState("ping(False)", conn, before);
+        # the host's own ping marks the connection down and names the path
+        hash<auto> h = conn.ping();
+        assertFalse(h.ok);
+        assertTrue(h.info.find("/host/secret") != -1, h.info);
+    }
+
+    unsupportedAsyncStateTest() {
+        # an operation that the connection does not support, asked by a borrower, is no check of the connection
+        FilesystemConnection conn = getConnection();
+        hash<auto> before = getState(conn);
+        string res = getBorrower().callFunction("get_async", conn);
+        assertEq("CONNECTION-ASYNC-UNSUPPORTED", res.substr(0, 28), res);
+        checkState("FilesystemConnection getAsync()", conn, before);
+        res = getBorrower().callFunction("ping_conn", conn, True);
+        checkState("FilesystemConnection ping(True)", conn, before);
+        res = getBorrower().callFunction("ping_conn", conn, False);
+        checkState("FilesystemConnection ping(False)", conn, before);
     }
 
     policyRefusalTest() {

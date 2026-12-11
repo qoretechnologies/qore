@@ -7356,9 +7356,15 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             new_opts.validator = new NullRestSchemaValidator(logger);
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
-        # options (qore#7327)
-        return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
-            .getImpl(False, new_opts)));
+        # options (qore#7327); a class of the connection family that overrides getImpl() creates it with the calling
+        # code's file system policy, whose refusal is converted here, for every class (qore#9177)
+        try {
+            return setupRestClientConfig(cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
+                .getImpl(False, new_opts)));
+        } catch (hash<ExceptionInfo> ex) {
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! gets options

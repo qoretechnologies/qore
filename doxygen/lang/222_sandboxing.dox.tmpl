@@ -2275,8 +2275,7 @@ authenticate();
     The \c MODULE domain is declared (also by the \c DiscordRestClient and \c GoogleRestClient modules) because the
     module code loads the data provider modules of the subtypes of a connection when a caller first asks for its
     information or its subtypes, and code that the host lent the connection to may be restricted from loading modules
-    (\c PO_NO_MODULES): the module code loads them in its own context, as the other modules that load modules for
-    their callers do (qore#9178).  That code can therefore make the process load those modules, by names that are
+    (\c PO_NO_MODULES): the module code loads them in its own context (qore#9178).  That code can therefore make the process load those modules, by names that are
     constants of the module code (the data provider, file poller, FTP poller and file location modules of the
     connections' subtypes), and reaches the code of those subtypes that a caller restricted from loading modules
     could not reach before (the \c "path" option error of the \c "filepoller" subtype of a file connection, for
@@ -2626,8 +2625,10 @@ authenticate();
       name a file that the file system policy of the code that they were lent to refuses in the errors of
       @ref ConnectionProvider::AbstractConnection::get() "get()",
       @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()",
-      @ref ConnectionProvider::AbstractConnection::ping() "ping()" and the poll operations, and a refusal changes
-      neither the status nor whether the connection is up (see @ref filedataprovider_root_lock)
+      @ref ConnectionProvider::AbstractConnection::ping() "ping()" and the poll operations (the polling ping also
+      of a connection with ping options, and of a REST connection of any module, whose client the module creates), and
+      a refusal changes neither the status, whether the connection is up, nor the time of its last check (see
+      @ref filedataprovider_root_lock)
 
     The host grants this information as it grants ambient data, with a policy barrier or a capability, and an object
     that it lends lends nothing here.  Library code that uses this information for its own work and gives the caller

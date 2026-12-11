@@ -966,20 +966,20 @@ class MyDataProvider inherits AbstractDataProvider {
         }
 
         date start = now_us();
-        *date old_last_check = last_check;
-        last_check = start;
 
         try {
-            return pingIntern(rv);
+            hash<PingInfo> result = pingIntern(rv);
+            setLastCheckFrom(start);
+            return result;
         } catch (hash<ExceptionInfo> ex) {
             # the start of the ping, not last_check, which a connection made by the ping sets as well
             date delta = now_us() - start;
             # a refusal of the calling code's file system policy is no fault of the connection: it does not mark the
             # connection down or change its status, which every user of the connection sees, and the error does not
             # name the host's file (qore#9177)
+            # (last_check is not written for it, as by get(): the refusal is not a check of the connection)
             if (*hash<ExceptionInfo> refusal = getCallerFileRefusal(ex)
                     ?? (isCallerPolicyRefusal(ex) ? ex : NOTHING)) {
-                last_check = old_last_check;
                 if (ping_flags & PF_THROW_EXCEPTION) {
                     throw refusal.err, refusal.desc, refusal.arg;
                 }
@@ -992,6 +992,7 @@ class MyDataProvider inherits AbstractDataProvider {
             }
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
+            setLastCheckFrom(start);
             handlePingFailed(delta, ex);
             if (ping_flags & PF_THROW_EXCEPTION) {
                 rethrow;
@@ -1025,6 +1026,13 @@ class MyDataProvider inherits AbstractDataProvider {
                 "connection customization";
         }
         startCustomizationImpl();
+    }
+
+    #! Sets the time of the last check to the start of a ping, unless a connection made by the ping set a later one
+    private:internal setLastCheckFrom(date start) {
+        if (!last_check || last_check < start) {
+            last_check = start;
+        }
     }
 
     #! performs the ping by executing get(); returns a @ref PingInfo hash
@@ -2272,14 +2280,29 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.2
     */
     private *hash<ExceptionInfo> getCallerFileRefusal(hash<ExceptionInfo> ex) {
+        return AbstractConnection::getCallerFileRefusalOf(ex, name);
+    }
+
+    #! Returns the error without a host path that a refusal of the calling code's file system policy becomes
+    /** The same as getCallerFileRefusal() for the code that reads a file of a connection's options without a
+        connection object (@ref HttpConnection::getAsyncConnectionManager(), which every polling operation of the HTTP
+        family uses), so that the refusal is converted where the file is read (qore#9177)
+
+        @param ex the exception that reading the file raised
+        @param conn_name the name of the connection, if it is known, for the error
+
+        @since ConnectionProvider 3.2
+    */
+    private static *hash<ExceptionInfo> getCallerFileRefusalOf(hash<ExceptionInfo> ex, *string conn_name) {
         # already the error that the refusal becomes (a client factory converted it)
         if (ex.err == "CONNECTION-ERROR" && ex.arg === CallerFileRefusalArg) {
             return ex;
         }
         if (ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted()) {
             try {
-                throw "CONNECTION-ERROR", sprintf("connection %y: the file system policy of the calling code refuses "
-                    "a file or directory that the connection uses", name), CallerFileRefusalArg;
+                throw "CONNECTION-ERROR", sprintf("%sthe file system policy of the calling code refuses a file or "
+                    "directory that the connection uses", conn_name ? sprintf("connection %y: ", conn_name) : ""),
+                    CallerFileRefusalArg;
             } catch (hash<ExceptionInfo> e) {
                 return e;
             }
@@ -2360,9 +2383,14 @@ class MyDataProvider inherits AbstractDataProvider {
             watchFirstConnection(o);
             return o;
         } catch (hash<ExceptionInfo> ex) {
-            # a refusal of the calling code's own policy checked nothing of the connection (qore#9177)
+            # a refusal of the calling code's own policy checked nothing of the connection (qore#9177); neither
+            # did the request of code that the connection was lent to for an operation that the connection does not
+            # support, which says nothing of whether it is up
             if (isCallerPolicyRefusal(ex)) {
                 checkCallerFileRefusal(ex);
+                rethrow;
+            }
+            if (ex.err == "CONNECTION-ASYNC-UNSUPPORTED" && isRestrictedBorrower()) {
                 rethrow;
             }
             last_check = now_us();

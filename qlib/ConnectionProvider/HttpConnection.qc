@@ -887,11 +887,27 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     }
 
     #! Loads string data through FileLocationHandler without introducing a static module dependency
+    #! Raises an error without the path if the file system policy of the sandboxed calling code refuses the file
+    /** Every client and polling operation of the HTTP family (the ping and the polling operations of the HTTP, REST,
+        DataStream, WebSocket and SSE connections) gets its manager from getAsyncConnectionManager(), which reads the
+        certificate and key files here under the calling code's policy: the refusal is converted here, where it is
+        raised, so that no connection class can miss it (qore#9177)
+
+        @throw CONNECTION-ERROR the calling code is sandboxed and its file system policy refuses the file; the error
+        does not name the path
+    */
     private static string getAsyncSslFileData(string location) {
-        load_module("FileLocationHandler");
-        Class c = Class::forName("FileLocationHandler");
-        StaticMethod m = c.getStaticMethod("getTextFileFromLocation");
-        return m.call(location);
+        try {
+            load_module("FileLocationHandler");
+            Class c = Class::forName("FileLocationHandler");
+            StaticMethod m = c.getStaticMethod("getTextFileFromLocation");
+            return m.call(location);
+        } catch (hash<ExceptionInfo> ex) {
+            if (*hash<ExceptionInfo> refusal = AbstractConnection::getCallerFileRefusalOf(ex)) {
+                throw refusal.err, refusal.desc, refusal.arg;
+            }
+            rethrow;
+        }
     }
 
     #! Rejects Kerberos/SPNEGO authentication for raw HTTPClient paths
