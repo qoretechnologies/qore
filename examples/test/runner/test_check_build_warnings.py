@@ -527,14 +527,17 @@ class CiConfigTest(unittest.TestCase):
                 log = Path(tmp) / "build.log"
                 stub = Path(tmp) / "bin"
                 stub.mkdir()
-                (stub / "tee").write_text("#!/bin/sh\ncat\nexit 1\n")
-                (stub / "tee").chmod(0o755)
                 status = Path(tmp) / "status"
                 status.mkdir()
                 env = {**os.environ, "QORE_SRC_DIR": "/src/qore", "TMPDIR": str(status)}
-                for command, rc, message in (("echo failing; exit 7", 7, "the build failed (exit code 7): sh -c"),
-                                             ("echo compiling; exit 0", 1,
-                                              "the build log is incomplete (tee exit 1): sh -c")):
+                # tee's own status, whatever it is (GNU tee exits 1; another tee, or a signal, gives another)
+                for tee_rc, command, rc, message in (
+                        (1, "echo failing; exit 7", 7, "the build failed (exit code 7): sh -c"),
+                        (1, "echo compiling; exit 0", 1, "the build log is incomplete (tee exit 1): sh -c"),
+                        (2, "echo failing; exit 7", 7, "the build failed (exit code 7): sh -c"),
+                        (2, "echo compiling; exit 0", 2, "the build log is incomplete (tee exit 2): sh -c")):
+                    (stub / "tee").write_text(f"#!/bin/sh\ncat\nexit {tee_rc}\n")
+                    (stub / "tee").chmod(0o755)
                     result = subprocess.run(
                         [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
                          f'qore_ci_build_logged "{log}" sh -c "{command}"; echo reached'],
@@ -549,6 +552,17 @@ class CiConfigTest(unittest.TestCase):
                                      shell)
                     self.assertNotIn("reached", result.stdout, shell)
                     self.assertEqual([], os.listdir(status), shell)
+                # the log file cannot be written (its directory does not exist): the header write ends the script
+                # under set -e, and no status file is left behind (it is made after the header)
+                result = subprocess.run(
+                    [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
+                     f'qore_ci_build_logged "{Path(tmp) / "missing" / "build.log"}" sh -c "echo compiling"; '
+                     "echo reached"],
+                    capture_output=True, text=True, env=env)
+                self.assertNotEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                self.assertNotIn("reached", result.stdout, shell)
+                self.assertNotIn("compiling", result.stdout, shell)
+                self.assertEqual([], os.listdir(status), shell)
                 # the status is never written: the group subshell of the pipe (the command's parent) is killed, which
                 # leaves the status file empty, or, after the command removed it, missing
                 for command in ("echo started; kill -9 $PPID",

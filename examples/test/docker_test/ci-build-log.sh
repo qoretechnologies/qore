@@ -16,10 +16,11 @@
 qore_ci_build_logged() {
     qore_ci_build_log=$1
     shift
-    # in TMPDIR, also on macOS, whose mktemp without a template ignores it
+    printf 'qore-ci-build-log source-dir=%s\n' "${QORE_SRC_DIR}" > "${qore_ci_build_log}"
+    # after the header: a log that cannot be written ends a set -e caller there, before a status file exists; in
+    # TMPDIR, also on macOS, whose mktemp without a template ignores it
     qore_ci_build_status=$(mktemp "${TMPDIR:-/tmp}/qore-ci-build-status.XXXXXX")
     qore_ci_build_tee_rc=0
-    printf 'qore-ci-build-log source-dir=%s\n' "${QORE_SRC_DIR}" > "${qore_ci_build_log}"
     # the group is a subshell of the pipe: set -e of the calling script (build.sh) would end it at a failed command,
     # before its status is written, so it is turned off there
     {
