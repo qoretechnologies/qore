@@ -385,33 +385,17 @@ static int socket_check_head_response(bool head, const QoreHashNode* headers, co
     return 0;
 }
 
-// the names of the headers of an HTTP/1.1 response of the 3.0 poll operations (startPollSendHttp*Response*) are ASCII
-// HTTP tokens, as for requests and over HTTP/2 and HTTP/3 (q_check_http_field_name(): no character of a name is given):
-// a name such as "Host " or one with ':' would be written as given and read as another field; a pseudo-header field is
-// not sent over HTTP/1.1; the 2.x send methods give no headers here and are unchanged (sendHTTPResponseHeader() is
-// 3.0-only and is checked too)
-static int socket_check_http_response_names(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
-    if (!headers) {
-        return 0;
-    }
-    ConstHashIterator hi(headers);
-    while (hi.next()) {
-        const char* key = hi.getKey();
-        if (q_check_http_field_name(key, strlen(key), false, err, xsink)) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 static int socket_check_http_response(const QoreStringNode* status_description, const QoreStringNode* http_version,
         const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
     if (q_check_http_string(*status_description, "HTTP status message",
             "HTTP status messages", err, false, xsink)
         || q_check_http_string(*http_version, "HTTP version", "HTTP versions", err, false,
             xsink)
-        || q_check_http_header_values(headers, err, xsink)
-        || socket_check_http_response_names(headers, err, xsink)) {
+        // the names of the headers of an HTTP/1.1 response of the 3.0 operations (startPollSendHttp*Response* and
+        // sendHTTPResponseHeader()) are ASCII HTTP tokens, as for requests and over HTTP/2 and HTTP/3, checked in the
+        // pass over the values: a name such as "Host " or one with ':' would be written as given and read as another
+        // field, and a pseudo-header field is not sent over HTTP/1.1; the 2.x send methods give no headers here
+        || q_check_http_header_values(headers, err, xsink, QHNR_TOKEN)) {
         return -1;
     }
     return 0;
@@ -2551,14 +2535,24 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     The header fields given to the HTTP methods of this class are checked before anything is sent: a name or a string
     value cannot contain NUL, NEL or another control character than horizontal tab, in any encoding (a value is
     checked as text: in an encoding whose bytes are not those of its characters in UTF-8, such as EBCDIC, a CR or LF
-    is another byte); a value is not given in an error, and the error of a value names the field only if its name is
-    valid, while the error of a name with a control character gives it escaped.  Over HTTP/2 and HTTP/3 (the \c submitHttp2* and
-    \c submitQuic* methods), a name cannot have a separator, white space or \c ":" either (an HTTP token, but for
-    characters that are not ASCII, which are accepted), and a pseudo-header field can be given only for a request
-    (\c :authority, \c :method, \c :path, \c :protocol, \c :scheme); a string value is sent as UTF-8 text (a
-    string in another encoding is converted to UTF-8, and one that cannot be converted is refused, as over HTTP/1.1;
-    the bytes of a string in UTF-8 are sent as they are, also bytes that are not valid UTF-8, as obs-text).  Over
-    HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
+    is another byte).  No value and no character of a name that is not allowed is given in an error: the error of a
+    name gives only its length and the offset of its first byte that is not allowed (or that it is empty), as a field
+    given as <tt>"name: value"</tt> would give its value, and the error of a value names the field only if its name is
+    an ASCII HTTP token.  A name must also be an ASCII HTTP token (RFC 9110 section 5.6.2: not empty, with only ASCII
+    letters, digits and <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another separator or a character that
+    is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read as another field, over HTTP/2
+    and HTTP/3 (the \c submitHttp2* and \c submitQuic* methods), for an HTTP/1.1 request sent by the HTTP/1.1 client
+    poll operation (which @ref Qore::HTTPClient "HTTPClient" uses) and for an HTTP/1.1 response sent by the 3.0
+    operations startPollSendHttpResponse(), startPollSendHttpResponseAndReadHeader(),
+    startPollSendHttpResponseWithStream(), startPollSendHttpResponseWithStreamAndReadHeader(),
+    startPollSendHttpChunkedResponseAndReadHeader(), startPollSendHttpChunkedResponseWithStream() and
+    sendHTTPResponseHeader() (since %Qore 3.0); the HTTP/1.1 send methods of earlier versions (ex: sendHTTPMessage()
+    and sendHTTPResponse()) check a name only for the characters above.  A pseudo-header field can be given only for
+    an HTTP/2 or HTTP/3 request (\c :authority, \c :method, \c :path, \c :protocol, \c :scheme); one is refused for a
+    response, and is not sent by the HTTP/1.1 client poll operation.  Over HTTP/2 and HTTP/3 a string value is sent as
+    UTF-8 text (a string in another encoding is converted to UTF-8, and one that cannot be converted is refused, as
+    over HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are not valid UTF-8, as
+    obs-text).  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
     operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex: sendHTTPMessage() and
     sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
     @ref Qore::format_date() "format_date()" and an HTTP-date format) to send it.  A trailer section, over HTTP/1.1

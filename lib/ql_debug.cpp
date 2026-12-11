@@ -56704,6 +56704,22 @@ static QoreValue f_dbg_set_numeric_locale(const QoreListNode* params, RuntimeCon
     return rv.release();
 }
 
+//! sets the LC_CTYPE locale of the process with setlocale(), as an embedding application or a native extension can
+//! (qore#9020); returns a hash with the name of the locale and the byte that the C library's tolower() gives for
+//! 'I', or NOTHING if the locale is not available
+static QoreValue f_dbg_set_ctype_locale(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // the name can be an inline short string (issue #7038)
+    QoreStringDataHelper name(get_param_value(params, 0));
+    const char* set = setlocale(LC_CTYPE, name.c_str());
+    if (!set) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("locale", new QoreStringNode(set), xsink);
+    rv->setKeyValue("tolower_I", static_cast<int64>(static_cast<unsigned char>(qore_tolower('I'))), xsink);
+    return rv.release();
+}
+
 // defined in thread.cpp
 DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t& gap);
 DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
@@ -57037,6 +57053,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 3, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_set_numeric_locale", f_dbg_set_numeric_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
+    qns.addBuiltinVariant("dbg_set_ctype_locale", f_dbg_set_ctype_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");

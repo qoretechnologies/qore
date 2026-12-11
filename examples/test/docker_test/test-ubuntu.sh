@@ -262,6 +262,9 @@ export QORE_MODULE_DIR_ONLY=1
 # the tests of the numeric locale (qore#8421) fail instead of skipping when no locale with a decimal comma is
 # installed, so that a pass means that they ran: the Ubuntu qore-test-base image generates de_DE.UTF-8
 QORE_TEST_REQUIRE_NUMERIC_LOCALE=1
+# the test of the locale independence of HTTP field names (qore#9020) makes a tr_TR.ISO-8859-9 locale with localedef
+# when none is installed, and fails instead of skipping when it cannot, so that a pass means that it ran
+QORE_TEST_REQUIRE_CTYPE_LOCALE=1
 cd ${QORE_SRC_DIR}
 
 # The tests of the binary modules built with Qore are in their source directories (modules/*/test), which
@@ -340,6 +343,7 @@ qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     QORE_TEST_EXTRA_DIRS="${QORE_TEST_EXTRA_DIRS}" \
     QORE_TEST_JOBS="${QORE_TEST_JOBS}" \
     QORE_TEST_REQUIRE_NUMERIC_LOCALE="${QORE_TEST_REQUIRE_NUMERIC_LOCALE}" \
+    QORE_TEST_REQUIRE_CTYPE_LOCALE="${QORE_TEST_REQUIRE_CTYPE_LOCALE}" \
     LIBQORE_BINARY="${LIBQORE_BINARY}" \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
     QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \

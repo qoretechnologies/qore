@@ -1279,6 +1279,12 @@
     connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
     \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
 
+    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
+    A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
+    space, a separator or a character that is not ASCII raises \c HTTP-CLIENT-HEADER-ERROR (\c HTTP-CLIENT-OPTION-ERROR
+    for a default header) instead of being sent; one that starts with \c ":" is not sent over HTTP/1.1 (earlier
+    versions sent it as given), and is not refused; see @ref httpclient_header_names.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
