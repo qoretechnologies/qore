@@ -246,9 +246,11 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     give the same credentials when they are set again.  The \c username and \c password options and
     HTTPClient::setUserPassword() and HTTPClient::setProxyUserPassword() are not decoded.  They are kept in UTF-8, and
     the URLs of the client give them in UTF-8, so that a URL of the client gives the same credentials in any
-    case.  Before %Qore 3.0, the user information was used as it was given, so a password with a \c '%' followed by two
-    hexadecimal digits sent other credentials (issue #9200).  The HTTP modules that take credentials from a URL
-    themselves (such as the @ref connectionproviderintro "ConnectionProvider",
+    case.  Before %Qore 3.0, the user information was sent as it was given, not decoded: the URL
+    \c "http://user:p%40ss@host/" sent the password \c "p%40ss", user information that is now refused (ex: a literal
+    \c "100%ab", which does not decode to UTF-8) was sent as given, and HTTPClient::getURL() and
+    HTTPClient::getProxyURL() gave the credentials as they were set, not percent-encoded (issue #9200).  The HTTP
+    modules that take credentials from a URL themselves (such as the @ref connectionproviderintro "ConnectionProvider",
     @ref filelocationhandlerintro "FileLocationHandler", @ref restclientiointro "RestClientIo",
     @ref httpclientdataproviderintro "HttpClientDataProvider", @ref serversenteventclientintro "ServerSentEventClient"
     and @ref websocketclientintro "WebSocketClient" modules and @ref Util::get_file_from_http() "get_file_from_http()")
@@ -3504,6 +3506,13 @@ HTTPClient::setURL(string url) [flags=NAMED_ARGS] {
     @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
     URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
 
+    @note the user name and the password are given percent-encoded where needed (ex: the password \c "p@ss" set
+    with HTTPClient::setUserPassword() is given as \c "p%40ss"), so that the URL gives the same credentials when it is
+    set again; before %Qore 3.0 they were given as they were set, and user information in a URL that %Qore 2.x
+    accepted, such as a literal \c "100%ab", is now refused in a URL (HTTPClient::setURL(), HTTPClient::setProxyURL()
+    and the \c url and \c proxy options), while the same text set with HTTPClient::setUserPassword() is accepted and
+    given encoded (since %Qore 3.0; see @ref httpclient_url_userinfo; issue #9200)
+
     @see getSafeURL()
  */
 *string HTTPClient::getURL(int code = URL_NORMAL) [flags=CONSTANT,NAMED_ARGS] {
@@ -3579,6 +3588,14 @@ nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
 
     @note an IPv6 host is given in brackets and the path of a UNIX domain socket with every reserved character
     URL-encoded, so that the URL is not ambiguous (since %Qore 3.0; issue #7236)
+
+    @note the user name and the password are given percent-encoded where needed (ex: the password \c "p@ss" set
+    with HTTPClient::setProxyUserPassword() is given as \c "p%40ss"), so that the URL gives the same credentials when
+    it is set again; before %Qore 3.0 they were given as they were set, and user information in a URL that %Qore 2.x
+    accepted, such as a literal \c "100%ab", is now refused in a URL (HTTPClient::setURL(),
+    HTTPClient::setProxyURL() and the \c url and \c proxy options), while the same text set with
+    HTTPClient::setProxyUserPassword() is accepted and given encoded (since %Qore 3.0; see
+    @ref httpclient_url_userinfo; issue #9200)
 
     @see getSafeProxyURL()
 
