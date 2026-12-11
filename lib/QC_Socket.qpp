@@ -6936,6 +6936,24 @@ binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32);
     Both ends of a connection get the same value for the same arguments, and different arguments give unrelated
     values.
 
+    @par Values are of the connection, not of its user
+    An exporter value belongs to the connection: any code that can call this method for the connection derives the
+    value for any label and context, also for the label and context that another user of the connection chose.  On a
+    server, every handler that gets a request on the same connection can derive them with the socket of its request
+    (the later requests of an HTTP/1.1 persistent connection, every stream of an HTTP/2 connection; for HTTP/3, every
+    request of the QUIC session, see @ref getQuicTlsExporter()), whichever handler, or tenant, it belongs to.  A value
+    is therefore safe as the input of a channel binding, which binds an authentication to the connection (the peer
+    checks it), but must not be used as keying material that the client shares with one handler only: another handler
+    that gets a request on the same connection can derive the same value.
+
+    @par Access
+    The method is in the network functional domain of the class (\c QDOM_NETWORK), like every method of the class: code
+    parsed with @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" cannot call it, nor can code of a sandbox that denies the
+    network domain.  It makes no connection, so the network policy of a sandbox
+    (@ref Qore::SandboxManager "SandboxManager"), which governs the connections that code makes, does not apply to it.
+    In addition, restricted code cannot call it on the connection socket of a server (see setServerOwned() and
+    \c SOCKET-SERVER-OWNED-ERROR below).
+
     @param label the label of the value: an application defines its own; from 1 to 249 printable ASCII characters
     (0x20 - 0x7e); the labels that TLS uses to derive its own keys (\c "client finished",
     \c "server finished", \c "master secret", \c "extended master secret" and \c "key expansion"), labels
@@ -10370,6 +10388,23 @@ binary cb = sock.getQuicTlsExporter(session_id, "EXPORTER-Channel-Binding", 32);
 
     The value of a QUIC session, as @ref getTlsExporter() gives it for a TLS connection; QUIC uses TLS 1.3, with
     which no context and an empty context give the same value.
+
+    @par Values are of the session, not of its user
+    An exporter value belongs to the QUIC session: any code that can call this method for the session derives the
+    value for any label and context, also for the label and context that another user of the session chose.  On a
+    server, every handler that gets a request of the same session can derive them with the socket of its request,
+    whichever handler, or tenant, it belongs to.  A value is therefore safe as the input of a channel binding, which
+    binds an authentication to the session (the peer checks it), but must not be used as keying material that the
+    client shares with one handler only: another handler that gets a request of the same session can derive the same
+    value.
+
+    @par Access
+    The method is in the network functional domain of the class (\c QDOM_NETWORK), like every method of the class: code
+    parsed with @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" cannot call it, nor can code of a sandbox that denies the
+    network domain.  It makes no connection, so the network policy of a sandbox
+    (@ref Qore::SandboxManager "SandboxManager"), which governs the connections that code makes, does not apply to it.
+    In addition, restricted code cannot call it on a socket of a server (see setServerOwned() and
+    \c SOCKET-SERVER-OWNED-ERROR below).
 
     @param session_id the QUIC session ID
     @param label the label of the value, as for @ref getTlsExporter()

@@ -40,6 +40,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreStatementTemps.h"
 
 const char* get_access_string(ClassAccess access) {
     switch (access) {
@@ -356,28 +357,97 @@ const QoreTypeInfo* QoreExternalMemberBase::getTypeInfo() const {
     return reinterpret_cast<const QoreMemberInfoBase*>(this)->getTypeInfo();
 }
 
+//! raises the exception for the default value of a member whose initialization expression needs an object (qore#8987)
+/** @param cls the class whose member list has \a mi, if known
+*/
+static int qore_raise_member_default_needs_object(const QoreMemberInfoBase* mi, const qore_class_private* cls,
+        ExceptionSink* xsink) {
+    const char* mname = nullptr;
+    if (cls) {
+        for (auto& i : cls->members.getList()) {
+            if (i.second == mi) {
+                mname = i.first;
+                break;
+            }
+        }
+    }
+    QoreStringNode* desc = new QoreStringNode("the initialization expression of member ");
+    if (mname) {
+        desc->sprintf("'%s::%s' ", cls->name.c_str(), mname);
+    }
+    if (mi->loc && mi->loc->getFile()) {
+        desc->sprintf("declared at %s:%d ", mi->loc->getFile(), mi->loc->start_line);
+    }
+    desc->concat("needs an object of the class: it refers to self, to a member or a method of the object, or starts "
+        "a background expression in the object's context, so it cannot be evaluated without an object");
+    xsink->raiseException("MEMBER-INITIALIZER-ERROR", desc);
+    return -1;
+}
+
+//! evaluates the initialization expression of a member for its default value without an object (qore#8987)
+/** The caller's object, such as a reflection object, is not an object of the class: the expression is evaluated with
+    no object, in the context of the class that declares the member (nullptr for a hashdecl member).  A caller's
+    closure needs no detaching: closure variables are found by their declaration, and the expression can use only its
+    own local variables and the top-level ones, which a caller's closure holds only as the same variables
+*/
+static QoreValue qore_eval_member_default(const QoreMemberInfoBase* mi, const qore_class_private* cls_ctx,
+        ExceptionSink* xsink) {
+    assert(mi->initIsCode());
+    ObjectSubstitutionHelper osh(nullptr, cls_ctx);
+    // the expression is evaluated as a statement of its own, as when an object is created (see
+    // qore_class_private::initMember())
+    QoreScopedEvalHolder val(mi->exp, true, xsink);
+    return *xsink ? QoreValue() : val.takeReferencedValue();
+}
+
 QoreValue QoreExternalMemberBase::getDefaultValue(ExceptionSink* xsink) const {
-    return reinterpret_cast<const QoreMemberInfoBase*>(this)->exp.eval(xsink);
+    const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
+    if (!mi->initIsCode()) {
+        return mi->exp.refSelf();
+    }
+    if (mi->initNeedsObject()) {
+        qore_raise_member_default_needs_object(mi, mi->getDeclaringClass(), xsink);
+        return QoreValue();
+    }
+    return qore_eval_member_default(mi, mi->getDeclaringClass(), xsink);
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const {
     const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
-    // the initializer is code of the class's source Program (see QoreDeclaringProgramHelper)
-    QoreDeclaringProgramHelper src_pgm_helper;
-    if (mi->initIsCode() && qore_class_private::get(cls)->enterSourceProgramForInit(src_pgm_helper, xsink)) {
+    if (!mi->initIsCode()) {
+        return mi->exp.refSelf();
+    }
+    const qore_class_private* qc = qore_class_private::get(cls);
+    if (mi->initNeedsObject()) {
+        qore_raise_member_default_needs_object(mi, qc, xsink);
         return QoreValue();
     }
-    return mi->exp.eval(xsink);
+    // the initializer of a normal member is code of the class that declares it, which is a parent class for a member
+    // that the class inherits; that of a static variable is code of the class
+    const qore_class_private* eval_cls = mi->getDeclaringClass();
+    if (!eval_cls) {
+        eval_cls = qc;
+    }
+    // the initializer is code of the class's source Program (see QoreDeclaringProgramHelper)
+    QoreDeclaringProgramHelper src_pgm_helper;
+    if (eval_cls->enterSourceProgramForInit(src_pgm_helper, xsink)) {
+        return QoreValue();
+    }
+    return qore_eval_member_default(mi, eval_cls, xsink);
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const TypedHashDecl& hd, ExceptionSink* xsink) const {
     const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
+    if (!mi->initIsCode()) {
+        return mi->exp.refSelf();
+    }
     // the initializer is code of the Program that declared the hashdecl (see QoreDeclaringProgramHelper)
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (mi->initIsCode() && typed_hash_decl_private::get(hd)->enterSourceProgram(src_pgm_helper, xsink)) {
+    if (typed_hash_decl_private::get(hd)->enterSourceProgram(src_pgm_helper, xsink)) {
         return QoreValue();
     }
-    return mi->exp.eval(xsink);
+    // a hashdecl member's initializer has no object and runs in no class context
+    return qore_eval_member_default(mi, nullptr, xsink);
 }
 
 const QoreExternalProgramLocation* QoreExternalMemberBase::getSourceLocation() const {

@@ -29,6 +29,7 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
+%requires DataProvider >= 3.14
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreAsyncJobUtils
 %requires QoreMediaUtils

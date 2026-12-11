@@ -251,11 +251,13 @@ public namespace CsvUtil {
 
             if (n_opts.datamap) {
                 if (n_opts.datamap.typeCode() != NT_HASH)
-                    throw errname, sprintf("expecting a hash value to option %y; got %y (type %s) instead", n_opts.datamap.key, n_opts.datamap, n_opts.datamap.type());
+                    throw errname, sprintf("expecting a hash value to option \"datamap\"; got %s (type %s) instead",
+                        DataProvider::AbstractDataProvider::getErrorValue(n_opts.datamap), n_opts.datamap.type());
                 # ensure that all the values are strings
                 foreach hash<auto> h in (n_opts.datamap.pairIterator()) {
                     if (h.value.typeCode() != NT_STRING)
-                        throw errname, sprintf("\"datamap\" key %y has a non-string value; got type %y", h.key, h.value.type());
+                        throw errname, sprintf("\"datamap\" key %s has a non-string value; got type %y",
+                            DataProvider::AbstractDataProvider::getErrorName(h.key), h.value.type());
                 }
 
                 string k = m_specs.firstKey();
@@ -307,7 +309,7 @@ public namespace CsvUtil {
 
             foreach hash<auto> i in (n_opts.pairIterator()) {
                 if (!exists Options.(i.key) && (Options.(i.key) & C_OPTx) == 0)
-                    throw errname, sprintf("unknown option %y passed to %s::constructor() (valid options: %y)", i.key, self.className(), (select Options.keys(), (Options.$1 & C_OPTx) != 0));
+                    throw errname, sprintf("unknown option %s passed to %s::constructor() (valid options: %y)", DataProvider::AbstractDataProvider::getErrorName(i.key), self.className(), (select Options.keys(), (Options.$1 & C_OPTx) != 0));
 
                 # if the option is not set, then ignore it
                 if (!exists i.value || i.value === NULL)
@@ -316,49 +318,49 @@ public namespace CsvUtil {
                 switch (i.key) {
                     case "block": {
                         if (!i.value.intp())
-                            throw errname, sprintf("expecting an integer value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting an integer value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         block = i.value.toInt();
                         if (block < 1)
-                            throw errname, sprintf("expecting a positive integer value to option %y; got %y instead", i.key, i.value);
+                            throw errname, sprintf("expecting a positive integer value to option %s; got %s instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value));
                         break;
                     }
                     case "separator": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         separator = i.value;
                         break;
                     }
                     case "quote": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         quote = i.value;
                         break;
                     }
                     case "quote_escape": {
                         if (i.value.typeCode() != NT_STRING) {
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         }
                         m_quoteEscapeChar = i.value;
                         break;
                     }
                     case "eol": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         if (!inlist(i.value, EOLS))
-                            throw errname, sprintf("expecting a known end of line value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a known end of line value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         eol = i.value;
                         break;
                     }
                     case "date_format":
                     case "date-format": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         date_format = i.value;
                         break;
                     }
                     case "number_format": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         checkNumberFormat(i.value, "option \"number_format\"");
                         number_format = i.value;
                         break;
@@ -384,14 +386,16 @@ public namespace CsvUtil {
                     }
                     case "quote_types": {
                         if (i.value.typeCode() != NT_LIST) {
-                            throw errname, sprintf("expecting a list of type names for option %y; got %y (type %s) "
-                                "instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a list of type names for option %s; got %s (type %s) "
+                                "instead", DataProvider::AbstractDataProvider::getErrorName(i.key),
+                                DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         }
                         hash<string, bool> h();
                         foreach auto t in (i.value) {
-                            if (t.typeCode() != NT_STRING || !QuoteTypes{t}) {
-                                throw errname, sprintf("unknown type %y in option %y (known types: %y)", t, i.key,
-                                    keys QuoteTypes);
+                            if (t.typeCode() != NT_STRING || DataProvider::AbstractDataProvider::isEncodingInvalid(t) || !QuoteTypes{t}) {
+                                throw errname, sprintf("unknown type %s in option %s (known types: %y)",
+                                    DataProvider::AbstractDataProvider::getErrorValue(t),
+                                    DataProvider::AbstractDataProvider::getErrorName(i.key), keys QuoteTypes);
                             }
                             h{t} = True;
                         }
@@ -400,7 +404,7 @@ public namespace CsvUtil {
                     }
                     case "info_log": {
                         if (!i.value.callp())
-                            throw errname, sprintf("expecting a callable value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a callable value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         info_log = i.value;
                         break;
                     }
@@ -410,14 +414,17 @@ public namespace CsvUtil {
                     }
                     case "timezone": {
                         if (i.value.typeCode() != NT_STRING) {
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead",
-                                i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %y; got %s (type %s) instead",
+                                i.key, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         }
                         try {
                             timezone = new TimeZone(i.value);
                         } catch (hash<ExceptionInfo> ex) {
-                            throw errname, sprintf("invalid time zone %y given for option %y: %s: %s", i.value, i.key,
-                                ex.err, ex.desc);
+                            # the error's description repeats the value, which is described instead; the description
+                            # is given only for a value that is valid in its encoding (qore#9006)
+                            throw errname, sprintf("invalid time zone %s given for option %y: %s%s",
+                                DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key, ex.err,
+                                DataProvider::AbstractDataProvider::isEncodingInvalid(i.value) ? "" : ": " + ex.desc);
                         }
                         break;
                     }
@@ -445,7 +452,8 @@ public namespace CsvUtil {
         private processSpec() {
             quote_by_type = quote_types.val() || exists quote_null || hasFieldQuote();
             if (write_headers && isMultiType()) {
-                throw errname, sprintf("\"write_headers\" is True but \"headers\" defined as multi-type (%y)", m_specs);
+                throw errname, sprintf("\"write_headers\" is True but \"headers\" defined as multi-type (%s)",
+                    DataProvider::AbstractDataProvider::getErrorValue(m_specs));
             }
             foreach string k in (keys m_specs) {
                 list ll;
@@ -531,71 +539,91 @@ public namespace CsvUtil {
                     switch (spec.type) {
                         case "bool": {
                             if (values[i].typeCode() != NT_BOOLEAN)
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a boolean "
-                                    "value: %y", lineNo, j, column_name, values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a boolean "
+                                    "value: %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             values[i] = values[i] ? "true": "false";
                             break;
                         }
                         case "*bool": {
                             if (!values[i].empty() && values[i].typeCode() != NT_BOOLEAN)
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a boolean "
-                                    "value: %y", lineNo, j, column_name, values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a boolean "
+                                    "value: %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             values[i] = values[i] ? "true": "false";
                             break;
                         }
                         case "int": {
                             if (int(values[i]) != values[i])
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain an integer "
-                                    "value %y vs %y", lineNo, j, column_name, int(values[i]), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain an integer "
+                                    "value %y vs %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    int(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "*int": {
                             if (!values[i].empty() && int(values[i]) != values[i])
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain an integer "
-                                    "value %y vs %y", lineNo, j, column_name, int(values[i]), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain an integer "
+                                    "value %y vs %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    int(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "float": {
                             if (float(values[i]) != values[i])
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a float "
-                                    "value %y vs %y", lineNo, j, column_name, float(values[i]), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a float "
+                                    "value %y vs %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    float(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "*float": {
                             if (!values[i].empty() && float(values[i]) != values[i])
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a float "
-                                    "value %y vs %y", lineNo, j, column_name, float(values[i]), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a float "
+                                    "value %y vs %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    float(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "number": {
                             if (number(values[i]) != values[i])
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a number "
-                                    "value %y vs %y", lineNo, j, column_name, number(values[i]), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a number "
+                                    "value %y vs %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    number(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "*number": {
                             if (!values[i].empty() && number(values[i]) != values[i])
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a number "
-                                    "value %y vs %y", lineNo, j, number(values[i]), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a number "
+                                    "value %y vs %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    number(values[i]), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             numFmt = spec.format ?? number_format;
                             break;
                         }
                         case "date": {
                             if (values[i].typeCode() != NT_DATE)
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a date "
-                                    "value (%s), %y", lineNo, j, column_name, values[i].type(), values[i]);
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a date "
+                                    "value (%s), %s", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    values[i].type(), DataProvider::AbstractDataProvider::getErrorValue(values[i]));
                             dateFmt = spec.format ?? date_format;
                             break;
                         }
                         case "*date": {
                             if (!values[i].empty() && values[i].typeCode() != NT_DATE)
-                                throw errname, sprintf("Line (%d), Column (%d) %y: does not contain a date "
-                                    "value (%s)", lineNo, j, column_name, values[i].type());
+                                throw errname, sprintf("Line (%d), Column (%d) %s: does not contain a date "
+                                    "value (%s)", lineNo, j,
+                                    DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""),
+                                    values[i].type());
                             dateFmt = spec.format ?? date_format;
                             break;
                         }
@@ -625,7 +653,8 @@ public namespace CsvUtil {
                         if (ex.err != "VALUE-MASK-VALUE-ERROR") {
                             rethrow;
                         }
-                        throw errname, sprintf("Line (%d), Column (%d) %y: %s", lineNo, j, column_name, ex.desc);
+                        throw errname, sprintf("Line (%d), Column (%d) %s: %s", lineNo, j,
+                            DataProvider::AbstractDataProvider::getErrorName(column_name ?? ""), ex.desc);
                     }
                     push rawValues, values[i];
                     continue;

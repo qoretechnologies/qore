@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FixedLengthUtil
+
+%exec-class FixedLengthOptionInvalidEncodingTest
+
+#! The option value errors of the fixed-length reader and writer for a value that is not valid in its encoding
+#! (qore#9006)
+/** The option value was written with "%y", which put the invalid bytes of a UTF-8 value in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (also at the lookup of the end of line value)
+*/
+class FixedLengthOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a string that is not valid in its encoding";
+
+        const Spec = {
+            "rec": {
+                "f": {"length": 3, "type": "string"},
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("FixedLengthOptionInvalidEncoding", "1.0") {
+        addTestCase("option values", \optionValues());
+        set_return_value(main());
+    }
+
+    optionValues() {
+        foreach string str in (invalidStrings()) {
+            string enc = str.encoding();
+            checkException("RECORD-ITERATOR-ERROR", "iterator eol " + enc, getError(sub () {
+                getIterator({"eol": str});
+            }), "known end of line value to option \"eol\"; got " + Name + " instead");
+            checkException("RECORD-ITERATOR-ERROR", "iterator encoding " + enc, getError(sub () {
+                getIterator({"number_format": (str,)});
+            }), "string value to option \"number_format\"; got a list that holds a string that is not valid in its "
+                "encoding \\(type list\\) instead");
+            checkException("RECORD-WRITER-ERROR", "writer eol " + enc, getError(sub () {
+                new FixedLengthDataWriter(Spec, {"eol": str});
+            }), "known end of line value to option \"eol\"; got " + Name + " instead");
+            checkException("RECORD-WRITER-ERROR", "writer eol list " + enc, getError(sub () {
+                new FixedLengthDataWriter(Spec, {"eol": (str,)});
+            }), "string value to option \"eol\"; got a list that holds a string that is not valid in its "
+                "encoding \\(type list\\) instead");
+        }
+        checkException("RECORD-ITERATOR-ERROR", "iterator eol valid", getError(sub () {
+            getIterator({"eol": "zz"});
+        }), "known end of line value to option \"eol\"; got \"zz\" instead");
+        checkException("RECORD-WRITER-ERROR", "writer tab2space valid", getError(sub () {
+            new FixedLengthDataWriter(Spec, {"tab2space": "zz"});
+        }), "non-negative int value to option \"tab2space\"; got \"zz\" \\(type string\\) instead");
+    }
+
+    #! the iterator checks its options after the line iterator is made, which reads the end of line option itself
+    private FixedLengthIterator getIterator(hash<auto> opts) {
+        return new FixedLengthIterator(new InputStreamLineIterator(new StringInputStream("abc\n"), "UTF-8"), Spec,
+            opts);
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

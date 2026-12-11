@@ -202,14 +202,20 @@ public class DpqlActionSession {
     constructor(*hash<auto> opts) {
         if (opts) {
             if (opts.token_format) {
-                if (!TokenFormats{opts.token_format}) {
-                    throw "INVALID-ARGUMENT", sprintf("Unsupported token_format %y", opts.token_format);
+                if (opts.token_format.typeCode() != NT_STRING
+                        || AbstractDataProvider::isEncodingInvalid(opts.token_format)
+                        || !TokenFormats{opts.token_format}) {
+                    throw "INVALID-ARGUMENT", sprintf("Unsupported token_format %s",
+                        AbstractDataProvider::getErrorValue(opts.token_format));
                 }
                 token_format = opts.token_format;
             }
             if (opts.field_format) {
-                if (!FieldFormats{opts.field_format}) {
-                    throw "INVALID-ARGUMENT", sprintf("Unsupported field_format %y", opts.field_format);
+                if (opts.field_format.typeCode() != NT_STRING
+                        || AbstractDataProvider::isEncodingInvalid(opts.field_format)
+                        || !FieldFormats{opts.field_format}) {
+                    throw "INVALID-ARGUMENT", sprintf("Unsupported field_format %s",
+                        AbstractDataProvider::getErrorValue(opts.field_format));
                 }
                 field_format = opts.field_format;
             }

@@ -674,19 +674,20 @@ DataProviderActionCatalog::getActions("Stripe");
             }
             hash<string, hash<RestSchemaFlatFieldInfo>> flat = lop.getFlatMap();
             string lookup_option = hs.lookup_option ?? hs.key_option;
-            if (!exists flat{lookup_option}) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes the lookup key to option %y "
-                    "of action %y, which does not declare it; options: %y", i.key, lookup_option, hs.action,
-                    sort(keys flat));
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(lookup_option) || !exists flat{lookup_option}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes the lookup key to option %s "
+                    "of action %y, which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(lookup_option),
+                    hs.action, sort(keys flat));
             }
             foreach string opt in (keys hs.options) {
                 if (!exists flat{opt}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes option %y to action %y, "
-                        "which does not declare it; options: %y", i.key, opt, hs.action, sort(keys flat));
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y passes option %s to action %y, "
+                        "which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(opt), hs.action,
+                        sort(keys flat));
                 }
                 if (opt == lookup_option) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y both fixes option %y and passes "
-                        "the lookup key into it; one of the two would silently win", i.key, opt);
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("host source %y both fixes option %s and passes "
+                        "the lookup key into it; one of the two would silently win", i.key, DataProvider::AbstractDataProvider::getErrorName(opt));
                 }
             }
         }
@@ -748,25 +749,27 @@ DataProviderActionCatalog::getActions("Stripe");
             hash<string, hash<RestSchemaFlatFieldInfo>> flat = lop.getFlatMap();
             foreach hash<auto> o in (rd.options.pairIterator()) {
                 if (!exists flat{o.key}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes option %y to action %y, "
-                        "which does not declare it; options: %y", i.key, o.key, rd.action, sort(keys flat));
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes option %s to action %y, "
+                        "which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(o.key), rd.action,
+                        sort(keys flat));
                 }
                 try {
                     lop.checkOptionValue(o.key, o.value);
                 } catch (hash<ExceptionInfo> ex) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %y in option %y to action "
-                        "%y, which its schema rejects: %s: %s", i.key, o.value, o.key, rd.action, ex.err, ex.desc);
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y passes %s in option %y to action "
+                        "%y, which its schema rejects: %s: %s", i.key, DataProvider::AbstractDataProvider::getErrorValue(o.value), o.key, rd.action,
+                        ex.err, ex.desc);
                 }
             }
             foreach string opt in (keys rd.options_from) {
                 if (!exists flat{opt}) {
                     throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y forwards a value into option "
-                        "%y of action %y, which does not declare it; options: %y", i.key, opt, rd.action,
-                        sort(keys flat));
+                        "%s of action %y, which does not declare it; options: %y", i.key, DataProvider::AbstractDataProvider::getErrorName(opt),
+                        rd.action, sort(keys flat));
                 }
                 if (exists rd.options{opt}) {
-                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y both fixes option %y and "
-                        "forwards a value into it; one of the two would silently win", i.key, opt);
+                    throw "REST-SCHEMA-ACTION-ERROR", sprintf("reference data %y both fixes option %s and "
+                        "forwards a value into it; one of the two would silently win", i.key, DataProvider::AbstractDataProvider::getErrorName(opt));
                 }
             }
         }

@@ -281,10 +281,12 @@ hash<auto> h = i.getValue();
             switch (i.key) {
                 case "eol": {
                     if (i.value.typeCode() != NT_STRING) {
-                        throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                        throw errname, sprintf("expecting a string value to option %y; got %s (type %s) instead", i.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                     }
-                    if (!EOLS{i.value}) {
-                        throw errname, sprintf("expecting a known end of line value to option %y; got %y instead", i.key, i.value);
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.value) || !EOLS{i.value}) {
+                        throw errname, sprintf("expecting a known end of line value to option %y; got %s instead",
+                            i.key, DataProvider::AbstractDataProvider::getErrorValue(i.value));
                     }
                     new_opts.eol = i.value;
                     break;
@@ -299,7 +301,8 @@ hash<auto> h = i.getValue();
                 }
                 case "encoding": {
                     if (i.value.typeCode() != NT_STRING)
-                        throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                        throw errname, sprintf("expecting a string value to option %y; got %s (type %s) instead", i.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                     new_opts.encoding = i.value;
                     # ensure that the default value for the encoding is used (to handle case + encoding aliases); also validates that
                     # the encoding is known and supported
@@ -310,19 +313,22 @@ hash<auto> h = i.getValue();
                 }
                 case "number_format": {
                     if (i.value.typeCode() != NT_STRING)
-                        throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                        throw errname, sprintf("expecting a string value to option %y; got %s (type %s) instead", i.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                     # TODO: check here
                     break;
                 }
                 case "date_format": {
                     if (i.value.typeCode() != NT_STRING)
-                        throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                        throw errname, sprintf("expecting a string value to option %y; got %s (type %s) instead", i.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                     # TODO: check here
                     break;
                 }
                 case "tab2space": {
                     if (i.value.typeCode() != NT_INT || i.value < 0)
-                        throw errname, sprintf("expecting a non-negative int value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                        throw errname, sprintf("expecting a non-negative int value to option %y; got %s (type %s) instead", i.key,
+                            DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                     break;
                 }
             }

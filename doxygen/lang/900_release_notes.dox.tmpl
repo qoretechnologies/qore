@@ -1972,11 +1972,6 @@
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
 
-    @par Redeclaring a Constant of a Required Module
-    A module, or code outside a module, can declare a public constant of a module that it requires again with the same
-    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
-    @ref user_module_inherited_exports; <a href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
-
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
@@ -2000,6 +1995,10 @@
     \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
     WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
     (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
+
+    @par TLS Certificate Pinning Option
+    The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
+    pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).
 
     @par URL Schemes in Messages
     @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()" returns the scheme of a parsed URL for a message or a
@@ -3425,8 +3424,6 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - the \c %%E{VAR} field of a file appender's names gives no host environment for code restricted from external
-        information (see @ref logger_v1_1; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3710,8 +3707,6 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
-      - the functions that read host information for their caller give code restricted from external information none
-        of it (see @ref util_3_0; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
@@ -4149,6 +4144,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a \c qcc module whose \c init or \c del is a call reference to a static method ran the method outside the
+      context of its class, so a call reference that it took to a \c private or \c private:internal static method of
+      its class raised an exception; the method is now called as in the module from source
+      (<a href="https://github.com/qoretechnologies/qore/issues/9237">issue 9237</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
@@ -4214,6 +4214,11 @@
     - deserializing an object of a class with a @ref transient "transient" member whose initializer references
       another member, \c self, or a method now evaluates the initializer in the deserialized object's context
       instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8794">issue 8794</a>)
+
+    - @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" evaluated a
+      member's initializer with the reflection object as \c self; it is now evaluated without an object, and one that
+      needs an object throws \c MEMBER-INITIALIZER-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8987">issue 8987</a>)
 
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
@@ -6486,7 +6491,7 @@
     - @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients ended the host neither at a \c "#" (an \c "\@"
       in the fragment made another host) nor at a \c "?" followed by a \c "/" (such URLs now have the right host or
       are refused, see below), took any text in brackets and an IPv6 host without brackets as a host (now errors), and
-      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>)
     - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";

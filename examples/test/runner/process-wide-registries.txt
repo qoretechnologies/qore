@@ -207,7 +207,6 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerServerStream
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCallerFileRefusalOf  # the caller's file system policy decides which error it gets
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkPingStateOwner  # the ping state of one connection, which only its owner changes (qore#9213)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
@@ -215,7 +214,6 @@ entry never-handed-out+code qlib/ConnectionProvider/AbstractConnection.qc Abstra
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::get
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getAsync
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorLentRestrictions  # the connection domains only
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isCallerPolicyRefusal  # the caller's sandbox policy decides whether a refusal changes the connection's state
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorMayLoadClasses
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorRestrictions  # the connection domains only
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getFileLocationHandler
@@ -242,7 +240,6 @@ entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc Co
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
-gate - qlib/ConnectionProvider/FilesystemConnection.qc FilesystemConnection::getImpl  # the caller decides what an error of the host directory says
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::clearGenericApiCallChildBuilder

@@ -208,5 +208,7 @@ string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authsourc
     @endcode
 */
 *string MongoClient::getUri() [flags=CONSTANT] {
+    // a std::bad_alloc becomes MEMORY-ALLOCATION-ERROR at the call of builtin code (qore#7466); the masked copy of the
+    // URI is not made then, and nothing of the URI is given
     return client->getUri();
 }

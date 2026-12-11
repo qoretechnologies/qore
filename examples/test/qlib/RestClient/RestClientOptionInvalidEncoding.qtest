@@ -1,0 +1,175 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+
+%exec-class RestClientOptionInvalidEncodingTest
+
+#! The option errors of RestClient for a string or a key that is not valid in its encoding (qore#9006)
+/** The text was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; the options are enumerations, never
+    credentials, so a valid value is still given
+*/
+class RestClientOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Desc = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("RestClientOptionInvalidEncoding", "1.0") {
+        addTestCase("invalid options", \invalidOptions());
+        addTestCase("valid options", \validOptions());
+        addTestCase("grant types, delegation modes and custom token options", \authOptions());
+        set_return_value(main());
+    }
+
+    invalidOptions() {
+        RestClient::RestClient rc({"url": "http://127.0.0.1:1"}, True);
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RESTCLIENT-ERROR", "serialization " + e, getError(sub () { rc.setSerialization(str); }),
+                "^data serialization option " + Desc + " is unknown; valid options: ");
+            checkException("RESTCLIENT-ERROR", "send encoding " + e, getError(sub () { rc.setSendEncoding(str); }),
+                "^send content encoding option " + Desc + " is unknown; valid options: ");
+            checkException("RESTCLIENT-ERROR", "content_encoding " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "content_encoding": str}, True);
+            }), "^send content encoding option " + Desc + " is unknown; valid options: ");
+        }
+        # an option key that is not valid in its encoding in the options of an OAuth2 grant type
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("OAUTH2-ERROR", "OAuth2 option key", getError(sub () {
+            RestClient::RestClient::checkOAuth2GrantOptions("client_credentials", {key: 1});
+        }), "^OAuth2 grant type \"client_credentials\" requires option \"oauth2_client_id\", but this option is not "
+            "set or is empty; options provided: \\[a name that is not valid in its encoding\\]$");
+    }
+
+    validOptions() {
+        RestClient::RestClient rc({"url": "http://127.0.0.1:1"}, True);
+        checkException("RESTCLIENT-ERROR", "valid serialization", getError(sub () { rc.setSerialization("zzz"); }),
+            "^data serialization option \"zzz\" is unknown; valid options: \\[\"auto\", ");
+        checkException("RESTCLIENT-ERROR", "valid send encoding", getError(sub () { rc.setSendEncoding("zzz"); }),
+            "^send content encoding option \"zzz\" is unknown; valid options: \\[\"gzip\", ");
+        checkException("OAUTH2-ERROR", "valid OAuth2 key", getError(sub () {
+            RestClient::RestClient::checkOAuth2GrantOptions("client_credentials", {"zzz": 1});
+        }), "options provided: \\[\"zzz\"\\]$");
+    }
+
+    #! looking up a value that is not valid in its encoding raised ENCODING-CONVERSION-ERROR for a UTF-16 string, and
+    #! matching it raised INVALID-ENCODING or ENCODING-CONVERSION-ERROR, before the error; the values were written with
+    #! "%y"
+    authOptions() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("OAUTH2-ERROR", "missing grant options " + e, getError(sub () {
+                RestClient::RestClient::getMissingOAuth2GrantOptions(str, {});
+            }), "^OAuth2 grant type " + Desc + " is unknown; known grant types: ");
+            checkException("OAUTH2-SEALED-ERROR", "sealed token URL " + e, getError(sub () {
+                new SealedOAuth2Credentials({"client_id": "i", "client_secret": "s", "token_url": str});
+            }), "^the token URL must be an absolute \"https\" URL$");
+            checkException("OAUTH2-SEALED-ERROR", "sealed grant type " + e, getError(sub () {
+                new SealedOAuth2Credentials({"client_id": "i", "client_secret": "s",
+                    "token_url": "https://127.0.0.1:1/token", "grant_types": (str,)});
+            }), "^invalid grant type " + Desc + "; known grant types: ");
+            checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "negotiate_auth": True,
+                    "negotiate_delegation_mode": str}, True);
+            }), "^invalid negotiate_delegation_mode " + Desc + "; valid values: ");
+            # the lookup of the value raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+            checkException("RESTCLIENT-ERROR", "oauth2_pkce " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": str}, True);
+            }), "^Invalid 'oauth2_pkce' option value " + Desc + "; valid values: ");
+            # a list was taken as a slice of the values, which raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+            checkException("RESTCLIENT-ERROR", "oauth2_pkce list " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": (str,)}, True);
+            }), "^Invalid 'oauth2_pkce' option value a list that holds " + Desc + "; valid values: ");
+            checkException("RESTCLIENT-ERROR", "custom token options " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "custom_token_location": str}, True);
+            }), "^Custom token options are not all set; all of must be set; have options: a hash that holds " + Desc
+                + " missing options: ");
+            checkException("REST-TOKEN-ERROR", "custom_token_location " + e, getError(sub () {
+                customTokenClient({"custom_token_location": str}).getNewToken();
+            }), "^Invalid / unknown custom token location: " + Desc + "$");
+            checkException("REST-CUSTOM-TOKEN-ERROR", "custom_token_auth " + e, getError(sub () {
+                customTokenClient({"custom_token_auth": str}).getNewToken();
+            }), "^Invalid custom token auth method: " + Desc + "$");
+        }
+        # valid values are given as before
+        checkException("OAUTH2-ERROR", "missing grant options valid", getError(sub () {
+            RestClient::RestClient::getMissingOAuth2GrantOptions("zz", {});
+        }), "^OAuth2 grant type \"zz\" is unknown; known grant types: ");
+        assertEq(("oauth2_client_id", "oauth2_client_secret", "oauth2_token_url"),
+            RestClient::RestClient::getMissingOAuth2GrantOptions("client_credentials", {}));
+        checkException("RESTCLIENT-ERROR", "oauth2_pkce valid", getError(sub () {
+            new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": "zz"}, True);
+        }), "^Invalid 'oauth2_pkce' option value \"zz\"; valid values: ");
+        # a list of valid values is not a value
+        checkException("RESTCLIENT-ERROR", "oauth2_pkce list valid", getError(sub () {
+            new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": ("plain",)}, True);
+        }), "^Invalid 'oauth2_pkce' option value \\[\"plain\"\\]; valid values: ");
+        assertEq("RestClient", new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": "plain"},
+            True).className());
+        checkException("OAUTH2-SEALED-ERROR", "sealed grant type valid", getError(sub () {
+            new SealedOAuth2Credentials({"client_id": "i", "client_secret": "s",
+                "token_url": "https://127.0.0.1:1/token", "grant_types": ("zz",)});
+        }), "^invalid grant type \"zz\"; known grant types: ");
+        checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode valid", getError(sub () {
+            new RestClient::RestClient({"url": "http://127.0.0.1:1", "negotiate_auth": True,
+                "negotiate_delegation_mode": "zz"}, True);
+        }), "^invalid negotiate_delegation_mode \"zz\"; valid values: ");
+        checkException("REST-TOKEN-ERROR", "custom_token_location valid", getError(sub () {
+            customTokenClient({"custom_token_location": "zz"}).getNewToken();
+        }), "^Invalid / unknown custom token location: \"zz\"$");
+        checkException("REST-CUSTOM-TOKEN-ERROR", "custom_token_auth valid", getError(sub () {
+            customTokenClient({"custom_token_auth": "zz"}).getNewToken();
+        }), "^Invalid custom token auth method: \"zz\"$");
+    }
+
+    #! returns a client with the custom token options, which are not checked until a token is requested
+    private RestClient::RestClient customTokenClient(hash<auto> opts) {
+        return new RestClient::RestClient({
+            "url": "http://127.0.0.1:1",
+            "username": "u",
+            "password": "p",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_method": "POST",
+            "custom_token_path": "/token",
+            "custom_token_location": "body-direct",
+        } + opts, True);
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}
