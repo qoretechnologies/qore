@@ -2229,7 +2229,8 @@ class MyDataProvider inherits AbstractDataProvider {
             return o;
         } catch (hash<ExceptionInfo> ex) {
             # a refusal of the calling code's own policy is no fault of the connection: it writes no status
-            if (refused = isCallerPolicyRefusal(ex)) {
+            # (the error of a file of the host that the borrower is not told the path of is such a refusal as well)
+            if (refused = (getCallerFileRefusal(ex) || isCallerPolicyRefusal(ex))) {
                 checkCallerFileRefusal(ex);
                 rethrow;
             }
@@ -2247,7 +2248,7 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param ex the exception that creating the client raised
 
-        @throw CONNECTION-ERROR \a ex is a \c FILESYSTEM-ACCESS-DENIED error and the calling code is sandboxed; the
+        @throw FILESYSTEM-ACCESS-DENIED \a ex is a \c FILESYSTEM-ACCESS-DENIED error or a failure to read a file and the calling code is sandboxed; the
         error does not name the path
     */
     private checkCallerFileRefusal(hash<ExceptionInfo> ex) {
@@ -2268,8 +2269,13 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.2
     */
     private bool isCallerPolicyRefusal(hash<ExceptionInfo> ex) {
-        if (ex.err == "CONNECTION-ERROR") {
-            return ex.arg === CallerFileRefusalArg;
+        if (ex.arg === CallerFileRefusalArg) {
+            return True;
+        }
+        # raised by the code that a connection was lent to being restricted from the file system domain, with or
+        # without a sandbox, for the connection's files: never the connection's fault
+        if (ex.err == "ILLEGAL-FILESYSTEM-ACCESS") {
+            return True;
         }
         return CallerPolicyRefusals{ex.err} && SandboxManager::isRestricted();
     }
@@ -2282,7 +2288,7 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param ex the exception that creating or using the client raised
 
-        @return the \c CONNECTION-ERROR that \a ex is, or becomes for the calling code, if it is a refusal of the file
+        @return the \c FILESYSTEM-ACCESS-DENIED error without a path that \a ex is, or becomes for the calling code, if it is a refusal of the file
         system policy of sandboxed calling code, which the connection is not at fault for; @ref nothing otherwise
 
         @since ConnectionProvider 3.2
@@ -2303,14 +2309,19 @@ class MyDataProvider inherits AbstractDataProvider {
     */
     private static *hash<ExceptionInfo> getCallerFileRefusalOf(hash<ExceptionInfo> ex, *string conn_name) {
         # already the error that the refusal becomes (a client factory converted it)
-        if (ex.err == "CONNECTION-ERROR" && ex.arg === CallerFileRefusalArg) {
+        if (ex.arg === CallerFileRefusalArg) {
             return ex;
         }
-        if (ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted()) {
+        # a refusal of the policy, or a file of the host that cannot be read (a missing file names its path as well:
+        # the borrower is not told whether and where the host's file is) for sandboxed calling code
+        if ((ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted())
+                || (CallerFileReadErrors{ex.err} && SandboxManager::isLentToRestricted(DOM_FILESYSTEM))) {
             try {
-                throw "CONNECTION-ERROR", sprintf("%sthe file system policy of the calling code refuses a file or "
-                    "directory that the connection uses", conn_name ? sprintf("connection %y: ", conn_name) : ""),
-                    CallerFileRefusalArg;
+                # the code of a denial, so that the sandbox's denials are recognised as such
+                # (DataProvider::DpqlSandboxDenialErrorCodes, HttpClientIo::http_is_sandbox_denial())
+                throw "FILESYSTEM-ACCESS-DENIED", sprintf("%sthe file system policy of the calling code refuses a "
+                    "file or directory that the connection uses",
+                    conn_name ? sprintf("connection %y: ", conn_name) : ""), CallerFileRefusalArg;
             } catch (hash<ExceptionInfo> e) {
                 return e;
             }
@@ -2394,8 +2405,8 @@ class MyDataProvider inherits AbstractDataProvider {
             # a refusal of the calling code's own policy checked nothing of the connection (qore#9177); neither
             # did the request of code that the connection was lent to for an operation that the connection does not
             # support, which says nothing of whether it is up
+            checkCallerFileRefusal(ex);
             if (isCallerPolicyRefusal(ex)) {
-                checkCallerFileRefusal(ex);
                 rethrow;
             }
             if (ex.err == "CONNECTION-ASYNC-UNSUPPORTED" && isRestrictedBorrower()) {
@@ -3246,11 +3257,18 @@ class MyDataProvider inherits AbstractDataProvider {
     const LentRuntimeOptions = ("log", "dbglog", "logger", "yield", "start_thread", "reconnect", "connect_timeout",
         "timeout", "async_io");
 
-    #! The \c arg of the \c CONNECTION-ERROR that a refusal of the calling code's file system policy becomes
+    #! The \c arg of the \c FILESYSTEM-ACCESS-DENIED error that a refusal of the calling code's file system policy becomes
     /** It marks an error that the connection is not at fault for: it changes no state of the connection (see
         getCallerFileRefusal())
     */
     const CallerFileRefusalArg = "caller-file-refusal";
+
+    #! The errors of reading a file of the host that sandboxed calling code is not told the path of
+    const CallerFileReadErrors = {
+        "FILE-OPEN-ERROR": True,
+        "FILE-OPEN2-ERROR": True,
+        "FILE-READ-ERROR": True,
+    };
 
     #! The errors that a sandbox raises when its policy refuses the calling code something
     const CallerPolicyRefusals = {

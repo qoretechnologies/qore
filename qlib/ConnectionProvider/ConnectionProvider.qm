@@ -297,11 +297,14 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - the error that a refusal of the file system policy of code that a connection was lent to raises, for a file that
       the connection reads (the directory of a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection",
       the certificate and key files of an @ref ConnectionProvider::HttpConnection "HttpConnection", a REST connection
-      or a DataStream connection), is a \c CONNECTION-ERROR that does not name the path, decided by the calling code
-      where the client or the TLS file is read, so also for \c ping() and the poll operations (the polling ping of a
-      connection with ping options, of the WebSocket and SSE connections, and of a REST connection of any module that
-      creates its client itself included); the refusal is no fault of the connection: it changes neither its status,
-      whether it is up, nor the time of its last check
+      or a DataStream connection), and the error of a file of the connection that cannot be read, is a
+      \c FILESYSTEM-ACCESS-DENIED error that does not name the path (the code of a sandbox's denial, as before), decided
+      by the calling code where the client or the TLS file is read, so also for \c ping() and the poll operations (the
+      polling ping of a connection with ping options, of the WebSocket and SSE connections, and of a REST connection of
+      any module that creates its client itself included); the refusal, and the \c ILLEGAL-FILESYSTEM-ACCESS error
+      that the HTTP client raises for the connection's files to code restricted from the file system domain (also
+      without a sandbox), is no fault of the connection: it changes neither its status, whether it is up, nor the time
+      of its last check
       (<a href="https://github.com/qoretechnologies/qore/issues/9177">issue 9177</a>)
     - the information of a connection (@ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()"
       and the data provider subtypes of an @ref ConnectionProvider::FtpConnection "FtpConnection" and a

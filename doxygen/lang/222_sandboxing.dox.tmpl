@@ -2649,7 +2649,9 @@ authenticate();
       @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()",
       @ref ConnectionProvider::AbstractConnection::ping() "ping()" and the poll operations (the polling ping also
       of a connection with ping options, and of a REST connection of any module, whose client the module creates), and
-      a refusal changes neither the status, whether the connection is up, nor the time of its last check (see
+      a refusal (also the \c ILLEGAL-FILESYSTEM-ACCESS of code restricted from the file system domain, with or without a
+      sandbox, and a file of the host that cannot be read, whose error is an error of denial that does not name it)
+      changes neither the status, whether the connection is up, nor the time of its last check (see
       @ref filedataprovider_root_lock)
 
     The host grants this information as it grants ambient data, with a policy barrier or a capability, and an object

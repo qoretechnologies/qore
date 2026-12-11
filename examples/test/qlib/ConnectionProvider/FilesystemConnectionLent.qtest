@@ -19,6 +19,22 @@
 
 %exec-class FilesystemConnectionLentTest
 
+#! A file connection whose ping makes a connection that sets a later time of the last check
+class LaterCheckConnection inherits ConnectionProvider::FilesystemConnection {
+    public {
+        date later;
+    }
+
+    constructor(string name, string description, string url)
+            : FilesystemConnection(name, description, url) {
+    }
+
+    private pingImpl() {
+        later = now_us() + 1h;
+        last_check = later;
+    }
+}
+
 #! A connection whose ping raises the raw refusal of the file system policy that names a host path, as a connection
 #! class of a module that reads a file in its own ping would
 class RawRefusalConnection inherits ConnectionProvider::HttpConnection {
@@ -163,6 +179,12 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
         addTestCase("a REST connection that overrides getImpl() names no file in its poll operations",
             \overridingRestTest());
         addTestCase("the polling ping of the WebSocket and SSE connections names no file", \wsSseTest());
+        addTestCase("a borrower restricted from the file system domain changes no state of a lent connection",
+            \noFilesystemDomainTest());
+        addTestCase("a missing host file is not named to a borrower that may read files",
+            \missingHostFileTest());
+        addTestCase("the status of a connection that was never checked is shown as it is", \neverCheckedStatusTest());
+        addTestCase("a successful ping keeps the later time of the last check", \lastCheckLaterTimeTest());
         addTestCase("a raw refusal in a connection's own ping is converted for a borrower", \rawRefusalPingTest());
         addTestCase("an unsupported async request of a borrower changes no state of a file connection",
             \unsupportedAsyncStateTest());
@@ -246,7 +268,7 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
 
     #! checks that what a borrower was told names no host path and is the error of a refusal
     private checkNoHostPath(string what, string res) {
-        assertEq("CONNECTION-ERROR", res.substr(0, 16), what + ": " + res);
+        assertEq("FILESYSTEM-ACCESS-DENIED", res.substr(0, 24), what + ": " + res);
         assertFalse(res.find(dir) != -1, what + ": names the host's path: " + res);
         assertFalse(res.find("cert.pem") != -1, what + ": names the host's certificate: " + res);
         assertFalse(res.find("key.pem") != -1, what + ": names the host's key: " + res);
@@ -289,7 +311,7 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
                 checkState(what + " ping(True)", conn, before);
                 # a ping without the flag returns the result: not ok, and without the host's path
                 string res = p.callFunction("ping_conn", conn, False);
-                assertEq("ping: CONNECTION-ERROR", res.substr(0, 22), what + ": " + res);
+                assertEq("ping: FILESYSTEM-ACCESS-DENIED", res.substr(0, 30), what + ": " + res);
                 assertFalse(res.find(dir) != -1, what + " ping(False) names the host's path: " + res);
                 assertFalse(res.find("cert.pem") != -1, what + " ping(False) names the host's file: " + res);
                 checkState(what + " ping(False)", conn, before);
@@ -316,7 +338,7 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
             checkNoHostPath(w + " ping(True)", p.callFunction("ping_conn", conn, True));
             checkState(w + " ping(True)", conn, before);
             string res = p.callFunction("ping_conn", conn, False);
-            assertEq("ping: CONNECTION-ERROR", res.substr(0, 22), w + " ping(False): " + res);
+            assertEq("ping: FILESYSTEM-ACCESS-DENIED", res.substr(0, 30), w + " ping(False): " + res);
             assertFalse(res.find(dir) != -1, w + " ping(False) names the host's path: " + res);
             assertFalse(res.find("cert.pem") != -1, w + " ping(False) names the host's file: " + res);
             checkState(w + " ping(False)", conn, before);
@@ -384,17 +406,117 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
         }
     }
 
+    #! a borrower restricted from the FILESYSTEM domain (PO_NO_FILESYSTEM), with and without a sandbox
+    private Program getNoFilesystemBorrower(bool sandboxed) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            p.setSandboxManager(sm);
+        }
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    noFilesystemDomainTest() {
+        # the HTTP client refuses the host's TLS files to code restricted from the file system domain
+        # (ILLEGAL-FILESYSTEM-ACCESS): the refusal is the borrower's own, so the connection that was up stays up
+        hash<auto> o = {"ssl_cert_path": dir + "/cert.pem", "ssl_key_path": dir + "/key.pem"};
+        hash<auto> a = {"monitor": False};
+        foreach bool sandboxed in (True, False) {
+            foreach AbstractConnection conn in (
+                    new ConnectionProvider::HttpConnection("http-nofs", "", "https://127.0.0.1:1", a, o),
+                    new DataStreamClient::DataStreamConnection("ds-nofs", "", "https://127.0.0.1:1", a, o),
+                    new RestClient::RestConnection("rest-nofs", "", "https://127.0.0.1:1", a, o),
+                ) {
+                # the host marks it up
+                conn.handlePingSuccess(1ms);
+                assertTrue(conn.up);
+                hash<auto> before = getState(conn);
+                Program p = getNoFilesystemBorrower(sandboxed);
+                string w = sprintf("%s (sandboxed: %y)", conn.name, sandboxed);
+                foreach bool connect in (False, True) {
+                    string res = p.callFunction("get_dir", conn, connect);
+                    assertFalse(res.find(dir) != -1, w + " get(" + connect + ") names the host's path: " + res);
+                    checkState(w + " get(" + connect + ")", conn, before);
+                }
+                string res = p.callFunction("ping_conn", conn, True);
+                assertFalse(res.find(dir) != -1, w + " ping(True) names the host's path: " + res);
+                checkState(w + " ping(True)", conn, before);
+                res = p.callFunction("ping_conn", conn, False);
+                assertFalse(res.find(dir) != -1, w + " ping(False) names the host's path: " + res);
+                checkState(w + " ping(False)", conn, before);
+                assertTrue(conn.up, w + ": the connection is up");
+            }
+        }
+    }
+
+    missingHostFileTest() {
+        # a borrower restricted from the file system domain, and a file of the host that does not exist: the error
+        # that the borrower gets does not name the host's path, and the connection's state is as it was
+        hash<auto> o = {"ssl_cert_path": dir + "/missing-cert.pem", "ssl_key_path": dir + "/missing-key.pem"};
+        hash<auto> a = {"monitor": False};
+        foreach bool sandboxed in (True, False) {
+        Program p = getNoFilesystemBorrower(sandboxed);
+        foreach AbstractConnection conn in (
+                new ConnectionProvider::HttpConnection("http-miss", "", "https://127.0.0.1:1", a, o),
+                new RestClient::RestConnection("rest-miss", "", "https://127.0.0.1:1", a, o),
+                new DataStreamClient::DataStreamConnection("ds-miss", "", "https://127.0.0.1:1", a, o),
+            ) {
+            conn.handlePingSuccess(1ms);
+            hash<auto> before = getState(conn);
+            hash<string, string> results = {
+                "get": p.callFunction("get_dir", conn, True),
+                "getAsync": p.callFunction("get_async", conn, True),
+                "ping(True)": p.callFunction("ping_conn", conn, True),
+                "ping(False)": p.callFunction("ping_conn", conn, False),
+                "startPollConnect": p.callFunction("start_poll", conn),
+                "getPollImpl": p.callFunction("get_poll_impl", conn),
+            };
+            foreach hash<auto> i in (results.pairIterator()) {
+                string w = sprintf("%s (sandboxed: %y) %s", conn.name, sandboxed, i.key);
+                assertFalse(i.value.find(dir) != -1, w + " names the host's path: " + i.value);
+                assertFalse(i.value.find("missing-cert") != -1, w + " names the host's file: " + i.value);
+            }
+            checkState(conn.name, conn, before);
+        }
+        }
+    }
+
+    neverCheckedStatusTest() {
+        # a connection that was never checked shows the status "not checked" to code restricted from external info
+        FilesystemConnection conn = getConnection();
+        assertEq("not checked", conn.getInfo().status);
+        string st = getBorrower(True).callFunction("get_status", conn);
+        assertEq("not checked", st);
+    }
+
+    lastCheckLaterTimeTest() {
+        # a ping sets last_check to the time that it started, unless a connection that it made set a later time
+        LaterCheckConnection conn("later-check", "", "file://" + dir);
+        hash<auto> h = conn.ping();
+        assertTrue(h.ok, h.info);
+        assertEq(conn.later, conn.last_check, "the later time of the last check was kept");
+        # a ping that made no connection sets the time that it started
+        FilesystemConnection plain = getConnection();
+        assertFalse(exists plain.last_check);
+        date before = now_us();
+        h = plain.ping();
+        assertTrue(h.ok, h.info);
+        assertTrue(plain.last_check >= before, "the time of the last check is set by a successful ping");
+    }
+
     rawRefusalPingTest() {
         # a raw refusal of the file system policy in a connection's own ping: converted for the borrower, no state change
         RawRefusalConnection conn("raw-refusal", "", "http://127.0.0.1:1", {"monitor": False}, {});
         hash<auto> before = getState(conn);
         Program p = getBorrower();
         string res = p.callFunction("ping_conn", conn, True);
-        assertEq("CONNECTION-ERROR", res.substr(0, 16), res);
+        assertEq("FILESYSTEM-ACCESS-DENIED", res.substr(0, 24), res);
         assertFalse(res.find("/host/secret") != -1, "ping(True) names the path: " + res);
         checkState("ping(True)", conn, before);
         res = p.callFunction("ping_conn", conn, False);
-        assertEq("ping: CONNECTION-ERROR", res.substr(0, 22), res);
+        assertEq("ping: FILESYSTEM-ACCESS-DENIED", res.substr(0, 30), res);
         assertFalse(res.find("/host/secret") != -1, "ping(False) names the path: " + res);
         checkState("ping(False)", conn, before);
         # the host's own ping marks the connection down and names the path
@@ -454,7 +576,7 @@ class FilesystemConnectionLentTest inherits QUnit::Test {
         # a borrower that may read external information, and one that may not
         foreach bool no_external_info in (False, True) {
             string res = getBorrower(no_external_info).callFunction("get_dir", conn);
-            assertEq("CONNECTION-ERROR", res.substr(0, 16), res);
+            assertEq("FILESYSTEM-ACCESS-DENIED", res.substr(0, 24), res);
             assertFalse(res.find(dir) != -1, "the error names the host's directory: " + res);
             assertEq(status, conn.status, "the status of the connection");
             assertFalse(conn.status.find(dir) != -1, "the status names the host's directory");
