@@ -2149,38 +2149,46 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
 
     //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld size: %ld\n", &old, this, po,
     //    nsmap.size());
-    nsmap_t::iterator last = nsmap.begin();
-    for (nsmap_t::const_iterator i = old.nsmap.begin(), e = old.nsmap.end(); i != e; ++i) {
-        // issue #3504: do not copy namespaces if API should not be imported
-        if ((!qore_ns_private::isPublic(*i->second) && !q_inherit_all_user_code)
-            || (skip_builtin && i->second->priv->builtin)
-            || (skip_user && !i->second->priv->builtin)) {
-            continue;
+    // the destructor does not run if the constructor throws: the namespaces already copied, which the map holds as
+    // raw pointers, are deleted here
+    try {
+        nsmap_t::iterator last = nsmap.begin();
+        for (nsmap_t::const_iterator i = old.nsmap.begin(), e = old.nsmap.end(); i != e; ++i) {
+            // issue #3504: do not copy namespaces if API should not be imported
+            if ((!qore_ns_private::isPublic(*i->second) && !q_inherit_all_user_code)
+                || (skip_builtin && i->second->priv->builtin)
+                || (skip_user && !i->second->priv->builtin)) {
+                continue;
+            }
+            std::unique_ptr<QoreNamespace> ns(i->second->copy(po));
+            ns->priv->parent = &parent;
+            assert(!ns->priv->root);
+            // do not assert() ns->priv->depth > 0 here; we may be in an unattached namespace tree
+
+            // Drop empty stubs that originated from a module: when a parent
+            // namespace tree is copied into a child Program under parse
+            // options that strip user content (e.g. PO_NO_INHERIT_USER_CLASSES),
+            // namespaces tagged with `from_module` can end up fully empty
+            // after the copy.  Such empty stubs would otherwise shadow the
+            // real module namespace later (e.g. during get_module_root_ns
+            // probing) and cause Java/Kotlin compiles to resolve `qoremod.<X>`
+            // to the empty stub instead of the loaded module.  PO_NO_INHERIT_*
+            // controls *parent* inheritance — it must not impact namespaces
+            // re-introduced by an explicit `%requires` in the child.
+            if (i->second->priv->getModuleName() && ns->priv->isEmpty()) {
+                continue;
+            }
+
+            // the map holds the namespace once it is inserted; one that cannot be inserted is deleted by the holder
+            last = nsmap.insert(last, nsmap_t::value_type(i->first, ns.get()));
+            ns.release();
+
+            //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld copied '%s'\n", &old, this,
+            //    po, i->second->getName());
         }
-        QoreNamespace* ns = i->second->copy(po);
-        ns->priv->parent = &parent;
-        assert(!ns->priv->root);
-        // do not assert() ns->priv->depth > 0 here; we may be in an unattached namespace tree
-
-        // Drop empty stubs that originated from a module: when a parent
-        // namespace tree is copied into a child Program under parse
-        // options that strip user content (e.g. PO_NO_INHERIT_USER_CLASSES),
-        // namespaces tagged with `from_module` can end up fully empty
-        // after the copy.  Such empty stubs would otherwise shadow the
-        // real module namespace later (e.g. during get_module_root_ns
-        // probing) and cause Java/Kotlin compiles to resolve `qoremod.<X>`
-        // to the empty stub instead of the loaded module.  PO_NO_INHERIT_*
-        // controls *parent* inheritance — it must not impact namespaces
-        // re-introduced by an explicit `%requires` in the child.
-        if (i->second->priv->getModuleName() && ns->priv->isEmpty()) {
-            delete ns;
-            continue;
-        }
-
-        last = nsmap.insert(last, nsmap_t::value_type(i->first, ns));
-
-        //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld copied '%s'\n", &old, this, po,
-        //    ns->getName());
+    } catch (...) {
+        deleteAll();
+        throw;
     }
 }
 
