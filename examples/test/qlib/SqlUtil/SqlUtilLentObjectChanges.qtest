@@ -674,9 +674,9 @@ hash<string, string> sub subclass_helpers(auto t) {
             # its constraint (SQLite names a described foreign constraint itself)
             assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": t_ref constraint");
             assertEq(1, ref_before.fks.size(), kind + ": one t_ref constraint");
-            # SQLite drops no foreign constraint of an existing table: the drop fails before the check, and nothing
-            # is changed
-            assertEq(name == "sqlite" ? "UNSUPPORTED" : "PERMISSION-DENIED", p.callFunction("cache_drop_all", tc),
+            # the check comes before any SQL is built, so also on SQLite, whose drop of a foreign constraint of an
+            # existing table would fail with UNSUPPORTED
+            assertEq("PERMISSION-DENIED", p.callFunction("cache_drop_all", tc),
                 kind + ": the cache drops the constraint of a lent table");
             # the lent t_ref keeps its constraint
             assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": the host's t_ref keeps its "

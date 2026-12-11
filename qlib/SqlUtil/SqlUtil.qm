@@ -11767,6 +11767,9 @@ int num = l.size();
             @return a list of SQL strings that can be used to drop all the foreign constraints on a particular table
 
             @throw OPTION-ERROR invalid or unsupported option passed
+            @throw PERMISSION-DENIED with the \c sql_callback_executed option, the calling code is restricted, a tenant
+            or may not access a database and may not use the connection of a cached table whose foreign constraint the
+            option removes from the cache (qore#8947); checked before any SQL is built or any callback runs
         */
         *list<auto> getDropAllForeignConstraintsOnTableSql(string name, *hash<auto> opt) {
             if (!h{name})
@@ -11775,19 +11778,26 @@ int num = l.size();
             AbstractTable t = h{name};
 
             # the cached tables whose foreign constraints the option removes, which the calling code must be able to
-            # change (qore#8947): they are checked before any is changed
+            # change (qore#8947): they are checked before any SQL is built, any callback runs or any table is changed,
+            # as in getDropConstraintIfExistsSql()
             list<hash<auto>> removals = ();
+            if (opt.sql_callback_executed) {
+                foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
+                    foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+                        string tn = sch.table;
+                        tn =~ s/.*\.//;
+                        if (h{tn}) {
+                            checkCallerMayChange(h{tn}, "getDropAllForeignConstraintsOnTableSql");
+                            removals += {"table": h{tn}, "fk": sch.fk.getName()};
+                        }
+                    }
+                }
+            }
             list<auto> l = ();
             foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
                 foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
                     l += AbstractDatabase::doCallback(opt, sch.fk.getDropSql(sch.table), AbstractDatabase::AC_Drop,
                         "foreign constraint", sch.fk.getName(), sch.table);
-                    string tn = sch.table;
-                    tn =~ s/.*\.//;
-                    if (opt.sql_callback_executed && h{tn}) {
-                        checkCallerMayChange(h{tn}, "getDropAllForeignConstraintsOnTableSql");
-                        removals += {"table": h{tn}, "fk": sch.fk.getName()};
-                    }
                 }
             }
             map $1.table.removeForeignConstraint($1.fk), removals;
