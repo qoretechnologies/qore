@@ -20405,7 +20405,11 @@ bool runtime_runs_library_own_code(const QoreProgram* lib_pgm) {
     return td && runtime_runs_library_own_code(td, lib_pgm);
 }
 
-QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm) {
+//! the decision of runtime_caller_code_program(); \a get_td gives the data of the current thread, which is only read
+//! for the Program of a module that declares functional domains
+template <typename GetThreadData>
+static QORE_INTERN_ALWAYS_INLINE QoreCallerCode qore_runtime_caller_code_program(GetThreadData get_td,
+        const QoreProgram* pgm) {
     QoreCallerCode code;
     if (!pgm) {
         return code;
@@ -20418,10 +20422,19 @@ QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm) {
         code.pgm = pgm;
         return code;
     }
-    if (ThreadData* td = thread_data.get()) {
+    if (const ThreadData* td = get_td()) {
         qore_caller_code_program(code, td, pgm, module_dom);
     }
     return code;
+}
+
+QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm) {
+    return qore_runtime_caller_code_program([] () -> const ThreadData* { return thread_data.get(); }, pgm);
+}
+
+QoreCallerCode runtime_caller_code_program(const ThreadData* td, const QoreProgram* pgm) {
+    assert(!td || td == thread_data.get());
+    return qore_runtime_caller_code_program([td] () { return td; }, pgm);
 }
 
 bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm) {
