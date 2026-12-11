@@ -339,6 +339,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref RestClient::RestClient::setCertificate() "setCertificate()" is refused; a blocking token request does not
       restore the URL of the client when the login response has pointed it at another URL
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - a REST connection percent-decodes the user name and password of its URL for all its clients, the ping and the
+      OAuth2 requests, where its asynchronous client sent them encoded, and refuses every client for ones that
+      cannot be sent (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - a REST connection refuses an \c ssl_ca_file that holds a private key, no certificate in PEM format (the only
       format that the TLS handshake loads from it), a malformed certificate, or more than 8 MiB when it is created,
       with \c CONNECTION-OPTION-ERROR naming the option (see
@@ -7612,6 +7615,11 @@ public hashdecl RestConnectionTlsCredentials {
 */
 public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnection,
         ConnectionProvider::UpdateOptionsInterface {
+    private:internal {
+        #! the error for user information in the URL that cannot be sent, raised when a client is created (qore#9200)
+        *hash<auto> userinfo_error;
+    }
+
     public {
         #! real options used when creating an object
         hash<auto> real_opts;
@@ -8900,8 +8908,15 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     /** A connection authenticated by a credential that is not OAuth2 (see @ref usesNonOAuth2Credential()) returns
         no \c oauth2_* options, so that the client it creates does not run the OAuth2 flow of a defaulted grant type
         and is not given the OAuth2 options that the grant requires.
+
+        @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
+        @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
     */
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
+        # the clients of a connection whose URL has user information that cannot be sent are refused (qore#9200)
+        if (userinfo_error) {
+            throw userinfo_error.err, userinfo_error.desc;
+        }
         hash<auto> rv = real_opts;
         if (usesNonOAuth2Credential()) {
             rv -= (select keys rv, $1 =~ /^oauth2_/);
@@ -9143,11 +9158,24 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private setupRest() {
         real_opts = {"url": real_url} + opts;
-        if (urlh.username.val() && !opts.username) {
-            real_opts.username = urlh.username;
-        }
-        if (urlh.password.val() && !opts.password) {
-            real_opts.password = urlh.password;
+        # the user information of the URL is percent-decoded here, once: the clients and the OAuth2 requests take
+        # the username and password options as they are (qore#9200)
+        try {
+            *string username = urlh.username.val() && !opts.username ? decode_url_userinfo(urlh.username) : NOTHING;
+            *string password = urlh.password.val() && !opts.password
+                ? decode_url_userinfo(urlh.password, True)
+                : NOTHING;
+            if (exists username) {
+                real_opts.username = username;
+            }
+            if (exists password) {
+                real_opts.password = password;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # user information that cannot be sent: the connection can still be created and its information given,
+            # and every client of the connection is refused with the error (getConnectionOptions()), whose message
+            # gives no text of the credentials, also one whose URL does not have the user information
+            userinfo_error = {"err": ex.err, "desc": ex.desc};
         }
 
         # setup feature list appropriately

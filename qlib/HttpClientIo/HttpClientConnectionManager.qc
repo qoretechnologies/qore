@@ -1219,6 +1219,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         \c FILESYSTEM and CA certificate locations are given (qore#6981)
         @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is empty or contains a control
         character
+        @throw HTTPCLIENT-OPTION-ERROR the \c proxy_url option cannot be parsed, has no host or another scheme than
+        \c http or \c https, or has a user name or password that cannot be percent-decoded or sent (see
+        @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
     */
     constructor(*hash<HttpClientConnectionManagerOptions> opts) {
         HttpClientConnectionManager::checkCreator(opts);
@@ -1375,10 +1378,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             };
             # credentials in the proxy URL are sent to the proxy with Basic authentication (RFC 7617), or with
             # Digest authentication (RFC 7616) after a Digest challenge; a user name and password in a URL are
-            # percent-encoded
+            # percent-encoded and decoded with the rules of HTTPClient (qore#9200)
             if (purl.username.val()) {
-                proxy_auth = new HttpAuthenticator(decode_url(purl.username), decode_url(purl.password ?? ""),
-                    True);
+                # an error is raised with the code of the other errors of the option
+                proxy_auth = new HttpAuthenticator(
+                    decode_url_userinfo(purl.username, False, "HTTPCLIENT-OPTION-ERROR"),
+                    decode_url_userinfo(purl.password, True, "HTTPCLIENT-OPTION-ERROR") ?? "", True);
             }
         }
 
@@ -3052,9 +3057,10 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             return;
         }
         if (info.username.val()) {
+            # the user information of a URL is percent-decoded with the rules of HTTPClient (qore#9200)
             return <HttpClientCredentials>{
-                "username": decode_url(info.username),
-                "password": decode_url(info.password ?? ""),
+                "username": decode_url_userinfo(info.username),
+                "password": decode_url_userinfo(info.password, True) ?? "",
             };
         }
     }

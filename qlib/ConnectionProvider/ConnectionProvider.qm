@@ -282,6 +282,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       @ref ConnectionProvider::AbstractConnection::handlePingFailed() "AbstractConnection::handlePingFailed()" now
       raise \c PERMISSION-DENIED when called directly by restricted or tenant code that does not own the connection
       (<a href="https://github.com/qoretechnologies/qore/issues/9213">issue 9213</a>)
+    - the user name and password of the URL of an HTTP connection are sent percent-decoded, and the file location
+      of an HTTP connection percent-encodes its \c username and \c password options
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
       is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
       \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;

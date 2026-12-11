@@ -1958,6 +1958,12 @@
     DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
+    @par HTTPClient Decodes URL Credentials
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode the user name and password of a URL before
+    sending them, so a password with \c '%' and two hexadecimal digits sends other credentials; undecodable ones and a
+    user name with \c ':' after decoding are refused (see @ref httpclient_url_userinfo;
+    <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
@@ -4166,6 +4172,11 @@
     - a redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer uses the original origin's TLS
       verification settings or client certificate (see @ref httpclient_redirects)
       (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>)
+
+    - @ref Qore::HTTPClient "HTTPClient" and the HTTP modules (connections, file locations, data providers, SSE and
+      REST clients) send the percent-decoded user name and password of a URL or proxy URL with Basic and Digest
+      authentication, not the encoded text (see @ref httpclient_url_userinfo)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a

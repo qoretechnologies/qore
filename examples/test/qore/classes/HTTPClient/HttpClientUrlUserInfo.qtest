@@ -1,0 +1,548 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the user information of a URL is percent-encoded (RFC 3986 section 3.2.1): the user name and the password of the
+# URL and of the proxy URL of an HTTPClient, and the credentials that the HTTP modules take from a URL, are decoded
+# before they are sent with HTTP basic authentication (RFC 7617); user information without percent-encoding is sent
+# as it is given (qore#9200)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ConnectionProvider
+%requires FileLocationHandler
+%requires HttpClientIo
+%requires RestClientIo
+%requires HttpClientDataProvider
+%requires ServerSentEventClient
+%requires WebSocketClient
+%requires RestClient
+%requires JsonLd
+%requires EmpathicBuildingDataProvider
+%requires NetSuiteRestClient
+%requires json
+
+%include ../TestConnectProxy.qc
+
+%exec-class HttpClientUrlUserInfoTest
+
+#! answers with the credentials of the Authorization header of the request, redirects and checks Digest credentials
+class AuthEchoHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the port of the server, and that of its listener of another origin
+        int port;
+        int other_port;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # a redirect whose location has user information, to the same origin or to another one
+        if (*string target = (hdr.path =~ x/^redirect-(same|other)/)[0]) {
+            return makeResponse(302, "", {"Location": sprintf("http://us3r:s3kr%%40t@127.0.0.1:%d/",
+                target == "same" ? port : other_port)});
+        }
+        # Digest authentication (RFC 7616) of the credentials given base64-encoded in the X-Expect header
+        if (hdr.path =~ /^digest/) {
+            return digest(hdr);
+        }
+        # the bytes of the credentials in hexadecimal, which need not be UTF-8
+        if (hdr.path =~ /^hex/) {
+            *string b64 = (hdr.authorization =~ x/^Basic (.*)$/)[0];
+            return makeResponse(200, b64 ? parse_base64_string(b64).toHex() : "none", {"Content-Type": MimeTypeText});
+        }
+        string creds = "none";
+        if (*string auth = hdr.authorization) {
+            *string b64 = (auth =~ x/^Basic (.*)$/)[0];
+            creds = b64 ? parse_base64_string_to_string(b64) : "unexpected: " + auth;
+        }
+        # a JSON or JSON-LD document with the credentials
+        if (hdr.path =~ /^json/) {
+            return makeResponse(200, make_json({"creds": creds}), {"Content-Type": MimeTypeJson});
+        }
+        # a ping that succeeds only with the credentials given base64-encoded in the X-Expect header
+        if (hdr.path =~ /^ping-auth/) {
+            bool ok = creds == parse_base64_string_to_string(hdr."x-expect" ?? "");
+            return makeResponse(ok ? 200 : 401, ok ? "ok" : creds, {"Content-Type": MimeTypeText});
+        }
+        return makeResponse(200, creds, {"Content-Type": MimeTypeText});
+    }
+
+    private hash<HttpResponseInfo> digest(hash<auto> hdr) {
+        *string auth = hdr.authorization;
+        if (!auth || auth !~ /^Digest /) {
+            return makeResponse(401, "", {"WWW-Authenticate": "Digest realm=\"r\", nonce=\"n\""});
+        }
+        string expect = parse_base64_string_to_string(hdr."x-expect");
+        int i = expect.find(":");
+        string user = expect.substr(0, i);
+        string pass = expect.substr(i + 1);
+        *string got_user = (auth =~ x/username="([^"]*)"/)[0];
+        *string uri = (auth =~ x/uri="([^"]*)"/)[0];
+        *string response = (auth =~ x/response="([^"]*)"/)[0];
+        string ha1 = MD5(user + ":r:" + pass);
+        string ha2 = MD5("GET:" + uri);
+        if (got_user == user && response == MD5(ha1 + ":n:" + ha2)) {
+            return makeResponse(200, "digest ok", {"Content-Type": MimeTypeText});
+        }
+        return makeResponse(403, "digest mismatch", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! exposes the headers of the SSE request
+class InspectableSseClientIo inherits ServerSentEventClientIo {
+    constructor(hash<auto> opts) : ServerSentEventClientIo(opts) {
+    }
+
+    *hash<auto> getConnectHeaders() {
+        return connect_headers;
+    }
+}
+
+public class HttpClientUrlUserInfoTest inherits QUnit::Test {
+    public {
+        #! user information in a URL and the credentials that the server must receive for it
+        const UserInfo = (
+            # percent-encoded user information
+            ("user:p%40ss", "user:p@ss"),
+            ("us%40er:pw", "us@er:pw"),
+            ("user:p%3Ass", "user:p:ss"),
+            ("user:%2F%3F%23%5B%5D", "user:/?#[]"),
+            ("user:p%5Cw", "user:p\\w"),
+            ("user:p%20w%C3%B6rd", "user:p wörd"),
+            ("us%C3%A9r:pw", "usér:pw"),
+            ("u%73er:p%61ss", "user:pass"),
+            # "%25" is a '%'; it is decoded once
+            ("user:50%25", "user:50%"),
+            ("user:%2540", "user:%40"),
+            # a '%' without two hexadecimal digits after it is kept
+            ("user:50%", "user:50%"),
+            ("user:a%zzb", "user:a%zzb"),
+            ("user:a%4", "user:a%4"),
+            ("user:%", "user:%"),
+            # user information without percent-encoding is sent as it is given
+            ("user:pass", "user:pass"),
+            ("user:p@ss", "user:p@ss"),
+            ("user:pa:ss", "user:pa:ss"),
+            ("user:wörd", "user:wörd"),
+        );
+
+        #! user information that cannot be decoded into credentials that can be sent, and the text of the credentials
+        #! that no error may give
+        const BadUserInfo = (
+            # not UTF-8 after decoding
+            ("user:s3kr%FFt", "s3kr"),
+            ("user:s3kr%C3t", "s3kr"),
+            ("user:s3kr%C3%28t", "s3kr"),
+            ("us3r%FF:s3kr1t", "s3kr"),
+            # a line break or NUL character would add header lines or cut the credentials
+            ("user:s3kr%0D%0At", "s3kr"),
+            ("user:s3kr%00t", "s3kr"),
+            ("us3r%0A:s3kr1t", "s3kr"),
+            # the user name is secret as well: an error for it does not give it
+            ("us3r%0A:s3kr1t", "us3r"),
+            ("us3r%01x:s3kr1t", "us3r"),
+            ("us3r%FF:s3kr1t", "us3r"),
+            ("us3r%0D%0Ax:s3kr1t", "us3r"),
+            # a ':' ends the user-id of a basic authorization
+            ("us3r%3Ax:s3kr1t", "us3r"),
+            ("us3r%3Ax:s3kr1t", "s3kr"),
+        );
+
+        #! the limit of a request: it is only reached if the request fails, and the first requests of a run under
+        #! valgrind take more than 10 seconds
+        const Timeout = 60s;
+
+        #! the password required by the proxy
+        const ProxyPass = "p@ss %/wörd";
+    }
+
+    private {
+        HttpServer server;
+        AuthEchoHandler handler();
+        int port;
+        TestConnectProxy proxy;
+    }
+
+    constructor() : Test("HttpClientUrlUserInfoTest", "1.0") {
+        addTestCase("URL user information", \urlTest());
+        addTestCase("invalid URL user information", \invalidUrlTest());
+        addTestCase("URL user information round trip", \roundTripTest());
+        addTestCase("proxy URL user information", \proxyTest());
+        addTestCase("module URL user information", \moduleTest());
+        addTestCase("invalid module URL user information", \invalidModuleTest());
+        addTestCase("Digest URL user information", \digestTest());
+        addTestCase("redirect location user information", \redirectTest());
+        addTestCase("HTTP connection file location user information", \fileLocationRedirectTest());
+        addTestCase("REST connection URL user information", \restConnectionTest());
+        addTestCase("invalid REST connection URL user information", \invalidRestConnectionTest());
+        addTestCase("URL user information in another encoding", \encodingTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("userinfo",
+            LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("echo", handler);
+        port = handler.port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.other_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # the proxy user name is sent percent-encoded in the URL; a ':' in it cannot be sent with basic authentication
+        proxy = new TestConnectProxy("Basic " + make_base64_string("pr@xy" + ":" + ProxyPass));
+    }
+
+    globalTearDown() {
+        proxy.shutdown();
+        server.stop();
+    }
+
+    private string getUrl(string userinfo) {
+        return sprintf("http://%s@127.0.0.1:%d/", userinfo, port);
+    }
+
+    urlTest() {
+        foreach list<string> t in (UserInfo) {
+            string url = getUrl(t[0]);
+            HTTPClient hc({"url": url, "timeout": Timeout});
+            assertEq(t[1], hc.get("/"), "constructor: " + t[0]);
+            assertEq(t[1], hc.getUsername() + ":" + hc.getPassword(), "getters: " + t[0]);
+
+            hc = new HTTPClient({"timeout": Timeout});
+            hc.setURL(url);
+            assertEq(t[1], hc.get("/"), "setURL(): " + t[0]);
+        }
+    }
+
+    invalidUrlTest() {
+        foreach list<string> t in (BadUserInfo) {
+            string url = getUrl(t[0]);
+            string err = getError(sub () { HTTPClient hc({"url": url, "timeout": Timeout}); });
+            assertRegex("^HTTP-CLIENT-URL-ERROR: .*URL (user name|password)", err, t[0]);
+            # the error gives no text of the credentials
+            assertEq(-1, err.find(t[1]), t[0] + ": " + err);
+
+            HTTPClient hc({"url": getUrl("user:pass"), "timeout": Timeout});
+            err = getError(sub () { hc.setURL(url); });
+            assertRegex("^HTTP-CLIENT-URL-ERROR: .*URL (user name|password)", err, "setURL(): " + t[0]);
+            # the URL of the client is not changed
+            assertEq("user:pass", hc.get("/"), "setURL(): " + t[0]);
+        }
+
+        # a raw control character in user information without a '%' is refused with the URL, and no error gives the
+        # user name or the password
+        string nel = binary_to_string(<c285>, "UTF-8");
+        foreach list<string> t in (("us3r" + chr(1) + "x:s3kr1t", "us3r"), ("user:s3kr" + chr(1) + "t", "s3kr"),
+                ("us3r" + nel + "x:s3kr1t", "us3r"), ("user:s3kr" + chr(127) + "t", "s3kr")) {
+            string err = getError(sub () { HTTPClient hc({"url": getUrl(t[0]), "timeout": Timeout}); });
+            assertRegex("^HTTP-CLIENT-URL-ERROR: ", err, "raw: " + t[1]);
+            assertEq(-1, err.find(t[1]), "raw: " + err);
+        }
+    }
+
+    #! the URL of a client gives its credentials percent-encoded, so that a client made with it sends the same ones
+    roundTripTest() {
+        foreach list<string> t in (UserInfo) {
+            HTTPClient hc({"url": getUrl(t[0]), "timeout": Timeout});
+            string url = hc.getURL();
+            HTTPClient hc2({"url": url, "timeout": Timeout});
+            assertEq(t[1], hc2.get("/"), t[0]);
+            assertEq(url, hc2.getURL(), t[0]);
+        }
+        HTTPClient hc({"url": getUrl("us%40er:p%40ss%25%20%2F%3F%23%5B%5D:"), "timeout": Timeout});
+        assertEq(sprintf("http://us%%40er:p%%40ss%%25%%20%%2F%%3F%%23%%5B%%5D:@127.0.0.1:%d/", port), hc.getURL());
+        hc = new HTTPClient({"url": getUrl("user:p@ss"), "timeout": Timeout});
+        assertEq(sprintf("http://user:p%%40ss@127.0.0.1:%d/", port), hc.getURL());
+        assertEq(sprintf("http://user:<masked>@127.0.0.1:%d/", port), hc.getURL(URL_NORMAL | UC_MASK_PASSWORD));
+        hc = new HTTPClient({"url": getUrl("user:pass"), "timeout": Timeout});
+        assertEq(sprintf("http://user:pass@127.0.0.1:%d/", port), hc.getURL());
+        # a backslash is encoded, as some URL parsers take it for a '/'
+        hc = new HTTPClient({"url": getUrl("user:p%5Cw"), "timeout": Timeout});
+        assertEq(sprintf("http://user:p%%5Cw@127.0.0.1:%d/", port), hc.getURL());
+    }
+
+    proxyTest() {
+        string proxy_url = sprintf("http://pr%%40xy:p%%40ss%%20%%25%%2Fw%%C3%%B6rd@127.0.0.1:%d", proxy.getPort());
+        string target = sprintf("http://127.0.0.1:%d/", port);
+        HTTPClient hc({"url": target, "proxy": proxy_url, "timeout": Timeout});
+        assertEq("none", hc.get("/"), "constructor");
+        assertEq("pr@xy", hc.getProxyUsername());
+        assertEq(ProxyPass, hc.getProxyPassword());
+
+        hc = new HTTPClient({"url": target, "timeout": Timeout});
+        hc.setProxyURL(proxy_url);
+        assertEq("none", hc.get("/"), "setProxyURL()");
+        assertEq(sprintf("http://pr%%40xy:p%%40ss%%20%%25%%2Fwörd@127.0.0.1:%d", proxy.getPort()), hc.getProxyURL());
+
+        # the proxy URL of the client gives the same credentials
+        hc = new HTTPClient({"url": target, "proxy": hc.getProxyURL(), "timeout": Timeout});
+        assertEq("none", hc.get("/"), "round trip");
+
+        # the encoded credentials are refused by the proxy
+        hc = new HTTPClient({"url": target, "timeout": Timeout,
+            "proxy": sprintf("http://pr%%2540xy:p%%2540ss@127.0.0.1:%d", proxy.getPort())});
+        assertRegex("407", getError(sub () { hc.get("/"); }), "encoded credentials");
+
+        # every request was sent to the proxy, with the decoded credentials but for the last one
+        list<hash<auto>> reqs = proxy.getRequests();
+        assertEq(4, reqs.size());
+        string auth = "Basic " + make_base64_string("pr@xy:" + ProxyPass);
+        assertEq((auth, auth, auth), map $1."proxy-authorization", reqs[0..2]);
+
+        # an invalid proxy URL is refused without its credentials
+        string err = getError(sub () {
+            HTTPClient hc0({"url": target, "proxy": sprintf("http://user:s3kr%%FFt@127.0.0.1:%d", proxy.getPort())});
+        });
+        assertRegex("^HTTP-CLIENT-URL-ERROR: invalid URL password", err);
+        assertEq(-1, err.find("s3kr"), err);
+    }
+
+    #! the HTTP modules decode the credentials that they take from a URL
+    moduleTest() {
+        foreach list<string> t in (UserInfo) {
+            string url = getUrl(t[0]);
+            assertEq(t[1], get_file_from_http(url), "get_file_from_http(): " + t[0]);
+            assertEq(t[1], FileLocationHandler::getTextFileFromLocation(url), "file location: " + t[0]);
+            hash<auto> hdr = HttpClientIoPollOperation::getRequestHeaders(url);
+            assertEq("Basic " + make_base64_string(t[1]), hdr.Authorization, "HttpClientIoPollOperation: " + t[0]);
+
+            {
+                HttpClientConnectionManager mgr();
+                on_exit mgr.closeAll();
+                assertEq(t[1], mgr.request(url, "GET", "/").body, "HttpClientConnectionManager: " + t[0]);
+            }
+
+            {
+                RestClientIo rc({"url": url, "timeout": Timeout});
+                on_exit rc.close();
+                assertEq(t[1], rc.restGet("/").body, "RestClientIo: " + t[0]);
+            }
+
+            HttpClientDataProvider prov({"url": url});
+            assertEq(t[1], prov.getChildProviderEx("get").doRequest({"path": "/"})."response-body",
+                "HttpClientDataProvider: " + t[0]);
+
+            InspectableSseClientIo sse({"url": url, "reconnect": False});
+            assertEq("Basic " + make_base64_string(t[1]), sse.getConnectHeaders().Authorization,
+                "ServerSentEventClientIo: " + t[0]);
+
+            WebSocketClient wsc(sub (*data msg) {}, {"url": sprintf("ws://%s@127.0.0.1:%d/", t[0], port)});
+            assertEq(t[1], wsc.getUsername() + ":" + wsc.getPassword(), "WebSocketClient: " + t[0]);
+
+            hash<UrlInfo> info = parse_url(url);
+            assertEq(t[1], decode_url_userinfo(info.username) + ":" + decode_url_userinfo(info.password, True),
+                "decode_url_userinfo(): " + t[0]);
+
+            {
+                HttpJsonLdDocumentLoader loader();
+                assertEq(t[1], loader.loadDocument(url + "json").document.creds, "JsonLd: " + t[0]);
+            }
+        }
+
+        # the proxy URL of an HttpClientIo connection manager
+        string proxy_url = sprintf("http://pr%%40xy:p%%40ss%%20%%25%%2Fw%%C3%%B6rd@127.0.0.1:%d", proxy.getPort());
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"proxy_url": proxy_url});
+        on_exit mgr.closeAll();
+        assertEq("none", mgr.request(sprintf("http://127.0.0.1:%d/", port), "GET", "/").body,
+            "HttpClientConnectionManager proxy");
+
+        # a proxy URL whose user information cannot be sent is refused with the error of the other proxy URL errors,
+        # without the credentials
+        foreach list<string> t in (BadUserInfo) {
+            string err = getError(sub () {
+                HttpClientConnectionManager m(<HttpClientConnectionManagerOptions>{
+                    "proxy_url": sprintf("http://%s@127.0.0.1:%d", t[0], proxy.getPort()),
+                });
+            });
+            assertRegex("^HTTPCLIENT-OPTION-ERROR: invalid URL (user name|password)", err, "proxy: " + t[0]);
+            assertEq(-1, err.find(t[1]), "proxy: " + t[0] + ": " + err);
+        }
+    }
+
+    #! a REST connection decodes the user information of its URL once, for all its clients (qore#9200)
+    restConnectionTest() {
+        foreach list<string> t in (UserInfo) {
+            string url = sprintf("rest://%s@127.0.0.1:%d/", t[0], port);
+            RestConnection c("c", "d", url, {"monitor": False}, {"data": "json", "ping_method": "GET",
+                "ping_path": "/ping-auth", "ping_headers": {"X-Expect": make_base64_string(t[1])}});
+            assertEq(t[1], c.get().get("/json").body.creds, "sync client: " + t[0]);
+            {
+                RestClientIo rc = c.getAsync();
+                on_exit rc.close();
+                assertEq(t[1], rc.restGet("/json").body.creds, "async client: " + t[0]);
+            }
+            *hash<auto> o2 = c.getOAuth2Options();
+            assertEq(t[1], o2.username + ":" + o2.password, "OAuth2 options: " + t[0]);
+            # the ping is made with the asynchronous client
+            hash<auto> ping = c.ping(True);
+            assertTrue(ping.ok, "ping: " + t[0]);
+
+            # the credentials that an EmpathicBuilding connection logs in with
+            EmpathicBuildingRestConnection eb({"name": "eb", "desc": "d",
+                "url": sprintf("https://%s@127.0.0.1:%d/", t[0], port), "attributes": {"monitor": False}});
+            hash<auto> creds = EmpathicBuildingRestClientIo::getCredentials(eb.getConnectionOptions());
+            assertEq(t[1], creds.username + ":" + creds.password, "EmpathicBuilding: " + t[0]);
+        }
+    }
+
+    #! every client of a REST connection whose URL has user information that cannot be sent is refused, also a
+    #! client whose URL does not have it; the connection can be created and pinged (qore#9200)
+    invalidRestConnectionTest() {
+        foreach list<string> t in (BadUserInfo) {
+            string url = sprintf("http://%s@127.0.0.1:%d/", t[0], port);
+            RestConnection c("c", "d", url, {"monitor": False}, {"data": "json"});
+            assertFalse(c.ping().ok, "ping: " + t[0]);
+            # an EmpathicBuilding connection's clients log in with the credentials of the URL, which the
+            # asynchronous client removes from its URL
+            EmpathicBuildingRestConnection eb({"name": "eb", "desc": "d", "url": url,
+                "attributes": {"monitor": False}});
+            # a NetSuite connection with an account ID uses another URL
+            NetSuiteRestConnection ns({"name": "ns", "desc": "d", "url": url, "attributes": {"monitor": False},
+                "opts": {"account_id": "1234", "oauth2_client_id": "x", "oauth2_client_secret": "x",
+                    "oauth2_redirect_url": "https://localhost"}});
+            foreach list<auto> cl in (
+                ("RestConnection sync", sub () { c.get(False); }),
+                ("RestConnection async", sub () { c.getAsync(False); }),
+                ("EmpathicBuilding sync", sub () { eb.get(False); }),
+                ("EmpathicBuilding async", sub () { eb.getAsync(False); }),
+                ("NetSuite sync", sub () { ns.get(False); }),
+                ("NetSuite async", sub () { ns.getAsync(False); }),
+            ) {
+                string err = getError(cl[1]);
+                assertRegex("^HTTP-CLIENT-URL-ERROR: .*invalid URL (user name|password)", err, cl[0] + ": " + t[0]);
+                assertEq(-1, err.find(t[1]), cl[0] + ": " + t[0] + ": " + err);
+            }
+            # the static helper of EmpathicBuilding refuses them as well
+            string err = getError(sub () { EmpathicBuildingRestClientIo::getCredentials({"url": url}); });
+            assertRegex("^HTTP-CLIENT-URL-ERROR: ", err, "EmpathicBuilding getCredentials(): " + t[0]);
+            assertEq(-1, err.find(t[1]), "EmpathicBuilding getCredentials(): " + err);
+        }
+    }
+
+    #! the user information of a URL in an encoding that is not UTF-8 is converted to UTF-8 before it is decoded
+    encodingTest() {
+        # with a '%', the raw characters are sent in UTF-8; without one, in the encoding of the URL
+        string url = convert_encoding(sprintf("http://usér:pé%%41@127.0.0.1:%d/", port), "ISO-8859-1");
+        HTTPClient hc({"url": url, "timeout": Timeout});
+        assertEq("pé" + "A", hc.getPassword());
+        assertEq("UTF-8", hc.getPassword().encoding());
+        # the bytes sent: the user name in ISO-8859-1, the password in UTF-8
+        assertEq("7573e9723a70c3a941", hc.get("/hex"), "sent bytes");
+
+        # the same in the proxy URL
+        hc = new HTTPClient({"url": sprintf("http://127.0.0.1:%d/", port), "timeout": Timeout,
+            "proxy": convert_encoding(sprintf("http://usér:pé%%41@127.0.0.1:%d", proxy.getPort()), "ISO-8859-1")});
+        assertEq("pé" + "A", hc.getProxyPassword());
+
+        # setURL() takes the URL in the default encoding
+        hc = new HTTPClient({"timeout": Timeout});
+        hc.setURL(url);
+        assertEq("pé" + "A", hc.getPassword());
+
+        # the helper of the modules decodes with the same rules
+        assertEq("pé" + "A", decode_url_userinfo(convert_encoding("pé%41", "ISO-8859-1"), True));
+        assertEq("UTF-8", decode_url_userinfo(convert_encoding("pé%41", "ISO-8859-1"), True).encoding());
+        # text in an encoding whose ASCII characters are not ASCII bytes is decoded
+        foreach string enc in ("UTF-16BE", "UTF-16LE", "UTF-16") {
+            assertEq("s3krA", decode_url_userinfo(convert_encoding("s3kr%41", enc), True), enc);
+        }
+        # a byte that is NEL in ISO-8859-1 is another character in WINDOWS-1252 (an ellipsis), which is accepted
+        bool have_cp1252;
+        try {
+            convert_encoding("x", "WINDOWS-1252");
+            have_cp1252 = True;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        if (have_cp1252) {
+            assertEq("s3kr…", decode_url_userinfo(binary_to_string(<73336b7285>, "WINDOWS-1252"), True));
+        }
+        # text that is not valid in its encoding, and NEL in ISO-8859-1, are refused without the credentials
+        foreach string str in (binary_to_string(<73336b72ff>, "UTF-8"), binary_to_string(<73336b7285>, "ISO-8859-1")) {
+            string err = getError(sub () { decode_url_userinfo(str, True); });
+            assertRegex("^HTTP-CLIENT-URL-ERROR: invalid URL password", err);
+            assertEq(-1, err.find("s3kr"), err);
+        }
+    }
+
+    #! the HTTP modules refuse the user information that HTTPClient refuses, without giving the credentials
+    invalidModuleTest() {
+        foreach list<string> t in (BadUserInfo) {
+            string url = getUrl(t[0]);
+            hash<UrlInfo> info = parse_url(url);
+            list<string> errs = (
+                getError(sub () { decode_url_userinfo(info.username); decode_url_userinfo(info.password, True); }),
+                getError(sub () { get_file_from_http(url); }),
+                getError(sub () { FileLocationHandler::getTextFileFromLocation(url); }),
+                getError(sub () { HttpClientIoPollOperation::getRequestHeaders(url); }),
+                getError(sub () {
+                    HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    mgr.request(url, "GET", "/");
+                }),
+                getError(sub () { RestClientIo rc({"url": url, "timeout": Timeout}); }),
+                getError(sub () { HttpClientDataProvider prov({"url": url}); }),
+                getError(sub () { InspectableSseClientIo sse({"url": url, "reconnect": False}); }),
+                getError(sub () {
+                    WebSocketClient wsc(sub (*data msg) {}, {"url": sprintf("ws://%s@127.0.0.1:%d/", t[0], port)});
+                    wsc.getUsername();
+                    wsc.getPassword();
+                }),
+            );
+            foreach string err in (errs) {
+                assertRegex("HTTP-CLIENT-URL-ERROR: .*invalid URL (user name|password)", err,
+                    sprintf("%d: %s", $#, t[0]));
+                # the error gives no text of the credentials
+                assertEq(-1, err.find(t[1]), sprintf("%d: %s: %s", $#, t[0], err));
+            }
+        }
+    }
+
+    #! the decoded credentials are used in a Digest authorization (RFC 7616)
+    digestTest() {
+        foreach list<string> t in (UserInfo) {
+            HTTPClient hc({"url": getUrl(t[0]), "timeout": Timeout});
+            assertEq("digest ok", hc.get("/digest", {"X-Expect": make_base64_string(t[1])}), t[0]);
+        }
+    }
+
+    #! the user information of the location of a redirect is not used, to the same origin or to another
+    redirectTest() {
+        HTTPClient hc({"url": getUrl("user:p%40ss"), "timeout": Timeout});
+        assertEq("user:p@ss", hc.get("/redirect-same"), "same origin");
+        hc = new HTTPClient({"url": getUrl("user:p%40ss"), "timeout": Timeout});
+        assertEq("none", hc.get("/redirect-other"), "other origin");
+    }
+
+    #! the username and password options of an HTTP connection are percent-encoded in its file locations, whose
+    #! user information is decoded
+    fileLocationRedirectTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule(get_module_hash().ConnectionProvider.filename);
+        p.parse("*hash<auto> sub redirect(hash<auto> conf, string path) {"
+            "    return new ConnectionProvider::HttpConnection(conf).getFileLocationRedirect(path, False);"
+            "}", "");
+        # credentials that the user information of a location can carry (no ':', '@', '/', '?' or '#')
+        foreach list<string> t in (("user", "p%40ss"), ("u%41x", "50%"),("u s", "p%2Fw%25"), ("usér", "wörd %")) {
+            hash<auto> r = p.callFunction("redirect", {
+                "name": "c", "desc": "d", "url": sprintf("http://127.0.0.1:%d/", port),
+                "opts": {"username": t[0], "password": t[1]},
+            }, "f.txt");
+            string creds = t[0] + ":" + t[1];
+            assertEq(creds, FileLocationHandler::getTextFileFromLocation(r.scheme + "://" + r.location), creds);
+        }
+    }
+
+    #! returns the error raised by the call
+    private string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "no error";
+    }
+}

@@ -382,6 +382,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - @ref WebSocketClient::WebSocketClient::getUsername() "WebSocketClient::getUsername()" and
+      @ref WebSocketClient::WebSocketClient::getPassword() "getPassword()" return the user name and the password of the
+      URL percent-decoded, as they are sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - the client presents the client certificate and key of its TLS options (\c ssl_cert_path, \c ssl_cert_data,
       \c ssl_key_path, \c ssl_key_data, and their DER and password forms), which were ignored; they are read when the
       client is created (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
@@ -3455,25 +3459,29 @@ ws.connect();
     }
 
     #! Returns any username set for the connection
-    /** @return any username set for the connection
+    /** @return any username set for the connection; the user name of the URL is returned percent-decoded (since
+        WebSocketClient 2.5)
     */
     *string getUsername() {
         *string username = http_opts.username;
         if (!username) {
             hash<UrlInfo> ui = parse_url(url);
-            username = ui.username;
+            # the user information of a URL is percent-decoded, as for the requests of the client (qore#9200)
+            username = decode_url_userinfo(ui.username);
         }
         return username;
     }
 
     #! Returns any password set for the connection
-    /** @return any password set for the connection
+    /** @return any password set for the connection; the password of the URL is returned percent-decoded (since
+        WebSocketClient 2.5)
     */
     *string getPassword() {
         *string password = http_opts.password;
         if (!password) {
             hash<UrlInfo> ui = parse_url(url);
-            password = ui.password;
+            # the user information of a URL is percent-decoded, as for the requests of the client (qore#9200)
+            password = decode_url_userinfo(ui.password, True);
         }
         return password;
     }

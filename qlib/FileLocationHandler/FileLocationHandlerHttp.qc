@@ -111,6 +111,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         }
         bound_mgr = client;
         hash<UrlInfo> url_info = parse_url(url);
+        # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
         bound_info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
             "headers": opts.headers ?? {},
             "error_passthru": opts.error_passthru.toBool(),
@@ -118,7 +119,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             "encoding_passthru": opts.encoding_passthru.toBool(),
             "max_redirects": opts.max_redirects ?? HttpIoSupport::DefaultMaxRedirects,
             "timeout": opts.timeout ?? client.getRequestTimeout(),
-        }, url_info.username, url_info.password);
+        }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
     }
 
     #! Returns @ref True if this handler is bound to an already-configured client
@@ -748,6 +749,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 throw "LOCATION-ERROR", sprintf("HTTP location %y missing URI path",
                     AbstractFileLocationHandler::removeUserInfo(url));
             }
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
             info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
                 "headers": {},
                 "error_passthru": opts.error_passthru.toBool(),
@@ -758,7 +760,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",
                     "ssl_pinned_cert", "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path",
                     "ssl_key_password", "max_response_body_size"},
-            }, url_info.username, url_info.password);
+            }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
             info.path = HttpIoSupport::encodeRequestTarget(info.path);
         }
         info.method = opts.method ? opts.method.upr() : default_method;

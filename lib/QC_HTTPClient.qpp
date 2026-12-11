@@ -229,6 +229,33 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     HTTP proxies and basic proxy authentication are supported by setting the proxy constructor hash key to the proxy
     URL (with a proxy username and password if required) or by calling the HTTPClient::setProxyURL() method.
 
+    @anchor httpclient_url_userinfo
+    The user name and the password of a URL or a proxy URL are percent-encoded (RFC 3986 section 3.2.1), and are
+    decoded before they are used: the URL \c "http://user:p%40ss@host/" sends the password \c "p@ss" with basic
+    authentication (RFC 7617), and HTTPClient::getUsername(), HTTPClient::getPassword(), HTTPClient::getProxyUsername()
+    and HTTPClient::getProxyPassword() return the decoded values.  Each \c '%' followed by two hexadecimal digits gives
+    the byte that they give (\c "%25" gives \c '%'), once; a \c '%' that is not followed by two hexadecimal digits is
+    kept as it is, and user information without a \c '%' is used as it is given.  User information whose decoded bytes
+    are not valid UTF-8 (ex: \c "%FF"), that gives a control character (ex: \c "%0D%0A"), or whose decoded user name
+    has a \c ':', which ends the user-id of basic authentication, is refused with \c HTTP-CLIENT-URL-ERROR, whose
+    message gives no text of the credentials (neither the user name nor the password).  A user name or a password with a
+    \c '%' is converted to UTF-8 before it is decoded, so in a URL in another encoding (ex: ISO-8859-1), its raw
+    characters that are not ASCII are sent in UTF-8 if it has a \c '%', and in the encoding of the URL if it has none;
+    percent-encode them as UTF-8 to send the same bytes in either case.  The URLs that the client returns
+    (HTTPClient::getURL(), HTTPClient::getProxyURL()) give the credentials percent-encoded where needed, so that they
+    give the same credentials when they are set again.  The \c username and \c password options and
+    HTTPClient::setUserPassword() and HTTPClient::setProxyUserPassword() are not decoded.  They are kept in UTF-8, and
+    the URLs of the client give them in UTF-8, so that a URL of the client gives the same credentials in any
+    case.  Before %Qore 3.0, the user information was used as it was given, so a password with a \c '%' followed by two
+    hexadecimal digits sent other credentials (issue #9200).  The HTTP modules that take credentials from a URL
+    themselves (such as the @ref connectionproviderintro "ConnectionProvider",
+    @ref filelocationhandlerintro "FileLocationHandler", @ref restclientiointro "RestClientIo",
+    @ref httpclientdataproviderintro "HttpClientDataProvider", @ref serversenteventclientintro "ServerSentEventClient"
+    and @ref websocketclientintro "WebSocketClient" modules and @ref Util::get_file_from_http() "get_file_from_http()")
+    decode them with the same rules with @ref Util::decode_url_userinfo() "decode_url_userinfo()", but in UTF-8:
+    @ref Qore::parse_url() "parse_url()" gives the parts of a URL in UTF-8, so they send the raw characters that are
+    not ASCII of user information without a \c '%' in UTF-8, where HTTPClient sends them in the encoding of the URL.
+
     @anchor httpclient_url_port
     The port of a URL or proxy URL is from \c 1 to \c 65535.  A URL whose host is only a decimal number, such as
     \c "8080", gives that port on \c localhost.  A URL with an explicit port \c 0 (ex: \c "http://host:0"), or
