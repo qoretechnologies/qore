@@ -45,6 +45,21 @@ class PgsqlSqlUtilIndexOptionInvalidEncodingTest inherits QUnit::Test {
                 PgsqlTable::checkIndexOptions("i", {"opclass": {"x": str}});
             }), "^index \"i\": the operator class a string that is not valid in its encoding of \"x\" is not an operator class name");
         }
+        # an option name that is not valid in its encoding (a hash key is UTF-8): the match of the name raised
+        # INVALID-ENCODING before the error, and the name was written with "%y"
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("INDEX-OPTION-ERROR", "with key", getError(sub () {
+            PgsqlTable::checkIndexOptions("i", {"with": {key: 1}});
+        }), "^index \"i\": the storage parameter a name that is not valid in its encoding is not a name$");
+        checkException("INDEX-OPTION-ERROR", "opclass key", getError(sub () {
+            PgsqlTable::checkIndexOptions("i", {"opclass": {key: 1}});
+        }), "^index \"i\": the operator class 1 of a name that is not valid in its encoding is not an operator class name$");
+        # an index name that is not valid in its encoding was written with "%y"
+        foreach string str in (invalidStrings()) {
+            checkException("INDEX-OPTION-ERROR", "index name " + str.encoding(), getError(sub () {
+                PgsqlTable::checkIndexOptions(str, {"method": 1});
+            }), "^index a name that is not valid in its encoding: the access method 1 is not a name$");
+        }
         # valid values are accepted as before
         PgsqlTable::checkIndexOptions("i", {"method": "gin", "opclass": {"x": "gin_trgm_ops"}});
         assertTrue(True, "valid options");
