@@ -58,7 +58,7 @@ public namespace ReinjectedNoOriginEnumTypedefNs {
 }
 
 #! another enum with the name of ReinjectedNoOriginEnumTypedefNs::E, its members and their values
-public namespace RvOtherNs {
+public namespace ReinjectedNoOriginOtherEnumNs {
     public enum E : int {
         A = 1,
         B = 2,
@@ -242,10 +242,16 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             \noOriginEnumTypedefsKept());
         addTestCase("a reinjected module whose typedef names another enum is refused", \otherEnumTypedefRefused());
         addTestCase("a module that declares the parent's enum typedef naming another enum is refused", sub () {
-            noOriginEnumTypedefRefused("OtherNsEnum", "    public typedef EnumT = RvOtherNs::E;\n", "EnumT");
-            noOriginEnumTypedefRefused("OtherNsEnumList", "    public typedef EnumList = list<RvOtherNs::E>;\n",
-                "EnumList");
-            noOriginEnumTypedefRefused("OtherEnum", "    public typedef EnumT = F;\n", "EnumT");
+            noOriginEnumTypedefRefused("OtherNsEnum",
+                "    public typedef EnumT = ReinjectedNoOriginOtherEnumNs::E;\n", "EnumT",
+                "'enum<::ReinjectedNoOriginEnumTypedefNs::E>' and cannot be declared again as "
+                "'enum<::ReinjectedNoOriginOtherEnumNs::E>'");
+            noOriginEnumTypedefRefused("OtherNsEnumList",
+                "    public typedef EnumList = list<ReinjectedNoOriginOtherEnumNs::E>;\n", "EnumList",
+                "'list<enum<::ReinjectedNoOriginEnumTypedefNs::E>>' and cannot be declared again as "
+                "'list<enum<::ReinjectedNoOriginOtherEnumNs::E>>'");
+            noOriginEnumTypedefRefused("OtherEnum", "    public typedef EnumT = F;\n", "EnumT",
+                "'enum<E>' and cannot be declared again as 'enum<F>'");
         });
         set_return_value(main());
     }
@@ -730,7 +736,7 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
     */
     otherEnumTypedefRefused() {
         string other = "ReinjectedOtherEnumModule";
-        load_module(writeModule(other, moduleHeader(other) + "public namespace RvBNs {\n"
+        load_module(writeModule(other, moduleHeader(other) + "public namespace ReinjectedOtherEnumModuleNs {\n"
             "    public enum E : int {\n"
             "        A = 1,\n"
             "        B = 2,\n"
@@ -752,17 +758,26 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         load_module(api_path);
         checkInherited(api);
 
+        # the declaration replaced, the declaration of the variant, the typedef and the types of the error, which
+        # names the enums with their paths when their names are the same
         hash<string, list<string>> variants = {
-            "other-module-enum": ("    public typedef EnumT = E;\n", "    public typedef EnumT = RvBNs::E;\n", "EnumT"),
+            "other-module-enum": ("    public typedef EnumT = E;\n",
+                "    public typedef EnumT = ReinjectedOtherEnumModuleNs::E;\n", "EnumT",
+                sprintf("'enum<::%s::E>' and cannot be declared again as "
+                    "'enum<::ReinjectedOtherEnumModuleNs::E>'", api)),
             "other-module-enum-list": ("    public typedef EnumList = list<E>;\n",
-                "    public typedef EnumList = list<RvBNs::E>;\n", "EnumList"),
-            "other-enum": ("    public typedef EnumT = E;\n", "    public typedef EnumT = F;\n", "EnumT"),
+                "    public typedef EnumList = list<ReinjectedOtherEnumModuleNs::E>;\n", "EnumList",
+                sprintf("'list<enum<::%s::E>>' and cannot be declared again as "
+                    "'list<enum<::ReinjectedOtherEnumModuleNs::E>>'", api)),
+            "other-enum": ("    public typedef EnumT = E;\n", "    public typedef EnumT = F;\n", "EnumT",
+                "'enum<E>' and cannot be declared again as 'enum<F>'"),
         };
         foreach hash<auto> i in (variants.pairIterator()) {
             assertGt(-1, source.find(i.value[0]), i.key);
             string path = writeVariant(i.key, api, replace(source, i.value[0], i.value[1]));
-            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("typedef '%s' has already been defined in '::%s' as ",
-                i.value[2], api)), \inheritingProgram().loadApplyToUserModule(), (path, True), i.key);
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("typedef '%s' has already been defined in '::%s' as "
+                "%s", i.value[2], api, i.value[3])), \inheritingProgram().loadApplyToUserModule(), (path, True),
+                i.key);
             assertFalse(get_module_hash(){api}.reinjected, i.key);
         }
 
@@ -775,13 +790,15 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
     /** @param kind distinguishes the modules of the case
         @param decl the declaration of the module
         @param name the name of the typedef
+        @param types the types that the error names, which are named with the paths of their enums when their names
+        are the same
     */
-    private noOriginEnumTypedefRefused(string kind, string decl, string name) {
+    private noOriginEnumTypedefRefused(string kind, string decl, string name, string types) {
         string ns = "ReinjectedNoOriginEnumTypedefNs";
         string mod = "ReinjectedNoOriginEnumTypedef" + kind + "Module";
         string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
-        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("typedef '%s' has already been defined in '::%s' as ",
-            name, ns)), \inheritingProgram().loadApplyToUserModule(), (mod_path, True), kind);
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("typedef '%s' has already been defined in '::%s' as %s",
+            name, ns, types)), \inheritingProgram().loadApplyToUserModule(), (mod_path, True), kind);
         assertNothing(get_module_hash(){mod}, kind);
     }
 
