@@ -12388,10 +12388,14 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             writer.writeStringRef(mi.first);
             writeTypePathRef(writer, mi.second->getTypeInfo());
             writer.writeU8(static_cast<uint8_t>(mi.second->access));
-            // flags byte — bit 0 = transient
-            uint8_t mflags = 0;
+            // flags byte — bit 0 = transient, bits 1 and 2: whether the initialization expression needs an object
+            // (QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT and QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED, qore#8987)
+            uint8_t mflags = QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED;
             if (mi.second->getTransient()) {
                 mflags |= 0x01;
+            }
+            if (mi.second->initNeedsObject()) {
+                mflags |= QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT;
             }
             writer.writeU8(mflags);
             // default initialization value
@@ -19649,6 +19653,12 @@ bool QoreAOTBinaryDeserializer::resolveInstanceMembers(std::string& error) {
                     if (!priv->has_transient_member) {
                         priv->has_transient_member = true;
                     }
+                }
+                // whether the initialization expression needs an object (qore#8987); an image whose writer did
+                // not record it gives an expression that is evaluated as needing one, as it cannot be told
+                if ((pim.flags & QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED)
+                        ? (pim.flags & QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT) : new_mi->initIsCode()) {
+                    new_mi->setInitNeedsObject();
                 }
             }
 

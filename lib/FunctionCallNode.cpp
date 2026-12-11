@@ -1607,6 +1607,8 @@ static const qore_class_private* self_call_lookup_class(const qore_class_private
 
 int SelfFunctionCallNode::parseInitCall(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
+    // a call of a method of the object needs an object (qore#8987)
+    QoreParseObjectUseRecorder::parseUse();
     // issue #5769: the receiver of an implicit call to a method of a generic base class
     if (!receiver_type_info) {
         receiver_type_info = implicit_self_call_receiver(method, class_ctx);
@@ -2966,6 +2968,13 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                                 : import_priv->parseFindStaticMethod(
                                     scope->getIdentifier(), class_ctx);
                         }
+                    }
+                    // a call of a normal method of a class of the object that is declared in another source is a
+                    // call with the object as when the class is not deferred; a method that is not found yet counts
+                    // as one (qore#8987)
+                    if (parse_context.oflag && defer_source_static_receiver
+                            && (!import_method || !import_method->isStatic())) {
+                        QoreParseObjectUseRecorder::parseUse();
                     }
                     if (defer_source_static_receiver && deferred_source_receiver_path != source_receiver_path) {
                         std::string method_path = deferred_source_receiver_path;

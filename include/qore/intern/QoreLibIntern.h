@@ -3548,6 +3548,67 @@ private:
     QoreParseInitializerTarget* prev;
 };
 
+//! Records whether the initialization expression of a class member being parsed needs an object (qore#8987)
+/** The initialization expression of a member runs with the object being constructed; an expression needs it if it
+    refers to \c self, to a member of the object or to a method of the object (a call of a normal method or a call
+    reference to one; a call of a method that can be static or not counts, as does a call reference without the
+    class name, which is resolved with the object also for a static method), or if it starts a \c background
+    expression in the object's context, also in the code or the default values of a closure that it creates.  The
+    parse code of these elements calls parseUse(), which marks the recorder of the expression being parsed.
+
+    Code parsed on demand while the expression is parsed runs at another time and in another context: a function or
+    method body, or a constant, is parsed in a VariableBlockHelper, which hides the recorder, as does the parse of the
+    default values of a function or method (UserSignature::resolve(); not those of a closure, which are its code), and
+    the initialization expression of a member of another class has a recorder of its own.
+
+    AbstractMember::getDefaultValue() of the reflection module evaluates a member's initialization expression without
+    an object, and refuses one that needs it (see QoreExternalMemberBase::getDefaultValue())
+*/
+class QoreParseObjectUseRecorder {
+public:
+    DLLLOCAL QoreParseObjectUseRecorder() : prev(swapCurrent(this)) {
+    }
+
+    DLLLOCAL ~QoreParseObjectUseRecorder() {
+        swapCurrent(prev);
+    }
+
+    DLLLOCAL QoreParseObjectUseRecorder(const QoreParseObjectUseRecorder&) = delete;
+    DLLLOCAL QoreParseObjectUseRecorder& operator=(const QoreParseObjectUseRecorder&) = delete;
+
+    //! returns true if the expression parsed while the recorder was the current one needs an object
+    DLLLOCAL bool used() const {
+        return use;
+    }
+
+    //! records that the code being parsed needs an object, if an initialization expression is being parsed
+    DLLLOCAL static void parseUse();
+
+    //! sets the recorder of the current parse and returns the previous one (to hide it for a new scope)
+    DLLLOCAL static QoreParseObjectUseRecorder* swapCurrent(QoreParseObjectUseRecorder* recorder);
+
+private:
+    QoreParseObjectUseRecorder* prev;
+    bool use = false;
+};
+
+//! hides the recorder of the use of an object of the initialization expression being parsed for its scope (qore#8987)
+class QoreParseObjectUseRecorderHide {
+public:
+    DLLLOCAL QoreParseObjectUseRecorderHide() : saved(QoreParseObjectUseRecorder::swapCurrent(nullptr)) {
+    }
+
+    DLLLOCAL ~QoreParseObjectUseRecorderHide() {
+        QoreParseObjectUseRecorder::swapCurrent(saved);
+    }
+
+    DLLLOCAL QoreParseObjectUseRecorderHide(const QoreParseObjectUseRecorderHide&) = delete;
+    DLLLOCAL QoreParseObjectUseRecorderHide& operator=(const QoreParseObjectUseRecorderHide&) = delete;
+
+private:
+    QoreParseObjectUseRecorder* saved;
+};
+
 //! hides the initialization expressions being parsed for its scope (qore#526)
 /** For the initialization expression of a member or a static class variable, which can be parsed on demand while
     another initialization expression is parsed, and which runs at another time than that expression
@@ -3579,6 +3640,9 @@ private:
     ClosureParseEnvironment* closure_parse_env;
     //! the initialization expressions being parsed outside of the block (qore#526)
     QoreParseInitializerTarget* initializer_targets;
+    //! the recorder of the use of an object of the initialization expression being parsed outside of the block
+    //! (qore#8987)
+    QoreParseObjectUseRecorder* object_use_recorder;
 };
 
 //! Parses the initializer of a declaration (a class or hashdecl member, a class static variable) in its own scope

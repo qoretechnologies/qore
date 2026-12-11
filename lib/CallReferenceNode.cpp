@@ -1349,6 +1349,8 @@ int ParseSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext
         parse_error(*loc, "reference to object member '%s' when not in an object context", method.c_str());
         return -1;
     }
+    // a reference to a method of the object needs an object (qore#8987)
+    QoreParseObjectUseRecorder::parseUse();
 
     assert(!method.empty());
     qore_class_private* class_ctx = qore_class_private::get(
@@ -2640,6 +2642,8 @@ int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& par
                 }
                 // a reference allows the call that naming the method would
                 int err = check_call_reference_domain(loc, parse_context, m);
+                // a reference to a method of the object needs an object (qore#8987)
+                QoreParseObjectUseRecorder::parseUse();
                 val = new ParseSelfMethodReferenceNode(loc, m);
                 delete this;
                 return err;
@@ -3267,6 +3271,11 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
                 ? import_priv->parseFindAnyMethodStaticFirst(scope->getIdentifier(), class_ctx)
                 : import_priv->parseFindStaticMethod(scope->getIdentifier(), class_ctx);
         }
+        // a reference to a normal method of a class of the object that is declared in another source is bound to
+        // the object as when the class is not deferred; a method that is not found yet counts as one (qore#8987)
+        if (parse_context.oflag && (!import_method || !import_method->isStatic())) {
+            QoreParseObjectUseRecorder::parseUse();
+        }
         std::string method_path = deferred_source_receiver_path;
         method_path += "::";
         method_path += scope->getIdentifier();
@@ -3466,6 +3475,8 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         }
         val = new LocalStaticMethodCallReferenceNode(loc, qm, ref_cls);
     } else {
+        // a reference to a normal method is bound to the object (qore#8987)
+        QoreParseObjectUseRecorder::parseUse();
         LocalMethodCallReferenceNode* mref = new LocalMethodCallReferenceNode(loc, qm);
         val = mref;
         // a normal method of a parent class found for a class whose abstract methods, once resolved, can give it a

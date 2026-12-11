@@ -35,4 +35,8 @@
       hash's anchored namespace path (with type arguments for an instantiated generic @ref hashdecl "hashdecl") and
       the module providing it, so that \c DataProvider::HashDeclDataType objects, and data provider action output
       types based on them, can be serialized
+    - @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" evaluates an
+      initialization expression without an object, in the context of the class that declares the member, instead of
+      with the reflection object as \c self, and throws \c MEMBER-INITIALIZER-ERROR for an expression that needs an
+      object (issue #8987)
 */

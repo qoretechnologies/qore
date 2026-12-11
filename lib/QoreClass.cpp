@@ -20292,15 +20292,15 @@ const QoreMethod* QoreStaticMethodIterator::getMethod() const {
 QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls) :
     QoreMemberInfoBaseAccess(old, old.access, !old.pending_init_next),
     accessors(old.accessors),
-    // the new class owner is in the initial position for a member that it declares; a member that it inherits keeps
-    // the class that declares it, as its inheritance list and its context map do, or an object of a subclass of the
-    // copy, which is a class imported into another Program, would have no storage entry for the code of the declaring
-    // class (qore#6671)
-    decl_cls(old.is_local ? cls : old.decl_cls),
     cls_list(old.cls_list),
     cls_context_map(old.cls_context_map ? new cls_context_map_t(*old.cls_context_map) : nullptr),
     member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr),
     decl_seq(old.decl_seq), is_local(old.is_local), decl_non_public(old.decl_non_public) {
+    // the new class owner is in the initial position for a member that it declares; a member that it inherits keeps
+    // the class that declares it, as its inheritance list and its context map do, or an object of a subclass of the
+    // copy, which is a class imported into another Program, would have no storage entry for the code of the declaring
+    // class (qore#6671)
+    decl_cls = old.is_local ? cls : old.decl_cls;
     deferInitializerCopy(old);
 }
 
@@ -20308,7 +20308,6 @@ QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_priva
     QoreMemberInfoBaseAccess(old, (old.access == Internal) ? Inaccessible : QORE_MAX(old.access, cls_access),
         !old.pending_init_next),
     accessors(old.accessors),
-    decl_cls(old.decl_cls),
     cls_list(old.cls_list),
     cls_context_map(old.cls_context_map ? new cls_context_map_t(*old.cls_context_map) : nullptr),
     member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr), is_local(false),
@@ -20373,6 +20372,7 @@ void QoreMemberInfo::finishInitializer(bool resolved) {
         copy->initializer_type_info = initializer_type_info;
         if (resolved) {
             copy->exp = exp.refSelf();
+            copy->init_needs_object = init_needs_object;
         }
     }
     pending_init_next = nullptr;
@@ -20721,12 +20721,15 @@ int QoreMemberInfo::parseInit(const char* name, LocalVar& selfid) {
             std::set<const qore_class_private*> visited;
             bool ancestor_initialized = mcls && qore_ancestor_member_initialized(mcls, name, visited, true);
             QoreParseInitializerTarget init_target(ancestor_initialized ? nullptr : parse_get_class(), name);
+            // records whether the expression needs the object, which it runs with (qore#8987)
+            QoreParseObjectUseRecorder object_use;
             // the class names the declarations of the types of the initializer (issue #6419)
             QoreDerivedTypeCapture capture;
             if (parse_init_value(exp, parse_context) && !err) {
                 err = -1;
             }
             capture.getBaseOwners(init_base_owners);
+            init_needs_object = object_use.used();
             if (init_target.raiseUseError("member", name) && !err) {
                 err = -1;
             }
