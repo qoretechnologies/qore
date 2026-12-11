@@ -250,7 +250,10 @@ entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDa
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setGenericApiCallChildBuilder
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setTemplateCallbacks
 gate - qlib/DataProvider/AbstractDataProviderFactory.qc AbstractDataProviderFactory::checkSandboxCreate
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::buildsForCallerTenant
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkChange
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
 gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
@@ -669,6 +672,7 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::g
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getField rest-schema-types
 entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
