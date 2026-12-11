@@ -176,18 +176,56 @@ rest (class domain, builtins) is checked as before.
   the Program declares none is not decided, and domains applied before its options are checked relieve nothing for
   it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; a Program
   container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, so the
-  relief fails closed there.  The reliefs that are not decided on the domains read them when they are made: the
-  module's code that runs with its own override (`qore_relieve_running_module_code_declared_domains()`) and a builtin
-  call reference that the module's Program created (#8553, `qore_relieve_program_declared_domains()`).  The rule is a
+  relief fails closed there.  The other reliefs are decided the same way (#9013): the module's code that runs with
+  its own override (`qore_relieve_running_module_code_declared_domains()`) is decided when the relief is made
+  (`runtime_caller_code_program()`), and a builtin call reference that runs in the module's Program (#8553) is
+  relieved with the decision on the code that created it, taken when it was created
+  (`ResolvedCallReferenceNodeIntern::captureCreatorParseOptions()`, which records the decision as
+  `QoreCallRefCreatorOptions::code` beside the creator's options): a reference that code of another Program running in
+  the container created, or that the container's own code created before the module's domains were applied, is not
+  relieved.  The creation takes one decision, and the creator's options of module code that runs with its own override
+  are relieved with the same decision.  The call passes the reference's creator explicitly down the run-time variant
+  search (`call_ref_creator`, as for #7832) to `qore_get_variant_denied_domains_intern()`, which relieves a builtin
+  variant only by `call_ref_creator->code` and only if its Program is the Program that the call runs in; every other
+  check passes no creator, so it gets no relief for one (fails closed).  The Program of the decision is only compared
+  by address: the reference keeps the Program that its call runs in from before its creation was decided.  The fast
+  call paths through a reference (`ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`) are taken only if the
+  decision on the code running is the creator's when the creator's decision read domains; one that read none relieves
+  nothing, so the predicate compares the options (`QoreCallRefCreatorOptions::operator==()`, which does not compare
+  `code`, so that a call from code of another Program with the same options keeps the fast path) and compares the
+  decision only then.  The decision is separate from the #9172 flag that the creation records
+  (`creator_library`, `qore_creating_code_is_library_code()`: the creator is the Qore code of a library module in a
+  frame of its own), which marks the frame of a call that library code makes through a reference that other code
+  created.  Both are taken when the reference is created, and each governs only its own check: the relief of the
+  domains follows the decision alone and the mark the flag alone, so where they disagree neither widens the other.  A
+  reference that the module's own code created without a frame of its own (its top-level code) has the decision's
+  relief but not the flag, so library code that calls it marks its frame; a reference that the code of another
+  Program running in the container created in a frame of its own has the flag, which tests the frame and the Program
+  and not the code, but no relief.  The fast-path predicate requires both to be those that the code running would
+  record.  The rule is a
   second line behind #7202 for Qore code, which runs in the Program that compiled it (a class's methods in its
   source Program, closures and call references in their compiling Program), so that the code of another Program
   reaches the module's Program only with the marker, and the restrictions of that code are refused by #7202 in any
   case.  Tests: `ut_module_trust_relief_uses_decided_domains()` (`run_unit_tests()`; domains applied between the
   decision and the relief by the DEBUG hook `qore_dbg_after_caller_code_decision`, for both captures (the take and the
-  read of the caller's options), a variant fixed
-  by the caller, a call of the function, an iterator method (`AbstractIteratorHelper::getCheckVariant()`) and the
-  builtin code serving a member access (`qore_check_builtin_member_code_domain()`), each making exactly one decision
-  in the container), `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
+  read of the caller's options), a variant fixed by the caller, a call of the function, an iterator method
+  (`AbstractIteratorHelper::getCheckVariant()`), the builtin code serving a member access
+  (`qore_check_builtin_member_code_domain()`), the variant found by argument types, the variants listed for a call, a
+  callback made for the container, the domain declared on a user variant, a builtin method of a Qore class of another
+  Program, a builtin call reference that runs in the container and a builtin constructor, each making exactly one
+  decision in the container), `ut_builtin_call_ref_relief_uses_creator_decision()`,
+  `ut_call_ref_fast_path_requires_creator_decision()` and `ut_running_module_relief_uses_decided_domains()`
+  (`run_unit_tests()`; the two reliefs of #9013 and the fast-path predicate),
+  `qore/security/call-ref-nested-arg-domain-check.qtest` (calls through references in the arguments of a call
+  through a reference, in every execution mode: unrestricted, and for a sandboxed caller with builtin references that
+  a module that declares the domain created, which keep their creator's relief with calls through other references in
+  their arguments, while the caller's references in them are refused), `declared-domain-relief.qtest` (a sandboxed
+  caller calls builtin references: the one that the module's own code created runs in the module's container and is
+  relieved, and the one that the container created before the module's domains were applied to it is refused, in every
+  execution mode; the one that a restricted tenant's imported class created runs in the tenant's own Program and stays
+  refused by the tenant's restriction, a guard only: a reference that code of another Program running in the container
+  created is checked by `run_unit_tests()`),
+  `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
   states, as both captures take them, the options taken before a call enters another Program,
   and three of the checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
   `checkVariantDomain()` and `qore_check_fixed_call_variant_domains()`, with `is_file()`; the fourth,
@@ -228,8 +266,8 @@ rest (class domain, builtins) is checked as before.
   the code and the domains that the decision read (#8634, #8778)), for an object created by name, whose class's
   domain is checked with the #8643 relief and whose restriction classes without it
   (`qore_class_private::runtimeCheckInstantiateClassByName()`), and for a call reference that the module's code
-  creates, whose creator options are relieved when the reference is created (`qore_current_creator_parse_options()`
-  in lib/CallReferenceNode.cpp, with `qore_relieve_running_module_code_declared_domains()`): the reference records
+  creates, whose creator options are relieved when the reference is created (`qore_current_creator()` in
+  lib/CallReferenceNode.cpp, with the decision on the creating code, #9013): the reference records
   both (`QoreCallRefCreatorOptions`: `po` with the relief, `class_po` without), the call passes the reference's
   `QoreCallRefCreatorOptions` down the run-time variant search (`call_ref_creator`) to the entered builtin method
   check, which reads `class_po` from it, and `creatorContextIsCurrent()` compares both, so that the call paths that

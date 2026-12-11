@@ -334,6 +334,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - DpqlActionSessionConnection (#8620): its checks run in child processes of its own binary started without
         #   an execution mode, as each case builds its own Program and connection state
         # - QdpDpql (#9039): its checks run qdp in child processes of its own binary started without an execution mode
+        # - call-ref-nested-arg-domain-check (#9013): its checks run in child interpreters started with each execution
+        #   mode, whose restricted Program sets its own, with a module directory of library code, as a module is loaded
+        #   once in a process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -373,6 +376,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
                                  "examples/test/qore/security/method-call-program-context.qtest",
                                  "examples/test/qore/security/caller-ambient-repeated.qtest",
+                                 "examples/test/qore/security/call-ref-nested-arg-domain-check.qtest",
                                  "examples/test/qore/security/stdio-sandbox-change.qtest",
                                  "examples/test/qore/security/stdio-redirect-sandbox.qtest",
                                  "examples/test/qore/security/stdio-std-descriptor-sandbox.qtest",

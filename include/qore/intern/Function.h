@@ -1716,10 +1716,17 @@ DLLLOCAL int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVa
     (\a run_pgm, qore#8523); the same as \a user_dom_code, except for a call through a call reference, whose
     \a user_dom_code is nullptr, as the domains declared on a user variant are checked against the restrictions of
     the creator of the reference (\a user_dom_po)
+    @param call_ref_creator for a call through a call reference, the context that created the reference, otherwise
+    nullptr; then \a user_dom_po is its options (QoreCallRefCreatorOptions::po) and \a user_dom_code is nullptr.  The
+    domains that the module of \a run_pgm declared when the code that created the reference was decided
+    (QoreCallRefCreatorOptions::code) are allowed to a builtin variant if that decision found the creator to be the
+    own code of \a run_pgm (qore#8553, qore#9013).  Only the run-time variant search of a call through a call
+    reference passes a creator; any other check passes nullptr and gets no relief for a creator
 */
 DLLLOCAL int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
-        const QoreCallerCode* caller_code, const QoreProgram* run_pgm);
+        const QoreCallerCode* caller_code, const QoreProgram* run_pgm,
+        const QoreCallRefCreatorOptions* call_ref_creator);
 
 //! Returns the functional domain bits of \a variant that are not allowed (QDOM_DEFAULT if the call is allowed)
 /** @param ppo the runtime parse options of the call
@@ -1731,15 +1738,15 @@ DLLLOCAL int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunction
     of \a code are also allowed to a builtin variant if the call runs in its Program
     (qore#8523)
 
-    Not for a call through a call reference (see qore_get_variant_denied_domains_intern()).  Code without functional
-    domains (nearly all) costs one virtual call and a test
+    Not for a call through a call reference (see qore_get_variant_denied_domains_intern()): it passes no creator, so
+    the call gets no relief for one.  Code without functional domains (nearly all) costs one virtual call and a test
 */
 DLLLOCAL inline int64 qore_get_variant_denied_domains(const AbstractQoreFunctionVariant* variant,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po = nullptr,
         const QoreCallerCode* code = nullptr, const QoreProgram* run_pgm = nullptr) {
     int64 vflags = variant->getFunctionality();
     return vflags
-        ? qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, code, code, run_pgm)
+        ? qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, code, code, run_pgm, nullptr)
         : QDOM_DEFAULT;
 }
 
@@ -1808,15 +1815,6 @@ DLLLOCAL bool qore_program_is_module(const QoreProgram* pgm);
 */
 DLLLOCAL QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreCallerCode* code);
 
-//! returns \a po without the restrictions of the functional domains that the module of \a pgm declares in its module
-//! header, if \a pgm is the Program of a library module, read now
-/** For a relief that is not decided on the domains (the code of a module that runs with its own override,
-    qore_relieve_running_module_code_declared_domains(), and a builtin call reference that the Program created,
-    qore#8553); a relief that follows a decision of the calling code uses the domains that the decision read
-    (qore_relieve_module_declared_domains()).  A null \a pgm gives no relief
-*/
-DLLLOCAL QoreParseOptions qore_relieve_program_declared_domains(const QoreParseOptions& po, const QoreProgram* pgm);
-
 //! returns the Program of \a code, or nullptr for no code
 DLLLOCAL inline const QoreProgram* qore_caller_code_pgm(const QoreCallerCode* code) {
     return code ? code->pgm : nullptr;
@@ -1830,7 +1828,9 @@ DLLLOCAL inline const QoreProgram* qore_caller_code_pgm(const QoreCallerCode* co
     or a call reference of the caller's) is not relieved, as it clears the module's override.  The decision of a
     check that the running code makes itself at run time: the creator's options of a call reference that it creates
     (qore#8553), and the class of an object that it creates with a class resolved by name (create_object(),
-    create_object_args(), a \c new expression whose class is resolved at run time; qore#8643)
+    create_object_args(), a \c new expression whose class is resolved at run time; qore#8643).  The code running is
+    decided when the relief is made (runtime_caller_code_program()), and only the domains that the decision read are
+    lifted (qore_relieve_module_declared_domains(), qore#9013)
 
     @param po the effective runtime parse options of the code running in \a pgm
     @param td the data of the current thread
