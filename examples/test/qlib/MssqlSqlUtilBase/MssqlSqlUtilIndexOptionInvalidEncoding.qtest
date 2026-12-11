@@ -45,6 +45,18 @@ class MssqlSqlUtilIndexOptionInvalidEncodingTest inherits QUnit::Test {
                 MssqlTable::checkIndexOptions("i", {"with": {"x": str}});
             }), "^index \"i\": the value a string that is not valid in its encoding of the index option \"x\" is not a number, a boolean");
         }
+        # an option name that is not valid in its encoding (a hash key is UTF-8): the match of the name raised
+        # INVALID-ENCODING before the error, and the name was written with "%y"
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("INDEX-OPTION-ERROR", "with key", getError(sub () {
+            MssqlTable::checkIndexOptions("i", {"with": {key: 1}});
+        }), "^index \"i\": the index option a name that is not valid in its encoding is not a name$");
+        # an index name that is not valid in its encoding was written with "%y"
+        foreach string str in (invalidStrings()) {
+            checkException("INDEX-OPTION-ERROR", "index name " + str.encoding(), getError(sub () {
+                MssqlTable::checkIndexOptions(str, {"method": 1});
+            }), "^index a name that is not valid in its encoding: 1 is not an index method; expecting one of: ");
+        }
         # valid values are accepted as before
         MssqlTable::checkIndexOptions("i", {"method": "CLUSTERED", "with": {"x": "ON", "y": "5 minutes"}});
         assertTrue(True, "valid options");

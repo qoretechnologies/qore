@@ -282,9 +282,9 @@ hash<auto> desc = {
       table; Sybase has none (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
     - the index option errors
       (@ref MssqlSqlUtilBase::MssqlTable::checkIndexOptions() "MssqlTable::checkIndexOptions()")
-      describe a value that is not valid in its encoding and raise \c INDEX-OPTION-ERROR for it, where they gave
-      its invalid bytes or raised \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
-      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection MssqlSqlUtilBasev10 MssqlSqlUtilBase v1.0
     - initial release
@@ -3845,15 +3845,20 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         value is not a number, a boolean, a keyword or a number of minutes
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         if (exists opt.method && (opt.method.typeCode() != NT_STRING
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !MssqlIndexMethods{opt.method.lwr()})) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: %s is not an index method; expecting one of: %y", iname,
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: %s is not an index method; expecting one of: %y", name,
                 DataProvider::AbstractDataProvider::getErrorValue(opt.method), keys MssqlIndexMethods);
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the index option %y is not a name", iname, i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the index option %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             switch (i.value.typeCode()) {
                 case NT_INT:
@@ -3869,8 +3874,10 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                         break;
                     }
                 default:
-                    throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %s of the index option %y is not a "
-                        "number, a boolean, a keyword or a number of minutes", iname, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key);
+                    throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the index option %s is not a "
+                        "number, a boolean, a keyword or a number of minutes", name,
+                        DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
