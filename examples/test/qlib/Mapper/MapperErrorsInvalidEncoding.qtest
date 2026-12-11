@@ -1,0 +1,580 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+%exec-class MapperErrorsInvalidEncodingTest
+
+#! a data provider with one string field
+class MapperErrorsProvider inherits AbstractDataProvider {
+    private {
+        string field;
+    }
+
+    constructor(string field) {
+        self.field = field;
+    }
+
+    string getName() {
+        return "MapperErrorsProvider";
+    }
+
+    hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_read": True,
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            field: new QoreDataField(field, "x", AbstractDataProviderType::get("string")),
+        };
+    }
+}
+
+#! a data provider with the given name, capabilities and record type
+class MapperNamedProvider inherits AbstractDataProvider {
+    private {
+        string name;
+        hash<auto> info;
+        *hash<string, AbstractDataField> fields;
+    }
+
+    constructor(string name, hash<auto> info, *hash<string, AbstractDataField> fields) {
+        self.name = name;
+        self.info = info;
+        self.fields = fields;
+    }
+
+    string getName() {
+        return name;
+    }
+
+    hash<DataProviderInfo> getStaticInfoImpl() {
+        return cast<hash<DataProviderInfo>>(info);
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+}
+
+#! The errors of Mapper for a string that is not valid in its encoding (qore#9006)
+/** The strings were written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; an input field name was matched with a regex,
+    which raised INVALID-ENCODING, or ENCODING-CONVERSION-ERROR in UTF-16.  A UTF-16 string cannot be a key of a hash,
+    so a name given as a key is checked in UTF-8 only.  Each case also checks the message of a valid string ("zz"),
+    which is written with "%y" as before
+*/
+class MapperErrorsInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+        const HashValue = "a hash that holds a string that is not valid in its encoding";
+        const ListValue = "a list that holds a string that is not valid in its encoding";
+
+        #! the valid string of each case
+        const Valid = "zz";
+    }
+
+    constructor() : QUnit::Test("MapperErrorsInvalidEncoding", "1.0") {
+        addTestCase("constructor options", \options());
+        addTestCase("input field names", \inputFieldNames());
+        addTestCase("the defined input and output fields", \definedFields());
+        addTestCase("the keys of a field's map hash", \mapHashKeys());
+        addTestCase("runtime keys and maxlen", \runtimeKeys());
+        addTestCase("providers, field types and mapping descriptions", \descriptions());
+        addTestCase("runtime options", \runtimeOptions());
+        addTestCase("mapping errors", \mappingErrors());
+        addTestCase("the name of the mapper", \mapperName());
+        set_return_value(main());
+    }
+
+    options() {
+        code sg = Mapper sub (string n, *hash<auto> o) { return new Mapper({"a": "a"}); };
+        check("MAP-ERROR", "submappers without submapper_get", sub (string s) {
+                new Mapper({"a": "a"}, {"submappers": {"x": {"y": s}}});
+            }, string sub (string v) { return "the \"submappers\" option was provided without the \"submapper_get\" "
+                "option (" + v + ")"; }, HashValue, auto sub (string s) { return {"x": {"y": s}}; });
+        check("MAP-ERROR", "submappers value", sub (string s) {
+                new Mapper({"a": "a"}, {"submappers": {"x": s}, "submapper_get": sg});
+            }, string sub (string v) { return "submappers option key \"x\" has a value of type \"string\"; expecting "
+                "\"hash\" (" + v + ")"; }, Value);
+        check("MAP-ERROR", "submappers key", sub (string s) {
+                new Mapper({"a": "a"}, {"submappers": {s: 1}, "submapper_get": sg});
+            }, string sub (string v) { return "submappers option key " + v + " has a value of type \"integer\"; "
+                "expecting \"hash\" (1)"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime", sub (string s) { new Mapper({"a": "a"}, {"runtime": s}); },
+            string sub (string v) { return "option 'runtime' passed to Mapper::constructor() assigned to type "
+                "\"string\" (value " + v + "); expecting \"hash\""; }, Value);
+        check("MAP-ERROR", "runtime_keys key", sub (string s) {
+                new Mapper({"a": "a"}, {"runtime_keys": {s: 1}});
+            }, string sub (string v) { return "option 'runtime_keys' key " + v + " passed to Mapper::constructor() "
+                "has type \"integer\"; expecting \"hash<MapperRuntimeKeyInfo>\""; }, Name, NOTHING, True);
+    }
+
+    #! an input field name that is split into its path or looked up raised INVALID-ENCODING or
+    #! ENCODING-CONVERSION-ERROR
+    inputFieldNames() {
+        string split = "output field \"a\" requires input field " + Name + ", which cannot be checked for a field "
+            "path";
+        foreach string s in (invalidStrings()) {
+            string e = s.encoding();
+            # without input fields (the valid names map)
+            checkError("MAP-ERROR", "input name " + e, sub (string s) { new Mapper({"a": s}); }, s, split);
+            checkError("MAP-ERROR", "input name key " + e, sub (string s) { new Mapper({"a": {"name": s}}); }, s,
+                split);
+            checkError("MAP-ERROR", "input struct " + e, sub (string s) { new Mapper({"a": {"struct": s}}); }, s,
+                split);
+            # structured input: the name is split into its path
+            checkError("MAP-ERROR", "structured input name " + e, sub (string s) {
+                    new Mapper({"a": s}, {"input": {"b": {"type": "hash"}}, "allow_dot": True,
+                        "input_provider": getInputProvider()});
+                }, s, split);
+        }
+        assertEq(Type::Object, new Mapper({"a": Valid}).type(), "input name valid");
+        assertEq(Type::Object, new Mapper({"a": {"name": Valid}}).type(), "input name key valid");
+        assertEq(Type::Object, new Mapper({"a": {"struct": Valid}}).type(), "input struct valid");
+        # with input fields: the name is an unknown input field
+        check("MAP-ERROR", "unknown input field", sub (string s) { new Mapper({"a": s}, {"input": {"b": {}}}); },
+            string sub (string v) { return "output field \"a\" requires unknown input field " + v + "; valid input "
+                "fields are: [\"b\"]"; }, Name);
+        check("MAP-ERROR", "unknown input field with allow_dot", sub (string s) {
+                new Mapper({"a": s}, {"input": {"b": {}}, "allow_dot": True});
+            }, string sub (string v) { return "output field \"a\" requires unknown input field " + v + "; valid "
+                "input fields are: [\"b\"]"; }, Name);
+        # with "allow_dot", an invalid UTF-8 name that is a defined input field is accepted as before
+        string key = invalidStrings()[0];
+        assertEq(Type::Object, new Mapper({"a": key}, {"input": {key: {}}, "allow_dot": True}).type(),
+            "defined invalid UTF-8 input field with allow_dot");
+    }
+
+    definedFields() {
+        check("MAP-ERROR", "defined input field", sub (string s) { new Mapper({"a": "c"}, {"input": {s: {}}}); },
+            string sub (string v) { return "output field \"a\" requires unknown input field \"c\"; valid input fields "
+                "are: [" + v + "]"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "defined output field", sub (string s) { new Mapper({"a": "c"}, {"output": {s: {}}}); },
+            string sub (string v) { return "output field \"a\" is not a defined output field; known output fields: ["
+                + v + "]"; }, Name, NOTHING, True);
+        # an output field name that is not valid in its encoding, with another one defined
+        check("MAP-ERROR", "invalid output field and defined output field", sub (string s) {
+                new Mapper({s: "c"}, {"output": {s + "x": {}}});
+            }, string sub (string v) { return "output field " + v + " is not a defined output field; known output "
+                "fields: [" + (v == "\"zz\"" ? "\"zzx\"" : v) + "]"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "defined output field with a dot", sub (string s) {
+                new Mapper({"a.b": "c"}, {"output": {s: {}}});
+            }, string sub (string v) { return "output field \"a.b\" is not a defined output field; known output "
+                "fields: [" + v + "]"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "output provider field", sub (string s) {
+                new Mapper({"a": "c"}, {"output_provider": getProvider(s)});
+            }, string sub (string v) { return "output field \"a\" in \"a\" is not a defined output field; known "
+                "output fields at this level: [" + v + "]"; }, Name, NOTHING, True);
+        # a field path through a field that has no fields: none at this level ("null"), as before
+        foreach string k in ("a.b", "a.b.c") {
+            *hash<ExceptionInfo> ex;
+            try {
+                new Mapper({k: "c"}, {"output_provider": getProvider("a")});
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("MAP-ERROR", ex.err, "field path through a string field " + k);
+            assertEq("output field \"b\" in " + sprintf("%y", k) + " is not a defined output field; known output "
+                "fields at this level: null", ex.desc, "field path through a string field " + k);
+        }
+    }
+
+    mapHashKeys() {
+        check("MAP-ERROR", "unregistered runtime key", sub (string s) {
+                new Mapper({"a": {"runtime": s}}, {"runtime": {"x": 1}});
+            }, string sub (string v) { return "output field \"a\" requires unregistered runtime key " + v; }, Value);
+        check("MAP-ERROR", "struct type", sub (string s) { new Mapper({"a": {"struct": 1, "x": s}}); },
+            string sub (string v) { return "output field \"a\" has an invalid struct key assigned to type \"integer\" "
+                "(" + v + ")"; }, HashValue, auto sub (string s) { return {"struct": 1, "x": s}; });
+        check("MAP-ERROR", "mand", sub (string s) {
+                new Mapper({"a": {"mand": s}}, {"output": {"a": {"type": "string"}}});
+            }, string sub (string v) { return "field \"a\" has the \"mand\" key set to " + v + " but the output "
+                "definition has mandatory flag: False"; }, Value);
+        check("MAP-ERROR", "key type", sub (string s) { new Mapper({"a": {"trunc": (s,)}}); },
+            string sub (string v) { return "output field \"a\" key \"trunc\" has value " + v + " with type \"list\" "
+                "which is not compatible with the expected type \"bool\""; }, ListValue,
+            auto sub (string s) { return (s,); });
+        check("MAP-ERROR", "submapper", sub (string s) { new Mapper({"a": {"submapper": s}}); },
+            string sub (string v) { return "output field \"a\" requires submapper " + v + ", but no \"submapper_get\" "
+                "option was provided to the mapper"; }, Value);
+    }
+
+    #! the "maxlen" key of an output field hash, and the names of runtime keys and their roles in the errors
+    /** A runtime key is a key of a hash, so only a UTF-8 one can be not valid in its encoding
+    */
+    runtimeKeys() {
+        check("MAP-ERROR", "maxlen", sub (string s) {
+                new Mapper({"a": {"maxlen": s}}, {"output": {"a": {"maxlen": 5}}});
+            }, string sub (string v) { return "field \"a\" has the \"maxlen\" key set to " + v + " but the output "
+                "definition has a maximum size of 5"; }, Value);
+        check("MAP-ERROR", "runtime key in the valid keys", sub (string s) {
+                new Mapper({"a": {"zzz": 1}}, {"runtime_keys": {s: getRuntimeKey()}});
+            }, string sub (string v) { return "output field \"a\" in map hash contains unknown key [\"zzz\"] (valid "
+                "keys: [<...>, " + v + "])"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key type", sub (string s) {
+                new Mapper({"a": {s: "v", "type": "string"}},
+                    {"runtime_keys": {s: getRuntimeKey({"returns_type": "int"})}});
+            }, string sub (string v) { return "field \"a\" has an explicit type \"string\", but output key " + v
+                + " implies incompatible type \"int\""; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key implied type", sub (string s) {
+                new Mapper({"a": {s: "v", "r2": "v"}}, {"runtime_keys": {s: getRuntimeKey({"returns_type": "int"}),
+                    "r2": getRuntimeKey({"returns_type": "string"})}});
+            }, string sub (string v) { return "field \"a\" has an implicit type \"int\" (derived from the " + v
+                + " key), but output key \"r2\" implies incompatible type \"string\""; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key value type", sub (string s) {
+                new Mapper({"a": {s: 1}}, {"runtime_keys": {s: getRuntimeKey()}});
+            }, string sub (string v) { return "output field \"a\" key " + v + " has value 1 with type \"integer\" "
+                "which is not compatible with the expected type \"string\""; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key alone", sub (string s) {
+                new Mapper({"a": {s: "v", "constant": 1}}, {"runtime_keys": {s: getRuntimeKey({"unique_roles": "*"})}});
+            }, string sub (string v) { return "output field \"a\" key " + v + " must be the only field in the output "
+                "field mapping hash, however the following keys are present: [\"constant\"]"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key beside one alone", sub (string s) {
+                new Mapper({"a": {"r1": "v", s: "v"}}, {"runtime_keys": {"r1": getRuntimeKey({"unique_roles": "*"}),
+                    s: getRuntimeKey()}});
+            }, string sub (string v) { return "output field \"a\" key \"r1\" must be the only field in the output "
+                "field mapping hash, however the following keys are present: [" + v + "]"; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key unique role", sub (string s) {
+                new Mapper({"a": {s: "v", "r2": "v"}}, {"runtime_keys": {s: getRuntimeKey({"unique_roles": s}),
+                    "r2": getRuntimeKey({"unique_roles": s})}});
+            }, string sub (string v) { return "output field \"a\" has key \"r2\" with unique role " + v + ", but key "
+                + v + " with the same unique role has already been provided for this field.  Only one key with the "
+                "same role can be provided in the output field mapping hash: <...>"; }, Name, NOTHING, True);
+        # a UTF-16 type that begins with a lone surrogate raised INVALID-ENCODING where its first character was read
+        {
+            string lead = binary_to_string(<00d86100>, "UTF-16LE");
+            checkError("MAP-ERROR", "runtime key value type, leading surrogate", sub (string s) {
+                    new Mapper({"a": {"r": 1}}, {"runtime_keys": {"r": getRuntimeKey({"value_type": s})}});
+                }, lead, "output field \"a\" key \"r\" has value 1 with type \"integer\" which is not compatible "
+                    "with the expected type " + Value);
+            checkError("MAP-ERROR", "runtime key returned type, leading surrogate", sub (string s) {
+                    new Mapper({"a": {"r": "v", "type": "string"}},
+                        {"runtime_keys": {"r": getRuntimeKey({"returns_type": s})}});
+                }, lead, "field \"a\" has an explicit type \"string\", but output key \"r\" implies incompatible "
+                    "type " + Value);
+        }
+        # the mapping hash was missing from the arguments, so "null" was written in its place
+        try {
+            new Mapper({"a": {"r1": "v", "r2": "v"}}, {"runtime_keys": {"r1": getRuntimeKey({"unique_roles": "u"}),
+                "r2": getRuntimeKey({"unique_roles": "u"})}});
+            assertTrue(False, "unique role mapping hash: no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MAP-ERROR", ex.err);
+            assertRegex("same role can be provided in the output field mapping hash: \\{r1: \"v\", r2: \"v\"\\}$",
+                ex.desc, "unique role mapping hash");
+        }
+        check("MAP-ERROR", "runtime key required role", sub (string s) {
+                new Mapper({"a": {s: "v"}}, {"runtime_keys": {s: getRuntimeKey({"requires_roles": "needed"})}});
+            }, string sub (string v) { return "output field \"a\" key " + v + " requires missing role/key "
+                "\"needed\""; }, Name, NOTHING, True);
+        check("MAP-ERROR", "runtime key missing role", sub (string s) {
+                new Mapper({"a": {"r3": "v"}}, {"runtime_keys": {"r3": getRuntimeKey({"requires_roles": s})}});
+            }, string sub (string v) { return "output field \"a\" key \"r3\" requires missing role/key " + v; },
+            Name, NOTHING, True);
+        check("X", "runtime key handler of a batch", sub (string s) {
+                Mapper m({"a": {s: 1}}, {"runtime_keys": {s: getRuntimeKey({"value_type": "any",
+                    "handler": auto sub (auto v, hash<auto> ctx, *reference<bool> missing) { throw "X", "y"; }})}});
+                m.mapBulk({"x": (1,)});
+            }, string sub (string v) { return "y (field \"a\" mapping key " + v + ")"; }, Name, NOTHING, True);
+        # a type that an earlier runtime key implies, or an explicit type, was matched with a regex when a later key
+        # returned a type of its own
+        check("MAP-ERROR", "runtime key implied type, invalid first", sub (string s) {
+                new Mapper({"a": {"r1": "v", "r2": "v"}}, {"runtime_keys": {"r1": getRuntimeKey({"returns_type": s}),
+                    "r2": getRuntimeKey({"returns_type": "string"})}});
+            }, string sub (string v) { return "field \"a\" has an implicit type " + v + " (derived from the \"r1\" "
+                "key), but output key \"r2\" implies incompatible type \"string\""; }, Value);
+        check("MAP-ERROR", "runtime key implied type, invalid second", sub (string s) {
+                new Mapper({"a": {"r2": "v", "r1": "v"}}, {"runtime_keys": {"r1": getRuntimeKey({"returns_type": s}),
+                    "r2": getRuntimeKey({"returns_type": "string"})}});
+            }, string sub (string v) { return "field \"a\" has an implicit type \"string\" (derived from the \"r2\" "
+                "key), but output key \"r1\" implies incompatible type " + v; }, Value);
+        check("MAP-ERROR", "explicit type beside a runtime key", sub (string s) {
+                new Mapper({"a": {"r": "v", "type": s}},
+                    {"runtime_keys": {"r": getRuntimeKey({"returns_type": "int"})}});
+            }, string sub (string v) { return "field \"a\" has an explicit type " + v + ", but output key \"r\" "
+                "implies incompatible type \"int\""; }, Value);
+        # a "*"-prefixed value type that is not valid in its encoding is no type, also for a key without a value,
+        # which a valid "*" type accepts
+        {
+            code run = sub (string s) {
+                new Mapper({"a": {"r": NOTHING}}, {"runtime_keys": {"r": getRuntimeKey({"value_type": s})}});
+            };
+            foreach string str in ((binary_to_string(<2a6162ff63>, "UTF-8"),
+                    binary_to_string(<2a0000d8>, "UTF-16LE"))) {
+                checkError("MAP-ERROR", "starred runtime key value type without a value " + str.encoding(), run, str,
+                    "output field \"a\" key \"r\" has value null with type \"nothing\" which is not compatible "
+                    "with the expected type " + Value);
+            }
+            run("*" + Valid);
+            assertTrue(True, "starred runtime key value type without a value valid");
+        }
+        check("MAP-ERROR", "runtime key returned type", sub (string s) {
+                new Mapper({"a": {"r": "v", "type": "string"}},
+                    {"runtime_keys": {"r": getRuntimeKey({"returns_type": s})}});
+            }, string sub (string v) { return "field \"a\" has an explicit type \"string\", but output key \"r\" "
+                "implies incompatible type " + v; }, Value);
+        check("MAP-ERROR", "runtime key value type", sub (string s) {
+                new Mapper({"a": {"r": 1}}, {"runtime_keys": {"r": getRuntimeKey({"value_type": s})}});
+            }, string sub (string v) { return "output field \"a\" key \"r\" has value 1 with type \"integer\" which is "
+                "not compatible with the expected type " + v; }, Value);
+        # a registered runtime value whose UTF-8 key is not valid in its encoding is mapped, as before
+        string u8 = invalidStrings()[0];
+        assertEq({"a": 7}, new Mapper({"a": {"runtime": u8}}, {"runtime": {u8: 7}}).mapData({}),
+            "registered runtime key UTF-8");
+    }
+
+    #! the names of the input and output providers, the type of a field with a format, and the description of a
+    #! mapping in a type error
+    descriptions() {
+        hash<string, AbstractDataField> fields = {
+            "a": new QoreDataField("a", "x", AbstractDataProviderType::get("string")),
+        };
+        check("MAP-ERROR", "input provider without reading", sub (string s) {
+                new Mapper({"a": "a"}, {"input_provider": new MapperNamedProvider(s, {})});
+            }, string sub (string v) { return "\"input_provider\" " + v + " passed to Mapper::constructor() does not "
+                "support reading or the request/response API"; }, Name);
+        check("MAP-ERROR", "input provider without a record type", sub (string s) {
+                new Mapper({"a": "a"}, {"input_provider": new MapperNamedProvider(s, {"supports_read": True,
+                    "has_record": True})});
+            }, string sub (string v) { return "\"input_provider\" " + v + " passed to Mapper::constructor() has an "
+                "empty record type"; }, Name);
+        check("MAP-ERROR", "output provider without writing", sub (string s) {
+                new Mapper({"a": "a"}, {"output_provider": new MapperNamedProvider(s, {})});
+            }, string sub (string v) { return "\"output_provider\" " + v + " passed to Mapper::constructor() does not "
+                "support writing or the request/response API"; }, Name);
+        check("MAP-ERROR", "output provider without a record type", sub (string s) {
+                new Mapper({"a": "a"}, {"output_provider": new MapperNamedProvider(s, {"supports_create": True,
+                    "has_record": True})});
+            }, string sub (string v) { return "\"output_provider\" " + v + " passed to Mapper::constructor() has an "
+                "empty record type"; }, Name);
+        check("MAP-ERROR", "output provider without upserting", sub (string s) {
+                new Mapper({"a": "a"}, {"output_provider": new MapperNamedProvider(s, {"supports_create": True,
+                    "has_record": True}, fields), "output_provider_upsert": True});
+            }, string sub (string v) { return "\"output_provider\" " + v + " passed to Mapper::constructor() does not "
+                "support upserting"; }, Name);
+        # the type of a field is written without quotes of its own, as before
+        checkRaw("MAP-ERROR", "date format type", sub (string s) {
+                new Mapper({"a": {"date_format": "YYYY", "type": s}});
+            }, string sub (string v) { return "field \"a\" has a 'date_format' key but the field's type is '" + v
+                + "'"; }, Name);
+        checkRaw("MAP-ERROR", "number format type", sub (string s) {
+                new Mapper({"a": {"number_format": ".,", "type": s}});
+            }, string sub (string v) { return "field \"a\" has a 'number_format' key but the field's type is '" + v
+                + "'"; }, Name);
+        # the description of the mapping in a type error: the elements of a struct path are written without quotes, as
+        # before (only a struct path is described there: constants and runtime values are not type-checked)
+        hash<auto> int_output = {"output": {"a": {"type": "int"}}};
+        checkRaw("TYPE-VALUE-ERROR", "struct path", sub (string s) {
+                new Mapper({"a": {"struct": ("x", s)}}, int_output).mapData({"x": {s: "zz"}});
+            }, string sub (string v) { return "error in field \"a\" with value \"zz\"; <...>; output value derived "
+                "from input structure path (\"struct\") value: x -> " + v + " (v: <...>)"; }, Name, True);
+    }
+
+    runtimeOptions() {
+        check("RUNTIME-OPTION-CHANGED", "setRuntime() value", sub (string s) {
+                Mapper m({"a": "a"});
+                m.mapData({"a": 1});
+                m.setRuntime("k", s);
+                m.setRuntime("k", "q");
+            }, string sub (string v) { return "the runtime option \"k\" has changed " + v + " -> \"q\" while already "
+                "1 input rows have been processed"; }, Value);
+        # a new UTF-16 value that is not valid raises ENCODING-CONVERSION-ERROR when it is compared with the old one
+        check("RUNTIME-OPTION-CHANGED", "setRuntime() new value", sub (string s) {
+                Mapper m({"a": "a"});
+                m.mapData({"a": 1});
+                m.setRuntime("k", "q");
+                m.setRuntime("k", s);
+            }, string sub (string v) { return "the runtime option \"k\" has changed \"q\" -> " + v + " while already "
+                "1 input rows have been processed"; }, Value, NOTHING, True);
+        check("RUNTIME-OPTION-CHANGED", "setRuntime() key", sub (string s) {
+                Mapper m({"a": "a"});
+                m.setRuntime(s, 1);
+                m.mapData({"a": 1});
+                m.setRuntime(s, 2);
+            }, string sub (string v) { return "the runtime option " + v + " has changed 1 -> 2 while already 1 input "
+                "rows have been processed"; }, Name, NOTHING, True);
+        check("RUNTIME-OPTION-CHANGED", "setRuntime() hash", sub (string s) {
+                Mapper m({"a": "a"}, {"runtime": {"k": s}});
+                m.mapData({"a": 1});
+                m.setRuntime({"j": 1});
+            }, string sub (string v) { return "the runtime options has changed " + v + " -> "
+                + (v == "{k: \"zz\"}" ? "{k: \"zz\", j: 1}" : HashValue) + " while already 1 input rows have been "
+                "processed"; }, HashValue, auto sub (string s) { return {"k": s}; });
+        check("RUNTIME-OPTION-CHANGED", "replaceRuntime()", sub (string s) {
+                Mapper m({"a": "a"}, {"runtime": {"k": "x"}});
+                m.mapData({"a": 1});
+                m.replaceRuntime({"j": s});
+            }, string sub (string v) { return "the runtime options has changed {k: \"x\"} -> " + v + " while already "
+                "1 input rows have been processed"; }, HashValue, auto sub (string s) { return {"j": s}; });
+    }
+
+    mappingErrors() {
+        check("MAPPER-BATCH-ERROR", "mapBulk() batch", sub (string s) {
+                Mapper m({"a": "a"});
+                m.mapBulk({"a": (1,)}, {"a": (s,)});
+            }, string sub (string v) { return "Mapper::queueData() does not accept a batch as its 2nd argument, got "
+                + v; }, HashValue, auto sub (string s) { return {"a": (s,)}; });
+        # the output field of a code closure that raises an error, with "allow_output_dot"
+        check("X", "closure output field", sub (string s) {
+                Mapper m({s: sub (auto v, hash<auto> r) { throw "X", "y"; }}, {"allow_output_dot": True});
+                m.mapData({});
+            }, string sub (string v) { return v + " mapper field " + v + " closure: y"; }, Name, NOTHING, True);
+        # the input field of a code closure that raises an error, with "allow_dot" (a UTF-16 one raises
+        # ENCODING-CONVERSION-ERROR when the input record is read)
+        check("X", "closure input field", sub (string s) {
+                Mapper m({"a": {"name": s, "code": sub (auto v, hash<auto> r) { throw "X", "y"; }}},
+                    {"allow_dot": True});
+                m.mapData({});
+            }, string sub (string v) { return v + " mapper field \"a\" closure: y"; }, Name, NOTHING, True);
+        # the output field of a runtime key handler that raises an error, with "allow_output_dot"
+        hash<string, hash<MapperRuntimeKeyInfo>> runtime_keys = {
+            "rk": <MapperRuntimeKeyInfo>{
+                "desc": "raises",
+                "value_type": "any",
+                "handler": auto sub (auto v, hash<auto> ctx, *reference<bool> missing) { throw "X", "y"; },
+            },
+        };
+        check("X", "runtime key handler", sub (string s) {
+                Mapper m({s: {"rk": 1}}, {"allow_output_dot": True, "runtime_keys": runtime_keys});
+                m.mapData({});
+            }, string sub (string v) { return "y (field " + v + ")"; }, Name, NOTHING, True);
+        check("X", "runtime key handler of a batch", sub (string s) {
+                Mapper m({s: {"rk": 1}}, {"allow_output_dot": True, "runtime_keys": runtime_keys});
+                m.mapBulk({"x": (1,)});
+            }, string sub (string v) { return "y (field " + v + " mapping key \"rk\")"; }, Name, NOTHING, True);
+    }
+
+    mapperName() {
+        check("MAP-ERROR", "error()", sub (string s) { new Mapper({"a": {"struct": 1}}, {"name": s}); },
+            string sub (string v) { return "mapper " + v + ": output field "
+                + (v == "\"zz\"" ? "\"zz.a\"" : "\"a\"") + " has an invalid struct key assigned to type \"integer\" "
+                "({struct: 1})"; }, Name);
+        check("MAPPER-OUTPUT-PROVIDER-ERROR", "error2()", sub (string s) {
+                Mapper m({"a": "a"}, {"name": s});
+                m.commit();
+            }, string sub (string v) { return v + " mapper: no output provider available in this mapper"; }, Name);
+    }
+
+    #! returns a data provider with the given field
+    #! a runtime key with a string value that maps it to its value, with the given changes
+    private hash<MapperRuntimeKeyInfo> getRuntimeKey(*hash<auto> h) {
+        return cast<hash<MapperRuntimeKeyInfo>>({
+            "desc": "a runtime key",
+            "value_type": "string",
+            "handler": auto sub (auto v, hash<auto> ctx, *reference<bool> missing) { return v; },
+        } + h);
+    }
+
+    private AbstractDataProvider getProvider(string field) {
+        return new MapperErrorsProvider(field);
+    }
+
+    #! returns an input provider with a hash field "b"
+    private AbstractDataProvider getInputProvider() {
+        return getProvider("b");
+    }
+
+    #! checks the error of each invalid string, and of a valid one
+    /** @param err the error code
+        @param label the label of the check
+        @param run the code that raises the error for the string that it is given
+        @param msg returns the expected message for the text of the string in it (\c "\"zz\"" for the valid string)
+        @param text the text of an invalid string in the message
+        @param value returns the value written in the message for the string, if not the string itself
+        @param utf8_only the string is a key of a hash, so it cannot be a UTF-16 string that is not valid
+    */
+    private check(string err, string label, code run, code msg, string text, *code value, *bool utf8_only) {
+        foreach string str in (invalidStrings()) {
+            if (utf8_only && str.encoding() != "UTF-8") {
+                continue;
+            }
+            checkError(err, label + " " + str.encoding(), run, str, msg(text));
+        }
+        # a valid string is written with "%y", as before
+        checkError(err, label + " valid", run, Valid, msg(sprintf("%y", value ? value(Valid) : Valid)));
+    }
+
+    #! like check(), for a message that writes a valid string as it is, without "%y"
+    private checkRaw(string err, string label, code run, code msg, string text, *bool utf8_only) {
+        foreach string str in (invalidStrings()) {
+            if (utf8_only && str.encoding() != "UTF-8") {
+                continue;
+            }
+            checkError(err, label + " " + str.encoding(), run, str, msg(text));
+        }
+        checkError(err, label + " valid", run, Valid, msg(Valid));
+    }
+
+    #! checks the error of the code for the string; "<...>" in the expected message stands for any text
+    private checkError(string err, string label, code run, string str, string expected) {
+        *hash<ExceptionInfo> ex;
+        try {
+            run(str);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertEq(expected, matchText(expected, ex.desc), label);
+        }
+    }
+
+    #! returns the expected message if the message matches it, with "<...>" standing for any text, else the message
+    private string matchText(string expected, string desc) {
+        # a terminator keeps a "<...>" at the end of the expected message in the parts
+        expected += "|";
+        desc += "|";
+        list<string> parts = expected.split("<...>");
+        if (parts.size() == 1) {
+            return desc.substr(0, -1);
+        }
+        int pos = 0;
+        foreach string part in (parts) {
+            if ($# == 0) {
+                if (desc.substr(0, part.size()) != part) {
+                    return desc.substr(0, -1);
+                }
+                pos = part.size();
+                continue;
+            }
+            if ($# == parts.size() - 1) {
+                if (desc.size() - part.size() < pos || desc.substr(desc.size() - part.size()) != part) {
+                    return desc.substr(0, -1);
+                }
+                continue;
+            }
+            int i = desc.find(part, pos);
+            if (i < 0) {
+                return desc.substr(0, -1);
+            }
+            pos = i + part.size();
+        }
+        return expected.substr(0, -1);
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}
