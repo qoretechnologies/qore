@@ -878,7 +878,9 @@ class ObjectCodeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             self.compile(tmp, FOLDED_CPP)
-            (tmp / "stack-usage-config.txt").write_text("compiler=GNU\nbuild-type=Release\ntarget=x86_64-linux-gnu\n")
+            # a configuration of the budgets' compiler and major version (an empty or missing one is an input error)
+            (tmp / "stack-usage-config.txt").write_text("compiler=GNU\ncompiler-version=15.2.0\nbuild-type=Release\n"
+                "target=x86_64-linux-gnu\n")
             budgets = tmp / "b.txt"
             budgets.write_text("@compiler GNU\n@build-type Release\n@target x86_64-linux-gnu\n100000 A::a\n64 B::b\n")
             code, out, err = run(["--budgets", str(budgets), str(tmp)], allow_no_symbols=False)
