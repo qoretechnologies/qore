@@ -82,6 +82,8 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \nestedModuleReexportKeyIsolationTest());
         addTestCase("S2 (fu7): distinct hashdecls with same name isolate cache key via instance_serial (p_hdid)",
             \hashdeclIdentityReexportKeyIsolationTest());
+        addTestCase("S1 (fu8): distinct classes with same name isolate cache key via classID (p_clsid)",
+            \classIdentityReexportKeyIsolationTest());
         set_return_value(main());
     }
 
@@ -1841,4 +1843,100 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         assertEq(1, main_p.callFunction("ok"),
             "p_hdid: distinct hashdecl with same name is isolated via instance_serial");
     }
+
+    classIdentityReexportKeyIsolationTest() {
+        # S1 (fu8, p_clsid, kills CLSID0): two distinct classes with the same namespace+name have different
+        # classID values; a cacheable PARSE-EXCEPTION failure under the first must not replay when the second
+        # is reexported in the same load session.
+        string dir = tmp.path + "/pclsid";
+        mkdir(dir);
+        writeFile(dir + "/MClsid8988.qm",
+            "%modern\n"
+            "module MClsid8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_clsid() { return NsClsid8988::Item::x(); }\n");
+        writeFile(dir + "/MClsidCtrl8988.qm",
+            "%modern\n"
+            "module MClsidCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_clsid_ctrl() { return NsClsid8988::Item::x(); }\n");
+
+        # Positive control: good Item alone loads MClsidCtrl8988 cleanly
+        {
+            Program ctrl_good(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+            ctrl_good.parse(sprintf(
+                "public namespace NsClsid8988 { public class Item { static int x() { return 77; } } }\n"
+                "int sub run_ctrl() {\n"
+                "    Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+                "    p.importClass('NsClsid8988::Item', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    p.parse(\"%%try-module %s/MClsidCtrl8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_clsid_ctrl();\\n%%endif\\n}\\n\", 'p');\n"
+                "    return p.callFunction('val');\n"
+                "}\n", dir), "pclsid-ctrl");
+            assertEq(77, ctrl_good.callFunction("run_ctrl"),
+                "p_clsid control: good Item alone loads MClsidCtrl8988");
+        }
+
+        # Negative premise check: bad Item raises cacheable PARSE-EXCEPTION (not NON-EXISTENT-METHOD-CALL)
+        {
+            Program ctrl_bad(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+            ctrl_bad.parse(sprintf(
+                "public namespace NsClsid8988 { public class Item {} }\n"
+                "string sub check_err() {\n"
+                "    Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+                "    p.importClass('NsClsid8988::Item', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    try {\n"
+                "        p.parse(\"%%requires %s/MClsid8988.qm\\n\", 'p');\n"
+                "    } catch (hash<ExceptionInfo> ex) {\n"
+                "        return ex.err;\n"
+                "    }\n"
+                "    return '';\n"
+                "}\n", dir), "pclsid-bad-err");
+            assertEq("PARSE-EXCEPTION", ctrl_bad.callFunction("check_err"),
+                "p_clsid premise: missing static method raises cacheable PARSE-EXCEPTION");
+        }
+
+        writeFile(dir + "/ClsidHook8988.qm",
+            "%modern\n"
+            "module ClsidHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code clsid_cb;\n");
+        writeFile(dir + "/HoldClsid8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldClsid8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { clsid_cb(); };\n"
+            "}\n"
+            "%%requires %s/ClsidHook8988.qm\n", dir));
+
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/ClsidHook8988.qm\n"
+            "int sub ok() {\n"
+            "    clsid_cb = sub () {\n"
+            "        # src_bad defines NsClsid8988::Item without static x() -> MClsid8988 fails with PARSE-EXCEPTION\n"
+            "        Program src_bad(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+            "        src_bad.parse(\""
+            "public namespace NsClsid8988 { public class Item {} }\\n"
+            "bool sub run_bad() {\\n"
+            "    Program p1(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\\n"
+            "    p1.importClass('NsClsid8988::Item', NOTHING, NOTHING, CSP_UNCHANGED, True);\\n"
+            "    p1.parse('%%try-module %s/MClsid8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n', 'p1');\\n"
+            "    return p1.callFunction('miss');\\n"
+            "}\\n\", 'src_bad');\n"
+            "        if (!src_bad.callFunction('run_bad')) { throw 'SETUP-ERR', 'expected p1 (bad Item) to miss MClsid8988'; }\n"
+            "        # src_good defines a distinct NsClsid8988::Item with static x() -> MClsid8988 must succeed\n"
+            "        Program src_good(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+            "        src_good.parse(\""
+            "public namespace NsClsid8988 { public class Item { static int x() { return 77; } } }\\n"
+            "int sub run_good() {\\n"
+            "    Program p2(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\\n"
+            "    p2.importClass('NsClsid8988::Item', NOTHING, NOTHING, CSP_UNCHANGED, True);\\n"
+            "    p2.parse('%%try-module %s/MClsid8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_clsid();\\n%%endif\\n}\\n', 'p2');\\n"
+            "    return p2.callFunction('val');\\n"
+            "}\\n\", 'src_good');\n"
+            "        if (src_good.callFunction('run_good') != 77) { throw 'CHECK-ERR', 'p2 (good Item) replayed stale MClsid8988 failure from p1'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldClsid8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir), "pclsid-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_clsid: distinct class with same name is isolated via classID");
+    }
+
 }
