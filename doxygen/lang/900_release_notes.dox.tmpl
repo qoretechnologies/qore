@@ -2025,6 +2025,12 @@
     can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED (see Destructor Methods in the C++ API
     docs; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
 
+    @par Builtin Constructors Can Give Arguments to the Constructors of Their Base Classes
+    \c QoreClass::setConstructorRunsBaseClassConstructors() and \c QoreObject::execBaseClassConstructors() (C++ API,
+    \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS) let the builtin constructor of a class run the constructors of
+    its base classes itself, with arguments that it chooses from its own (see Constructor Methods in the C++ API docs;
+    <a href="https://github.com/qoretechnologies/qore/issues/8874">issue 8874</a>).
+
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
