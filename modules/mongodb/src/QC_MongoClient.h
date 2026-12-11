@@ -49,13 +49,11 @@ DLLLOCAL QoreClass* initMongoClientClass(QoreNamespace& ns);
 class QoreMongoClient : public AbstractPrivateData {
 public:
     //! Create a MongoDB client from a URI string
+    /** @throw std::bad_alloc if memory cannot be allocated: the guards of init() free what it created, and the call of
+        the constructor raises MEMORY-ALLOCATION-ERROR (qore#7466)
+    */
     DLLLOCAL QoreMongoClient(const char* uri_string, ExceptionSink* xsink) {
-        try {
-            init(uri_string, xsink);
-        } catch (std::bad_alloc&) {
-            // the guards of init() freed what it had created
-            xsink->outOfMemory();
-        }
+        init(uri_string, xsink);
     }
 
     //! Destructor
