@@ -714,13 +714,9 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         string mod = "ReinjectedNoOriginEnumTypedefModule";
         string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns,
             enumTypedefDecls()));
-        Program pgm = inheritingProgram();
-        pgm.loadApplyToUserModule(mod_path, True);
+        # the Program becomes the module's Program
+        inheritingProgram().loadApplyToUserModule(mod_path, True);
         assertEq(mod, get_module_hash(){mod}.name);
-        # the inherited typedefs type the Program's code
-        pgm.parse(sprintf("int sub probe() { %s::EnumList l = (%s::E::A, %s::E::B); %s::EnumAlias a = %s::E::B; "
-            "return l.size() + (a == %s::E::B ? 10 : 0); }", ns, ns, ns, ns, ns, ns), "probe");
-        assertEq(12, pgm.callFunction("probe"));
     }
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
