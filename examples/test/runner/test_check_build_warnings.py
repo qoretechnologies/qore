@@ -324,18 +324,23 @@ class FetchTest(unittest.TestCase):
                     self.assertFalse(report.with_suffix(".json").exists())
 
     def test_macos_completed_failed_build(self):
-        # The logged build command emitted its exit status, so its compiler output is complete.
-        trace = ("=== Building Qore on macOS ===\n"
-                 f"-- Build files have been written to: {MACOS_SRC}/build\n"
-                 f"{MACOS_SRC}/lib/thread.cpp:9:1: warning: missing case [-Wswitch]\n"
-                 f"the build failed (exit code 2): cmake --build {MACOS_SRC}/build --parallel 4\n"
-                 "Job's log exceeded limit of 4194304 bytes.\n")
-        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
-        self.addCleanup(api.close)
-        rc, report = self.run_fetch(api)
-        self.assertEqual(cbw.WARNINGS_FOUND, rc)
-        data = json.loads(report.with_suffix(".json").read_text())
-        self.assertEqual(["lib/thread.cpp"], [w["file"] for w in data["macos-release"]])
+        # The logged build command emitted its end (ci-build-log.sh: a failed build, a build that wrote no exit status,
+        # or a build whose log file is incomplete, whose output the trace still has), so its compiler output in the
+        # trace is complete.
+        for end in ("the build failed (exit code 2)", "the build did not end normally (it wrote no exit status)",
+                    "the build log is incomplete (tee exit 1)"):
+            with self.subTest(end=end):
+                trace = ("=== Building Qore on macOS ===\n"
+                         f"-- Build files have been written to: {MACOS_SRC}/build\n"
+                         f"{MACOS_SRC}/lib/thread.cpp:9:1: warning: missing case [-Wswitch]\n"
+                         f"{end}: cmake --build {MACOS_SRC}/build --parallel 4\n"
+                         "Job's log exceeded limit of 4194304 bytes.\n")
+                api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
+                self.addCleanup(api.close)
+                rc, report = self.run_fetch(api)
+                self.assertEqual(cbw.WARNINGS_FOUND, rc, end)
+                data = json.loads(report.with_suffix(".json").read_text())
+                self.assertEqual(["lib/thread.cpp"], [w["file"] for w in data["macos-release"]], end)
 
     def test_macos_trace_reports_reused_build(self):
         api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
@@ -509,6 +514,60 @@ class CiConfigTest(unittest.TestCase):
                 self.assertIn("the build failed (exit code 7)", result.stdout, shell)
                 self.assertNotIn("not-reached", result.stdout, shell)
                 self.assertEqual("", result.stderr, shell)
+
+    def test_logged_build_status_is_not_tee_s(self):
+        # under set -e, with sh, bash and dash (no pipefail): the status of a logged build is the command's, and a tee
+        # that fails (a stand-in that copies the output to stdout but writes nothing to the log file, as GNU tee does
+        # when it cannot write the file: ENOSPC, EIO) does not end the script before the helper's message: a failed
+        # build is reported with its own status, and a build that passed fails because its log is incomplete (the
+        # warning check would read a log without its output); a build that ends without writing its status (its
+        # group subshell killed) is reported as failed, not passed and not ended silently
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-cbw-log-") as tmp:
+                log = Path(tmp) / "build.log"
+                stub = Path(tmp) / "bin"
+                stub.mkdir()
+                (stub / "tee").write_text("#!/bin/sh\ncat\nexit 1\n")
+                (stub / "tee").chmod(0o755)
+                status = Path(tmp) / "status"
+                status.mkdir()
+                env = {**os.environ, "QORE_SRC_DIR": "/src/qore", "TMPDIR": str(status)}
+                for command, rc, message in (("echo failing; exit 7", 7, "the build failed (exit code 7): sh -c"),
+                                             ("echo compiling; exit 0", 1,
+                                              "the build log is incomplete (tee exit 1): sh -c")):
+                    result = subprocess.run(
+                        [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
+                         f'qore_ci_build_logged "{log}" sh -c "{command}"; echo reached'],
+                        capture_output=True, text=True,
+                        env={**env, "PATH": str(stub) + os.pathsep + os.environ.get("PATH", "")})
+                    self.assertEqual(rc, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                    # the output is shown, the log has only its header, and the helper's message is the only one
+                    self.assertIn(command.split(";")[0].split()[1], result.stdout, shell)
+                    self.assertEqual(["qore-ci-build-log source-dir=/src/qore"], log.read_text().splitlines(), shell)
+                    self.assertIn(message, result.stdout, shell)
+                    self.assertEqual(1, sum(line.startswith("the build ") for line in result.stdout.splitlines()),
+                                     shell)
+                    self.assertNotIn("reached", result.stdout, shell)
+                    self.assertEqual([], os.listdir(status), shell)
+                # the status is never written: the group subshell of the pipe (the command's parent) is killed, which
+                # leaves the status file empty, or, after the command removed it, missing
+                for command in ("echo started; kill -9 $PPID",
+                                'echo started; ls \"$TMPDIR\"; rm -f \"$TMPDIR\"/qore-ci-build-status.*; '
+                                'kill -9 $PPID'):
+                    result = subprocess.run(
+                        [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
+                         f"qore_ci_build_logged \"{log}\" sh -c '{command}'; echo reached"],
+                        capture_output=True, text=True, env=env)
+                    self.assertEqual(255, result.returncode, f"{shell} {command}: {result.stdout}{result.stderr}")
+                    self.assertIn("started", result.stdout, shell)
+                    if "ls" in command:
+                        # the status file is in TMPDIR
+                        self.assertRegex(result.stdout, r"\nqore-ci-build-status\.\w{6}\n", shell)
+                    self.assertIn("the build did not end normally (it wrote no exit status): sh -c", result.stdout,
+                                  shell)
+                    self.assertNotIn("reached", result.stdout, shell)
+                    # the status file is removed (or was)
+                    self.assertEqual([], os.listdir(status), f"{shell} {command}")
 
     def test_job_allows_only_the_warning_exit_code(self):
         text = CI.read_text()
