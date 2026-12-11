@@ -48,7 +48,11 @@
     a sandboxed caller restricted from it; the member initializers of its classes are its code whoever creates the
     object: the restricted Program's code directly, a subclass in that Program or in another module, a module that
     does not declare the domain, or a deserialization (qore#9153).  The same shapes in a module that does not declare
-    the domain are refused.
+    the domain are refused, also where the declaring module creates the object of its class, directly or through a
+    subclass of its own, whose initializers of its own are the declaring module's code: each class's initializers are
+    its own module's code.  A call reference runs with the restrictions of the code that created it, wherever it is
+    called: the declaring module's for a reference that its code created, the restricted caller's for one that the
+    other module created.
 */
 class AOTModuleBuiltinAccessTest inherits QUnit::Test {
     private {
@@ -88,6 +92,7 @@ static_init: RWLock
         #! expected output of the member initializer routes and of the module that does not declare the domain, after
         #! the file row
         const ExpectedRouteOutput = "user_subclass: member
+user_subclass_own: member
 module_subclass: member
 module_subclass_own: " + ExternalInfoRefused + "
 copy: member
@@ -99,6 +104,13 @@ undeclared_create_other: " + ExternalInfoRefused + "
 undeclared_create_other_default_arg: " + ExternalInfoRefused + "
 undeclared_hostdef: " + ExternalInfoRefused + "
 undeclared_exprdef: " + ExternalInfoRefused + "
+decl_undeclared: " + ExternalInfoRefused + "
+decl_undeclared_sub: " + ExternalInfoRefused + "
+decl_undeclared_sub_own: " + ExternalInfoRefused + "
+call_ref_undeclared_via_decl: " + ExternalInfoRefused + "
+call_ref_undeclared: " + ExternalInfoRefused + "
+call_ref_decl: host
+call_ref_decl_via_undeclared: host
 ";
 
         #! the result of module code that reads external information for the sandboxed caller without declaring the
@@ -211,6 +223,7 @@ sandboxed untyped: INVALID-FUNCTION-ACCESS: parse options do not allow access to
         writeFile(src_dir + "/AOTBuiltinAccessMod.qm", accessModuleCode());
         writeFile(src_dir + "/AOTBuiltinAccessUndeclared.qm", accessUndeclaredModuleCode());
         writeFile(src_dir + "/AOTBuiltinAccessUser.qm", accessUserModuleCode());
+        writeFile(src_dir + "/AOTBuiltinAccessDeclUser.qm", accessDeclUserModuleCode());
         writeFile(src_dir + "/AOTBuiltinCallMod.qm", callModuleCode());
 
         addTestCase("AOT module code may use the builtins its module may use when called from a PO_LOCKDOWN Program",
@@ -365,6 +378,11 @@ public auto sub getLock() {
 
 public auto sub callIt(code c) {
     return c();
+}
+
+# a call reference that this module's code creates for its caller
+public code sub hostRef() {
+    return \\gethostname();
 }
 }
 ";
@@ -649,6 +667,50 @@ public string sub lazyExpr(hash<auto> opts = {}) {
 ";
     }
 
+    #! a module that declares the domain and creates objects of the class of the module that does not, whose
+    #! initializers are that module's code
+    private string accessDeclUserModuleCode() {
+        return "%modern
+%requires AOTBuiltinAccessUndeclared
+
+module AOTBuiltinAccessDeclUser {
+    version = \"1.0\";
+    desc = \"AOT builtin access regression module (declaring caller)\";
+    author = \"Qore\";
+    license = \"MIT\";
+    domains = \"EXTERNAL_INFO\";
+}
+
+public namespace AOTBuiltinAccessDeclUser {
+# a subclass of the other module's class: its initializers are the other module's code
+public class UndeclaredSub inherits AOTBuiltinAccessUndeclared::Holder {
+}
+
+# a subclass with an initializer of its own that is code: each class's initializers are its own module's code
+public class UndeclaredSubOwn inherits AOTBuiltinAccessUndeclared::Holder {
+    public {
+        date created = now();
+    }
+}
+
+public string sub createUndeclared() {
+    AOTBuiltinAccessUndeclared::Holder h();
+    return h.check();
+}
+
+public string sub createUndeclaredSub() {
+    UndeclaredSub h();
+    return h.check();
+}
+
+public string sub createUndeclaredSubOwn() {
+    UndeclaredSubOwn h();
+    return h.check();
+}
+}
+";
+    }
+
     #! a module whose code reads external information in the same shapes, without declaring the domain
     private string accessUndeclaredModuleCode() {
         return "%modern
@@ -687,6 +749,14 @@ public string sub hostdef(string h = gethostname()) {
 public string sub exprdef(string h = gethostname() + \"-x\") {
     return h.empty() ? \"empty\" : \"expr\";
 }
+
+public code sub hostRef() {
+    return \\gethostname();
+}
+
+public auto sub callIt(code c) {
+    return c();
+}
 }
 ";
     }
@@ -697,11 +767,13 @@ public string sub exprdef(string h = gethostname() + \"-x\") {
 %%requires AOTBuiltinAccessMod
 %%requires AOTBuiltinAccessUndeclared
 %%requires AOTBuiltinAccessUser
+%%requires AOTBuiltinAccessDeclUser
 
 Program p(PO_NEW_STYLE);
 p.loadModule(\"AOTBuiltinAccessMod\");
 p.loadModule(\"AOTBuiltinAccessUndeclared\");
 p.loadModule(\"AOTBuiltinAccessUser\");
+p.loadModule(\"AOTBuiltinAccessDeclUser\");
 p.setParseOptions(PO_LOCKDOWN);
 SandboxManager m();
 m.setFilesystemDefaultPolicy(False);
@@ -726,6 +798,8 @@ string sub static_init() { return AOTBuiltinAccessMod::StaticHolder::check(); }
 string sub file() { return AOTBuiltinAccessMod::readFile('%s'); }
 class UserHolder inherits AOTBuiltinAccessMod::Holder {}
 string sub user_subclass() { UserHolder h(); return h.check(); }
+class UserHolderOwn inherits AOTBuiltinAccessMod::Holder { public { date created = now(); } }
+string sub user_subclass_own() { UserHolderOwn h(); return h.check(); }
 string sub module_subclass() { AOTBuiltinAccessUser::OtherHolder h(); return h.check(); }
 string sub module_subclass_own() { AOTBuiltinAccessUser::OtherHolderOwn h(); return h.check(); }
 string sub copy() { AOTBuiltinAccessMod::Holder h = AOTBuiltinAccessMod::makeHolder(); return h.copy().check(); }
@@ -740,15 +814,28 @@ string sub undeclared_create_other() { return AOTBuiltinAccessUser::createUndecl
 string sub undeclared_create_other_default_arg() { return AOTBuiltinAccessUser::createUndeclaredDefaultArg(); }
 string sub undeclared_hostdef() { return AOTBuiltinAccessUndeclared::hostdef(); }
 string sub undeclared_exprdef() { return AOTBuiltinAccessUndeclared::exprdef(); }
+string sub decl_undeclared() { return AOTBuiltinAccessDeclUser::createUndeclared(); }
+string sub decl_undeclared_sub() { return AOTBuiltinAccessDeclUser::createUndeclaredSub(); }
+string sub decl_undeclared_sub_own() { return AOTBuiltinAccessDeclUser::createUndeclaredSubOwn(); }
+string sub call_ref_undeclared_via_decl() {
+    return AOTBuiltinAccessMod::callIt(AOTBuiltinAccessUndeclared::hostRef()) ? 'host' : 'empty';
+}
+string sub call_ref_undeclared() { code c = AOTBuiltinAccessUndeclared::hostRef(); return c() ? 'host' : 'empty'; }
+string sub call_ref_decl() { code c = AOTBuiltinAccessMod::hostRef(); return c() ? 'host' : 'empty'; }
+string sub call_ref_decl_via_undeclared() {
+    return AOTBuiltinAccessUndeclared::callIt(AOTBuiltinAccessMod::hostRef()) ? 'host' : 'empty';
+}
 \", \"probe\");
 
 # each function runs twice so that tiered execution runs it on more than one tier
 foreach string f in (\"body\", \"member\", \"wrapped\", \"wrapped_direct\", \"holder\", \"create\", \"create_other\",
         \"create_other_default_arg\", \"closure\", \"lazy_expr\", \"defarg\", \"hostdef\", \"exprdef\", \"hashdef\",
-        \"hash_direct\", \"static_init\", \"file\", \"user_subclass\", \"module_subclass\", \"module_subclass_own\",
-        \"copy\", \"deserialized\", \"undeclared_member\", \"undeclared_holder\", \"undeclared_create\",
-        \"undeclared_create_other\", \"undeclared_create_other_default_arg\", \"undeclared_hostdef\",
-        \"undeclared_exprdef\") {
+        \"hash_direct\", \"static_init\", \"file\", \"user_subclass\", \"user_subclass_own\", \"module_subclass\",
+        \"module_subclass_own\", \"copy\", \"deserialized\", \"undeclared_member\", \"undeclared_holder\",
+        \"undeclared_create\", \"undeclared_create_other\", \"undeclared_create_other_default_arg\",
+        \"undeclared_hostdef\", \"undeclared_exprdef\", \"decl_undeclared\", \"decl_undeclared_sub\",
+        \"decl_undeclared_sub_own\", \"call_ref_undeclared_via_decl\", \"call_ref_undeclared\",
+        \"call_ref_decl\", \"call_ref_decl_via_undeclared\") {
     *string first;
     for (int i = 0; i < 2; ++i) {
         string result;
@@ -919,6 +1006,8 @@ printf(\"%s\\n\", get_module_hash().FileLocationHandler.filename ?? \"not loaded
         compileModule(src_dir + "/AOTBuiltinAccessUndeclared.qm", qmod_dir + "/AOTBuiltinAccessUndeclared.qmod",
             src_dir);
         compileModule(src_dir + "/AOTBuiltinAccessUser.qm", qmod_dir + "/AOTBuiltinAccessUser.qmod",
+            qmod_dir + ":" + src_dir);
+        compileModule(src_dir + "/AOTBuiltinAccessDeclUser.qm", qmod_dir + "/AOTBuiltinAccessDeclUser.qmod",
             qmod_dir + ":" + src_dir);
         compileModule(src_dir + "/AOTBuiltinCallMod.qm", qmod_dir + "/AOTBuiltinCallMod.qmod", src_dir);
     }
