@@ -2233,8 +2233,46 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
         return AbstractDatabase::doCallback(opt, lsql, AbstractDatabase::AC_Add, "column", name, cname);
     }
 
+    #! Raises an error for a column name that is not valid in its encoding (qore#9006)
+    /** Such a name is the name of no column: looking it up raises \c ENCODING-CONVERSION-ERROR for a UTF-16 string with
+        a lone surrogate, and writing it into SQL raises \c INVALID-ENCODING for invalid UTF-8
+
+        @param err the error code to raise
+        @param cname the column name
+        @param op the operation, written after the table's description in the error, if any (ex: \c "add index")
+        @param obj_name the name of the object of the operation, written after it, if any; it is formatted only for
+        the error
+        @param what what the column is (ex: \c "target column")
+
+        @throw err the column name is not valid in its encoding
+    */
+    private checkColumnNameEncoding(string err, auto cname, *string op, auto obj_name, string what = "column") {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname)) {
+            throw err, sprintf("%s%s %s %s: the %s name is not valid in its encoding", getDesc(),
+                op ? sprintf(" %s %s", op, DataProvider::AbstractDataProvider::getErrorName(obj_name)) : "", what,
+                DataProvider::AbstractDataProvider::getErrorName(cname), what);
+        }
+    }
+
+    #! Raises an error for the name of an object that is not valid in its encoding (qore#9006)
+    /** Such a name cannot be looked up (a UTF-16 string with a lone surrogate raises \c ENCODING-CONVERSION-ERROR)
+        nor written into SQL (invalid UTF-8 raises \c INVALID-ENCODING)
+
+        @param err the error code to raise
+        @param what what the name is (ex: \c "index")
+        @param name the name
+
+        @throw err the name is not valid in its encoding
+    */
+    private checkObjectNameEncoding(string err, string what, string name) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(name)) {
+            throw err, sprintf("%s: the %s name is not valid in its encoding", getDesc(), what);
+        }
+    }
+
     private AbstractColumn addColumnUnlocked(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
             bool do_exec = True, bool modify_table = True) {
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns)
             columns @= new Columns();
         else if (columns.hasKey(cname))
@@ -2299,6 +2337,7 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), cname);
 
@@ -2353,6 +2392,7 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), cname);
 
@@ -2390,6 +2430,8 @@ AbstractColumn col = table.renameColumn("name", "family_name");
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", old_name);
+        checkColumnNameEncoding("COLUMN-ERROR", new_name);
         if (!columns.hasKey(old_name))
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), old_name);
 
@@ -2428,6 +2470,8 @@ string sql = table.getRenameColumnSql("name", "family_name");
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", old_name);
+        checkColumnNameEncoding("COLUMN-ERROR", new_name);
 
         if (!columns.hasKey(old_name))
             throw "COLUMN-ERROR", sprintf("rename %s column %y to %y: old column %y column does not exist", getDesc(), old_name, new_name, old_name);
@@ -2511,7 +2555,8 @@ printf("%s;\n", sql);
 
         @return an AbstractPrimaryKey object corresponding to the primary key created
 
-        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed
+        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed, or the
+        name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
@@ -2539,7 +2584,8 @@ printf("%s;\n", sql);
         @return the SQL that can be used to add a primary key to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed
+        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed, or the
+        name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
 
@@ -2572,6 +2618,7 @@ printf("%s;\n", sql);
 
     private AbstractPrimaryKey addPrimaryKeyUnlockedIntern(string pkname, softlist cols, *hash<auto> opt,
             *reference<string> sql, bool generate_sql = True) {
+        checkObjectNameEncoding("PRIMARY-KEY-ERROR", "primary key", pkname);
         getColumnsUnlocked();
         if (!manual)
             getIndexesUnlocked();
@@ -2580,18 +2627,26 @@ printf("%s;\n", sql);
         checkUniqueConstraintNameValidateOptions("PRIMARY-KEY-ERROR", pkname, getConstraintOptions(), \opt);
 
         if (!primaryKey.empty())
-            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: already has primary key %y with columns: %y", getDesc(), pkname, primaryKey.getName(), primaryKey.keys());
+            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: already has primary key %s with columns: %y",
+                getDesc(), DataProvider::AbstractDataProvider::getErrorName(pkname),
+                DataProvider::AbstractDataProvider::getErrorName(primaryKey.getName()), primaryKey.keys());
 
         if (!cols)
-            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: no column names passed to %s::addPrimaryKey()", getDesc(), pkname, self.className());
+            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: no column names passed to %s::addPrimaryKey()",
+                getDesc(), DataProvider::AbstractDataProvider::getErrorName(pkname), self.className());
 
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: %y argument passed as column name to %s::addPrimaryKey(); expecting \"string\" (value: %y)", getDesc(), pkname, v.type(), self.className(), v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: %y argument passed as column name to "
+                    "%s::addPrimaryKey(); expecting \"string\" (value: %s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(pkname), v.type(), self.className(),
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("PRIMARY-KEY-ERROR", v, "add primary key", pkname);
             if (!columns.hasKey(v))
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: table has no column named %y", getDesc(), pkname, v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: table has no column named %y", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(pkname), v);
             ch{v} = columns{v};
         }
 
@@ -2789,7 +2844,10 @@ printf("%s;\n", sql);
 
         @return an AbstractUniqueConstraint object corresponding to the unique constraint created
 
-        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns passed
+        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name, invalid options or no
+        columns were passed, or the name is not valid in its encoding
+        @throw PRIMARY-KEY-ERROR a column is not a string, is not a column of the table, or its name is not valid in
+        its encoding
         @throw OPTION-ERROR invalid or unsupported option passed
 
         @see inDb() for a method that tells if the table is already in the database or not
@@ -2815,7 +2873,10 @@ printf("%s;\n", sql);
         @return an SQL string that can be used to add a unique constraint to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns passed
+        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name, invalid options or no
+        columns were passed, or the name is not valid in its encoding
+        @throw PRIMARY-KEY-ERROR a column is not a string, is not a column of the table, or its name is not valid in
+        its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
 
@@ -2852,6 +2913,7 @@ printf("%s;\n", sql);
 
     private AbstractUniqueConstraint addUniqueConstraintUnlockedIntern(string cname, softlist cols, *hash<auto> opt,
             *reference<string> sql, bool generate_sql = True) {
+        checkObjectNameEncoding("UNIQUE-CONSTRAINT-ERROR", "unique constraint", cname);
         getColumnsUnlocked();
         if (!manual)
             getIndexesUnlocked();
@@ -2860,15 +2922,22 @@ printf("%s;\n", sql);
         checkUniqueConstraintNameValidateOptions("UNIQUE-CONSTRAINT-ERROR", cname, getConstraintOptions(), \opt);
 
         if (!cols)
-            throw "UNIQUE-CONSTRAINT-ERROR", sprintf("%s add unique constraint %y: no column names passed to %s::addUniqueConstraint()", getDesc(), cname, self.className());
+            throw "UNIQUE-CONSTRAINT-ERROR", sprintf("%s add unique constraint %s: no column names passed to "
+                "%s::addUniqueConstraint()", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname),
+                self.className());
 
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %y: %y argument passed as column name to %s::addUniqueConstraint(); expecting \"string\" (value: %y)", getDesc(), cname, v.type(), self.className(), v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %s: %y argument passed as column name to "
+                    "%s::addUniqueConstraint(); expecting \"string\" (value: %s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(cname), v.type(), self.className(),
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("PRIMARY-KEY-ERROR", v, "add unique constraint", cname);
             if (!columns.hasKey(v))
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %y: table has no column named %y", getDesc(), cname, v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %s: table has no column named %y",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname), v);
             ch{v} = columns{v};
         }
 
@@ -2910,7 +2979,8 @@ printf("%s;\n", sql);
 
         @return an AbstractIndex object corresponding to the index created
 
-        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were passed
+        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were
+        passed, or the name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
@@ -2937,7 +3007,8 @@ printf("%s;\n", sql);
         @return an SQL string that can be used to add an index to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were passed
+        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were
+        passed, or the name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
 
@@ -2980,6 +3051,7 @@ printf("%s;\n", sql);
     }
 
     private AbstractIndex addIndexUnlockedIntern(string iname, bool unique, softlist cols, *hash<auto> opt, *reference<string> sql) {
+        checkObjectNameEncoding("INDEX-ERROR", "index", iname);
         getColumnsUnlocked();
         if (inDb)
             getIndexesUnlocked();
@@ -2987,7 +3059,8 @@ printf("%s;\n", sql);
         if (!indexes)
             indexes @= new Indexes();
         else if (indexes.hasKey(iname))
-            throw "INDEX-ERROR", sprintf("%s: already has an index named %y with columns: %y", getDesc(), iname, indexes{iname}.columns.keys());
+            throw "INDEX-ERROR", sprintf("%s: already has an index named %s with columns: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(iname), indexes{iname}.columns.keys());
 
         if (!cols)
             throw "INDEX-ERROR", sprintf("%s: no column names passed to %s::addIndex()", getDesc(), self.className());
@@ -2996,7 +3069,10 @@ printf("%s;\n", sql);
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "INDEX-ERROR", sprintf("%s: %y argument passed as column name to %s::addIndex(); expecting \"string\" (value: %y)", getDesc(), v.type(), self.className(), v);
+                throw "INDEX-ERROR", sprintf("%s: %y argument passed as column name to %s::addIndex(); expecting "
+                    "\"string\" (value: %s)", getDesc(), v.type(), self.className(),
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("INDEX-ERROR", v, "add index", iname);
             # only check for column if the index is not a function index
             if (!columns.hasKey(v)) {
                 # actually the original check for /\(.*\)/ in the value is not correct.
@@ -3164,7 +3240,9 @@ printf("%s;\n", sql);
 
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
-        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or
+        options were passed, or the name, the target table's name, or the name of a column or of a target column is
+        not valid in its encoding
         @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
         application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
         that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
@@ -3197,7 +3275,9 @@ printf("%s;\n", sql);
         @return an SQL string that can be used to add a foreign constraint to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or
+        options were passed, or the name, the target table's name, or the name of a column or of a target column is
+        not valid in its encoding
         @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
         application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
         that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
@@ -3295,13 +3375,15 @@ printf("%s;\n", sql);
 
     private AbstractForeignConstraint addForeignConstraintUnlockedIntern(string cname, softlist cols, string table,
             *softlist tcols, *hash<auto> opt, *reference<string> sql, bool generate_sql = True) {
+        checkObjectNameEncoding("FOREIGN-CONSTRAINT-ERROR", "foreign constraint", cname);
+        checkObjectNameEncoding("FOREIGN-CONSTRAINT-ERROR", "target table", table);
         getColumnsUnlocked();
         # load constraints if needed, verify unique constraint name, validate/process options
         checkUniqueConstraintNameValidateOptions("FOREIGN-CONSTRAINT-ERROR", cname, getForeignConstraintOptions(), \opt);
 
         if (opt.initially_deferred && !opt.deferrable) {
-            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: foreign constraint %y: initially_deferred requires "
-                "deferrable", getDesc(), cname);
+            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: foreign constraint %s: initially_deferred requires "
+                "deferrable", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname));
         }
         if (opt.deferrable && !supportsDeferrableForeignConstraintsImpl()) {
             throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: database driver %y does not support deferrable foreign "
@@ -3315,7 +3397,10 @@ printf("%s;\n", sql);
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y: %y argument passed as column name to %s::addForeignConstraint(); expecting \"string\" (value: %y)", getDesc(), v.type(), self.className(), v);
+                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y: %y argument passed as column name to "
+                    "%s::addForeignConstraint(); expecting \"string\" (value: %s)", getDesc(), v.type(),
+                    self.className(), DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("FOREIGN-CONSTRAINT-ERROR", v, "add foreign constraint", cname);
             if (!columns.hasKey(v))
                 throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y: has no column named %y", getDesc(), v);
             ch{v} = columns{v};
@@ -3330,7 +3415,10 @@ printf("%s;\n", sql);
         while (tcols) {
             auto v = shift tcols;
             if (v.typeCode() != NT_STRING)
-                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y target %y: %y argument passed as target column name to %s::addForeignConstraint(); expecting \"string\" (value: %y)", getDesc(), table, v.type(), self.className(), v);
+                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y target %y: %y argument passed as target column name to "
+                    "%s::addForeignConstraint(); expecting \"string\" (value: %s)", getDesc(), table, v.type(),
+                    self.className(), DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("FOREIGN-CONSTRAINT-ERROR", v, "add foreign constraint", cname, "target column");
             if (!targ_cols.hasKey(v))
                 throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y target %y: target table has no column named %y", getDesc(), table, v);
             tch{v} = targ_cols{v};
@@ -4122,6 +4210,7 @@ table.dropColumn("notes_2");
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: no such column (valid columns: %y)", getDesc(), cname,
                 columns.keys());
@@ -4167,6 +4256,7 @@ string sql = table.getDropColumnSql("notes_2");
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: no such column (valid columns: %y)", getDesc(), cname, columns.keys());
 

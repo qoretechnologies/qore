@@ -295,7 +295,13 @@ module SqlUtil {
     - the errors of a select with unknown set-operation or \c recursive keys, of an unknown omission option, and of
       a column's name or native or qore type describe a name that is not valid in its encoding instead of giving its
       invalid bytes (an omission option or a column type in UTF-16 raised \c ENCODING-CONVERSION-ERROR); a column's
-      native type that is not valid in its encoding raises \c COLUMN-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      native type that is not valid in its encoding raises \c COLUMN-ERROR, and a name that is not valid in its
+      encoding of a column, of a key, constraint or index, or of a foreign constraint's target table or column, given
+      to a method that adds, modifies, renames or drops a column or adds a key, a constraint or an index raises the
+      error that the method documents for it (\c PRIMARY-KEY-ERROR for the columns of a unique constraint); a UTF-16
+      name raised \c ENCODING-CONVERSION-ERROR, an invalid UTF-8 name raised \c INVALID-ENCODING on SQLite, and an
+      index column in invalid UTF-8 was written into the SQL unchanged on PostgreSQL;
+      the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
