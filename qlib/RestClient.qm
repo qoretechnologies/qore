@@ -3083,8 +3083,10 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             } else if (opts.oauth2_pkce === False || (opts.oauth2_pkce == "0")) {
                 oauth2_pkce = "none";
             } else {
-                # a value that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
-                if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
+                # a value that is not a string is not looked up (a list would be a slice), nor is a value that is
+                # not valid in its encoding, which would raise for a UTF-16 string
+                if (opts.oauth2_pkce.typeCode() != NT_STRING
+                        || DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
                         || !PkceValueSet{opts.oauth2_pkce}) {
                     throw "RESTCLIENT-ERROR", sprintf("Invalid 'oauth2_pkce' option value %s; valid values: %y",
                         DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce), keys PkceValueSet);

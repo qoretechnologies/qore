@@ -84,6 +84,10 @@ class RestClientOptionInvalidEncodingTest inherits QUnit::Test {
             checkException("RESTCLIENT-ERROR", "oauth2_pkce " + e, getError(sub () {
                 new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": str}, True);
             }), "^Invalid 'oauth2_pkce' option value " + Desc + "; valid values: ");
+            # a list was taken as a slice of the values, which raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+            checkException("RESTCLIENT-ERROR", "oauth2_pkce list " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": (str,)}, True);
+            }), "^Invalid 'oauth2_pkce' option value a list that holds " + Desc + "; valid values: ");
             checkException("RESTCLIENT-ERROR", "custom token options " + e, getError(sub () {
                 new RestClient::RestClient({"url": "http://127.0.0.1:1", "custom_token_location": str}, True);
             }), "^Custom token options are not all set; all of must be set; have options: a hash that holds " + Desc
@@ -104,6 +108,10 @@ class RestClientOptionInvalidEncodingTest inherits QUnit::Test {
         checkException("RESTCLIENT-ERROR", "oauth2_pkce valid", getError(sub () {
             new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": "zz"}, True);
         }), "^Invalid 'oauth2_pkce' option value \"zz\"; valid values: ");
+        # a list of valid values is not a value
+        checkException("RESTCLIENT-ERROR", "oauth2_pkce list valid", getError(sub () {
+            new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": ("plain",)}, True);
+        }), "^Invalid 'oauth2_pkce' option value \\[\"plain\"\\]; valid values: ");
         assertEq("RestClient", new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": "plain"},
             True).className());
         checkException("OAUTH2-SEALED-ERROR", "sealed grant type valid", getError(sub () {
