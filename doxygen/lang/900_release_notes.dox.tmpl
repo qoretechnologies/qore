@@ -134,6 +134,18 @@
     - @ref <string>::splitRegex() "<string>::splitRegex()" splits also at a non-empty separator that starts where
       an empty one matches; \c TextWrap::dedent() and the \c SqlUtil modules return different results as described
       in their release notes
+    - a global substitution with a pattern that can match an empty string replaces the empty matches as Perl's
+      \c s///g does instead of raising \c REGEX-SUBST-ERROR: <tt>regex_subst("aab", "x*", "-", RE_Global)</tt>
+      gives <tt>"-a-a-b-"</tt>, and <tt>regex_subst("", "^", "x")</tt> gives \c "x" instead of \c "" (see
+      @ref qore_regex_global_matches)
+    - a global substitution also replaces the empty match at the end of the subject after a non-empty match that
+      ends there: <tt>"foo  " =~ s/\s*$/!/g</tt> gives \c "foo!!" instead of \c "foo!"; use <tt>s/\s+$/!/</tt> to
+      replace trailing whitespace once
+    - after an empty match, a pattern with \c \\G finds no match one character further on, as in Perl:
+      <tt>"aab" =~ x/\G(a?)/g</tt> gives <tt>("a", "a", "")</tt>
+    - with PCRE2 before 10.38, a match that \c \\K in a lookaround assertion makes start after its end or before the
+      position at which the search found it raises a \c REGEX-ERROR exception in the functions and operators that
+      give or replace matches, as PCRE2 10.38 and later refuse such a pattern when it is compiled
     @endparblock
 
     @par Multiplying the Result of a Function Named deprecated
