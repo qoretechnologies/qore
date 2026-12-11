@@ -94,11 +94,14 @@ printf("%Y\n", ans.body);
       is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
     - the URL of the account that the login response gives is another origin than the URL of the client unless it is
       on its origin: its requests are verified with the trust options of the client, without its verification
-      opt-out and its pin, a client with a client certificate refuses it (\c REST-ORIGIN-TLS-ERROR), and the account
-      is not given as an option to update when the TLS options of the client apply only to its origin; the URL of the
-      account of the \c account_id option is the URL of the client; a connection or option set saved before with the
-      account's URL as its \c url keeps it as its configured origin: save it again or give the login URL to get this
-      behaviour; the account ID, of the \c account_id option or of the login response, is checked
+      opt-out and its pin, also those set with the TLS methods after the client was pointed at the account, and a
+      client with a client certificate refuses it (\c REST-ORIGIN-TLS-ERROR); behaviour change: the account of
+      another origin is no longer given as the \c account_id or \c url option to update, but as the new
+      \c login_account_id option, whose URL is another origin, as an opt-out added to the options later would apply
+      to it; the URL of the account of the \c account_id option is the URL of the client; a connection or option set
+      saved before with the account as its \c account_id or its URL as its \c url keeps it as its configured origin:
+      remove them to get this behaviour; the account ID, of the \c account_id option or of the login response, is
+      checked
       (@ref NetSuiteRestClient::NetSuiteRestClientBase::checkAccountId() "checkAccountId()") before it is put into a
       host name, and an invalid one is refused before any request is made with it (\c NETSUITE-ACCOUNT-ID-ERROR)
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
@@ -241,6 +244,10 @@ NetSuiteRestClient rest(opts);
             : RestClient(NetSuiteRestClient::getClientOptions(opts), True) {
         if (opts.account_id.val()) {
             account_id = opts.account_id;
+        } else if (opts.login_account_id.val()) {
+            # the account that a login response gave, saved as such: its URL is another origin than the URL of the
+            # client (qore#9124)
+            useLoginAccount(opts.login_account_id);
         }
         if (!do_not_connect) {
             if (!token || !account_id) {
@@ -268,6 +275,34 @@ NetSuiteRestClient rest(opts);
         return NetSuiteRestClientBase::getAccountTemplateUrl(DefaultUrl, account_id);
     }
 
+    #! Points the client at the account that a login response gave it, from the \c login_account_id option
+    /** The URL of the account is another origin than the URL of the client unless it is on its origin (see
+        @ref RestClient::RestClient::setServerGivenURL() "RestClient::setServerGivenURL()"); the OAuth2 URLs of the
+        client that are \c "auto" are those of the account (qore#9124)
+
+        @param id the account ID
+
+        @throw NETSUITE-ACCOUNT-ID-ERROR the account ID is invalid; see @ref checkAccountId()
+        @throw REST-ORIGIN-TLS-ERROR the URL of the account is on another origin than the URL of the client, which has
+        a client certificate
+
+        @since %NetSuiteRestClient 1.1
+    */
+    private useLoginAccount(auto id) {
+        NetSuiteRestClientBase::checkAccountId(id);
+        setServerGivenURL(getAccountUrl(id.toString()));
+        account_id = id;
+        if (oauth2_auth_url == "auto") {
+            oauth2_auth_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultAuthUrl, account_id, ".app");
+        }
+        if (oauth2_token_url == "auto") {
+            oauth2_token_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultTokenUrl, account_id);
+        }
+        if (oauth2_logout_url == "auto") {
+            oauth2_logout_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultLogoutUrl, account_id);
+        }
+    }
+
     #! Checks if a login is necessary; if so, then the login is performed
     private checkLogin(*reference<hash<auto>> info) {
         if (oauth2_grant_type && (!token || !account_id)) {
@@ -280,7 +315,7 @@ NetSuiteRestClient rest(opts);
     */
     private setOAuth2LoginInfo(hash<auto> h) {
         RestClient::setOAuth2LoginInfo(h);
-        if (h.company != account_id) {
+        if (exists h.company && h.company != account_id) {
             # the account ID, which the login response gives, is checked before it is put into any host (qore#9124)
             NetSuiteRestClientBase::checkAccountId(h.company);
             # the URL of the account that the login response gave is another origin than the URL of the client
@@ -322,15 +357,18 @@ NetSuiteRestClient rest(opts);
         if (h.company) {
             # the account ID, which the login response gives, is checked before it is put into any host (qore#9124)
             NetSuiteRestClientBase::checkAccountId(h.company);
-            # the account, which the login response gives, is not given as an option of the client if the client
-            # does not use its TLS settings for its URL: a client made from the options would take its URL for the
-            # origin of its settings (qore#9124)
-            bool other_origin = hasOriginBoundTls(getAccountUrl(h.company.toString()));
+            # the account, which the login response gives, is given as the account_id option of the client only on
+            # the origin of the client's URL: a client made from the options would take its URL for its configured
+            # origin, to which an opt-out added to the options later would apply; it is given as login_account_id,
+            # whose URL is another origin (qore#9124)
+            bool other_origin = isOtherOrigin(getAccountUrl(h.company.toString()));
             if (h.company != account_id) {
                 # the account is set only when the client is pointed at it (qore#9124)
                 setServerGivenURL(getAccountUrl(h.company.toString()));
                 account_id = h.company;
-                if (!other_origin) {
+                if (other_origin) {
+                    new_opts.login_account_id = account_id;
+                } else {
                     new_opts.account_id = account_id;
                 }
             }
@@ -397,6 +435,15 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
                     "short_desc": "The NetSuite account ID or company ID",
                     "type": "string",
                     "desc": "The NetSuite account ID or company ID; if not provided, its value is auto-determined",
+                },
+                "login_account_id": <ConnectionOptionInfo>{
+                    "display_name": "NetSuite login account ID",
+                    "short_desc": "The NetSuite account ID that a login response gave",
+                    "type": "string",
+                    "desc": "The NetSuite account ID that a login response gave (set automatically after a login); "
+                        "the URL of the account is another origin than the URL of the connection: the TLS options "
+                        "of the connection that apply only to its origin (a verification opt-out, a pinned "
+                        "certificate) are not used for it; ignored with `account_id`",
                 },
                 "oauth2_auth_url": connection_option_override(
                     RestConnection::ConnectionScheme.options.oauth2_auth_url, {

@@ -158,17 +158,19 @@ rc.bulkJobClose(h.id);
       @ref SalesforceRestClient::SalesforceRestClientIo::getApiClient() "SalesforceRestClientIo::getApiClient()",
       are verified with the trust options of the client, without its verification opt-out and its pin, and a client
       with a client certificate refuses it (\c REST-ORIGIN-TLS-ERROR); the token requests to the login server keep the
-      settings of its origin, and the instance URL is not given as the URL of the client or connection to update
-      when its TLS options apply only to its origin; options without a \c url, with a token and an \c instance_url,
-      and with such TLS options, give the client the login URL, and the instance is reached as another origin; the
+      settings of its origin, also those set with the TLS methods after the client was pointed at the instance;
+      behaviour change: the instance URL of another origin is no longer given as the \c url of the client or
+      connection to update (it is kept in \c instance_url), as an opt-out added to the options later would apply to
+      it; options without a \c url, with a token and an \c instance_url, give the client the login URL, and the
+      instance is reached as another origin; the
       bulk API URL is derived from the path of the URL only (@ref SalesforceRestClient::SalesforceRestClient::getBulkUrl()
       "getBulkUrl()"); @ref SalesforceRestClient::SalesforceRestPingPollOperation "SalesforceRestPingPollOperation"
       points its client at the instance with the new
       @ref SalesforceRestClient::SalesforceRestClient::useInstanceUrl() "useInstanceUrl()"; a connection or option
       set saved before with the instance URL as its \c url keeps it as its
-      configured origin: save it again or give the login URL as its \c url to get this behaviour; a
-      @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo" without a \c url and with such TLS
-      options makes its request of the API versions (\c /services/data) to the login host
+      configured origin: give the login URL as its \c url to get this behaviour; a
+      @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo" without a \c url makes its request
+      of the API versions (\c /services/data) to the login host
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - errors and debug messages give the instance URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -520,24 +522,13 @@ public class SalesforceRestClientBase {
             "oauth2_client_id": opts.oauth2_client_id,
             "oauth2_client_secret": opts.oauth2_client_secret,
         } + Defaults + opts + {
-            # The target URL is resolved last so that the whole rule is visible in one place, in
-            # precedence order: an explicitly-supplied URL always wins; failing that, a client
-            # that already holds a token targets the org's own instance rather than the login
-            # host; failing that, the login host, which is where the OAuth2 flow starts.
-            #
-            # The instance-URL step is a *default*, not an override: it exists so that
-            # SalesforceRestClient({"token": ..., "instance_url": ...}) with no "url" reaches the
-            # org instead of the login host.  It used to be written as an unconditional
-            # assignment to opts.url before this merge, which silently discarded any URL the
-            # caller did supply -- and made it impossible to build a client that carries the org
-            # identity while targeting a different URL, which is what retargeting via
-            # AbstractRestClient::copyWithUrl() requires.
-            #
-            # The instance URL is given by the login server: options whose TLS settings apply only to their own origin
-            # keep the login host as the URL of the client, and the client is pointed at the instance as at a URL that
-            # a server gives it (setApi(); qore#9124)
-            "url": opts.url ?? (opts.token && !RestClient::rest_tls_options_bound_to_origin(opts)
-                ? opts.instance_url : NOTHING) ?? opts.oauth2_auth_url ?? Defaults.oauth2_auth_url,
+            # The target URL is resolved last: an explicitly-supplied URL always wins (so that a client that carries
+            # the org identity can target another URL, as AbstractRestClient::copyWithUrl() requires); failing that,
+            # the login host, which is where the OAuth2 flow starts.  The instance URL is given by the login server:
+            # options without a URL keep the login host as the URL of the client, whatever their TLS options, which
+            # can be changed later, and a client with a token and an instance_url is pointed at the instance as at a
+            # URL that a server gives it (setApi(); qore#9124)
+            "url": opts.url ?? opts.oauth2_auth_url ?? Defaults.oauth2_auth_url,
             "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers,
                 "X-SFDC-Session"),
         };
@@ -1416,9 +1407,10 @@ sfrest.logout();
                 new_opts.id_service_url = h.id;
                 id_service_url = h.id;
             }
-            # the instance URL is not given as the URL of the client if the client does not use its TLS settings
-            # for it: a client made from the options would take it for the origin of its settings (qore#9124)
-            if (h.instance_url != getURL() && !hasOriginBoundTls(h.instance_url)) {
+            # the instance URL is given as the URL of the client only on the origin of the client's URL: a client
+            # made from the options would take it for its configured origin, to which an opt-out added to the
+            # options later would apply; the instance_url option keeps it (qore#9124)
+            if (h.instance_url != getURL() && !isOtherOrigin(h.instance_url)) {
                 new_opts.url = h.instance_url;
                 # use sfrest:// as scheme
                 new_opts.url =~ s/^https:/sfrests:/;
@@ -1694,11 +1686,10 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
             if (resp.id != real_opts.id_service_url) {
                 new_opts.id_service_url = resp.id;
             }
-            # the instance URL, which the login response gives, is not given as the URL of the connection if it is
-            # on another origin and the TLS options of the connection apply only to its origin: a client of the
-            # connection would take it for the origin of its TLS options (qore#9124)
-            if (resp.instance_url != real_opts.url && (!rest_tls_options_bound_to_origin(real_opts)
-                    || isSameOriginUrl(real_url, resp.instance_url))) {
+            # the instance URL, which the login response gives, is given as the URL of the connection only on the
+            # origin of the connection's URL: a client of the connection would take it for its configured origin, to
+            # which an opt-out added to the options later would apply; the instance_url option keeps it (qore#9124)
+            if (resp.instance_url != real_opts.url && isSameOriginUrl(real_url, resp.instance_url)) {
                 new_opts.url = resp.instance_url;
                 # use sfrest:// as scheme
                 new_opts.url =~ s/^https:/sfrests:/;

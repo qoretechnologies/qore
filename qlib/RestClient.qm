@@ -286,7 +286,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     \c Tolerant mode for a client with such settings, and the requests of the client to its own origin keep its
     settings (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).  While the client is on
     such an origin, its TLS methods (\c acceptAllCertificates(), \c setSslVerifyMode(), \c resetSslVerifyMode(),
-    \c setSslPinnedCertificate()) change the settings of its configured origin, which apply when it returns there,
+    \c setSslPinnedCertificate()) change the settings of its configured origin, which apply when it returns there
+    (also for a client that had no such setting when it was pointed there: it stays on the process-wide mode),
     and \c setCertificate(), \c setPrivateKey() and \c setCertificateAndPrivateKey() raise
     \c REST-ORIGIN-TLS-ERROR.  A non-blocking token request to
     the configured origin from such an origin is made with a client of its own with the settings of the configured
@@ -6215,8 +6216,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         the settings of that origin, and a copy for the origin that the server gave (copyWithUrl()) has the TLS
         options of copyForOtherOrigin().
 
-        A client without a verification opt-out, a pin or a client certificate is pointed at the URL as with
-        @ref setURL(): it follows its own verification setting or the process-wide TLS verification mode.
+        The origin of every such URL is recorded, also for a client without a verification opt-out, a pin or a
+        client certificate, which follows its own verification setting or the process-wide TLS verification mode on
+        it: a verification opt-out or a pin set later with the TLS methods of the client applies to its configured
+        origin only.
 
         A URL that the user gives for the client (the \c url option, @ref setURL()) is its own origin.
 
@@ -6239,7 +6242,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_exit if (lck) {
             origin_tls_lock.unlock();
         }
-        if (hasOriginBoundTls(url)) {
+        # every URL of another origin than the configured origin is recorded, whatever the TLS settings of the client
+        # now: settings made with the TLS methods later apply to the configured origin only (qore#9124)
+        if (!isConfiguredOrigin(url)) {
             # also checked for an origin already recorded: a client certificate set with a method after it was
             # recorded is not presented to it either
             if (hasOriginBoundClientCertificate()) {
@@ -6253,36 +6258,32 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         setURL(url);
     }
 
-    #! Returns @ref True if a URL that a server gives the client is another origin than its configured origin, and the client has TLS settings for its configured origin only
-    /** A URL on another origin than the configured origin of the client (the origin of its \c url option) is reached
-        without the TLS settings of the client that apply only to that origin (see @ref setServerGivenURL()): a
-        verification opt-out or a pin (as options or set with the methods of @ref Qore::HTTPClient "HTTPClient"), or a
-        client certificate (not part of the TLS credentials of a connection).  A client that gives such a URL as an
-        option to update after a login (see @ref getUpdateOptionsAfterLogin()) does not give it as its \c url option,
-        as a client made from the updated options would take it for its configured origin (qore#9124).
+    #! Returns @ref True if a URL that a server gives the client is on another origin than its configured origin
+    /** The configured origin of the client is the origin of its \c url option.  A URL on another origin that a server
+        gives the client (ex: in a login response) is reached without the TLS settings of the client that apply only to
+        its configured origin (see @ref setServerGivenURL()), whatever its settings when the URL is given, as they can
+        be changed later: a client does not give such a URL as its \c url option to update after a login (see
+        @ref getUpdateOptionsAfterLogin()), as a client made from the updated options would take it for its configured
+        origin, to which an opt-out added to the options later would apply (qore#9124).
 
         @param url the URL that a server gave the client
 
+        @return @ref True if the URL is not on the origin of the \c url option of the client, or if either URL cannot
+        be compared
+
         @since %RestClient 2.7
     */
-    private bool hasOriginBoundTls(string url) {
-        if (isServerGivenOrigin(url)) {
+    private bool isOtherOrigin(string url) {
+        *string conf = saved_opts.url;
+        if (!conf.val()) {
             return True;
         }
-        if (*string conf = saved_opts.url) {
-            try {
-                if (HttpRedirectFollower::isSameOrigin(conf, url)) {
-                    return False;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                # a URL that cannot be compared is another origin
-            }
+        try {
+            return !HttpRedirectFollower::isSameOrigin(conf, url);
+        } catch (hash<ExceptionInfo> ex) {
+            # a URL that cannot be compared is another origin
         }
-        # the settings of the configured origin, also while the client is on an origin that a server gave it
-        if (configured_origin_tls) {
-            return configured_origin_tls.bound;
-        }
-        return hasOriginBoundTlsSettings();
+        return True;
     }
 
     #! Returns @ref True if the client has TLS settings that apply only to its configured origin
@@ -6300,6 +6301,33 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return !connection_tls_credentials
             && (exists saved_opts.ssl_cert_path || exists saved_opts.ssl_cert_data
                 || exists HTTPClient::getHttpConfig().ssl_cert_data);
+    }
+
+    #! Returns @ref True if the URL is on the configured origin of the client
+    /** The configured origin is the origin of the \c url option of the client, or without it, of the current URL of the
+        client when that is not on an origin that a server gave it; an origin that a server gave the client and a URL
+        that cannot be compared are not the configured origin (qore#9124)
+    */
+    private:internal bool isConfiguredOrigin(string url) {
+        if (isServerGivenOrigin(url)) {
+            return False;
+        }
+        *string conf = saved_opts.url;
+        if (!conf.val()) {
+            *string cur = HTTPClient::getURL();
+            if (cur.val() && !isServerGivenOrigin(cur)) {
+                conf = cur;
+            }
+        }
+        if (!conf.val()) {
+            return False;
+        }
+        try {
+            return HttpRedirectFollower::isSameOrigin(conf, url);
+        } catch (hash<ExceptionInfo> ex) {
+            # a URL that cannot be compared is another origin
+        }
+        return False;
     }
 
     #! Returns @ref True if the URL is on an origin that a server gave the client (see @ref setServerGivenURL())
@@ -6326,8 +6354,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private:internal useServerGivenOriginTls() {
         if (exists configured_origin_tls) {
-            # already on such an origin: its server is verified (an origin is recorded only for a client with
-            # verification settings)
+            # already on such an origin: a client without verification settings for its configured origin stays on
+            # the process-wide mode (the TLS methods change the saved settings, not those of the client, while it is
+            # on such an origin); any other is verified
+            if (!configured_origin_tls.accept_all && !configured_origin_tls.pin
+                && !exists configured_origin_tls.verify_mode && !HTTPClient::getAcceptAllCertificates()
+                && !HTTPClient::getSslPinnedCertificate() && !HTTPClient::isSslVerifyModeSet()) {
+                return;
+            }
             if (HTTPClient::getAcceptAllCertificates()) {
                 HTTPClient::acceptAllCertificates(False);
             }
@@ -6422,6 +6456,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (exists configured_origin_tls) {
             configured_origin_tls.accept_all = accept_all;
             updateConfiguredOriginBound();
+            # the client is verified on the origin that a server gave it once its configured origin has a setting
+            useServerGivenOriginTls();
             return;
         }
         HTTPClient::acceptAllCertificates(accept_all);
@@ -6456,6 +6492,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
             configured_origin_tls.verify_mode = mode;
             updateConfiguredOriginBound();
+            # the client is verified on the origin that a server gave it once its configured origin has a setting
+            useServerGivenOriginTls();
             return;
         }
         HTTPClient::setSslVerifyMode(mode);
@@ -6480,6 +6518,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (exists configured_origin_tls) {
             remove configured_origin_tls.verify_mode;
             updateConfiguredOriginBound();
+            # the client is verified on the origin that a server gave it once its configured origin has a setting
+            useServerGivenOriginTls();
             return;
         }
         HTTPClient::resetSslVerifyMode();
@@ -6507,6 +6547,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (exists configured_origin_tls) {
             configured_origin_tls.pin = cert;
             updateConfiguredOriginBound();
+            # the client is verified on the origin that a server gave it once its configured origin has a setting
+            useServerGivenOriginTls();
             return;
         }
         HTTPClient::setSslPinnedCertificate(cert);

@@ -138,6 +138,8 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
         addTestCase("the client certificate is not presented to the instance by the API client of the Io client",
             \ioClientCertTest());
         addTestCase("the polling ping operation verifies an instance of another origin", \pollTest());
+        addTestCase("an opt-out set after the client was pointed at the instance without settings applies to the "
+            "login server only", \laterOptOutTest());
         set_return_value(main());
     }
 
@@ -305,8 +307,8 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
             rc.login();
             assertEq(regex_subst(login.url, "^https:", "sfrests:"), updated.url, v.what + ": same origin");
         }
-        # a client without TLS settings that apply only to its origin gives the instance URL as before; it trusts the
-        # CAs of both servers
+        # a client without TLS settings that apply only to its origin does not give the instance URL either, as an
+        # opt-out added to the options later would apply to it; it trusts the CAs of both servers
         login_handler.instance_url = inst.url;
         {
             *hash<auto> updated;
@@ -315,7 +317,8 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
                 "update_options": sub (hash<auto> h) { updated += h; },
             });
             rc.login();
-            assertEq(regex_subst(inst.url, "^https:", "sfrests:"), updated.url, "without settings");
+            assertEq(inst.url, updated.instance_url, "without settings");
+            assertFalse(updated.hasKey("url"), "without settings: the instance URL is not the URL of the client");
             assertEq(True, rc.get("sobjects").body.ok, "without settings");
         }
     }
@@ -340,9 +343,11 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
             assertFalse(rv.hasKey("url"), sprintf("%y: the instance URL is not the URL of the connection",
                 keys opts));
         }
+        # nor for a connection without TLS options, as an opt-out added to its options later would apply to it
         SalesforceRestConnection conn("sf", "sf", login.url, {}, base);
         hash<auto> rv = conn.processOAuth2TokenResponse(resp);
-        assertEq(regex_subst(inst.url, "^https:", "sfrests:"), rv.url, "without TLS options");
+        assertEq(inst.url, rv.instance_url, "without TLS options");
+        assertFalse(rv.hasKey("url"), "without TLS options: the instance URL is not the URL of the connection");
     }
 
     #! a client certificate, which a client cannot remove, applies only to the origin of the client: the client does
@@ -574,7 +579,7 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
             rc.setVerifyApi();
             refused(sub () { rc.get("sobjects"); }, v.what);
         }
-        # options without TLS settings target the instance as before
+        # options without TLS settings keep the login host too, and the instance is reached as another origin
         SalesforceRestClient rc({
             "oauth2_auth_url": login.url,
             "oauth2_token_url": login.url + "/token",
@@ -584,7 +589,7 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
             "token": "tok",
             "instance_url": inst.url,
         }, True);
-        assertEq(inst.url, rc.getURL(), "without TLS settings");
+        assertEq(login.url, rc.getURL(), "without TLS settings");
     }
 
     ioTest() {
@@ -630,6 +635,37 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
         }
     }
 
+    #! a client without TLS settings for its login server is pointed at the instance; a verification opt-out set
+    #! with the TLS methods after it applies to the login server only, not to the instance, also after a new login
+    laterOptOutTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        # the client trusts the login server only: the instance is reached only without verification
+        SalesforceRestClient rc = makeClient({}, {
+            "ssl_ca_file": login.pki.ca_file,
+            "token": "tok",
+            "instance_url": inst.url,
+            "id_service_url": login.url + "/id/org/user",
+        });
+        rc.processApis(Apis);
+        rc.setVerifyApi();
+        assertEq(inst.url + "/services/data/v60.0", rc.getURL(), "premise");
+        rc.acceptAllCertificates(True);
+        rc.setSslVerifyMode(SSL_VERIFY_NONE);
+        refused(sub () { rc.get("sobjects"); }, "opt-out set on the instance");
+        # the settings are those of the login server, and its token requests are made with them
+        rc.setURL(login.url);
+        assertTrue(rc.getAcceptAllCertificates(), "on the login server");
+        assertEq(SSL_VERIFY_NONE, rc.getSslVerifyMode(), "on the login server");
+        # the opt-out does not move to the instance at a new login
+        rc.login();
+        refused(sub () { rc.get("sobjects"); }, "after a new login");
+        # a client without settings whose opt-out is set on the login server before it is pointed at the instance
+        SalesforceRestClient rc2 = makeClient({}, {"ssl_ca_file": login.pki.ca_file});
+        rc2.acceptAllCertificates(True);
+        refused(\rc2.login(), "opt-out set before the login");
+    }
+
     #! the options of a connection whose clients log in with client credentials at the login server
     private hash<auto> connectionBase() {
         return {
@@ -662,25 +698,29 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
         foreach hash<auto> opts in (({"ssl_verify_cert": False}, {"ssl_pinned_cert": login.pki.localhost_cert})) {
             string what = sprintf("%y", keys opts);
             hash<auto> conf = connectionBase() + opts;
-            # the options updated by a client of the connection, which trusts the instance with its CA file, and with
-            # the token response of the authorization code flow, which does not reach the instance
+            # the options updated by a client of the connection, which trusts both servers with its CA file, and with
+            # the token response of the authorization code flow, which does not reach the instance; also by a
+            # connection without the TLS settings, which are added to the options before they are loaded again
             list<hash<auto>> updates = ();
-            {
-                *hash<auto> updated;
-                SalesforceRestConnection conn("sf", "sf", login.url, {}, conf + {"ssl_ca_file": inst.pki.ca_file});
-                conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
-                SalesforceRestClient rc = conn.get();
-                assertEq(True, rc.get("sobjects").body.ok, what + ": premise");
-                assertEq(inst.url, updated.instance_url, what + ": premise: the options were updated");
-                push updates, updated;
-            }
-            {
-                *hash<auto> updated;
-                SalesforceRestConnection conn("sf", "sf", login.url, {}, conf);
-                conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
-                conn.processOAuth2TokenResponse(resp);
-                assertEq(inst.url, updated.instance_url, what + ": premise: the options were updated");
-                push updates, updated;
+            foreach hash<auto> uconf in ((conf, connectionBase())) {
+                {
+                    *hash<auto> updated;
+                    SalesforceRestConnection conn("sf", "sf", login.url, {},
+                        uconf + {"ssl_ca_file": both_ca_file});
+                    conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
+                    SalesforceRestClient rc = conn.get();
+                    assertEq(True, rc.get("sobjects").body.ok, what + ": premise");
+                    assertEq(inst.url, updated.instance_url, what + ": premise: the options were updated");
+                    push updates, updated;
+                }
+                {
+                    *hash<auto> updated;
+                    SalesforceRestConnection conn("sf", "sf", login.url, {}, uconf);
+                    conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
+                    conn.processOAuth2TokenResponse(resp);
+                    assertEq(inst.url, updated.instance_url, what + ": premise: the options were updated");
+                    push updates, updated;
+                }
             }
             foreach hash<auto> updated in (updates) {
                 string w = sprintf("%s: update %d", what, $#);

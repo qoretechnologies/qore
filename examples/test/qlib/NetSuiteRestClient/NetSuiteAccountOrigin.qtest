@@ -68,10 +68,13 @@ class AccountHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! The URL of the account server for the clients whose account is set in their constructor
+our string AccountBase;
+
 #! A NetSuite client whose accounts are on the account server of the test
 class TestNetSuiteRestClient inherits NetSuiteRestClient {
     private {
-        string account_base;
+        *string account_base;
     }
 
     constructor(hash<auto> opts, string account_base) : NetSuiteRestClient(opts, True) {
@@ -79,7 +82,13 @@ class TestNetSuiteRestClient inherits NetSuiteRestClient {
     }
 
     private string getAccountUrl(string account_id) {
-        return account_base + "/services/rest/record";
+        # the constructor of the base class sets the account of the login_account_id option before this class's
+        return (account_base ?? AccountBase) + "/services/rest/record";
+    }
+
+    #! processes a token response as a login does
+    setLoginInfo(hash<auto> h) {
+        setOAuth2LoginInfo(h);
     }
 
     #! makes a blocking token request
@@ -109,6 +118,10 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
         addTestCase("a token endpoint of the login server given as a URL keeps its settings", \absTokenUrlTest());
         addTestCase("a client certificate is not presented to an account of another origin", \clientCertTest());
         addTestCase("an invalid account ID is refused before any request", \invalidAccountTest());
+        addTestCase("an opt-out set after the client was pointed at the account without settings applies to the "
+            "login server only", \laterOptOutTest());
+        addTestCase("options updated without settings and loaded again with an opt-out keep the account as another "
+            "origin", \reloadTest());
         set_return_value(main());
     }
 
@@ -314,6 +327,69 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
             });
             assertEq(True, rc.get("v1/vendor").body.ok, v.what);
             assertEq("acct", updated.account_id, v.what + ": same origin");
+        }
+    }
+
+    #! a client without TLS settings for its login server is pointed at the account; a verification opt-out set with
+    #! the TLS methods after it applies to the login server only
+    laterOptOutTest() {
+        checkPki();
+        # the client trusts the login server only: the account is reached only without verification
+        TestNetSuiteRestClient rc = makeClient({}, acct.url, {"ssl_ca_file": login.pki.ca_file});
+        rc.relogin();
+        assertEq(acct.url, rc.getURL().substr(0, acct.url.length()), "premise");
+        rc.acceptAllCertificates(True);
+        rc.setSslVerifyMode(SSL_VERIFY_NONE);
+        refused(sub () { rc.get("v1/vendor"); }, "opt-out set on the account");
+        rc.setURL(login.url);
+        assertTrue(rc.getAcceptAllCertificates(), "on the login server");
+        assertEq(SSL_VERIFY_NONE, rc.getSslVerifyMode(), "on the login server");
+        # a token response without an account keeps the account of the client
+        TestNetSuiteRestClient rc2 = makeClient({}, acct.url, {"ssl_ca_file": both_ca_file});
+        rc2.relogin();
+        assertEq(acct.url, rc2.getURL().substr(0, acct.url.length()), "premise: on the account");
+        rc2.setLoginInfo({"access_token": "tok2", "token_type": "Bearer"});
+        assertEq(acct.url, rc2.getURL().substr(0, acct.url.length()), "the account is kept");
+        assertEq(True, rc2.get("v1/vendor").body.ok, "the account is kept");
+    }
+
+    #! the options of a client without TLS settings, updated after its login, give the account as login_account_id:
+    #! a client made from them with a verification opt-out added does not use it for the account
+    reloadTest() {
+        checkPki();
+        *hash<auto> updated;
+        hash<auto> base = {
+            "url": login.url,
+            "oauth2_token_url": "/token",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+        };
+        {
+            TestNetSuiteRestClient rc(base + {
+                "ssl_ca_file": both_ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            }, acct.url);
+            assertEq(True, rc.get("v1/vendor").body.ok, "premise");
+        }
+        assertEq("acct", updated.login_account_id, "the account is given as login_account_id");
+        assertFalse(updated.hasKey("account_id"), "the account is not given as account_id");
+        assertFalse(updated.hasKey("url"), "the URL of the account is not given as the URL of the client");
+        if (updated.account_id || updated.url) {
+            # a client made from these options would reach NetSuite's own domain
+            return;
+        }
+        AccountBase = acct.url;
+        foreach hash<auto> opts in (({"ssl_verify_cert": False}, {"ssl_pinned_cert": login.pki.localhost_cert})) {
+            string what = sprintf("%y", keys opts);
+            TestNetSuiteRestClient rc(base + updated + opts + {"ssl_ca_file": login.pki.ca_file}, acct.url);
+            assertEq(acct.url, rc.getURL().substr(0, acct.url.length()), what + ": the client is on the account");
+            int tokens = login_handler.tokens.getCount();
+            refused(sub () { rc.get("v1/vendor"); }, what);
+            assertEq(tokens, login_handler.tokens.getCount(), what + ": the token of the options was used");
+            # with the CA of the account server, the account is reached, verified
+            TestNetSuiteRestClient vrc(base + updated + opts + {"ssl_ca_file": both_ca_file}, acct.url);
+            assertEq(True, vrc.get("v1/vendor").body.ok, what + ": with the CA file");
         }
     }
 
