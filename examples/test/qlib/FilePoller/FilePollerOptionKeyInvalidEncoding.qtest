@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FilePoller
+%exec-class FilePollerOptionKeyInvalidEncodingTest
+
+#! The unknown option error of the FilePoller constructor with a name that is not valid in its encoding (qore#9006)
+/** The name was written with "%y", which put its invalid bytes in the message (a UTF-16 name cannot exist as a
+    hash key: creating it raises ENCODING-CONVERSION-ERROR) */
+class TestPoller inherits FilePoller {
+    constructor(hash<auto> opts) : FilePoller("/nonexistent", "*", opts) {
+    }
+
+    singleFileEvent(hash<FilePollerFileEventInfo> event) {
+    }
+}
+
+class FilePollerOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FilePollerOptionKeyInvalidEncodingTest", "1.0") {
+        addTestCase("names that are not valid in their encodings", \invalidNames());
+        set_return_value(main());
+    }
+
+    invalidNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("FILEPOLLER-CONSTRUCTOR-ERROR", "unknown option: invalid", getError(sub () {
+            new TestPoller({key: 1});
+        }),
+            "^unknown option a name that is not valid in its encoding; known options: ");
+        checkException("FILEPOLLER-CONSTRUCTOR-ERROR", "unknown option: valid", getError(sub () {
+            new TestPoller({"zz": 1});
+        }),
+            "^unknown option \"zz\"; known options: ");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

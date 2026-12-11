@@ -6712,21 +6712,25 @@ if (provider.supportsRequestObservation()) {
             *hash<auto> template_context) {
         # Check the application registry first; custom expressions override built-in ones
         *hash<auto> expinfo;
-        if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
-            expinfo = custom_map{exp.exp};
+        # a name that is not valid in its encoding is no operator; looking it up would raise
+        # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+            if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
+                expinfo = custom_map{exp.exp};
+            }
+            if (!expinfo) {
+                expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
+                    ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
+            }
+            # Check module-conditional extra expressions (YAML/JSON/XML)
+            if (!expinfo && ExtraExpressionImplementations) {
+                expinfo = ExtraExpressionImplementations{exp.exp}
+                    ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
+            }
         }
         if (!expinfo) {
-            expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
-                ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
-        }
-        # Check module-conditional extra expressions (YAML/JSON/XML)
-        if (!expinfo && ExtraExpressionImplementations) {
-            expinfo = ExtraExpressionImplementations{exp.exp}
-                ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
-        }
-        if (!expinfo) {
-            throw "INVALID-OPERATION", sprintf("operator %y is unknown; supported "
-                "operators: %y", exp.exp, keys GenericExpressionImplementations
+            throw "INVALID-OPERATION", sprintf("operator %s is unknown; supported "
+                "operators: %y", DataProvider::AbstractDataProvider::getErrorName(exp.exp), keys GenericExpressionImplementations
                     + (ExtraExpressionImplementations ? keys ExtraExpressionImplementations : ()));
         }
         # an error that evaluating the expression raises keeps its own description; only a result that the return

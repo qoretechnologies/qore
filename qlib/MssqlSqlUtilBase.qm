@@ -28,6 +28,9 @@
 # requires the SqlUtil module
 %requires SqlUtil >= 1.5
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 # requires the Util module
 %requires Util >= 1.0
 
@@ -277,6 +280,16 @@ hash<auto> desc = {
       its schema and its own name
     - table comments are created, read and aligned on SQL Server, as the \c MS_Description extended property of the
       table; Sybase has none (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
+    - the index option errors
+      (@ref MssqlSqlUtilBase::MssqlTable::checkIndexOptions() "MssqlTable::checkIndexOptions()")
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns error of an upsert describes a column name that is not valid in its encoding instead of
+      giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
+      \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection MssqlSqlUtilBasev10 MssqlSqlUtilBase v1.0
     - initial release
@@ -2835,7 +2848,8 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -3837,13 +3851,20 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         value is not a number, a boolean, a keyword or a number of minutes
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING || !MssqlIndexMethods{opt.method.lwr()})) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: %y is not an index method; expecting one of: %y", iname,
-                opt.method, keys MssqlIndexMethods);
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
+        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
+                || !MssqlIndexMethods{opt.method.lwr()})) {
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: %s is not an index method; expecting one of: %y", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method), keys MssqlIndexMethods);
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the index option %y is not a name", iname, i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the index option %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             switch (i.value.typeCode()) {
                 case NT_INT:
@@ -3853,12 +3874,16 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                     break;
                 case NT_STRING:
                     # ON, OFF, NONE, ROW, PAGE, ..., a number, or a number of minutes (COMPRESSION_DELAY)
-                    if (regex(i.value, "\\A(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?: (?i:minutes?))?)\\z")) {
+                    # a string that is not valid in its encoding is refused before the match, which would raise
+                    if (!DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                            && regex(i.value, "\\A(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?: (?i:minutes?))?)\\z")) {
                         break;
                     }
                 default:
-                    throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %y of the index option %y is not a "
-                        "number, a boolean, a keyword or a number of minutes", iname, i.value, i.key);
+                    throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the index option %s is not a "
+                        "number, a boolean, a keyword or a number of minutes", name,
+                        DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
@@ -4618,10 +4643,17 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of "
                     "output column", rh.key.type());
 
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *MssqlColumn c = columns{rh.key};
-            if (!c)
+            if (!c) {
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" option (valid "
                     "columns: %y)", name, rh.key, columns.keys());
+            }
             # a column given more than once is returned once, in the place of its first mention
             if (!inlist(rh.key, l)) {
                 l += rh.key;

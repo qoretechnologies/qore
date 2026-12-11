@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ServerSentEventHandler
+%exec-class ServerSentEventHandlerOptionKeyInvalidEncodingTest
+
+#! The unknown option error of the ServerSentEventHandler constructor with a name that is not valid in its
+#! encoding (qore#9006)
+/** The name was written with "%y", which put its invalid bytes in the message (a UTF-16 name cannot exist as a
+    hash key: creating it raises ENCODING-CONVERSION-ERROR) */
+class ServerSentEventHandlerOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ServerSentEventHandlerOptionKeyInvalidEncodingTest", "1.0") {
+        addTestCase("names that are not valid in their encodings", \invalidNames());
+        addTestCase("values that are not valid in their encodings", \invalidValues());
+        addTestCase("the serialization of an SseObservableBridge", \bridgeSerialization());
+        set_return_value(main());
+    }
+
+    invalidNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("SERVERSENTEVENTHANDLER-OPTION-ERROR", "unknown option: invalid", getError(sub () {
+            new ServerSentEventHandler::ServerSentEventHandler(NOTHING, {key: 1});
+        }),
+            "^option a name that is not valid in its encoding is unknown; known options: ");
+        checkException("SERVERSENTEVENTHANDLER-OPTION-ERROR", "unknown option: valid", getError(sub () {
+            new ServerSentEventHandler::ServerSentEventHandler(NOTHING, {"zz": 1});
+        }),
+            "^option \"zz\" is unknown; known options: ");
+    }
+
+    invalidValues() {
+        foreach string str in (invalidStrings()) {
+            checkException("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat " + str.encoding(), getError(sub () {
+                new ServerSentEventHandler::ServerSentEventHandler(NOTHING, {"heartbeat": str});
+            }), "^option \"heartbeat\" value a string that is not valid in its encoding cannot be converted to");
+        }
+        checkException("SERVERSENTEVENTHANDLER-OPTION-ERROR", "value: valid", getError(sub () {
+            new ServerSentEventHandler::ServerSentEventHandler(NOTHING, {"heartbeat": "zz"});
+        }), "^option \"heartbeat\" value \"zz\" cannot be converted to");
+    }
+
+    #! the serialization of an SseObservableBridge was written with "%y"
+    bridgeSerialization() {
+        foreach string str in (invalidStrings()) {
+            checkException("SSE-BRIDGE-OPTION-ERROR", "bridge serialization " + str.encoding(), getError(sub () {
+                new SseObservableBridge(new DataProvider::Observable(), {"serialization": str});
+            }), "^unsupported serialization a string that is not valid in its encoding; valid values: ");
+            # a serialization that a subclass set without the check of the constructor
+            SseObservableBridgeInvalidSerialization bridge(str);
+            checkException("SSE-BRIDGE-STATE-ERROR", "bridge state serialization " + str.encoding(), getError(sub () {
+                bridge.serialize(1);
+            }), "^unknown serialization a string that is not valid in its encoding$");
+        }
+        checkException("SSE-BRIDGE-OPTION-ERROR", "bridge serialization valid", getError(sub () {
+            new SseObservableBridge(new DataProvider::Observable(), {"serialization": "zz"});
+        }), "^unsupported serialization \"zz\"; valid values: ");
+        # a valid value is accepted as before
+        SseObservableBridgeInvalidSerialization bridge("json");
+        assertEq("1", bridge.serialize(1));
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}
+
+#! a bridge whose serialization is set after the check of the constructor
+class SseObservableBridgeInvalidSerialization inherits SseObservableBridge {
+    constructor(string ser) : SseObservableBridge(new DataProvider::Observable()) {
+        serialization = ser;
+    }
+
+    string serialize(auto v) {
+        return serializeValue(v);
+    }
+}
