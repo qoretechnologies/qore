@@ -39,6 +39,15 @@
 //! The text that replaces a masked value in an error description
 #define QORE_MONGO_MASK "***"
 
+//! The text of a driver error of a client whose URI is ambiguous (QoreMongoErrorMask::isAmbiguous()), which
+//! replaces the driver's text
+#define QORE_MONGO_AMBIGUOUS_URI "the user information of the URI is ambiguous; percent-encode '@', '/', '?', ',' " \
+    "and ';' in user names and passwords"
+
+//! The text that replaces every log message of the driver while a client with an ambiguous URI exists
+#define QORE_MONGO_AMBIGUOUS_LOG "(a message of the MongoDB driver is not shown: the user information of a " \
+    "client's URI is ambiguous)"
+
 //! The length of the longest error text of the driver: a longer text is cut to it (\c bson_error_t::message)
 constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
 
@@ -68,6 +77,15 @@ constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
     are replaced wherever they occur, and so is each quoted part of the text that occurs in the URI, except an
     option's name (of a quoted <tt>name=value</tt>, only the value is replaced).
 
+    A URI whose text is ambiguous (isAmbiguous()) can have a part of its password in any part of the driver's
+    reading of it, and so in any text of the driver: then no text of the driver is given, neither in the errors of
+    the client (describe() gives the operation and \c QORE_MONGO_AMBIGUOUS_URI, with the error's domain and code)
+    nor in the driver's log, of which every message is replaced by \c QORE_MONGO_AMBIGUOUS_LOG while the client
+    exists, from before the driver parses its URI.  For another URI, the text between the first \c ":" after the
+    scheme and the first \c "@" is a credential as a whole and in each part between \c "/", \c "?", \c ",",
+    \c "&", \c ";", \c "=" and \c ":", and so are the name and the value of an option that the driver does not know
+    (text that it read as an option, such as a part of a credential after a \c "&" that is not percent-encoded).
+
     A mask is not changed after its creation and can be shared by the objects of a client.
 */
 class QoreMongoErrorMask {
@@ -79,6 +97,27 @@ public:
         @throw std::bad_alloc if memory cannot be allocated
     */
     DLLLOCAL QoreMongoErrorMask(const char* uri_string, const mongoc_uri_t* uri);
+
+    //! Returns true if the text of a URI is ambiguous: a password can be read as any part of it
+    /** A 2.x driver ends the user information at the first \c "@" of the text, and a 1.x driver at the first
+        \c "@" before the first \c "/" (it reads none if there is none); a 1.x driver separates options with \c "&"
+        only.  A text is ambiguous if (a) it has more than one \c "@", (d) the text between \c "://" and its first
+        \c "@" has a \c "/", \c "?" or \c ",", which no user information has unescaped, or (e) it has a \c ";";
+        a missing text is ambiguous.
+    */
+    DLLLOCAL static bool isAmbiguousText(const char* text);
+
+    //! Returns true if a URI is ambiguous: its text is (isAmbiguousText()), or (c) it has an \c "@", but the
+    //! driver's parse of it has no user name and no password
+    /** @param text the URI as given
+        @param uri the driver's parse of it, or nullptr if there is none (yet)
+    */
+    DLLLOCAL static bool isAmbiguous(const char* text, const mongoc_uri_t* uri);
+
+    //! Returns true if the URI of the mask is ambiguous (isAmbiguous())
+    DLLLOCAL bool isAmbiguous() const {
+        return ambiguous;
+    }
 
     //! Returns a URI that the driver parsed, made from what the driver read, with its credentials replaced by
     //! \c QORE_MONGO_MASK
@@ -93,12 +132,10 @@ public:
         (escapes, percent-encoding, separators in values; text that the driver ignores is not given either, nor are
         readPreferenceTags, readConcernLevel and compressors, which it keeps outside its options).  Text that can
         hold a secret that the user meant to give is replaced too: a public property value with a ':', ',', '&' or
-        '\', and a user name with a ':' or '\'.  A 2.x driver ends the user information at the first '@' of the
-        text, and a 1.x driver at the first '@' before the first '/' (it reads none if there is none), so a password
-        can be read as any part of the URI after it; a URI is therefore given as its scheme only when its text has
-        more than one '@', when a host, the database or a value that would be given has an '@' or a '\', when its
-        text has an '@' but the driver read no user name and no password, or when the text between "://" and its
-        first '@' has a '/', a '?' or a ',' (so is one with a legitimate '@' in an option value, such as appName).
+        '\', and a user name with a ':' or '\'.  A URI is given as its scheme only when it is ambiguous
+        (isAmbiguous(): a password can then be read as any part of it), or when a host, the database or a value that
+        would be given has an '@', a '\' or a ';' (so is one with a legitimate '@' or ';' in an option value, such as
+        appName).
 
         @throw std::bad_alloc if memory cannot be allocated
     */
@@ -147,6 +184,8 @@ public:
     }
 
 private:
+    //! if the URI is ambiguous: no text of the driver is given
+    bool ambiguous;
     //! the credentials, each as given and percent-decoded
     std::vector<std::string> secrets;
     //! the other values of the URI, each as given and percent-decoded, for the errors of its parsing

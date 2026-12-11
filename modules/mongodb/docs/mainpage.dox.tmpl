@@ -135,8 +135,23 @@ list<hash<auto>> docs = users.aggregate((
       credential of a client, rounded up to 64 bytes), so that a text that ends with a guess cannot be used to check
       it; a client without credentials masks no end of a text
     - for an error in the parsing of the connection string, its other values are masked too (its scheme, its user
-      information and the values of its options), and so is each quoted part of the text that occurs in it, except an
-      option's name, as a connection string that cannot be parsed can have a credential anywhere
+      information and the values of its options), and so is each quoted part of the text that occurs in it, except the
+      name of an option that the driver knows, as a connection string that cannot be parsed can have a credential
+      anywhere
+    - the text between the first <tt>:</tt> after the scheme and the first <tt>@</tt> is a credential as a whole and
+      in each part between <tt>/</tt>, <tt>?</tt>, <tt>,</tt>, <tt>&</tt>, <tt>;</tt>, <tt>=</tt> and <tt>:</tt>, and
+      so are the name and the value of an option that the driver does not know (text that it read as an option, such
+      as a part of a credential after a <tt>&</tt> that is not percent-encoded)
+    - a connection string whose user information is ambiguous gives no text of the driver at all, as a part of its
+      password can be read as any part of it: one with more than one <tt>@</tt>, with a <tt>/</tt>, <tt>?</tt> or
+      <tt>,</tt> before its first <tt>@</tt>, with a <tt>;</tt>, or with an <tt>@</tt> that the driver's parse has no
+      user information for (libmongoc 2.x ends the user information at the first <tt>@</tt>, 1.x at the first
+      <tt>@</tt> before the first <tt>/</tt> and reads none if there is none, and 1.x separates options with
+      <tt>&</tt> only); an error of its parsing and every other error of its client give the operation and the fixed
+      text <tt>the user information of the URI is ambiguous; percent-encode '@', '/', '?', ',' and ';' in user names
+      and passwords</tt> with the error's domain and code, and every log message of the driver is replaced with a
+      fixed text while its client exists (from before the driver parses it: a log message cannot be told to be about
+      one client)
     - user names are not credentials and are not masked (as in the connection strings that Qore masks elsewhere);
       note that \c MONGODB-AWS takes the access key ID as the user name and \c MONGODB-X509 the subject of the
       certificate
@@ -159,12 +174,11 @@ list<hash<auto>> docs = users.aggregate((
     them (option names in lower case; \c readPreferenceTags, \c readConcernLevel and \c compressors, which the driver
     keeps outside its options, are left out), but for text that can hold a secret that the user meant to give (a public
     property value with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or a backslash, and a user name with a <tt>:</tt> or a
-    backslash), which is replaced too; a URI is given as its scheme only when it has more than one <tt>@</tt>, an
-    <tt>@</tt> or a backslash in a host, the database or a value that would be given, an <tt>@</tt> but no user
-    name and no password in the driver's parse, or a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first
-    <tt>@</tt> (libmongoc 2.x ends the user information at the first <tt>@</tt>, 1.x at the first <tt>@</tt> before
-    the first <tt>/</tt>, so a password can be read as any part after it), as is a URI with a legitimate <tt>@</tt>
-    in an option value such as \c appName; the credentials cannot be retrieved from a client.
+    backslash), which is replaced too; a URI is given as its scheme only when its user information is ambiguous (see
+    above), and when a host, the database or a value that would be given has an <tt>@</tt>, a backslash or a
+    <tt>;</tt> (a driver before 2.0.0 does not end a value at a <tt>;</tt>, so that it can hold the options after
+    it), as is a URI with a legitimate <tt>@</tt> or <tt>;</tt> in an option value such as \c appName; so the
+    credentials cannot be retrieved from a client.
 
     @section mongodbsandbox Sandboxed Code
 

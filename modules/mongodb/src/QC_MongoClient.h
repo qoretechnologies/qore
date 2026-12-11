@@ -161,7 +161,10 @@ private:
         // passed on is masked with the URI's mask (qoretechnologies/qore#8944).  A mask of the URI as given is
         // registered before the driver parses it, so that the credentials in the warnings it logs while it parses are
         // masked too; the warnings can also give other values of the URI (such as an unsupported option value),
-        // which are not credentials and are not masked in log messages
+        // which are not credentials and are not masked in log messages.  For a URI whose text is ambiguous
+        // (QoreMongoErrorMask::isAmbiguousText(): a part of its password can be read as any part of it), no text of
+        // the driver is given: not in the error of its parsing nor in any other error of the client, and no log
+        // message of the driver while the client exists, from before the driver parses it
         mask = std::make_shared<const QoreMongoErrorMask>(uri_string, nullptr);
         qore_mongo_register_error_mask(mask);
         bson_error_t error;

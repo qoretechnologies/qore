@@ -251,6 +251,7 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         addTestCase("a credential escaped in the structured log's JSON text is masked", \jsonEscapedLogTest());
         addTestCase("the values of public mechanism properties are not masked", \publicPropertyLogTest());
         addTestCase("getUri() gives no credential", \getUriTest());
+        addTestCase("a client of an ambiguous URI gives no text of the driver", \ambiguousUriTest());
         addTestCase("driver versions are compared by their numbers", \versionTest());
         set_return_value(main());
     }
@@ -715,9 +716,18 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             # a URI with more than one '@': the user may have meant the last one to end the user information
             sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): ("mongodb://***",),
             sprintf("mongodb://u:%s@[::1]:27017/", pw): ("mongodb://u:***@[::1]:27017/",),
-            # the driver separates options with '&' only: a ';' is part of a value
+            # a driver before 2.0.0 separates options with '&' only: a value with a ';' can hold the options after it,
+            # and the URI is given as its scheme only
             sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s;tail&appName=a", key):
-                ("tlscertificatekeyfilepassword=***", "appname=a"),
+                ("mongodb://***",),
+            sprintf("mongodb://127.0.0.1/?appName=x;tlsCertificateKeyFilePassword=%s", key): ("mongodb://***",),
+            sprintf("mongodb://127.0.0.1/?authSource=a;authMechanismProperties=AWS_SESSION_TOKEN:%s", token):
+                ("mongodb://***",),
+            sprintf("mongodb://127.0.0.1/?replicaSet=r;tlsCertificateKeyFilePassword=%s", key): ("mongodb://***",),
+            sprintf("mongodb://127.0.0.1/?gssapiServiceName=s;tlsCertificateKeyFilePassword=%s", key):
+                ("mongodb://***",),
+            # a value with a ';' in the driver's parse (here percent-encoded) is not given either
+            sprintf("mongodb://127.0.0.1/?appName=x%%3B%s", key): ("mongodb://***",),
             # an option value with '@' and no user information: the driver may have ended a user information there, so
             # the URI is given as its scheme only
             sprintf("mongodb://127.0.0.1/?appName=a@b&authMechanismProperties=AWS_SESSION_TOKEN:%s", token):
@@ -801,7 +811,7 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
                 # before its '@', may be refused, with no part of the credential
                 assertTrue((i.key =~ /@127\.0\.0\.1\?appName=a$/ && !driverVersionAtLeast(1, 28, 0))
                     || (i.key =~ /(%26|%5C|\\|appName=a@b)/ && driverVersionAtLeast(2, 0, 0))
-                    || i.key =~ /@.*@/ || i.key =~ /^mongodb:\/\/[^@]*[\/?,][^@]*@/,
+                    || i.key =~ /@.*@/ || i.key =~ /^mongodb:\/\/[^@]*[\/?,][^@]*@/ || i.key =~ /;/,
                     "a URI is refused: " + label);
                 assertFalse(leaks(ex.desc), "the refusal gives a part of the sentinel: " + label);
                 continue;
@@ -810,6 +820,45 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
             assertFalse(leaks(uri), "getUri() gives a part of the sentinel: " + label);
             foreach string part in (i.value) {
                 assertTrue(uri.lwr().find(part.lwr()) >= 0, sprintf("%s: getUri() has no %y", label, part));
+            }
+        }
+    }
+
+    #! a password with a '/' and then a '?', '&' or '=' before the only '@': a driver before 2.0.0 reads no user
+    #! information, and the parts of the password as the database, option names and option values, which it gives in
+    #! its errors and warnings; for such an ambiguous URI, the client gives no text of the driver: its parse error
+    #! has a fixed text, and the driver's log messages are replaced while it exists (stdout and stderr of a child)
+    ambiguousUriTest() {
+        list<string> tmpls = (
+            "mongodb://u:1/x?<S>@127.0.0.1",
+            "mongodb://u:1/x?zz=1&<S>@127.0.0.1",
+            "mongodb://u:1/x?<S>=1@127.0.0.1",
+            "mongodb://u:1/x?compressors=<S>@127.0.0.1",
+            "mongodb://u:1/x?readPreferenceTags=<S>@127.0.0.1",
+            "mongodb://u:1/x?appName=<S>&zz=y@127.0.0.1/",
+        );
+        foreach string tmpl in (tmpls) {
+            string uri = withSentinel(tmpl);
+            string out = runChild("try {\n"
+                "    MongoClient client(ENV.MASK_TEST_URI);\n"
+                "    stdout.printf(\"URI %s\\n\", client.getUri());\n"
+                "} catch (hash<ExceptionInfo> ex) {\n"
+                "    stdout.printf(\"ERR %s: %s\\n\", ex.err, ex.desc);\n"
+                "}\n", {"MASK_TEST_URI": uri});
+            assertFalse(leaks(out), tmpl + ": the client's output has a part of the sentinel");
+            if (out =~ /^ERR /m) {
+                assertTrue(out =~ /^ERR MONGODB-CLIENT-ERROR: failed to parse MongoDB URI: the user information /m
+                    && out =~ /of the URI is ambiguous; percent-encode .* \(domain [0-9]+, code [0-9]+\)$/m,
+                    tmpl + ": the parse error is not the fixed text");
+            } else {
+                assertTrue(out =~ /^URI mongodb:\/\/\*\*\*$/m, tmpl + ": getUri() is not the scheme only");
+            }
+            # every log line of the driver is the fixed text
+            foreach string line in (out.split("\n")) {
+                if (line =~ /mongoc/i) {
+                    assertTrue(line =~ /a message of the MongoDB driver is not shown/,
+                        tmpl + ": a log message of the driver is given");
+                }
             }
         }
     }

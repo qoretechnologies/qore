@@ -500,8 +500,17 @@ void maskedUris() {
             {"tlscertificatekeyfilepassword=***", "appname=a"}},
         {"mongodb://host/?TLSCERTIFICATEKEYFILEPASSWORD=kp~zz2", {"kp~zz2"}, {"=***"}},
         {"mongodb://host/?sslClientCertificateKeyPassword=kp~zz3", {"kp~zz3"}, {"=***"}},
+        // a ';', which a driver before 2.0.0 does not read as a separator of options: the URI is given as its scheme
+        // only, as a value can hold the options after it
         {"mongodb://host/?tlsCertificateKeyFilePassword=abc;defgh&appName=a", {"abc;defgh", "defgh"},
-            {"appname=a"}},
+            {"mongodb://***"}},
+        {"mongodb://h/?appName=x;tlsCertificateKeyFilePassword=se~ka", {"se~ka"}, {"mongodb://***"}},
+        {"mongodb://h/?authSource=a;authMechanismProperties=AWS_SESSION_TOKEN:se~kb", {"se~kb"}, {"mongodb://***"}},
+        {"mongodb://h/?replicaSet=r;tlsCertificateKeyFilePassword=se~kc", {"se~kc"}, {"mongodb://***"}},
+        {"mongodb://h/?tlsCAFile=f;tlsCertificateKeyFilePassword=se~kd", {"se~kd"}, {"mongodb://***"}},
+        {"mongodb://h/?gssapiServiceName=s;tlsCertificateKeyFilePassword=se~ke", {"se~ke"}, {"mongodb://***"}},
+        // a value with a ';' in the driver's parse (here percent-encoded) is not given either
+        {"mongodb://h/?appName=x%3Bse~kf", {"se~kf"}, {"mongodb://***"}},
         {"mongodb://u@host/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
             "CANONICALIZE_HOST_NAME:true,SERVICE_REALM:realm", {},
             {"authmechanism=GSSAPI", "SERVICE_NAME:svc", "SERVICE_REALM:realm"}},
@@ -589,6 +598,101 @@ void maskedUris() {
     require(QoreMongoErrorMask::maskUri("").empty(), "the mask of an empty URI is not empty");
 }
 
+// the driver's log messages as the module gives them: its log handler gives each message masked with
+// qore_mongo_mask_log_message(), which this handler calls in the same way (at every level, also the debug ones that
+// the module gives with QORE_MONGODB_VERBOSE)
+std::vector<std::string> captured_logs;
+
+void captureLog(mongoc_log_level_t, const char*, const char* message, void*) {
+    captured_logs.push_back(qore_mongo_mask_log_message(message));
+}
+
+// the texts that a client gives for a URI, created as MongoClient's constructor creates it: the mask of the text is
+// registered before the driver parses it, then the mask of the parse replaces it; the description of a parse error,
+// the driver's log messages while it parses the URI, and getUri()
+std::vector<std::string> clientTexts(const std::string& str, bool& parsed) {
+    captured_logs.clear();
+    std::vector<std::string> texts;
+    qore_mongo_error_mask_t mask = std::make_shared<const QoreMongoErrorMask>(str.c_str(), nullptr);
+    qore_mongo_register_error_mask(mask);
+    Uri uri(str);
+    parsed = uri.uri != nullptr;
+    if (!parsed) {
+        texts.push_back(describe(*mask, "failed to parse MongoDB URI", uri.error, true));
+    } else {
+        qore_mongo_error_mask_t parsed_mask = std::make_shared<const QoreMongoErrorMask>(str.c_str(), uri.uri);
+        qore_mongo_register_error_mask(parsed_mask);
+        mask = parsed_mask;
+        texts.push_back(QoreMongoErrorMask::maskParsedUri(uri.uri));
+    }
+    texts.insert(texts.end(), captured_logs.begin(), captured_logs.end());
+    captured_logs.clear();
+    return texts;
+}
+
+// a password with a '/' and then a '?', '&' or '=' before the only '@': a 1.x driver reads no user information, and
+// the parts of the password as the database, option names and option values, which it gives in its errors and
+// warnings; such a URI is ambiguous, and no text of the driver is given for it: its parse error has a fixed text, and
+// every log message of the driver is replaced while its client exists
+void ambiguousClientTexts() {
+    const char* uris[] = {
+        "mongodb://u:1/x?ab~c1@127.0.0.1",
+        "mongodb://u:1/x?zz=1&ab~c1@h",
+        "mongodb://u:1/x?ab~c1=1@127.0.0.1",
+        "mongodb://u:1/x?compressors=ab~c1@127.0.0.1",
+        "mongodb://u:1/x?readPreferenceTags=ab~c1@127.0.0.1",
+        "mongodb://u:1/x?appName=ab~c1&zz=y@127.0.0.1/",
+        "mongodb://u:1/x?w=ab~c1@127.0.0.1",
+        "mongodb://u:1/x?tls=ab~c1@127.0.0.1",
+    };
+    for (const char* str : uris) {
+        require(QoreMongoErrorMask::isAmbiguousText(str), std::string("not ambiguous: ") + str);
+        bool parsed;
+        std::vector<std::string> texts = clientTexts(str, parsed);
+        for (const std::string& text : texts) {
+            for (const char* part : {"ab~c", "b~c1"}) {
+                require(!containsNoCase(text, part), std::string("a text of the client of \"") + str
+                    + "\" has a part of the password: \"" + text + "\"");
+            }
+        }
+        if (!parsed) {
+            require(texts[0].find("failed to parse MongoDB URI: " QORE_MONGO_AMBIGUOUS_URI " (domain ") == 0,
+                std::string("the parse error of \"") + str + "\" is not the fixed text: " + texts[0]);
+        } else {
+            require(texts[0] == "mongodb://***", std::string("getUri() of \"") + str + "\": " + texts[0]);
+        }
+        for (size_t i = 1; i < texts.size(); ++i) {
+            require(texts[i] == QORE_MONGO_AMBIGUOUS_LOG, std::string("a log message of the driver for \"") + str
+                + "\" is not the fixed text: " + texts[i]);
+        }
+    }
+    // a later error of a client with an ambiguous URI: the driver's text is not given
+    Uri uri("mongodb://u:1/x?appName=ab~c1&zz=y@127.0.0.1/");
+    QoreMongoErrorMask mask("mongodb://u:1/x?appName=ab~c1&zz=y@127.0.0.1/", uri.uri);
+    require(mask.isAmbiguous(), "the mask of an ambiguous URI is not ambiguous");
+    std::string desc = describe(mask, "ping failed", makeError("server error with ab~c1", 3, 4), false);
+    require(desc == "ping failed: " QORE_MONGO_AMBIGUOUS_URI " (domain 3, code 4)",
+        "a later error of an ambiguous client: " + desc);
+    // the driver's log while such a client exists, and after
+    qore_mongo_error_mask_t amask = std::make_shared<const QoreMongoErrorMask>("mongodb://u:1/x?zz@h", nullptr);
+    qore_mongo_register_error_mask(amask);
+    require(qore_mongo_mask_log_message("any message") == QORE_MONGO_AMBIGUOUS_LOG,
+        "a log message while a client with an ambiguous URI exists");
+    amask.reset();
+    require(qore_mongo_mask_log_message("any message") == "any message",
+        "a log message after the client with an ambiguous URI is gone");
+    // the rules
+    const std::pair<const char*, bool> rules[] = {
+        {"mongodb://u:p@h/", false}, {"mongodb://h/?appName=a", false}, {"mongodb://u:p@a@h/", true},
+        {"mongodb://u:p/x@h/", true}, {"mongodb://u:p?x@h/", true}, {"mongodb://u:p,x@h/", true},
+        {"mongodb://h/?appName=a;b", true}, {"mongodb://u:p;x@h/", true}, {"mongodb://u:p&x=y@h/", false},
+        {"mongodb://h/?appName=a@b", true}, {"mongodb://h1,h2/?appName=a", false},
+    };
+    for (const auto& r : rules) {
+        require(QoreMongoErrorMask::isAmbiguousText(r.first) == r.second, std::string("ambiguity of ") + r.first);
+    }
+}
+
 // a deterministic corpus of URIs built from atoms and the separators and escapes that the driver reads specially; the
 // oracle is the input as it was generated, not the driver's parse: every atom that the generator put in a credential
 // position (the password, what follows an '@' in the user information, a credential option, the value or the name of
@@ -639,10 +743,15 @@ void maskedUriCorpus() {
         // information (a 1.x driver finds no '@' before the first '/', and reads none)
         "mongodb://u:pp5~ee/pp6~ff@h/", "mongodb://u:pp5~ee?pp6~ff@h/", "mongodb://u:pp5~ee,pp6~ff@h/",
         "mongodb://u:123/pp5~ee?zzunknown=x@h/&", "mongodb://u:123/pp5~ee?tlsCertificateKeyFilePassword=x@h/&",
-        "mongodb://u:27017,pp6~ff:27018/pp5~ee?appName=pp7~gg&zz=y@h/&"};
+        "mongodb://u:27017,pp6~ff:27018/pp5~ee?appName=pp7~gg&zz=y@h/&",
+        // a password with a '/' and then a '?', '&' or '=' before the only '@', which a 1.x driver reads as the
+        // database, option names and option values and gives in its errors and warnings
+        "mongodb://u:1/pq1~aa?pq2~bb@h/?", "mongodb://u:1/pq1~aa?zz=1&pq2~bb@h/?", "mongodb://u:1/pq1~aa?pq2~bb=1@h/?",
+        "mongodb://u:1/pq1~aa?compressors=pq2~bb@h/?", "mongodb://u:1/pq1~aa?readPreferenceTags=pq2~bb@h/?",
+        "mongodb://u:1/pq1~aa?appName=pq2~bb&pq3~cc=x@h/?"};
     // the atoms of the prefixes, all credentials
     const std::vector<std::string> prefix_atoms = {"qq9~xx", "zz8~jj", "pp1~aa", "pp2~bb", "pp3~cc", "pp4~dd",
-        "pp5~ee", "pp6~ff", "pp7~gg"};
+        "pp5~ee", "pp6~ff", "pp7~gg", "pq1~aa", "pq2~bb", "pq3~cc"};
     // the options, and if their values are mechanism properties (else the whole value is a credential)
     const std::vector<std::pair<std::string, bool>> options = {{"authMechanismProperties=AWS_SESSION_TOKEN:", true},
         {"authMechanismProperties=", true}, {"tlsCertificateKeyFilePassword=", false},
@@ -659,18 +768,21 @@ void maskedUriCorpus() {
                     std::string str = prefix + (prefix.back() == '&' || prefix.back() == '?' ? "" : "?") + option.first
                         + value.value + suffix;
                     ++total;
-                    std::string masked = QoreMongoErrorMask::maskUri(str);
-                    Uri uri(str);
-                    if (!uri.uri) {
-                        require(masked == "mongodb://***", "the mask of an unparsed URI is not its scheme only: "
-                            + masked);
-                        continue;
+                    // getUri(), the description of a parse error and the driver's log messages while it parses
+                    bool is_parsed;
+                    std::vector<std::string> texts = clientTexts(str, is_parsed);
+                    if (!is_parsed) {
+                        require(QoreMongoErrorMask::maskUri(str) == "mongodb://***",
+                            "the mask of an unparsed URI is not its scheme only: " + str);
+                    } else {
+                        ++parsed;
                     }
-                    ++parsed;
-                    for (const std::string& atom : atoms) {
-                        for (size_t k = 0; k + 4 <= atom.size(); ++k) {
-                            require(!containsCi(masked, atom.substr(k, 4)), "maskUri() gives a part of a credential ("
-                                + atom.substr(k, 4) + ") of \"" + str + "\": \"" + masked + "\"");
+                    for (const std::string& text : texts) {
+                        for (const std::string& atom : atoms) {
+                            for (size_t k = 0; k + 4 <= atom.size(); ++k) {
+                                require(!containsCi(text, atom.substr(k, 4)), "a text of the client gives a part of a "
+                                    "credential (" + atom.substr(k, 4) + ") of \"" + str + "\": \"" + text + "\"");
+                            }
                         }
                     }
                 }
@@ -706,6 +818,10 @@ void unparsedCredentials() {
             "tA~1:tB~2,SERVICE_NAME:tC~3"},
         // the options start after the user information, which can have a '?'
         {"mongodb://u:p?w@h/?tlsCertificateKeyFilePassword=s2~xyz", "s2~xyz"},
+        // each part of the password between the characters that a driver can read as separators
+        {"mongodb://u:ab~c1=de~f2&gh~i3@h/", "de~f2"},
+        {"mongodb://u:ab~c1=de~f2&gh~i3@h/", "GH~I3"},
+        {"mongodb://u:ab~c1:de~f2@h/", "ab~c1"},
     };
     for (const auto& c : cases) {
         QoreMongoErrorMask mask(c.first.c_str(), nullptr);
@@ -765,6 +881,7 @@ void noMask() {
 int main() {
     qore_init(QL_MIT, nullptr, false, QLO_DISABLE_SIGNAL_HANDLING);
     mongoc_init();
+    mongoc_log_set_handler(captureLog, nullptr);
     int status = 0;
     try {
         parseErrors();
@@ -778,6 +895,7 @@ int main() {
         mechanismProperties();
         maskedUris();
         maskedUriCorpus();
+        ambiguousClientTexts();
         unparsedCredentials();
         parsedCredentials();
         structuredLogMismatch();
