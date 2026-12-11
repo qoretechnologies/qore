@@ -5,8 +5,8 @@
 #
 # The copies of a namespace into a Program that inherits it, and the merge of a module's global variables into a
 # Program, fail at every allocation of their copy chains without a leak (qore#9051): each fault point of the chains
-# (typedefs with their parse-time types, global variables, subnamespaces, the merge of global variables) throws in
-# turn, through the debug hook dbg_namespace_copy_fault(); run it under valgrind for the leak check
+# (typedefs with their parse-time types and scopes, global variables, subnamespaces, the merge of global variables)
+# throws in turn, through the debug hook dbg_namespace_copy_fault(); run it under valgrind for the leak check
 
 %modern
 
@@ -20,6 +20,12 @@ public namespace NamespaceCopyFaultNs {
     public typedef MaybeInt = *int;
     public typedef Nested = list<hash<string, list<int>>>;
     public typedef Alias = Names;
+    public hashdecl Info {
+        int value = 1;
+    }
+    # qualified names: their scopes have lists of names
+    public typedef QualifiedInfos = list<hash<NamespaceCopyFaultNs::Info>>;
+    public typedef QualifiedRows = NamespaceCopyFaultNs::Inner::Rows;
     public our int count;
     public our *string label;
     public our list<string> names;
