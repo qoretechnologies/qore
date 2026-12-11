@@ -1254,8 +1254,11 @@ never from a file name: a call through `call_object_method()`, `call_function()`
 runtime also refuses library code that calls a call reference that the code of a library module did not create (a
 callback that its caller gave it, also one that builtin code such as `getCallReference()` made for its caller): the
 frame of such a call is marked, and the method in it has no library caller (qore#9172).  The frame of a builtin
-method that such a reference names is marked as well, and the SQL text check of the core does not count the builtin
-as called by library code (a reference to `Datasource::exec()` that a tenant gives a library callback; qore#9135).
+method or builtin function that such a reference names is marked as well, and the SQL text check of the core does not
+count the builtin as called by library code (a reference to `Datasource::exec()` that a tenant gives a library
+callback, also run by library code with `foldl`, `map` or in a thread that `background` starts; qore#9135).  No
+builtin function takes SQL text or gives a secret today; one that does later is covered by the same mark, and its
+check must use `qore_builtin_caller_is_library_code()`, which reads it.
 It is not lifted by a policy barrier or a capability.  It fails closed: a method that is the first frame of its thread
 (what `call_async()`, a thread pool or the async I/O controller runs) has no caller, and a frame that records no
 library Program is refused.
