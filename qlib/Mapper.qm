@@ -355,6 +355,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
       an input row or value (\c STRING-TOO-LONG, \c MAPPER-FIELD-LIST-ERROR and the errors of a field's type) that
       is not valid in its encoding instead of giving its invalid bytes; the module requires DataProvider 3.14
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the constructor raises \c MAP-ERROR, as documented, for an output field name that is not valid in its
+      encoding where the name is checked for a field path or against the output fields, instead of
+      \c INVALID-ENCODING
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the bulk paths of @ref Mapper::Mapper::runAutonomous() "Mapper::runAutonomous()" and
       @ref Mapper::Mapper::mapAutoInput() "Mapper::mapAutoInput()" map each record of a block of records with no
       fields, which a bulk reader gives as a list of empty hashes
@@ -1502,6 +1506,10 @@ Mapper mapv(DataMap);
 
     #! Raises an error if invalid fields in structured output data are declared; sets "fh"
     private *AbstractDataField processStructuredOutputField(string k, reference<hash<auto>> fh) {
+        # a name that is not valid in its encoding cannot be split into its path (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(k)) {
+            invalidOutputFieldNameError(k);
+        }
         list<string> field_list = splitDottedFields(k);
         *hash<string, AbstractDataField> fields = output;
         AbstractDataField rv;
@@ -1570,6 +1578,12 @@ Mapper mapv(DataMap);
                 field = processStructuredOutputField(k, \fh);
             } else {
                 if (!output.hasKey(k)) {
+                    # a name that is not valid in its encoding cannot be split into its path, so it is not a defined
+                    # output field (qore#9006)
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(k)) {
+                        error("output field %s is not a defined output field; known output fields: %y",
+                            getFieldErrorName(k), keys output);
+                    }
                     list<string> field_list = splitDottedFields(k);
                     if (field = output{field_list[0]}) {
                         if (field_list.size() > 1) {
@@ -1869,6 +1883,10 @@ Mapper mapv(DataMap);
         }
 
         # check if the output field should be a hash
+        if (!allow_output_dot && DataProvider::AbstractDataProvider::isEncodingInvalid(k)) {
+            # a name that is not valid in its encoding cannot be matched or split into its path (qore#9006)
+            invalidOutputFieldNameError(k);
+        }
         if (!allow_output_dot && k =~ /\./) {
             fh.ostruct = splitDottedFields(k);
             mapo{fh.ostruct[0]} = NOTHING;
@@ -2006,6 +2024,14 @@ Mapper mapv(DataMap);
     #! returns a descriptive name of the given field if possible, otherwise returns the field name itself
     string getFieldName(string fname) {
         return name ? sprintf("%s.%s", name, fname) : fname;
+    }
+
+    #! raises MAP-ERROR for an output field name that is not valid in its encoding where it is checked for a path
+    /** (qore#9006): a name that needs no split (one of the output fields, for example) gets the same error, as it
+        cannot be checked for a dot
+    */
+    private:internal invalidOutputFieldNameError(string k) {
+        error("output field %s cannot be checked for a field path", getFieldErrorName(k));
     }
 
     #! returns the name of an output field as an error writes it

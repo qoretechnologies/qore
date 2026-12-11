@@ -8,13 +8,38 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires DataProvider
 %requires Mapper
 %exec-class MapperOptionKeyInvalidEncodingTest
+
+#! an output provider with the field "x"
+class MapperOptionKeyOutputProvider inherits AbstractDataProvider {
+    string getName() {
+        return "MapperOptionKeyOutputProvider";
+    }
+
+    hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "x": new QoreDataField("x", "x", AbstractDataProviderType::get("string")),
+        };
+    }
+}
 
 #! The unknown option key error of the Mapper constructor with a name that is not valid in its encoding (qore#9006)
 /** The name was written with "%y", which put its invalid bytes in the message (a UTF-16 name cannot exist as a
     hash key: creating it raises ENCODING-CONVERSION-ERROR) */
 class MapperOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+    }
+
     constructor() : QUnit::Test("MapperOptionKeyInvalidEncodingTest", "1.0") {
         addTestCase("names that are not valid in their encodings", \invalidNames());
         addTestCase("the output option errors", \invalidOutputOptions());
@@ -22,6 +47,7 @@ class MapperOptionKeyInvalidEncodingTest inherits QUnit::Test {
         addTestCase("the names of the output and input fields", \invalidFieldNames());
         addTestCase("the input rows and values", \invalidInput());
         addTestCase("the errors of a named mapper", \namedMapper());
+        addTestCase("output field names that are not valid in their encodings", \invalidOutputFieldNames());
         set_return_value(main());
     }
 
@@ -162,6 +188,54 @@ class MapperOptionKeyInvalidEncodingTest inherits QUnit::Test {
             new Mapper({"zz": "in"}, {"name": "nm", "input": {"a": {}}});
         }), "^mapper \"nm\": output field \"nm.zz\" requires unknown input field \"in\"; valid input fields are: "
             "\\[\"a\"\\]$");
+    }
+
+    #! an output field name that is not valid in its encoding raises MAP-ERROR in the constructor
+    /** splitting it into its path, or matching it for a dot, raised INVALID-ENCODING (qore#9006); a UTF-16 name with
+        a lone surrogate cannot be a key of the map hash: creating that key raises ENCODING-CONVERSION-ERROR
+    */
+    invalidOutputFieldNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        string split = "^output field " + Name + " cannot be checked for a field path$";
+        # no output fields: the name is split for nested output
+        checkException("MAP-ERROR", "no output", getError(sub () { new Mapper({key: "in"}); }), split);
+        checkException("MAP-ERROR", "no output: True", getError(sub () { new Mapper({key: True}); }), split);
+        checkException("MAP-ERROR", "no output: named", getError(sub () {
+            new Mapper({key: "in"}, {"name": "nm"});
+        }), "^mapper \"nm\": output field " + Name + " cannot be checked for a field path$");
+        # with "allow_output_dot", the name is not split, as before
+        assertEq(Type::Object, new Mapper({key: "in"}, {"allow_output_dot": True}).type(), "allow_output_dot");
+        # valid names are accepted as before
+        assertEq(Type::Object, new Mapper({"zz": "in"}).type(), "no output: valid");
+        assertEq(Type::Object, new Mapper({"z.z": "in"}).type(), "no output: valid with a dot");
+        # output fields: the name is not a defined output field
+        checkException("MAP-ERROR", "output", getError(sub () {
+            new Mapper({key: "in"}, {"input": {"in": {}}, "output": {"x": {}}});
+        }), "^output field " + Name + " is not a defined output field; known output fields: \\[\"x\"\\]$");
+        checkException("MAP-ERROR", "output valid", getError(sub () {
+            new Mapper({"zz": "in"}, {"input": {"in": {}}, "output": {"x": {}}});
+        }), "^output field \"zz\" is not a defined output field; known output fields: \\[\"x\"\\]$");
+        # the name is itself a defined output field: it needs no split, but it cannot be checked for a dot either
+        checkException("MAP-ERROR", "output: the name is an output field", getError(sub () {
+            new Mapper({key: "in"}, {"input": {"in": {}}, "output": {key: {}}});
+        }), split);
+        # a valid name that is a defined output field is accepted as before
+        assertEq(Type::Object, new Mapper({"x": "in"}, {"input": {"in": {}}, "output": {"x": {}}}).type(),
+            "output: valid output field");
+        # the record of an output provider (structured output)
+        checkException("MAP-ERROR", "output provider", getError(sub () {
+            new Mapper({key: "in"}, {"output_provider": new MapperOptionKeyOutputProvider()});
+        }), split);
+        checkException("MAP-ERROR", "output provider valid", getError(sub () {
+            new Mapper({"zz": "in"}, {"output_provider": new MapperOptionKeyOutputProvider()});
+        }), "^output field \"zz\" in \"zz\" is not a defined output field; known output fields at this level: "
+            "\\[\"x\"\\]$");
+        # a UTF-16 key cannot be created
+        string key16 = invalidStrings()[1];
+        checkException("ENCODING-CONVERSION-ERROR", "UTF-16 key", getError(sub () {
+            hash<auto> h = {key16: "in"};
+            new Mapper(h);
+        }), "UTF-16LE");
     }
 
     #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
