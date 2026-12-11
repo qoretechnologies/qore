@@ -78,7 +78,8 @@ class qore_ns_private;
       and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
       (qore#8948);
     - otherwise (another module, or code outside a module redeclaring a module's declaration): it is a duplicate
-      declaration, and the parse fails (qore#8948).
+      declaration, and the parse fails (qore#8948); classes, constants and enums use
+      q_inherited_api_redeclaration() instead, which keeps them.
 */
 enum class QoreInheritedRedeclaration {
     KEEP,           //!< keep the inherited declaration; the redeclaration adds no export
@@ -99,6 +100,25 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
         return QoreInheritedRedeclaration::KEEP_EXPORT;
     }
     return QoreInheritedRedeclaration::DUPLICATE;
+}
+
+//! Returns how a public redeclaration of a public class, constant or enum that an imported namespace has is handled
+/** As q_inherited_redeclaration(), except that a declaration of another module, or of code outside a module, is kept
+    in place of the parsed one without an export, as before qore#8948: a module that requires another module, or
+    whose Program inherited the other module's declarations, and declares one of them again loads, and the
+    declaration of the other module is the one used (qore#9136); the module does not export it, as it is not its own
+    (qore#8948)
+
+    @param existing_module the module of the declaration that the namespace has, if any
+    @param new_module the module of the declaration that the parse makes, if any
+
+    @return QoreInheritedRedeclaration::KEEP_EXPORT if both are of the same module, else
+    QoreInheritedRedeclaration::KEEP
+*/
+DLLLOCAL inline QoreInheritedRedeclaration q_inherited_api_redeclaration(const char* existing_module,
+        const char* new_module) {
+    QoreInheritedRedeclaration rv = q_inherited_redeclaration(existing_module, new_module);
+    return rv == QoreInheritedRedeclaration::DUPLICATE ? QoreInheritedRedeclaration::KEEP : rv;
 }
 
 //! Makes room for one more element in a vector, growing its capacity geometrically
