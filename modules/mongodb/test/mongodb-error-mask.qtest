@@ -1,0 +1,704 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ../../../examples/test/TestInterpreter.qm
+%requires mongodb
+
+%exec-class MongoDbErrorMaskTest
+
+#! A MongoDB server that answers the handshake and fails every other command with an error text of the test's choice,
+#! or answers it with a note of the test's choice
+class ErrorMongoServer {
+    private {
+        Socket listener();
+        int port;
+        string errmsg;
+        *string note;
+        Mutex em();
+        Mutex m();
+        bool stopping;
+        Counter running();
+        list<Socket> clients = ();
+    }
+
+    constructor(string errmsg) {
+        self.errmsg = errmsg;
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    #! sets the error text of the replies that follow
+    setError(string errmsg) {
+        AutoLock al(em);
+        self.errmsg = errmsg;
+    }
+
+    #! the commands that follow succeed, with the given note in the reply; @ref nothing: they fail again
+    setNote(*string note) {
+        AutoLock al(em);
+        self.note = note;
+    }
+
+    private hash<auto> getReply() {
+        AutoLock al(em);
+        return note ? {"ok": 1, "note": note} : {"ok": 0, "errmsg": errmsg, "code": 59};
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+            map $1.shutdown(), clients;
+        }
+        running.waitForZero();
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    break;
+                }
+            }
+            # the timeout only lets the loop see a stop
+            *Socket s = listener.accept(100ms);
+            if (!s) {
+                continue;
+            }
+            {
+                AutoLock al(m);
+                clients += s;
+            }
+            running.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit running.dec();
+        try {
+            while (True) {
+                binary header = s.recvBinary(16, 10s);
+                StreamReader hr(new BinaryInputStream(header));
+                int len = hr.readi4LSB();
+                int request_id = hr.readi4LSB();
+                hr.readi4LSB();
+                int opcode = hr.readi4LSB();
+                binary body = s.recvBinary(len - 16, 10s);
+                bool hello = binary_to_string(body, "ISO-8859-1") =~ /hello|isMaster|ismaster/;
+                binary doc = hello ? Bson::doc({
+                    "helloOk": True,
+                    "isWritablePrimary": True,
+                    "ismaster": True,
+                    "maxBsonObjectSize": 16777216,
+                    "maxMessageSizeBytes": 48000000,
+                    "maxWriteBatchSize": 100000,
+                    "logicalSessionTimeoutMinutes": 30,
+                    "connectionId": 1,
+                    "minWireVersion": 0,
+                    "maxWireVersion": 21,
+                    "readOnly": False,
+                    "ok": 1,
+                }) : Bson::doc(getReply());
+                BinaryOutputStream out();
+                StreamWriter w(out);
+                if (opcode == 2004) {
+                    # OP_QUERY: OP_REPLY
+                    w.writei4LSB(16 + 20 + doc.size());
+                    w.writei4LSB(request_id + 1);
+                    w.writei4LSB(request_id);
+                    w.writei4LSB(1);
+                    w.writei4LSB(0);
+                    w.writei8LSB(0);
+                    w.writei4LSB(0);
+                    w.writei4LSB(1);
+                } else {
+                    # OP_MSG
+                    w.writei4LSB(16 + 5 + doc.size());
+                    w.writei4LSB(request_id + 1);
+                    w.writei4LSB(request_id);
+                    w.writei4LSB(2013);
+                    w.writei4LSB(0);
+                    w.writei1(0);
+                }
+                w.write(doc);
+                s.send(out.getData());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection, or the server stops
+        }
+    }
+}
+
+#! A minimal BSON encoder for the test server's replies
+class Bson {
+    static binary doc(hash<auto> h) {
+        BinaryOutputStream out();
+        StreamWriter w(out);
+        foreach hash<auto> i in (h.pairIterator()) {
+            switch (i.value.typeCode()) {
+                case NT_INT:
+                    w.writei1(0x10);
+                    Bson::cstring(w, i.key);
+                    w.writei4LSB(i.value);
+                    break;
+                case NT_BOOLEAN:
+                    w.writei1(0x08);
+                    Bson::cstring(w, i.key);
+                    w.writei1(i.value ? 1 : 0);
+                    break;
+                case NT_STRING:
+                    w.writei1(0x02);
+                    Bson::cstring(w, i.key);
+                    binary b = binary(i.value);
+                    w.writei4LSB(b.size() + 1);
+                    w.write(b);
+                    w.writei1(0);
+                    break;
+            }
+        }
+        binary body = out.getData();
+        BinaryOutputStream rv();
+        StreamWriter rw(rv);
+        rw.writei4LSB(body.size() + 5);
+        rw.write(body);
+        rw.writei1(0);
+        return rv.getData();
+    }
+
+    private static cstring(StreamWriter w, string s) {
+        w.write(binary(s));
+        w.writei1(0);
+    }
+}
+
+#! The driver's error texts are masked with the values of the client's URI (issue #8944)
+/** Each credential of the URI is a random sentinel that occurs in no text of the driver; no exception or log message
+    may contain any part of it of five or more characters, and no assertion shows an exception's text.  The sentinel
+    has a \c "~" at least every third character, so that each such part has one, which no text of the driver has.
+    The URI parse errors echo values of the URI; the server's error texts stand for any runtime text of the driver
+    that contains a credential.  The driver cuts its error texts to the size of the message of \c bson_error_t (less
+    its terminator: 502 bytes with libbson 2), which can leave the start of a credential at the end; the texts of
+    the server are swept across that length, which the test measures.
+*/
+class MongoDbErrorMaskTest inherits QUnit::Test {
+    public {
+        #! a client is destroyed before its server stops: the driver ends its sessions then, and waits for the reply
+        const Timeouts = "serverSelectionTimeoutMS=3000&connectTimeoutMS=3000&socketTimeoutMS=3000";
+
+        #! the code of a child process: a client of the URI in MASK_TEST_URI (and one of MASK_TEST_URI2 if it is set)
+        #! pings the server; the driver logs the failure of the end of the sessions of each when it is destroyed
+        const PingCode = "list<MongoClient> clients = map new MongoClient($1), (ENV.MASK_TEST_URI, "
+            "ENV.MASK_TEST_URI2), $1;\n"
+            "foreach MongoClient client in (clients) {\n"
+            "    try { client.ping(); } catch (hash<ExceptionInfo> ex) { stdout.printf(\"PING-FAILED\\n\"); }\n"
+            "}\n";
+
+        #! URIs that the driver cannot parse; "<S>" is replaced with the sentinel
+        const ParseErrors = (
+            "<S>://host/",
+            "mongodb://host/?tls=<S>",
+            "mongodb://host/?tlsInsecure=<S>",
+            "mongodb://host/?sslClientCertificateKeyPassword=<S>&tlsCertificateKeyFilePassword=other",
+            "mongodb://host/?tlsCertificateKeyFilePassword=other&sslClientCertificateKeyPassword=<S>",
+            "mongodb://host/?tlsCertificateKeyFilePassword=<S>%zz",
+            "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:<S>%zz",
+            "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:<S>,<S>B:x",
+            "mongodb://host/?authMechanism=MONGODB-AWS&authMechanismProperties=<S>",
+            "mongodb://user:<S>@host/?authMechanism=MONGODB-X509",
+            "mongodb://user:<S>@host:<S>/",
+            "mongodb://user:<S>%zz@host/",
+            "mongodb://user:<S>@host/?authMechanism=<S>",
+            "mongodb+srv://user:<S>@host1,host2/",
+            "mongodb://host/?tls=true&ssl=<S>",
+            "mongodb://user:<S>@host/?tls=\"<S>",
+        );
+    }
+
+    private {
+        string sentinel;
+        #! the length that the driver cuts its error texts to, once measured
+        *int error_text_max;
+    }
+
+    constructor() : QUnit::Test("MongoDB error mask", "1.0", \ARGV) {
+        sentinel = makeSentinel();
+        addTestCase("URI parse errors give no value of the URI", \parseErrorTest());
+        addTestCase("parse errors keep option names and the error's domain and code", \parseDescriptionTest());
+        addTestCase("the client's errors give no credential", \clientErrorTest());
+        addTestCase("database, collection and cursor errors give no credential", \objectErrorTest());
+        addTestCase("the driver's log messages give no credential", \logMessageTest());
+        addTestCase("a credential that the driver's cut leaves partly in a text is masked", \cutTextTest());
+        addTestCase("the driver's structured log gives no credential", \structuredLogTest());
+        addTestCase("a credential that contains another client's is masked whole in log messages",
+            \nestedCredentialLogTest());
+        addTestCase("a credential escaped in the structured log's JSON text is masked", \jsonEscapedLogTest());
+        addTestCase("the values of public mechanism properties are not masked", \publicPropertyLogTest());
+        addTestCase("getUri() gives no credential", \getUriTest());
+        set_return_value(main());
+    }
+
+    #! a value that occurs in no text of the driver: random letters and digits with a "~" at least every third
+    #! character, so that each part of it of five or more characters has a "~"
+    private static string makeSentinel() {
+        string chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+        string rv = "Sn";
+        for (int i = 0; i < 8; ++i) {
+            rv += "~" + chars[rand() % chars.size()] + chars[rand() % chars.size()];
+        }
+        return rv;
+    }
+
+    #! true if the text contains any part of the value of five or more characters, ignoring case
+    private static bool hasPart(string text, string value) {
+        string t = text.lwr();
+        string v = value.lwr();
+        for (int i = 0; i + 5 <= v.size(); ++i) {
+            if (t.find(v.substr(i, 5)) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! true if the text contains any part of the sentinel of five or more characters, ignoring case
+    private bool leaks(string text) {
+        return hasPart(text, sentinel);
+    }
+
+    #! the output of a child process that runs the code of \a code with the given environment (stdout and stderr)
+    /** The child runs with the interpreter options of this process (its execution mode, --enable-debug)
+    */
+    private string runChild(string code, hash<string, string> env) {
+        TmpDir tmp();
+        string script = tmp.path + DirSep + "client.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n%requires mongodb\n" + code);
+        f.close();
+        string env_str = foldl $1 + " " + $2, (map sprintf("%s='%s'", $1.key, $1.value), env.pairIterator());
+        string opts = foldl $1 + " " + $2, (map sprintf("'%s'", $1),
+            TestInterpreter::interpreter_options(get_script_path()));
+        return backquote(sprintf("%s '%s' %s '%s' 2>&1", env_str, TestInterpreter::qore_interpreter(), opts ?? "",
+            script));
+    }
+
+    #! returns the length that the driver cuts its error texts to, measured with a client without credentials, which
+    #! masks no part of the text
+    private int errorTextMax() {
+        if (!error_text_max) {
+            ErrorMongoServer server(strmul("#", 2000));
+            on_exit server.stop();
+            # a client without credentials, which masks no part of a cut text
+            MongoClient client(sprintf("mongodb://127.0.0.1:%d/?%s&tls=false", server.getPort(), Timeouts));
+            on_exit delete client;
+            hash<ExceptionInfo> ex = raised(sub () { client.ping(); }, "the length of a cut text");
+            *string cut_text = (ex.desc =~ x/^ping failed: (#+) \(domain/)[0];
+            assertTrue(exists cut_text, "the description of a long text");
+            error_text_max = cut_text.size();
+            assertLt(2000, error_text_max, "the driver cuts a long error text");
+            assertGt(400, error_text_max, "the driver keeps a long part of an error text");
+        }
+        return error_text_max;
+    }
+
+    #! a URI of a client of the server with a key password
+    private string keyUri(ErrorMongoServer server, string key) {
+        return sprintf("mongodb://127.0.0.1:%d/?%s&tls=false&tlsCertificateKeyFilePassword=%s", server.getPort(),
+            Timeouts, key);
+    }
+
+    #! matches the description without showing it in a failure, as it could have the sentinel
+    private bool matches(string desc, string pattern) {
+        return regex(desc, pattern);
+    }
+
+    private string withSentinel(string tmpl) {
+        return replace(tmpl, "<S>", sentinel);
+    }
+
+    #! the exception of the code, which must raise one
+    private hash<ExceptionInfo> raised(code c, string label) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-EXCEPTION", label;
+    }
+
+    parseErrorTest() {
+        int accepted = 0;
+        foreach string tmpl in (ParseErrors) {
+            *hash<ExceptionInfo> ex;
+            try {
+                MongoClient client(withSentinel(tmpl));
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            if (!ex) {
+                # a URI that the driver accepts: libmongoc before 2.0.0 validates neither the authMechanismProperties
+                # (it parses "AWS_SESSION_TOKEN:<S>,<S>B:x" as two properties) nor the authentication mechanism and
+                # credentials (2.0.0 NEWS): in a child, its client is created, and neither its URI nor a log message
+                # of the driver gives a part of the sentinel; the mechanism is not a credential, and getUri() gives
+                # it as it is, so it has no sentinel there
+                ++accepted;
+                string uri = withSentinel(replace(tmpl, "authMechanism=<S>", "authMechanism=NOT-A-SECRET"));
+                string out = runChild("MongoClient client(ENV.MASK_TEST_URI);\n"
+                    "stdout.printf(\"URI %s\\n\", client.getUri());\n", {"MASK_TEST_URI": uri});
+                assertTrue(out =~ /^URI mongodb/m, tmpl + ": the accepted URI gives no client");
+                assertFalse(leaks(out), tmpl + ": the client's URI or a log message has the sentinel");
+                continue;
+            }
+            assertEq("MONGODB-CLIENT-ERROR", ex.err, tmpl);
+            assertFalse(leaks(ex.desc), tmpl + ": the description has the sentinel");
+            assertFalse(leaks(sprintf("%y", ex.arg)), tmpl + ": the argument has the sentinel");
+            assertTrue(matches(ex.desc, "^failed to parse MongoDB URI: .*\\(domain [0-9]+, code [0-9]+\\)$"),
+                tmpl + ": the description");
+        }
+        # most of the URIs are refused by every driver
+        assertLt(ParseErrors.size() / 2, accepted, "too many URIs were accepted");
+    }
+
+    parseDescriptionTest() {
+        hash<ExceptionInfo> ex = raised(sub () { MongoClient client(withSentinel("mongodb://host/?tls=<S>")); }, "tls");
+        assertTrue(matches(ex.desc, "\"tls\""), "the option's name is kept");
+        assertTrue(matches(ex.desc, "Unsupported value"), "the driver's text is kept");
+
+        ex = raised(sub () {
+            MongoClient client(withSentinel("mongodb://host/?sslClientCertificateKeyPassword=<S>"
+                "&tlsCertificateKeyFilePassword=other"));
+        }, "conflict");
+        # libmongoc 1.30.16 and 2.5.9 give only the canonical option's name, without the values of the options
+        if (!matches(ex.desc, "canonical name 'tlscertificatekeyfilepassword'")) {
+            assertTrue(matches(ex.desc, "'sslclientcertificatekeypassword=\\*\\*\\*'"),
+                "the deprecated option's name is kept");
+            assertTrue(matches(ex.desc, "'tlscertificatekeyfilepassword=\\*\\*\\*'"),
+                "the canonical option's name is kept");
+        }
+        assertFalse(leaks(ex.desc), "conflict: the description has the sentinel");
+
+        ex = raised(sub () { MongoClient client(withSentinel("<S>://host/")); }, "scheme");
+        # libmongoc before 2.1.0 quotes the expected scheme with single quotes
+        assertTrue(matches(ex.desc, "[\"']mongodb://[\"']"), "the expected scheme is kept");
+    }
+
+    #! a client of the server with a key password (the option implies TLS, which the server does not have)
+    private MongoClient makeClient(ErrorMongoServer server, string key) {
+        return new MongoClient(keyUri(server, key));
+    }
+
+    #! the server's error text: each credential as given, percent-decoded and in other case
+    private string serverText(list<string> credentials) {
+        return foldl $1 + " " + $2, (map sprintf("[%s] [%s]", $1, $1.upr()), credentials);
+    }
+
+    clientErrorTest() {
+        string key = sentinel + "k";
+        {
+            ErrorMongoServer server(serverText((key,)));
+            on_exit server.stop();
+            # the client is destroyed at the end of the block, before the server stops
+            MongoClient client = makeClient(server, key);
+            on_exit delete client;
+            hash<ExceptionInfo> ex = raised(sub () { client.ping(); }, "ping");
+            assertEq("MONGODB-CLIENT-ERROR", ex.err);
+            assertFalse(leaks(ex.desc), "ping: the description has the sentinel");
+            assertTrue(matches(ex.desc, "^ping failed: .*\\[\\*\\*\\*\\].*\\(domain [0-9]+, code 59\\)$"),
+                "ping: the server's text is not given masked");
+            ex = raised(sub () { client.listDatabaseNames(); }, "listDatabaseNames");
+            assertFalse(leaks(ex.desc), "listDatabaseNames: the description has the sentinel");
+            assertTrue(matches(ex.desc, "^failed to list databases: .*\\[\\*\\*\\*\\]"),
+                "listDatabaseNames: the server's text is not given masked");
+        }
+        # the password of the user information is masked as given and percent-decoded
+        {
+            string pw = sentinel + "p";
+            ErrorMongoServer server(serverText((pw + "@x", pw + "%40x")));
+            on_exit server.stop();
+            MongoClient client(sprintf("mongodb://user:%s%%40x@127.0.0.1:%d/?%s&authMechanism=PLAIN",
+                pw, server.getPort(), Timeouts));
+            on_exit delete client;
+            hash<ExceptionInfo> ex = raised(sub () { client.ping(); }, "ping with a password");
+            assertEq("MONGODB-CLIENT-ERROR", ex.err);
+            assertFalse(leaks(ex.desc), "ping with a password: the description has the sentinel");
+            assertTrue(matches(ex.desc, "\\[\\*\\*\\*\\]"),
+                "ping with a password: the server's text is not given masked");
+        }
+    }
+
+    #! the driver's log messages, which can give a server's error text, are masked too
+    logMessageTest() {
+        string key = sentinel + "k";
+        ErrorMongoServer server(serverText((key,)));
+        on_exit server.stop();
+        # the client pings the server, and the driver logs the failure of the end of its sessions when it is destroyed
+        string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key)});
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertTrue(out =~ /endSessions/, "the driver logged no failure");
+        assertFalse(leaks(out), "a log message of the driver has a part of the sentinel");
+    }
+
+    #! the server's error texts end with a credential that the driver's cut leaves partly at the end of its text
+    cutTextTest() {
+        string key = sentinel + "k";
+        ErrorMongoServer server("");
+        on_exit server.stop();
+        MongoClient client = makeClient(server, key);
+        on_exit delete client;
+        int cut_max = errorTextMax();
+        int cut;
+        for (int n = cut_max - key.size() - 1; n <= cut_max; ++n) {
+            server.setError(strmul("#", n) + key);
+            string label = sprintf("cut after %d characters", n);
+            hash<ExceptionInfo> ex = raised(sub () { client.ping(); }, label);
+            assertEq("MONGODB-CLIENT-ERROR", ex.err, label);
+            assertFalse(leaks(ex.desc), label + ": the description has a part of the sentinel");
+            # the start of the credential after the "#"s: none of it is given, not even its first character
+            assertFalse(ex.desc.find("#S") >= 0, label + ": the description has the start of the credential");
+            if (n > cut_max - key.size() && n < cut_max) {
+                ++cut;
+                assertTrue(matches(ex.desc, "#\\*\\*\\* \\(domain [0-9]+, code 59\\)$"),
+                    label + ": the start of the credential is not replaced");
+            }
+            if (n >= cut_max - key.size()) {
+                # the end of a cut text is masked whatever it is: the same text with other characters in place of
+                # the credential gives the same description, so a guess at the end of a text cannot be checked
+                server.setError(strmul("#", n) + strmul("z", key.size()));
+                hash<ExceptionInfo> other = raised(sub () { client.ping(); }, label + " without the credential");
+                assertEq(ex.desc, other.desc, label + ": the description depends on the end of the text");
+            }
+        }
+        assertEq(key.size() - 1, cut, "the credential was cut at each of its characters");
+
+        # the driver's log message of the end of the sessions has the cut text too
+        server.setError(strmul("#", errorTextMax() - 7) + key);
+        string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key)});
+        assertTrue(out =~ /endSessions/, "the driver logged no failure");
+        assertFalse(leaks(out), "a log message of the driver has a part of the sentinel");
+        assertFalse(out.find("#S") >= 0, "a log message of the driver has the start of the credential");
+    }
+
+    #! the driver's structured log (MONGODB_LOG_*), on stderr and in a file, gives no credential
+    structuredLogTest() {
+        string key = sentinel + "k";
+        ErrorMongoServer server(serverText((key,)));
+        on_exit server.stop();
+        string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug"});
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertTrue(out =~ /^MONGODB_LOG [A-Za-z]+ command \{/m, "the driver wrote no structured log entry");
+        assertTrue(out =~ /Command failed.*\[\*\*\*\]/, "the failure of a command is not logged masked");
+        assertFalse(leaks(out), "a structured log entry has a part of the sentinel");
+
+        # to a file
+        TmpDir tmp();
+        string path = tmp.path + DirSep + "mongodb.log";
+        out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug",
+            "MONGODB_LOG_PATH": path});
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertFalse(out =~ /MONGODB_LOG/, "a structured log entry was not written to the file");
+        string log = ReadOnlyFile::readTextFile(path);
+        assertTrue(log =~ /^MONGODB_LOG [A-Za-z]+ command \{/m, "the driver wrote no structured log entry to the file");
+        assertTrue(log =~ /Command failed.*\[\*\*\*\]/, "the failure of a command is not logged masked in the file");
+        assertFalse(leaks(log), "a structured log entry in the file has a part of the sentinel");
+
+        # a cut text
+        server.setError(strmul("#", errorTextMax() - 7) + key);
+        out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug"});
+        assertTrue(out =~ /Command failed/, "the failure of a command is not logged");
+        assertFalse(leaks(out), "a structured log entry has a part of the sentinel");
+        assertFalse(out.find("#S") >= 0, "a structured log entry has the start of the credential");
+
+        # the structured log shortens the replies to the length that the environment gives and marks them with
+        # "...": the reply, with the credential in a note, is cut at each character of the credential
+        server.setNote(key);
+        on_exit server.setNote();
+        int shortened;
+        for (int len = 10; len <= 70; ++len) {
+            string label = sprintf("a reply shortened to %d characters", len);
+            out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, key), "MONGODB_LOG_COMMAND": "debug",
+                "MONGODB_LOG_MAX_DOCUMENT_LENGTH": len.toString()});
+            assertTrue(out =~ /Command succeeded/, label + ": the reply of a command is not logged");
+            assertFalse(leaks(out), label + ": a structured log entry has a part of the sentinel");
+            if (out =~ /\*\*\*\.\.\."/) {
+                ++shortened;
+            }
+        }
+        assertGt(0, shortened, "no shortened reply was masked before its \"...\"");
+    }
+
+    #! two clients, the credential of one containing the other's: the log messages give no part of either
+    nestedCredentialLogTest() {
+        string a = sentinel + "a";
+        string b = "pre" + a + "post~x9~";
+        ErrorMongoServer server(serverText((b,)));
+        on_exit server.stop();
+        string out = runChild(PingCode, {"MASK_TEST_URI": keyUri(server, a), "MASK_TEST_URI2": keyUri(server, b)});
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertTrue(out =~ /endSessions/, "the driver logged no failure");
+        assertFalse(hasPart(out, b), "a log message has a part of the outer credential");
+        assertFalse(leaks(out), "a log message has a part of the sentinel");
+    }
+
+    #! the structured log gives replies as JSON text, in which a quote and a backslash of a credential are escaped
+    jsonEscapedLogTest() {
+        string key = sentinel + "q";
+        # the key password ends with a quote and a backslash (%22 and %5C in the URI)
+        string raw = key + "\"\\z";
+        ErrorMongoServer server("");
+        on_exit server.stop();
+        # the commands succeed, and their replies give the credential in a note
+        server.setNote(raw);
+        string uri = sprintf("mongodb://127.0.0.1:%d/?%s&tls=false&tlsCertificateKeyFilePassword=%s%%22%%5Cz",
+            server.getPort(), Timeouts, key);
+        string out = runChild(PingCode, {"MASK_TEST_URI": uri, "MONGODB_LOG_COMMAND": "debug"});
+        assertTrue(out =~ /Command succeeded/, "the reply of a command is not logged");
+        assertFalse(out =~ /PING-FAILED/, "the ping failed");
+        # the reply's note is the escaped credential, masked whole: the text after it is the end of the JSON string
+        # (the reply is JSON text in a string of the entry's JSON, so its quotes are escaped)
+        assertTrue(out =~ /\\"note\\" : \\"\*\*\*\\"/, "the note of the reply is not logged masked");
+        assertFalse(leaks(out), "a structured log entry has a part of the sentinel");
+    }
+
+    #! the values of the authMechanismProperties properties that never carry secrets are given in log messages, which
+    #! are masked with the credentials of every client
+    publicPropertyLogTest() {
+        string key = sentinel + "k";
+        string svc = "pubsvc" + (rand() % 1000000);
+        string realm = "pubrealm" + (rand() % 1000000);
+        string token = sentinel + "t";
+        # the server's text has the session token of the other client too, which its mask replaces
+        ErrorMongoServer server(serverText((key, token)) + sprintf(" service %s realm %s", svc, realm));
+        on_exit server.stop();
+        # a GSSAPI client with public properties and a MONGODB-AWS client with a session token exist (they never
+        # connect) while the driver logs the failure of the end of the sessions of a client of the server
+        string code = "MongoClient gss(ENV.MASK_TEST_GSS);\n"
+            "MongoClient aws(ENV.MASK_TEST_AWS);\n"
+            "MongoClient client(ENV.MASK_TEST_URI);\n"
+            "try { client.ping(); } catch (hash<ExceptionInfo> ex) { stdout.printf(\"PING-FAILED\\n\"); }\n"
+            "delete client;\n"
+            "delete aws;\n"
+            "delete gss;\n";
+        string out = runChild(code, {
+            "MASK_TEST_URI": keyUri(server, key),
+            "MASK_TEST_GSS": sprintf("mongodb://u@127.0.0.1:1/?authMechanism=GSSAPI&authMechanismProperties="
+                "SERVICE_NAME:%s,SERVICE_REALM:%s,CANONICALIZE_HOST_NAME:true", svc, realm),
+            "MASK_TEST_AWS": sprintf("mongodb://127.0.0.1:1/?authMechanism=MONGODB-AWS&authMechanismProperties="
+                "AWS_SESSION_TOKEN:%s", token),
+        });
+        assertTrue(out =~ /PING-FAILED/, "the child did not ping the server");
+        assertTrue(out =~ /endSessions/, "the driver logged no failure");
+        assertFalse(leaks(out), "a log message has a part of the sentinel");
+        # the server's text gives the public values, which no client's mask replaces
+        assertTrue(out =~ /service pubsvc[0-9]+ realm pubrealm[0-9]+/, "a public property value is masked");
+        assertTrue(out.find(svc) >= 0 && out.find(realm) >= 0, "the public property values are not in the log");
+    }
+
+    #! getUri() gives the URI with each credential masked, and everything else as given
+    getUriTest() {
+        string pw = sentinel + "p";
+        string key = sentinel + "k";
+        string token = sentinel + "t";
+        hash<string, string> cases = {
+            "mongodb://127.0.0.1:27017/?replicaSet=rs": "mongodb://127.0.0.1:27017/?replicaSet=rs",
+            "mongodb://user@127.0.0.1:27017/db": "mongodb://user@127.0.0.1:27017/db",
+            sprintf("mongodb://user:%s@127.0.0.1:27017/db?authSource=admin&appName=a", pw):
+                "mongodb://user:***@127.0.0.1:27017/db?authSource=admin&appName=a",
+            sprintf("mongodb://user:%s%%40x@h1:27017,h2:27018/?replicaSet=rs", pw):
+                "mongodb://user:***@h1:27017,h2:27018/?replicaSet=rs",
+            # a short password that occurs elsewhere in the URI: only the password is replaced
+            "mongodb://host:host@host/host?appName=host": "mongodb://host:***@host/host?appName=host",
+            # the driver ends the user information at the first '@': a '?' that is not percent-encoded is part of the
+            # password; an '@' in the database is not
+            sprintf("mongodb://u:%s?x@127.0.0.1/", pw): "mongodb://u:***@127.0.0.1/",
+            sprintf("mongodb://u:%s?x@127.0.0.1?appName=a", pw): "mongodb://u:***@127.0.0.1?appName=a",
+            sprintf("mongodb://u:%s@127.0.0.1/db@x", pw): "mongodb://u:***@127.0.0.1/db@x",
+            sprintf("mongodb://u:%s@[::1]:27017/", pw): "mongodb://u:***@[::1]:27017/",
+            # the driver separates options with '&' only: a ';' is part of a value
+            sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s;tail&appName=a", key):
+                "mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=***&appName=a",
+            # an encoded ',' in a public property's value starts another property, after the driver decodes them
+            sprintf("mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:x%%2CAWS_SESSION_TOKEN:%s", token):
+                "mongodb://127.0.0.1/?authMechanismProperties=SERVICE_NAME:***",
+            # an encoded ':' in a name: the driver reads the session token "<token>:x"
+            sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN%%3A%s:x",
+                token):
+                "mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=***",
+            sprintf("mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=%s&appName=a", key):
+                "mongodb://127.0.0.1/?tls=false&tlsCertificateKeyFilePassword=***&appName=a",
+            sprintf("mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=%s", key):
+                "mongodb://127.0.0.1/?tls=false&SSLCLIENTCERTIFICATEKEYPASSWORD=***",
+            sprintf("mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:%s",
+                token):
+                "mongodb://127.0.0.1/?authMechanism=MONGODB-AWS&authMechanismProperties=AWS_SESSION_TOKEN:***",
+            "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
+                "CANONICALIZE_HOST_NAME:true":
+                "mongodb://u@127.0.0.1/?authMechanism=GSSAPI&authMechanismProperties=SERVICE_NAME:svc,"
+                "CANONICALIZE_HOST_NAME:true",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            MongoClient client(i.key);
+            string uri = client.getUri();
+            assertFalse(leaks(uri), "getUri() gives a part of the sentinel");
+            assertEq(i.value, uri);
+        }
+    }
+
+    objectErrorTest() {
+        string key = sentinel + "k";
+        ErrorMongoServer server(serverText((key,)));
+        on_exit server.stop();
+        MongoClient client = makeClient(server, key);
+        MongoDatabase db = client.getDatabase("test");
+        MongoCollection coll = db.getCollection("test");
+        # the client's objects are destroyed before the server stops
+        on_exit {
+            delete coll;
+            delete db;
+            delete client;
+        }
+
+        hash<string, code> calls = {
+            "runCommand": sub () { db.runCommand({"ping": 1}); },
+            "listCollectionNames": sub () { db.listCollectionNames(); },
+            "createCollection": sub () { db.createCollection("test2"); },
+            "drop database": sub () { db.drop(); },
+            "insertOne": sub () { coll.insertOne({"a": 1}); },
+            "insertMany": sub () { coll.insertMany(({"a": 1},)); },
+            "findOne": sub () { coll.findOne({"a": 1}); },
+            "updateOne": sub () { coll.updateOne({"a": 1}, {"$set": {"a": 2}}); },
+            "updateMany": sub () { coll.updateMany({"a": 1}, {"$set": {"a": 2}}); },
+            "replaceOne": sub () { coll.replaceOne({"a": 1}, {"a": 2}); },
+            "deleteOne": sub () { coll.deleteOne({"a": 1}); },
+            "deleteMany": sub () { coll.deleteMany({"a": 1}); },
+            "countDocuments": sub () { coll.countDocuments({"a": 1}); },
+            "drop collection": sub () { coll.drop(); },
+            "cursor next": sub () { coll.find({"a": 1}).next(); },
+            "cursor toList": sub () { coll.find({"a": 1}).toList(); },
+            "aggregate": sub () { coll.aggregate(({"$match": {"a": 1}},)).toList(); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            hash<ExceptionInfo> ex = raised(i.value, i.key);
+            assertRegex("^MONGODB-(DATABASE|COLLECTION|CURSOR)-ERROR$", ex.err, i.key);
+            assertFalse(leaks(ex.desc), i.key + ": the description has the sentinel");
+            assertTrue(matches(ex.desc, "\\[\\*\\*\\*\\]"), i.key + ": the server's text is not given masked");
+            assertTrue(matches(ex.desc, "\\(domain [0-9]+, code [0-9]+\\)$"), i.key);
+        }
+    }
+}

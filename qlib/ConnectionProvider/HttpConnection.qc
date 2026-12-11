@@ -793,10 +793,13 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     */
     static HttpClientIo::HttpClientConnectionManager getAsyncConnectionManager(*hash<auto> opts,
             *Logger::LoggerInterface logger, *string url) {
-        *string protocol = AsyncHttpVersionMap{opts.http_version ?? "auto"};
+        # a string that is not valid in its encoding is no version, and cannot be looked up (a UTF-16 string raises
+        # ENCODING-CONVERSION-ERROR) nor written (qore#9006)
+        *string protocol = DataProvider::AbstractDataProvider::isEncodingInvalid(opts.http_version)
+            ? NOTHING : AsyncHttpVersionMap{opts.http_version ?? "auto"};
         if (!protocol) {
-            throw "HTTPCLIENT-OPTION-ERROR", sprintf("invalid http_version %y; expecting one of: %y",
-                opts.http_version, keys AsyncHttpVersionMap);
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("invalid http_version %s; expecting one of: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(opts.http_version), keys AsyncHttpVersionMap);
         }
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{

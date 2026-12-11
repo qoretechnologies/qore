@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a module whose initialization registers a connection scheme and then fails (qore#9062)
+/** The scheme that it registers is removed by the rollback of the failed module initialization
+*/
+%modern
+%requires ConnectionProvider
+
+module SchemeInitFailReg {
+    version = "1.0";
+    desc = "a module whose initialization registers a scheme and then fails";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        ConnectionSchemeCache::registerScheme("scheme-init-fail-reg", HttpConnection::ConnectionScheme);
+        throw "SCHEME-INIT-FAIL-REG", "the module initialization fails after registering a scheme";
+    };
+}

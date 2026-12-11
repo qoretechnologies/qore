@@ -141,7 +141,7 @@ public class CustomerIoActivitiesDataProvider inherits CustomerIoDataProviderBas
             params.page_size = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         auto response = doGet("/activities", params);
         list<hash<auto>> records = response.activities ?? ();

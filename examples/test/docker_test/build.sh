@@ -11,9 +11,9 @@ set -x
 # and skip compilation.
 
 # Source environment from the Docker image (provides INSTALL_PREFIX, etc.)
-ENV_FILE=/tmp/env.sh
+ENV_FILE=${ENV_FILE:-/tmp/env.sh}
 if [ -f "${ENV_FILE}" ]; then
-    . ${ENV_FILE}
+    . "${ENV_FILE}"
 fi
 
 # setup QORE_SRC_DIR env var
@@ -49,6 +49,12 @@ echo && echo "-- building Qore --"
 cd ${QORE_SRC_DIR}
 mkdir -p build
 cd build
+# Remove intermediate object files on every exit (including failed builds) so artifacts:when:always stays
+# within the instance artifact size limit and never loses build.log or compile-memory.txt (qore#9148)
+cleanup_build_objects() {
+    find "${QORE_SRC_DIR}/build" -name "*.o" -delete 2>/dev/null || true
+}
+trap cleanup_build_objects EXIT
 # the qmod build cache, when the job has one (see qmod-cache.sh)
 . "${QORE_SRC_DIR}/test/docker_test/qmod-cache.sh"
 qore_qmod_cache_setup "${QORE_SRC_DIR}"

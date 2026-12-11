@@ -117,6 +117,7 @@ set(MONGODB_CPP_SRC
     src/MongoCursor.cpp
     src/ObjectId.cpp
     src/QoreMongoStream.cpp
+    src/QoreMongoErrorMask.cpp
 )
 
 set(QORE_DOX_MONGODB_TMPL_SRC
@@ -161,6 +162,13 @@ add_executable(qore-mongodb-bson-encoding-test EXCLUDE_FROM_ALL
 target_link_libraries(qore-mongodb-bson-encoding-test PRIVATE
     $<TARGET_LINKER_FILE:libqore> ${MONGODB_LIBRARIES})
 add_dependencies(qore-mongodb-bson-encoding-test libqore MONGODB_QPP_GENERATED_FILES)
+
+# The driver's error texts masked with the values of the client's URI (issue #8944)
+add_executable(qore-mongodb-error-mask-test EXCLUDE_FROM_ALL
+    test/error-mask.cpp src/QoreMongoErrorMask.cpp)
+target_link_libraries(qore-mongodb-error-mask-test PRIVATE
+    $<TARGET_LINKER_FILE:libqore> ${MONGODB_LIBRARIES})
+add_dependencies(qore-mongodb-error-mask-test libqore)
 
 if (DOXYGEN_FOUND)
     # Add MongoDB logo SVG to the module docs (reuse the logo from MongoDbDataProvider)

@@ -53,6 +53,7 @@ public class FileHandlerTest inherits QUnit::Test {
         addTestCase("Features can be disabled", \disabledFeaturesTest());
         addTestCase("Accept-Ranges header present", \acceptRangesTest());
         addTestCase("Stat cache basic test", \statCacheTest());
+        addTestCase("a percent-encoded question mark in the name of a file", \encodedQuestionMarkTest());
         set_return_value(main());
     }
 
@@ -514,6 +515,42 @@ public class FileHandlerTest inherits QUnit::Test {
 
         hash<auto> resp = doGet(ctx.client, "/hello.html", {"Accept-Encoding": "identity"});
         assertEq("bytes", resp.headers."accept-ranges", "Accept-Ranges: bytes header present");
+    }
+
+    #! sends a request with a raw target (HTTPClient encodes a "%" of a path again); returns the status and the body
+    private hash<auto> rawGet(int p, string target) {
+        Socket s();
+        s.connect("localhost:" + p, 30s);
+        on_exit s.close();
+        s.send(sprintf("GET %s HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+            target));
+        hash<auto> h = s.readHTTPHeader(30s);
+        string body = h."content-length" ? s.recv(h."content-length".toInt(), 30s) : "";
+        return {"status": h.status_code, "body": body};
+    }
+
+    encodedQuestionMarkTest() {
+        # the name of the resource is decoded from the raw request target: "%3F" is a "?" of the name, and "%253F" a
+        # "%3F" (qore#9161)
+        assertEq("/q?x.txt", FileHandler::getResourceName("/q%3Fx.txt?a=1", "/q%3fx.txt?a=1"));
+        assertEq("/q%3Fx.txt", FileHandler::getResourceName("/q%3Fx.txt?a=1", "/q%253Fx.txt?a=1"));
+        assertEq("/q.txt", FileHandler::getResourceName("/q.txt?a=%3F", "/q.txt?a=%3F"));
+        assertEq("/q%3Fx.txt", FileHandler::getResourceName("/q%3Fx.txt"));
+        if (Platform.Windows) {
+            testSkip("a file name cannot have a \"?\" on Windows");
+        }
+        writeFile(tmpdir + DirSep + "q?x.txt", "question mark");
+        writeFile(tmpdir + DirSep + "q%3Fx.txt", "encoded question mark");
+        writeFile(tmpdir + DirSep + "q", "q");
+        hash<auto> ctx = setupServer({
+            "serve_precompressed": False,
+            "max_compress_size": 0,
+        });
+        on_exit delete ctx.server;
+        assertEq({"status": 200, "body": "question mark"}, rawGet(ctx.port, "/q%3Fx.txt"));
+        assertEq({"status": 200, "body": "question mark"}, rawGet(ctx.port, "/q%3fx.txt?a=1"));
+        assertEq({"status": 200, "body": "encoded question mark"}, rawGet(ctx.port, "/q%253Fx.txt"));
+        assertEq({"status": 200, "body": "q"}, rawGet(ctx.port, "/q?x.txt"));
     }
 
     # ---- Phase 5: Stat Cache Tests ----

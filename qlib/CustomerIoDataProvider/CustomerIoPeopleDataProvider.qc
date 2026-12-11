@@ -138,7 +138,7 @@ public class CustomerIoPeopleDataProvider inherits CustomerIoDataProviderBase {
                 search_options, recordType.getFields());
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         auto response = doGet("/customers", params);
         list<hash<auto>> records = response.results ?? response.customers ?? ();

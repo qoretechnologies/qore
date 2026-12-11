@@ -47,6 +47,8 @@ class I18nTest inherits QUnit::Test {
         addTestCase("catalog file parse counter", \catalogFileParseCountTest());
         addTestCase("message catalog discovery", \messageCatalogDiscoveryTest());
         addTestCase("message catalog discovery sandbox", \messageCatalogDiscoverySandboxTest());
+        addTestCase("message catalog discovery, a candidate denied", \messageCatalogDeniedCandidateTest());
+        addTestCase("message catalog discovery, fragment directories denied", \messageCatalogDeniedFragmentDirTest());
         addTestCase("catalog locale discovery", \catalogLocaleDiscoveryTest());
         addTestCase("catalog locale discovery sandbox", \catalogLocaleDiscoverySandboxTest());
         addTestCase("catalog discovery index", \catalogDiscoveryIndexTest());
@@ -1090,6 +1092,36 @@ class I18nTest inherits QUnit::Test {
         string base_root = base_dir + "/billing/root.json";
         writeTextFile(base_root, createCatalogJson("Root"));
 
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(base_dir);
+        Program p = discoveryProgram(sm);
+
+        assertEq((base_root,), p.callFunction("discover_catalogs", "billing", "root", base_dir));
+        # the search ends at the first denial: it raises one exception, and checks no other candidate (qore#8669)
+        assertEq(("FILESYSTEM-ACCESS-DENIED",), discoveryErrors(p, "root", "/etc"),
+            "the search ended at the first denial");
+    }
+
+    #! returns the exception that a catalog search in the Program raises, if any
+    static *hash<ExceptionInfo> discoveryException(Program p, string locale, string path) {
+        try {
+            p.callFunction("discover_catalogs", "billing", locale, path);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns the errors of the exception chain that a catalog search in the Program raises
+    static list<string> discoveryErrors(Program p, string locale, string path) {
+        list<string> errs = ();
+        for (*hash<ExceptionInfo> ex = discoveryException(p, locale, path); ex; ex = ex.next) {
+            errs += ex.err;
+        }
+        return errs;
+    }
+
+    #! returns a Program that searches catalogs governed by the sandbox
+    static Program discoveryProgram(SandboxManager sm) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.parse("
 %modern
@@ -1099,20 +1131,63 @@ list<string> sub discover_catalogs(string domain, string locale, string path) {
     return I18n::discover_catalog_files(domain, locale, {\"search_path\": (path,)});
 }
         ", "i18n_sandbox_discovery");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a denied candidate file is reported, also when the files of the other candidates are allowed (qore#8669)
+    messageCatalogDeniedCandidateTest() {
+        string base_dir = make_tmp_dir("qore-i18n-denied-candidate-");
+        on_exit remove_tree(base_dir);
+
+        mkdir(base_dir + "/billing");
+        string denied = base_dir + "/billing/root.json";
+        string allowed = base_dir + "/billing/de.json";
+        writeTextFile(denied, createCatalogJson("Root"));
+        writeTextFile(allowed, createCatalogJson("Hallo"));
 
         SandboxManager sm();
         sm.setFilesystemSandboxRoot(base_dir);
-        p.setSandboxManager(sm);
+        Program p = discoveryProgram(sm);
+        assertEq((denied, allowed), p.callFunction("discover_catalogs", "billing", "de-AT", base_dir));
 
-        assertEq((base_root,), p.callFunction("discover_catalogs", "billing", "root", base_dir));
-        # the search ends at the first denial: it raises one exception, and checks no other candidate (qore#8669)
-        try {
-            p.callFunction("discover_catalogs", "billing", "root", "/etc");
-            assertTrue(False, "the search outside the sandbox root is denied");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("FILESYSTEM-ACCESS-DENIED", ex.err);
-            assertEq(NOTHING, ex.next, "the search ended at the first denial");
+        # the first candidate ("root", the end of the fallback chain) is denied: the search raises the denial and
+        # returns no file, though the file of a later locale is allowed
+        sm.addFilesystemDeniedPath(denied);
+        *hash<ExceptionInfo> ex = discoveryException(p, "de-AT", base_dir);
+        assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, "the denied candidate is reported");
+        assertRegex("root\\.json", ex.desc ?? "", "the denial names the denied candidate");
+        assertEq(NOTHING, ex.next, "the search ended at the denial");
+    }
+
+    #! the search ends at the denial of a fragment directory, with locales left in the chain (qore#8669)
+    messageCatalogDeniedFragmentDirTest() {
+        string base_dir = make_tmp_dir("qore-i18n-denied-fragments-");
+        on_exit remove_tree(base_dir);
+
+        mkdir(base_dir + "/billing");
+        # the fallback chain of "de-AT" is searched from its end: root, de, de-AT
+        list<string> fragment_dirs = map base_dir + "/billing/" + $1, ("root", "de", "de-AT");
+        foreach string dir in (fragment_dirs) {
+            mkdir(dir);
+            writeTextFile(dir + "/owner.json", createCatalogJson("Fragment"));
         }
+
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(base_dir);
+        Program p = discoveryProgram(sm);
+        assertEq((map $1 + "/owner.json", fragment_dirs),
+            p.callFunction("discover_catalogs", "billing", "de-AT", base_dir));
+
+        # every fragment directory is denied, the candidate files are allowed (none exists): the search ends at the
+        # denial of the first one, and the directories of the later locales are not checked
+        foreach string dir in (fragment_dirs) {
+            sm.addFilesystemDeniedPath(dir);
+        }
+        *hash<ExceptionInfo> ex = discoveryException(p, "de-AT", base_dir);
+        assertEq("FILESYSTEM-ACCESS-DENIED", ex.err, "the denied fragment directory is reported");
+        assertRegex("billing/root", ex.desc ?? "", "the denial names the first fragment directory");
+        assertEq(NOTHING, ex.next, "the search ended at the first denial");
     }
 
     catalogLocaleDiscoveryTest() {

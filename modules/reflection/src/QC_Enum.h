@@ -37,15 +37,15 @@
 
 class QoreReflectionEnum : public AbstractReflectionObject {
 public:
+    //! the enum; its namespace is read when it is used, as the Program that owns it can destroy it while the handle
+    //! lives (qore#8591)
     const QoreEnumDecl* ed = nullptr;
-    const QoreNamespace* ns = nullptr;
 
-    DLLLOCAL QoreReflectionEnum(ExceptionSink* xsink, const char* path, QoreProgram* pgm = getProgram());
+    //! looks up the enum \a path in \a pgm; \a ns is set to the namespace that it was found in, which the caller uses
+    //! while \a pgm is alive
+    DLLLOCAL QoreReflectionEnum(ExceptionSink* xsink, const char* path, QoreProgram* pgm, const QoreNamespace*& ns);
 
-    DLLLOCAL QoreReflectionEnum(QoreProgram* pgm, const QoreEnumDecl* ed, const QoreNamespace* ns) : AbstractReflectionObject(pgm), ed(ed), ns(ns) {
-    }
-
-    DLLLOCAL QoreReflectionEnum(QoreProgram* pgm, const QoreEnumDecl* ed) : AbstractReflectionObject(pgm), ed(ed), ns(ed->getNamespace()) {
+    DLLLOCAL QoreReflectionEnum(QoreProgram* pgm, const QoreEnumDecl* ed) : AbstractReflectionObject(pgm), ed(ed) {
     }
 };
 

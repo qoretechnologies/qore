@@ -237,6 +237,7 @@ entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc Co
 reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::publishStableRegistrySnapshot
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
 gate - qlib/ConnectionProvider/FilesystemConnection.qc FilesystemConnection::getImpl  # the caller decides what an error of the host directory says
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange

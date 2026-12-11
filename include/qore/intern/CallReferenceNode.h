@@ -1302,6 +1302,12 @@ private:
 */
 DLLLOCAL const QoreProgram* qore_call_reference_code_program(const ResolvedCallReferenceNode* rcr);
 
+//! returns true if the given call reference runs a method of a class whose owning Program has been deleted (qore#8592)
+/** The class has then no Program (qore_call_reference_code_program() returns nullptr, as for builtin code), and the
+    restrictions of its code are unknown (see qore_class_private::ownerDeleted())
+*/
+DLLLOCAL bool qore_call_reference_code_owner_deleted(const ResolvedCallReferenceNode* rcr);
+
 //! Raises the exception for a call of a value that is not a call reference or a closure, as the AST interpreter
 //! raises it (CallReferenceCallNode::evalImpl()); every execution mode uses it (issue #5784)
 /** @param loc the location of the call, if known

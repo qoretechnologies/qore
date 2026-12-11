@@ -15,6 +15,8 @@ public class DedentTest inherits QUnit::Test {
         addTestCase ("TextWrap - test_dedent_uneven", \test_dedent_uneven());
         addTestCase ("TextWrap - test_dedent_preserve_internal_tabs", \test_dedent_preserve_internal_tabs());
         addTestCase ("TextWrap - test_dedent_preserve_margin_tabs", \test_dedent_preserve_margin_tabs());
+        addTestCase ("TextWrap - an unindented line after the first line gives no margin (qore#8957)",
+            \test_dedent_unindented_inner_line());
         set_return_value(main());
     }
 
@@ -26,6 +28,14 @@ public class DedentTest inherits QUnit::Test {
     #! Assert that dedent() has no effect on 'text'
     assertUnchanged (string text) {
         assertEq (text, dedent(text));
+    }
+
+    test_dedent_unindented_inner_line () {
+        # every line sets the margin, also the lines after an unindented one, as in Python's textwrap.dedent()
+        self.assertUnchanged("  a\nb\n  c\n");
+        self.assertUnchanged("\ta\nb\n\tc");
+        # the margin is common to the lines before and after a less indented one
+        assertEq(" a\nb\n c\n", dedent("   a\n  b\n   c\n"));
     }
 
     test_dedent_nomargin () {

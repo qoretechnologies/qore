@@ -481,6 +481,9 @@ string substr = str.substr(-10);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to @ref Qore::substr(softstring, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string <string>::substr(softint start) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
     QoreStringNode* rv = str->substr(start, xsink);
@@ -506,6 +509,9 @@ string substr = str.substr(10, -2);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to @ref Qore::substr(softstring, softint, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since %Qore 0.8.5
  */
@@ -534,6 +540,9 @@ list<string> t = "a/b/".split("/", False, True); # returns ("a", "b", "")
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different @ref character_encoding "character encodings" and an error occurs during encoding conversion
 
     @note equivalent to @ref Qore::split(string, string, bool, bool)
+
+    @note the elements of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding are tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since
     - %Qore 0.8.5
@@ -892,9 +901,9 @@ bool <string>::regex(string pattern, int options = 0) [const;flags=RET_VALUE_ONL
     @param options regular expression options; see @ref regex_constants for possible values
 
     @return a list of substrings in a string based on matching patterns defined by a regular expression or
-    @ref nothing if no match was made; a match whose sole capturing group is empty returns <tt>("",)</tt>, and with
-    @ref Qore::RE_Global "RE_Global" each subsequent match begins at the end of the whole match (advancing one code
-    point after a zero-length match)
+    @ref nothing if no match was made; with @ref Qore::RE_Global "RE_Global" the list has an element for every
+    capturing group of every match, with @ref nothing for a group that a match does not set (see
+    @ref qore_regex_global_matches)
 
     @par Example:
     @code{.py}
@@ -1724,7 +1733,6 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
         rv->concat(start, avail);
         strsize = avail;
     }
-
     if (byte_count) {
         QoreTypeSafeReferenceHelper r(byte_count, xsink);
         if (!r)

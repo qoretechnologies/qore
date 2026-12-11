@@ -85,7 +85,7 @@ public:
         bson_error_t error;
         char** names = mongoc_database_get_collection_names_with_opts(database, nullptr, &error);
         if (!names) {
-            xsink->raiseException("MONGODB-DATABASE-ERROR", "failed to list collections: %s", error.message);
+            client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to list collections", error);
             return nullptr;
         }
         // the names from the server are UTF-8 text, checked where they enter the program
@@ -104,8 +104,8 @@ public:
         bson_error_t error;
         mongoc_collection_t* coll = mongoc_database_create_collection(database, name, nullptr, &error);
         if (!coll) {
-            xsink->raiseException("MONGODB-DATABASE-ERROR", "failed to create collection '%s': %s",
-                name, error.message);
+            QoreStringMaker what("failed to create collection '%s'", name);
+            client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", what.c_str(), error);
         }
         return coll;
     }
@@ -118,7 +118,7 @@ public:
         }
         bson_error_t error;
         if (!mongoc_database_drop(database, &error)) {
-            xsink->raiseException("MONGODB-DATABASE-ERROR", "failed to drop database: %s", error.message);
+            client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to drop database", error);
             return false;
         }
         return true;

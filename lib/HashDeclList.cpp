@@ -327,14 +327,22 @@ void HashDeclList::resolveExternalParentHashDecls(qore_root_ns_private* root) {
                 // Parent pointer is null but parent name is set - needs resolution
                 needs_resolution = true;
             } else {
-                // Check if the current parent is in our namespace tree
-                const qore_ns_private* parent_ns = typed_hash_decl_private::get(*current_parent)->getNamespace();
-                if (parent_ns) {
-                    const qore_root_ns_private* parent_root = parent_ns->getRoot();
-                    if (parent_root != root) {
-                        // Parent is in a different namespace tree - needs resolution
-                        needs_resolution = true;
-                    }
+#ifdef DEBUG
+                // the namespace of the parent is read next (qore#8591)
+                qore_decl_path_test_hook(hdp->getName(), 17);
+#endif
+                // the parent can be a hashdecl of another Program (a copy imported from it keeps its parent), which
+                // destroys its namespace tree in another thread when it is deleted: the root of the parent's namespace
+                // is read under the lock that the root namespace of that Program takes to clear the namespace before
+                // the tree is destroyed (qore#8591); a parent whose namespace has been cleared is not in this tree
+                bool other_tree = true;
+                typed_hash_decl_private::get(*current_parent)->withNamespaceLocked(
+                    [&other_tree, root](const qore_ns_private& n) {
+                        other_tree = n.getRoot() != root;
+                    });
+                if (other_tree) {
+                    // Parent is in a different namespace tree - needs resolution
+                    needs_resolution = true;
                 }
             }
 

@@ -2152,7 +2152,7 @@ class WebSocketStreamProcessor {
             AsyncSocketIo::AsyncSocketIoController controller = AsyncSocketIo::getGlobalAsyncIoController();
             try {
                 close_timer_id = controller.addTimerDelay(milliseconds(close_timeout_ms),
-                    sub () { self.handleCloseTimer(); });
+                    closeTimerCallback(\handleCloseTimer()));
             } catch (hash<ExceptionInfo> ex) {
                 # at the end of the process, the work of the module cleanup cannot add timers after its deadline
                 # (see @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream is ended
@@ -2171,8 +2171,25 @@ class WebSocketStreamProcessor {
         }
     }
 
+    #! Calls the weak method reference from outside the processor's object scope
+    private static code<nothing()> closeTimerCallback(code callback) {
+        return sub () {
+            bool entered = False;
+            try {
+                callback(\entered);
+            } catch (hash<ExceptionInfo> ex) {
+                # A timer can already be claimed by a worker when it is canceled. Preserve exceptions from a running
+                # handler.
+                if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        };
+    }
+
     #! Ends the stream when the client has not answered the server's close frame within the close timeout
-    private handleCloseTimer() {
+    private handleCloseTimer(reference<bool> entered) {
+        entered = True;
         {
             AutoLock al(close_lock);
             if (closed) {

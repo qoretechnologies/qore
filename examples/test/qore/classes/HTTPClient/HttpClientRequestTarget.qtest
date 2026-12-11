@@ -521,10 +521,14 @@ class HttpClientRequestTargetTest inherits QUnit::Test {
         });
         on_exit mgr.closeAll();
 
-        # methods that are not HTTP tokens: a space would make a field of the request line of what follows it; the
-        # bytes of the last one are tokens, but not its text ("GET\u00e9" in UTF-7)
-        list<string> methods = ("GET http://evil.invalid/x", "GET /x", "", "G\tET", "G\u00e9T", "GET,",
-            force_encoding("GET+AOk-", "UTF-7"));
+        # methods that are not HTTP tokens: a space would make a field of the request line of what follows it
+        list<string> methods = ("GET http://evil.invalid/x", "GET /x", "", "G\tET", "G\u00e9T", "GET,");
+        # a method whose bytes are tokens, but not its text ("GET\u00e9" in UTF-7); only where the character
+        # conversion library can convert UTF-7 (the iconv of musl libc cannot), as the token check of the method, the
+        # label below and the additional_methods hash key of HTTPClient convert the method to UTF-8
+        if (canConvertUtf7()) {
+            methods += force_encoding("GET+AOk-", "UTF-7");
+        }
         foreach string m in (methods) {
             string label = sprintf("method %y (%s)", m, m.encoding());
             assertThrows("HTTP1-ERROR", \refuse(), (\mgr.submitRequestAsync(), (murl, m, "/a")), label);
@@ -650,6 +654,18 @@ class HttpClientRequestTargetTest inherits QUnit::Test {
         stats = mgr.getStats();
         assertEq(1, stats.total_connections);
         assertEq((), stats.recent_closes);
+    }
+
+    #! returns True if strings in UTF-7 can be converted to UTF-8 on this platform
+    static bool canConvertUtf7() {
+        try {
+            return convert_encoding(force_encoding("+AOk-", "UTF-7"), "UTF-8") == "\u00e9";
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+            return False;
+        }
     }
 
     #! makes a request with a low-level API, which must be refused: by the call, or by the future that it returns

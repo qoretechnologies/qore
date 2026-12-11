@@ -36,6 +36,7 @@
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreSandboxProvenance.h"
@@ -860,7 +861,7 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
     const qore_class_private* qc = qore_class_private::get(cls);
     // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
     // declared the class destroyed with the namespace tree of the Program that owned it
-    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->hasNamespace() || !qc->namespaceIsDeleted()) {
+    if (!qc->ownerDeleted()) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "
@@ -869,6 +870,10 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
 }
 
 const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns) {
+#ifdef DEBUG
+    // the namespace is walked next (qore#8591)
+    qore_decl_path_test_hook(ns.getName(), 12);
+#endif
     const RootQoreNamespace* root = pgm.getRootNS();
     // a namespace in the Program's tree is its own
     const QoreNamespace* top = &ns;
@@ -887,6 +892,53 @@ const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const Q
     }
     QoreString path(ns.getPath());
     return pgm.findNamespace(path);
+}
+
+//! looks up the namespace \a n of a declaration, entered with \a ns_entry, in \a pgm (see
+//! qore_program_find_decl_namespace())
+/** The read lock of the runtime namespace of the root namespace of \a n is taken first, unless \a ns_entry holds it
+    already (a namespace of another Program), as the class callers in QoreClass.cpp do
+    (QoreNamespaceEntry::lockRootOf()): a namespace of the current Program is otherwise not fenced against a runtime
+    merge into that Program (a module loaded or declarations imported at run time, under RuntimeNamespaceMergeLocker),
+    which adds namespaces and declarations to the containers that the walk reads; a merge keeps the namespaces that it
+    merges into and deletes none of them
+*/
+static const QoreNamespace* find_decl_namespace(const QoreProgram& pgm, QoreNamespaceEntry& ns_entry,
+        const qore_ns_private* n, std::string& missing_path) {
+    if (!n) {
+        return nullptr;
+    }
+    ns_entry.lockRootOf(n);
+    const QoreNamespace* rv = qore_program_find_namespace(pgm, *n->ns);
+    if (!rv) {
+        missing_path = n->ns->getPath(true);
+    }
+    return rv;
+}
+
+const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreClass& cls,
+        std::string& missing_path) {
+    // the namespace that declared the class is walked while it cannot be destroyed: it can belong to another Program
+    // (qore#8591)
+    QoreNamespaceEntry ns_entry;
+    const qore_ns_private* n = qore_class_private::get(cls)->enterNamespace(ns_entry, &pgm);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
+}
+
+const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const TypedHashDecl& th,
+        std::string& missing_path) {
+    // as for a class
+    QoreNamespaceEntry ns_entry;
+    const qore_ns_private* n = typed_hash_decl_private::get(th)->enterNamespace(ns_entry);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
+}
+
+const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreEnumDecl& ed,
+        std::string& missing_path) {
+    // as for a class
+    QoreNamespaceEntry ns_entry;
+    const qore_ns_private* n = qore_enum_decl_private::get(ed)->enterNamespace(ns_entry);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
 }
 
 // the functional domains that a Program restricts, and the ones it must allow explicitly

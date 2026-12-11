@@ -502,6 +502,18 @@ public namespace YamlRpcHandler {
             return info;
         }
 
+        #! Returns the parameters of the call for code: for the code of a restricted %Program, named parameters
+        #! without those with the names of the query parameters that carry the credentials of the platform, whatever
+        #! they came from (the query of a \c GET request or the message body; qore#9161)
+        private:internal auto getParamsForCode(code c, hash<auto> cx, auto params) {
+            if (params.typeCode() != NT_HASH || !AbstractHttpRequestHandler::codeIsRestricted(c)) {
+                return params;
+            }
+            # the names are withheld whatever the parameters came from (the query or the message body), so nothing
+            # depends on the request context
+            return withholdQueryArguments(params);
+        }
+
         final private hash<auto> callMethod(hash cx, auto params) {
             @assert(cx.method);
             string method = cx.method;
@@ -521,9 +533,19 @@ public namespace YamlRpcHandler {
                 cx.cmark = found.cmark;
                 cx.function = found.function;
 
-                *string msg = getLogMessage
-                    ? getLogMessage(getContextForCode(getLogMessage, cx), getMethodInfoForCode(getLogMessage, found),
-                        \params) : NOTHING;
+                *string msg;
+                if (getLogMessage) {
+                    if (AbstractHttpRequestHandler::codeIsRestricted(getLogMessage)) {
+                        # the code of a restricted Program gets the parameters of a GET request without the query
+                        # parameters that carry the credentials of the platform, in a copy (qore#9161)
+                        auto lparams = getParamsForCode(getLogMessage, cx, params);
+                        msg = getLogMessage(getContextForCode(getLogMessage, cx),
+                            getMethodInfoForCode(getLogMessage, found), \lparams);
+                    } else {
+                        msg = getLogMessage(getContextForCode(getLogMessage, cx),
+                            getMethodInfoForCode(getLogMessage, found), \params);
+                    }
+                }
                 if (msg)
                     log(cx, msg);
 
@@ -538,7 +560,7 @@ public namespace YamlRpcHandler {
                                 throw "YAML-RPC-INTERNAL-ERROR", sprintf("unknown internal method: %y", found.function);
                         }
                     } else {
-                        rv = call_function_args(found.function, params);
+                        rv = call_function_args(found.function, getParamsForCode(found.function, cx, params));
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # issue #2573: provide a more user-friendly error when the argument cannot be matched to the

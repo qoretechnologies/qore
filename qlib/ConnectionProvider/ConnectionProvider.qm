@@ -305,6 +305,15 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       with \c INVALID-FUNCTION-ACCESS unless the host had asked for it first (<a href="https://github.com/qoretechnologies/qore/issues/9178">issue 9178</a>); code that a sandbox governs
       can therefore make the process load these modules, whose names are constants of the module code (see
       @ref sandbox_lent_connections)
+    - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
+      is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
+      \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - a lookup of a pending scheme by code that a sandbox governs no longer consumes or replaces the host's pending
+      initialization, the initialization runs without the lock of the registry, a change of the scheme that the host
+      makes while it runs stands, and a wait for another thread's initialization is seen by deadlock detection (see
+      @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
     - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
@@ -557,6 +566,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - the errors of ConnectionSchemeCache::validateConnectionOptions() name a connection name or an option key that is
       not valid in its encoding without its bytes (they gave the invalid bytes of UTF-8, and a UTF-16 connection name
       raised \c ENCODING-CONVERSION-ERROR instead of the option error)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c HTTPCLIENT-OPTION-ERROR of @ref ConnectionProvider::HttpConnection::getAsyncConnectionManager()
+      "HttpConnection::getAsyncConnectionManager()" for an invalid \c http_version describes a string that is not valid
+      in its encoding instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
