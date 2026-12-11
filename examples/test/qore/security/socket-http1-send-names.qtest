@@ -209,7 +209,8 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> e) {
             ex = e;
         }
-        assertTrue(exists ex, "refused under PO_NO_NETWORK");
+        assertEq("INVALID-FUNCTION-ACCESS", ex.err, "refused under PO_NO_NETWORK");
+        assertRegex("NETWORK", ex.desc ?? "", "refused for the NETWORK domain");
         assertFalse(listener.isDataAvailable(0), "no connection was made under PO_NO_NETWORK");
         # the control: the same code without the restriction sends the message
         Program allowed(PO_NEW_STYLE);
