@@ -733,6 +733,7 @@ template <typename T>
 DLLLOCAL bool typespec_vec_compare(const T& a, const T& b);
 
 DLLLOCAL bool accept_vec_compare(const q_accept_vec_t& a, const q_accept_vec_t& b);
+DLLLOCAL bool return_vec_compare(const q_return_vec_t& a, const q_return_vec_t& b);
 
 //! While an object of this class exists in a thread, an enum type (QTS_ENUM) is the same as another one in that thread
 //! whose declaration is a copy of the same original declaration (they share its serial number,
@@ -750,6 +751,5 @@ public:
     QoreEnumCopyIdentityHelper(const QoreEnumCopyIdentityHelper&) = delete;
     QoreEnumCopyIdentityHelper& operator=(const QoreEnumCopyIdentityHelper&) = delete;
 };
-DLLLOCAL bool return_vec_compare(const q_return_vec_t& a, const q_return_vec_t& b);
 
 #endif
