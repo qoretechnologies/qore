@@ -191,8 +191,8 @@ module EmpathicBuildingDataProvider {
 
     @subsection empathicbuildingdataprovider_v1_2 EmpathicBuildingDataProvider v1.2
     - logged request URLs and paths and failed token requests are masked, and request bodies and posted
-      measurements are logged as metadata only; the errors of the sensor watch are logged with the credentials of
-      their exceptions masked
+      measurements are logged as metadata only; the errors of the sensor watch and of token requests are logged with
+      the credentials of their exceptions masked
       (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - login and token refresh requests do not follow HTTP redirects (see @ref restclient_token_redirects)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens

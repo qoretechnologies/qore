@@ -177,7 +177,10 @@ sse.observersReady();
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
     @subsection serversenteventclient_v1_1 Version 1.1
-    - logged connection URLs, connection errors and events that cannot be processed are masked
+    - logged connection URLs, connection errors and events that cannot be processed are masked; the URLs in the
+      texts of the client's exceptions have their query values masked, the argument of an \c SSE-CONNECT-ERROR
+      exception has the request and response headers and the URL masked and the response body described without
+      its data, and the text and the argument of an \c SSE-ERROR exception are masked
       (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
       scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)

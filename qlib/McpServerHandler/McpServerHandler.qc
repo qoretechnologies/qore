@@ -1983,7 +1983,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             }
             # only the shape of the arguments: they are data that can hold a credential (qore#9192)
             error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
-                http_get_value_summary(params.arguments), http_mask_data(get_exception_string(ex)));
+                http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
             return {
                 "content": ({
                     "type": "text",
@@ -2139,7 +2139,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             }
             # only the shape of the arguments: they are data that can hold a credential (qore#9192)
             error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
-                http_get_value_summary(params.arguments), http_mask_data(get_exception_string(ex)));
+                http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
             throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ex.err, ex.desc);
         }
     }
@@ -2357,7 +2357,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 stream.notify(type, params, uri);
             } catch (hash<ExceptionInfo> ex) {
                 error("error delivering %y to subscription %y: %s", type,
-                    stream.getSubscriptionId(), get_exception_string(ex));
+                    stream.getSubscriptionId(), http_get_masked_exception_string(ex));
             }
         }
     }
@@ -2378,7 +2378,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 stream.closeGracefully();
             } catch (hash<ExceptionInfo> ex) {
                 error("error closing subscription %y: %s", stream.getSubscriptionId(),
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
         }
     }
@@ -2408,7 +2408,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             *hash<auto> argument = params.argument.typeCode() == NT_HASH ? params.argument : NOTHING;
             error("Error in completion/complete of argument %y with value %s: %s",
                 http_mask_value(argument.name), http_get_value_summary(argument.value),
-                http_mask_data(get_exception_string(ex)));
+                http_get_masked_exception_string(ex));
             return {
                 "completion": {
                     "values": (),
@@ -4666,7 +4666,8 @@ hash<auto> sub myTool(*hash<auto> args) {
         try {
             handler(reason);
         } catch (hash<ExceptionInfo> ex) {
-            error("cancel handler of request %y raised an exception: %s", key, get_exception_string(ex));
+            error("cancel handler of request %y raised an exception: %s", key,
+                http_get_masked_exception_string(ex));
         }
     }
 

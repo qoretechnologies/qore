@@ -1119,7 +1119,7 @@ sse.setEventQueue();
             if (!ph) {
                 # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
-                    get_masked_url(http_opts.url), keys sh);
+                    http_mask_url(get_masked_url(http_opts.url)), keys sh);
             }
             # replace sse scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");

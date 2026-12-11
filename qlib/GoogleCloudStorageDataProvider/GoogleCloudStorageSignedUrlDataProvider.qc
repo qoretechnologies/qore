@@ -218,7 +218,9 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
 
         # the canonical request holds the credential and the other signed query parameters: only its shape is
         # logged (qore#9192)
-        debug("GCS signed URL canonical request: %s with %d line(s)", method, canonical_request.split("\n").size());
+        if (isDebugEnabled()) {
+            debug("GCS signed URL canonical request: %s with %d line(s)", method, canonical_request.split("\n").size());
+        }
 
         string signature = signBlob(signer, string_to_sign);
 

@@ -161,6 +161,12 @@ class CountingJsonRpcHandler inherits JsonRpcHandler {
         calls.inc();
         return JsonRpcHandler::maskValue(value);
     }
+
+    #! the request is logged with its method masked with this method (qore#9192)
+    string maskData(string msg) {
+        calls.inc();
+        return JsonRpcHandler::maskData(msg);
+    }
 }
 
 #! Logs by itself, with no logger, so the default must prepare messages

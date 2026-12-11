@@ -70,8 +70,10 @@ public class McpCompletionDataProvider inherits McpClientDataProviderBase {
         @assert(exists req.argument_value);
 
         # only the shape of the value: it is data that can hold a credential (qore#9192)
-        debug("Getting completion for %y/%y: %y=%s", req.ref_type, http_mask_value(req.ref_name),
-            http_mask_value(req.argument_name), http_get_value_summary(req.argument_value));
+        if (isDebugEnabled()) {
+            debug("Getting completion for %y/%y: %y=%s", req.ref_type, http_mask_value(req.ref_name),
+                http_mask_value(req.argument_name), http_get_value_summary(req.argument_value));
+        }
 
         hash<auto> ref = {
             "type": req.ref_type,

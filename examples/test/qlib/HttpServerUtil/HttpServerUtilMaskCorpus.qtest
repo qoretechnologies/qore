@@ -21,6 +21,13 @@
 #! the prefix of every fake credential of the corpus; no real credential is ever used
 const Tag = "Fake9192T";
 
+#! an object with a credential in a member, which a masked value must not give
+class MaskCorpusSecretHolder {
+    public {
+        string password = "Fake9192F5";
+    }
+}
+
 class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
     public {
         #! names that are sensitive: plurals, case and separator variants, credential stems and codes
@@ -39,7 +46,7 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
             "pass_phrase", "pass-word", "privkey", "priv_key", "masterkey", "master_key", "appkey", "app_key",
             "encryption_key", "totp_seed", "otpSeed", "seed_phrase", "mnemonic", "connstr", "conn_str",
             "connectionString", "connection_string", "dsn", "db_dsn", "SAMLResponse", "SAMLRequest", "database_url",
-            "jdbcUrl",
+            "jdbcUrl", "session", "X-Session", "sid", "user_session", "PHPSESSID",
         );
 
         #! names that are not sensitive: token counts, data keys and words that only contain a stem's letters
@@ -63,6 +70,8 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         addTestCase("value ends", \valueEnds());
         addTestCase("authorization schemes without regard to case", \schemeCase());
         addTestCase("masked excerpts", \excerpts());
+        addTestCase("credential shapes in free text", \credentialShapes());
+        addTestCase("the masking fails closed", \failClosed());
         addTestCase("linear time", \linearTime());
         set_return_value(main());
     }
@@ -114,6 +123,104 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         # the value of a sensitive name is masked to the end of the line, and a scheme keeps its name
         assertEq("Authorization: <masked>...", http_mask_data("Authorization: Bearer " + Tag + "U4"));
         assertEq("auth Basic <masked>", http_mask_data("auth Basic " + Tag + "U5"));
+    }
+
+    credentialShapes() {
+        # credentials of a known shape are masked whatever their name, in free text, keeping their prefix
+        foreach string text in (
+                "data eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGYWtlOTE5MlMxIn0.Fake9192S1sig tail",
+                "eyJhbGciOiJIUzI1NiJ9.eyJGYWtlOTE5MlMyIjoxfQ",
+                "use sk-proj-Fake9192S3abcdefghijklmnop now",
+                "sk-ant-api03-Fake9192S4abcdefghijkl",
+                "stripe sk_live_Fake9192S5abcdefghij",
+                "rk_test_Fake9192S6abcdefghijkl",
+                "gh ghp_Fake9192S7ABCDEFGHIJKLMNOPQR",
+                "gho_Fake9192S8abcdefghijklmnopqr ok",
+                "ghs_Fake9192S9abcdefghijklmnopqr",
+                "github_pat_Fake9192S10_abcdefghijklmno",
+                "glpat-Fake9192S11abcdefghij",
+                "xoxb-1234-Fake9192S12-abcdefgh",
+                "AIzaFake9192S13abcdefghijklmnopqrstuvw",
+                "key id AKIAFAKE9192S14ABCDE done",
+                "ASIAFAKE9192S15WXYZ1",
+                # a credential named in an error message
+                "invalid client secret Fake9192S16",
+                "Incorrect API key provided: Fake9192S17. You can find your API key at ...",
+                "my key is \"Fake9192S18\"",
+                "the token was 'Fake9192S19'",
+                "error: invalid password Fake9192S20x",
+                # session headers and names
+                "X-Session: Fake9192S21",
+                "session=Fake9192S22; Path=/",
+                "{\"sid\": \"Fake9192S23\"}",
+                # more shapes and states
+                "whsec_Fake9192S24abcdefghijkl",
+                "app xapp-1-A0Fake9192S25-1234567890-abcdef",
+                "jwe eyJhbGciOiJSU0EtT0FFUCJ9.Fake9192S26k.iv9192.ct9192.tag9192 end",
+                "client secret is wrong: Fake9192S27",
+                "token expired: Fake9192S28x",
+                "the secret key is Fake9192S29y",
+                "private key provided: Fake9192S30z",
+            ) {
+            string out = http_mask_data(text);
+            assertEq(-1, out.find("Fake9192S"), sprintf("%y -> %y", text, out));
+            assertNeq(-1, out.find("<masked>"), text);
+        }
+        # the prefix stays readable, and so does the text around the credential
+        assertEq("use sk-<masked> now", http_mask_data("use sk-proj-" + Tag + "abcdefghijklmnop now"));
+        assertEq("a eyJ<masked> b", http_mask_data("a eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln b"));
+        assertEq("id AKIA<masked> done", http_mask_data("id AKIAABCDEFGHIJKLMNOP done"));
+        # a credential state keeps its word, with the value after it masked
+        assertEq("token expired: <masked>", http_mask_data("token expired: " + Tag + "S34x"));
+        assertEq("the token revoked <masked> now", http_mask_data("the token revoked " + Tag + "S35x now"));
+        assertEq("client secret is wrong: <masked>", http_mask_data("client secret is wrong: " + Tag + "S36"));
+        # text without a credential of such a shape is kept
+        foreach string text in ("the token expired at 10:00", "eyJ only", "sk-short", "AKIA123", "ghp_short",
+                "the secret is hidden", "the key 12345678 was used", "skeleton-key", "an AKIAN word",
+                # a key without a qualifier is an identifier
+                "lookup key id1234567 not found", "cache key user:123456ab missing", "whsec_short",
+                "eyJa.b.c") {
+            if (text == "the token expired at 10:00") {
+                # a scheme name masks the word after it (see the schemes)
+                continue;
+            }
+            assertEq(text, http_mask_data(text), text);
+        }
+        # a hash key in the shape of a credential is masked, with its value
+        assertEq({"sk-<masked>": "<masked>", "x": 2}, http_mask_value({"sk-proj-Fake9192S31abcdefghijkl": 1, "x": 2}));
+        assertEq({"ghp_<masked>": "<masked>", "ghp_<masked> (1)": "<masked>"},
+            http_mask_value({"ghp_Fake9192S32ABCDEFGHIJKLMN": 1, "ghp_Fake9192S33ABCDEFGHIJKLMN": 2}));
+        # and a value already masked is kept
+        assertEq("sk-<masked>", http_mask_data("sk-<masked>"));
+        assertEq("invalid client secret <masked>", http_mask_data("invalid client secret <masked>"));
+    }
+
+    failClosed() {
+        # a string that the regular expression engine cannot process is described with its size, not given
+        # (an encoding that has no converter to UTF-8)
+        string odd = force_encoding("password=Fake9192F1 and text", "X-QORE-9192-NO-SUCH-ENCODING");
+        assertEq(sprintf("<masked: string of %d bytes>", odd.size()), http_mask_data(odd));
+        assertEq({"note": sprintf("<masked: string of %d bytes>", odd.size())}, http_mask_value({"note": odd}));
+        # a value that cannot be cut for an excerpt is described without its data
+        string bad = binary_to_string(<e2> + binary("Fake9192F2") + binary(strmul("a", 1100)), "UTF-8");
+        auto rv = http_get_masked_excerpt({"x": bad});
+        assertEq("hash of 1 key: (x)", rv);
+        # http_mask_value() does not throw, and masks what it cannot check
+        string bad_key = binary_to_string(binary("k") + <ff>, "UTF-8");
+        rv = http_mask_value({bad_key: "Fake9192F3", "x": 1});
+        assertEq({"<masked: invalid key 0>": "<masked>", "x": 1}, rv);
+        string bad_name = binary_to_string(binary("pass") + <ff> + binary("word"), "UTF-8");
+        rv = http_mask_value({"name": bad_name, "value": "Fake9192F4"});
+        assertEq("<masked>", rv.value);
+        # an object is described by its class, in a value and in an exception
+        MaskCorpusSecretHolder holder();
+        assertEq("<masked: object of class MaskCorpusSecretHolder>", http_mask_value(holder));
+        assertEq({"o": "<masked: object of class MaskCorpusSecretHolder>"}, http_mask_value({"o": holder}));
+        string es = http_get_masked_exception_string(<ExceptionInfo>{"err": "E", "desc": "d", "arg": {"o": holder}});
+        assertEq(-1, es.find("Fake9192F"), es);
+        assertNeq(-1, es.find("<masked: object of class MaskCorpusSecretHolder>"), es);
+        rv = http_get_masked_excerpt({"o": holder});
+        assertEq(-1, sprintf("%y", rv).find("Fake9192F"));
     }
 
     pairs() {

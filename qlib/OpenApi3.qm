@@ -7804,8 +7804,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             nv{key} += value{key};
                             continue;
                         }
-                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y "
-                            "(value: %y); valid properties: %y",  key, name, value, keys properties);
+                        # the value is not given, as it can hold a credential (qore#9192)
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y; valid "
+                            "properties: %y", key, name, keys properties);
                     }
                 }
                 if (exists value{key} || required{key} || prop.nullable) {

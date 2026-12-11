@@ -2151,8 +2151,11 @@ public class McpClient {
                 # x-mcp-header annotation; refresh it and retry once
                 if (response.error.code == MCP_Err_HeaderMismatch && !retried_headers
                     && method == "tools/call") {
-                    logDebug("Header mismatch on tools/call: %s; refreshing tool schemas",
-                        response.error.message);
+                    # the server's message can give the value of a header, which is a tool argument (qore#9192):
+                    # only its size is logged
+                    logDebug("Header mismatch on tools/call (error code %y, message of %d bytes); refreshing tool "
+                        "schemas", response.error.code, response.error.message.typeCode() == NT_STRING
+                        ? response.error.message.size() : 0);
                     retried_headers = True;
                     refreshToolSchemas();
                     continue;

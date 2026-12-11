@@ -382,8 +382,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
-    - logged messages, connection URLs and connection errors are masked, binary messages are logged with their size
-      only
+    - connection URLs and connection errors are logged masked, and the messages that the client sends and receives
+      are logged by their type and size only; the URLs in the texts of the client's exceptions have their query
+      values masked, and the argument of a \c WEBSOCKET-PING-ERROR exception has the request and response headers
+      and the URL masked and the response body described without its data
       (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
       scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -4053,9 +4055,10 @@ ws.setEventQueue();
     /** @since WebSocketClient 2.0
     */
     ping(*data msg) {
-        # the payload is masked only when it is logged, as this runs for every message (qore#9192)
+        # the payload is described with its size only, and only when it is logged, as this runs for every message
+        # (qore#9192)
         if (isDebugEnabled()) {
-            logDebug("sending PING %y (open: %y)", http_get_masked_excerpt(msg), isOpen());
+            logDebug("sending PING %y (open: %y)", http_get_value_summary(msg), isOpen());
         }
         if (poll_op) {
             poll_op.sendPing(msg);
@@ -4067,9 +4070,10 @@ ws.setEventQueue();
     /** @since WebSocketClient 1.6.1
     */
     pong(*data msg) {
-        # the payload is masked only when it is logged, as this runs for every message (qore#9192)
+        # the payload is described with its size only, and only when it is logged, as this runs for every message
+        # (qore#9192)
         if (isDebugEnabled()) {
-            logDebug("sending PONG %y (open: %y)", http_get_masked_excerpt(msg), isOpen());
+            logDebug("sending PONG %y (open: %y)", http_get_value_summary(msg), isOpen());
         }
         if (poll_op) {
             poll_op.sendPong(msg);
@@ -4097,9 +4101,10 @@ ws.setEventQueue();
         \c HTTP3-FLOW-CONTROL is raised; the message was not sent then
     */
     send(string str) {
-        # the message is masked only when it is logged, as this runs for every message (qore#9192)
+        # the message is described with its size only, and only when it is logged, as this runs for every message
+        # (qore#9192)
         if (isDebugEnabled()) {
-            logDebug("sending string: %y (open: %y)", http_get_masked_excerpt(str), isOpen());
+            logDebug("sending string: %y (open: %y)", http_get_value_summary(str), isOpen());
         }
         sendTextIntern(str);
     }
@@ -4122,7 +4127,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
+                "connected to %y (the connection was closed or was never opened)", http_mask_url(get_masked_url(url)));
         }
         po.sendText(str);
         wakeAsyncIo();
@@ -4172,7 +4177,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
+                "connected to %y (the connection was closed or was never opened)", http_mask_url(get_masked_url(url)));
         }
         po.sendBinary(bin);
         wakeAsyncIo();
@@ -4195,11 +4200,11 @@ ws.setEventQueue();
         \c HTTP3-FLOW-CONTROL is raised; the message was not sent then
     */
     send(data msg, int op, bool fin) {
-        # the message is masked only when it is logged, as this runs for every message; a binary message is
-        # logged with its size only (qore#9192)
+        # the message is described with its size only, and only when it is logged, as this runs for every message
+        # (qore#9192)
         if (isDebugEnabled()) {
             logDebug("sending message: %y op: %d/%y fin: %y (open: %y)",
-                http_get_masked_excerpt(msg), op, WSOPMap{op} ?? "unknown", fin, isOpen());
+                http_get_value_summary(msg), op, WSOPMap{op} ?? "unknown", fin, isOpen());
         }
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
@@ -4207,7 +4212,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
+                "connected to %y (the connection was closed or was never opened)", http_mask_url(get_masked_url(url)));
         }
         po.sendRaw(msg, op, fin);
         wakeAsyncIo();
@@ -4277,7 +4282,8 @@ ws.setEventQueue();
             } else {
                 # as send(): without a connection the message cannot be sent (issue #5894)
                 throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                    "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
+                    "connected to %y (the connection was closed or was never opened)",
+                    http_mask_url(get_masked_url(url)));
             }
         }
         int rsv_bits = 0;
@@ -4409,7 +4415,7 @@ ws.setEventQueue();
             if (!ph) {
                 # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
-                    get_masked_url(http_opts.url), sh.keys());
+                    http_mask_url(get_masked_url(http_opts.url)), sh.keys());
             }
             # replace websocket scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
@@ -4927,9 +4933,9 @@ ws.setEventQueue();
         if (callback) {
             callback(buf);
         } else {
-            # the message is masked only when it is logged, as this can run for every message (qore#9192)
+            # the message is described with its size only, and only when it is logged (qore#9192)
             if (isWarnEnabled()) {
-                logWarn("Ignoring TEXT message: %y", http_get_masked_excerpt(buf));
+                logWarn("Ignoring TEXT message: %y", http_get_value_summary(buf));
             }
         }
         return WSEDC_CONTINUE;
@@ -4951,7 +4957,7 @@ ws.setEventQueue();
         } else {
             # only the size of a binary message is logged (qore#9192)
             if (isWarnEnabled()) {
-                logWarn("Ignoring BINARY message: %y", http_get_masked_excerpt(buf));
+                logWarn("Ignoring BINARY message: %y", http_get_value_summary(buf));
             }
         }
         return WSEDC_CONTINUE;
@@ -7144,25 +7150,27 @@ ws.setEventQueue();
         auto rh = readHandshakeResponse();
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo H1 WebSocket to %y failed: no response received",
-                get_masked_url(http_opts.url));
+                http_mask_url(get_masked_url(http_opts.url)));
         }
 
         int status_code = rh.status_code ?? 0;
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
-                "request; expecting '101 Switching Protocols'", get_masked_url(http_opts.url), status_code);
+                "request; expecting '101 Switching Protocols'", http_mask_url(get_masked_url(http_opts.url)),
+                status_code);
         }
 
         # Validate Sec-WebSocket-Accept
         hash<auto> rhdr = rh.headers ?? rh;
         if (!rhdr."sec-websocket-accept") {
             raiseError("HTTP server at URL %y did not return the Sec-WebSocket-Accept "
-                "response header", get_masked_url(http_opts.url));
+                "response header", http_mask_url(get_masked_url(http_opts.url)));
         }
         string expected_key = ws_get_response_key(key);
         if (rhdr."sec-websocket-accept" != expected_key) {
             raiseError("HTTP server at URL %y returned invalid Sec-WebSocket-Accept: "
-                "%y; expecting %y", get_masked_url(http_opts.url), rhdr."sec-websocket-accept", expected_key);
+                "%y; expecting %y", http_mask_url(get_masked_url(http_opts.url)), rhdr."sec-websocket-accept",
+                expected_key);
         }
 
         processExtensions(rhdr);
@@ -7216,7 +7224,7 @@ ws.setEventQueue();
         }
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo CONNECT to %y failed: no response received",
-                get_masked_url(http_opts.url));
+                http_mask_url(get_masked_url(http_opts.url)));
         }
 
         # Validate status code BEFORE setting protocol flags — if validation
@@ -7226,16 +7234,16 @@ ws.setEventQueue();
             if (rh.error.typeCode() == NT_HASH && rh.error.err.val()) {
                 raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
                     "WebSocket CONNECT request (%s: %s)", is_h3 ? "HTTP/3" : "HTTP/2",
-                    get_masked_url(http_opts.url), rh.error.err, rh.error.desc);
+                    http_mask_url(get_masked_url(http_opts.url)), rh.error.err, rh.error.desc);
             }
             raiseError("%s server at URL %y reset or closed the stream before sending a response to our "
-                "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url));
+                "WebSocket CONNECT request", is_h3 ? "HTTP/3" : "HTTP/2", http_mask_url(get_masked_url(http_opts.url)));
         }
         # any 2xx response to CONNECT establishes the tunnel (RFC 9110 section 9.3.6)
         if (status_code < 200 || status_code >= 300) {
             raiseError("%s server at URL %y returned status code '%d' to our WebSocket "
                 "CONNECT request; expecting a 2xx status",
-                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), status_code);
+                is_h3 ? "HTTP/3" : "HTTP/2", http_mask_url(get_masked_url(http_opts.url)), status_code);
         }
 
         # Validate Sec-WebSocket-Accept only if the server sent it.  Per RFC 8441
@@ -7264,7 +7272,7 @@ ws.setEventQueue();
         if (stream.isDone()) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but ended the stream with its "
                 "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
-                get_masked_url(http_opts.url));
+                http_mask_url(get_masked_url(http_opts.url)));
         }
         Queue frame_queue();
         # an HTTP/2 stream's queue is registered before the frame state is installed, as the poll operation did:
@@ -7277,7 +7285,7 @@ ws.setEventQueue();
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
                 "the resource is not a WebSocket endpoint, or the server reset the stream after accepting the CONNECT",
-                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), ex.err, ex.desc);
+                is_h3 ? "HTTP/3" : "HTTP/2", http_mask_url(get_masked_url(http_opts.url)), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;
         # the queue belongs to this handshake's stream: a failure after this point leaves no queue for a later
@@ -7359,28 +7367,28 @@ ws.setEventQueue();
         auto rh = readHandshakeResponse();
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo H1 WebSocket to %y failed: no response received",
-                get_masked_url(http_opts.url));
+                http_mask_url(get_masked_url(http_opts.url)));
         }
 
         int status_code = rh.status_code ?? 0;
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'",
-                get_masked_url(http_opts.url), status_code);
+                http_mask_url(get_masked_url(http_opts.url)), status_code);
         }
 
         # Validate Sec-WebSocket-Accept
         hash<auto> rhdr = rh.headers ?? rh;
         if (!rhdr."sec-websocket-accept") {
             raiseError("HTTP server at URL %y did not return the Sec-WebSocket-Accept "
-                "response header", get_masked_url(http_opts.url));
+                "response header", http_mask_url(get_masked_url(http_opts.url)));
         }
 
         {
             string expected_key = ws_get_response_key(key);
             if (rhdr."sec-websocket-accept" != expected_key) {
                 raiseError("HTTP server at URL %y returned invalid Sec-WebSocket-Accept: "
-                    "%y; expecting %y", get_masked_url(http_opts.url),
+                    "%y; expecting %y", http_mask_url(get_masked_url(http_opts.url)),
                     rhdr."sec-websocket-accept", expected_key);
             }
         }
@@ -7638,18 +7646,19 @@ class MyObserver inherits Observer {
                 "data": ex,
                 "cid": getEventConnectionId(),
             });
-            # masked, as it is written to the log and to stderr (qore#9192)
-            auto buf_summary = http_get_masked_excerpt(buf);
+            # described with its size only, as it is written to the log and to stderr (qore#9192)
+            auto buf_summary = http_get_value_summary(buf);
             # Emit to stderr only as a last resort — when no observer is subscribed to
             # EVENT_WS_ERROR, data-processing errors would otherwise be silently dropped if the
             # logger has no appender, and the caller would see an unexplained timeout (e.g.,
             # parse_json failure on a non-JSON payload when serialization is "json").
             if (!hasErrorObservers() && SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("WebSocketClient: error handling %y data: %s: %s (message: %y)\n",
-                    serialization, ex.err, ex.desc, buf_summary);
+                    serialization, ex.err, http_mask_data(ex.desc), buf_summary);
             }
+            # the error of a deserializer can give part of the message
             logError("Error handling WebSocket event data message: %s (message: %y)",
-                get_exception_string(ex), buf_summary);
+                http_get_masked_exception_string(ex), buf_summary);
             return WSEDC_CONTINUE;
         }
     }
@@ -7685,7 +7694,7 @@ class MyObserver inherits Observer {
             # only the size of a binary message is logged (qore#9192)
             if (isWarnEnabled()) {
                 logWarn("Ignoring binary WebSocket event data message: %y; cannot handle when serialization is %y",
-                    http_get_masked_excerpt(buf), serialization);
+                    http_get_value_summary(buf), serialization);
             }
         }
         return WSEDC_CONTINUE;
@@ -7880,7 +7889,7 @@ public class WebSocketPingPollOperation inherits ConnectionProvider::HttpClientI
         int expected = extended_connect ? 200 : 101;
         if (output.code != expected) {
             throw "WEBSOCKET-PING-ERROR", sprintf("expected status %d, got %d %s", expected, output.code,
-                output.status_message ?? ""), output - "info";
+                output.status_message ?? ""), getMaskedErrorArg(output - "info");
         }
         auto accept = output.headers."sec-websocket-accept";
         if (accept.typeCode() != NT_STRING) {
@@ -7889,12 +7898,12 @@ public class WebSocketPingPollOperation inherits ConnectionProvider::HttpClientI
                 return;
             }
             throw "WEBSOCKET-PING-ERROR", "WebSocket handshake failed: missing Sec-WebSocket-Accept header",
-                output - "info";
+                getMaskedErrorArg(output - "info");
         }
         string expected_accept = ws_get_response_key(ws_key);
         if (accept != expected_accept) {
             throw "WEBSOCKET-PING-ERROR", sprintf("WebSocket handshake failed: invalid Sec-WebSocket-Accept header: "
-                "got '%s', expected '%s'", accept, expected_accept), output - "info";
+                "got '%s', expected '%s'", accept, expected_accept), getMaskedErrorArg(output - "info");
         }
     }
 

@@ -240,10 +240,11 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
             "empty": "",
             "nested": "<masked>",
         }, http_mask_query_args(args, HttpQueryLogMasking::MaskAll));
-        # with Full, the keys that http_is_sensitive_key() names are masked (qore#9192: code, sig, key and
+        # with Full, the keys that http_is_sensitive_key() names are masked (qore#9192: code, sig, key, session and
         # X-Amz-Signature are among them)
-        assertEq(args + {"code": "<masked>", "sig": "<masked>", "key": "<masked>", "X-Amz-Signature": "<masked>",
-            "nested": {"token": "<masked>", "cursor": "x1"}}, http_mask_query_args(args, HttpQueryLogMasking::Full));
+        assertEq(args + {"code": "<masked>", "sig": "<masked>", "key": "<masked>", "session": "<masked>",
+            "X-Amz-Signature": "<masked>", "nested": {"token": "<masked>", "cursor": "x1"}},
+            http_mask_query_args(args, HttpQueryLogMasking::Full));
         assertEq("<masked>", http_mask_query_args(args, HttpQueryLogMasking::NameMasked, "page").page);
         # a value that is not a hash is masked as with http_mask_value()
         assertEq(({"token": "<masked>"},), http_mask_query_args(({"token": "t"},)));

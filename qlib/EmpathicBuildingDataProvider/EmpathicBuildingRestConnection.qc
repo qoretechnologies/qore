@@ -144,10 +144,12 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, $1.desc, info."request-uri".typeCode() == NT_STRING
+            url, $1.err, http_mask_data($1.desc), info."request-uri".typeCode() == NT_STRING
                 ? http_mask_url(info."request-uri")
                 : info."request-uri",
-            RestDiagnostics::headers(info.headers), info."response-uri",
+            RestDiagnostics::headers(info.headers), info."response-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."response-uri")
+                : info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw"), http_get_masked_excerpt(info."response-body"));
         return doHaltianTokenRequest(url, login, \info);
     }
@@ -164,10 +166,12 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, $1.desc, info."request-uri".typeCode() == NT_STRING
+            url, $1.err, http_mask_data($1.desc), info."request-uri".typeCode() == NT_STRING
                 ? http_mask_url(info."request-uri")
                 : info."request-uri",
-            RestDiagnostics::headers(info.headers), info."response-uri",
+            RestDiagnostics::headers(info.headers), info."response-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."response-uri")
+                : info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw"), http_get_masked_excerpt(info."response-body"));
         return doHaltianTokenRequest(url, login, \info);
     }

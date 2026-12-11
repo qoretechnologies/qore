@@ -122,6 +122,23 @@ hash<string, string> sub mask_linear_cases() {
         "XML element text over lines": strmul("<p name=\"password\">\na\n<", 48 * 1024),
         "XML attribute values over lines": strmul("<p name=\"password\" value=\"a\n", 48 * 1024),
         "list starts": strmul("[ ", 512 * 1024),
+        # credentials of a known shape
+        "JWT starts": strmul("eyJ-", 256 * 1024),
+        "JWT header and a long run": "eyJ" + strmul("a", 1024 * 1024),
+        "JWT headers": strmul("eyJa.", 192 * 1024),
+        "API key prefixes": strmul("sk-", 320 * 1024),
+        "API key prefix and a long run": "sk-" + strmul("a", 1024 * 1024),
+        "AWS key ID starts": strmul("AKIA", 256 * 1024),
+        "credential phrases": strmul("key is ", 144 * 1024),
+        "credential phrase and a long run": "secret " + strmul("a", 1024 * 1024),
+        "credential phrases and colons": strmul("api key: a ", 96 * 1024),
+        "JWE headers": strmul("eyJa.b.c.", 128 * 1024),
+        "JWE header and long parts": "eyJa." + strmul("a", 256 * 1024) + "." + strmul("b", 256 * 1024) + "."
+            + strmul("c", 256 * 1024),
+        "webhook and app token prefixes": strmul("whsec_xapp-", 96 * 1024),
+        "credential states": strmul("token expired ", 80 * 1024),
+        "credential states and colons": strmul("client secret is wrong: a ", 40 * 1024),
+        "keys without a qualifier": strmul("key id1234567 ", 80 * 1024),
         # multipart values
         "multipart header lines": strmul("Content-Disposition: x\n", 48 * 1024),
         "multipart parts": strmul("Content-Disposition: x\n\n--b\n", 40 * 1024),
