@@ -3834,12 +3834,12 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     lower_keys.reserve(headers.size());
     bool has_content_length = false;
     for (const auto& h : headers) {
-        if (h.first.empty() || h.first[0] == ':' || strcasecmp(h.first.c_str(), "host") == 0) {
+        if (h.first.empty() || h.first[0] == ':' || qore_ascii_strcasecmp(h.first.c_str(), "host") == 0) {
             continue;
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         // Skip HTTP/1.x hop-by-hop headers forbidden in HTTP/3
         if (h3_forbidden_headers.count(lower_key)) {
             continue;
@@ -3857,8 +3857,8 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     // POST, while leaving bodyless GET, HEAD, and TRACE requests without the
     // header.  Streaming HTTP/3 requests use a separate submission path.
     std::string content_length;
-    if (!has_content_length && (body_len > 0 || (strcasecmp(method, "GET")
-            && strcasecmp(method, "HEAD") && strcasecmp(method, "TRACE")))) {
+    if (!has_content_length && (body_len > 0 || (qore_ascii_strcasecmp(method, "GET")
+            && qore_ascii_strcasecmp(method, "HEAD") && qore_ascii_strcasecmp(method, "TRACE")))) {
         content_length = std::to_string(body_len);
         add_nv("content-length", 14, content_length.c_str(), content_length.size());
     }
@@ -3986,12 +3986,12 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     std::vector<std::string> lower_keys;
     lower_keys.reserve(headers.size());
     for (const auto& h : headers) {
-        if (h.first.empty() || h.first[0] == ':' || strcasecmp(h.first.c_str(), "host") == 0) {
+        if (h.first.empty() || h.first[0] == ':' || qore_ascii_strcasecmp(h.first.c_str(), "host") == 0) {
             continue;
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         if (h3_forbidden_headers.count(lower_key)) {
             continue;
         }
@@ -4088,7 +4088,7 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         }
         std::string lower_key = t.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         lower_keys.push_back(std::move(lower_key));
         nva.push_back({
             const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(lower_keys.back().c_str())),
@@ -4210,7 +4210,7 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         // Skip HTTP/1.x hop-by-hop headers forbidden in HTTP/3
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
@@ -4351,7 +4351,7 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
         }
@@ -4863,7 +4863,7 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
         }

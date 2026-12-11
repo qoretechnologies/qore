@@ -329,12 +329,12 @@ static_assert(source_domain_union() == QDOM_ALL, "source_domain_names does not m
 int64 qore_get_source_domain(const char* name) {
     assert(name);
     for (const SourceDomainName& i : source_domain_names) {
-        if (!strcasecmp(i.name, name)) {
+        if (!qore_ascii_strcasecmp(i.name, name)) {
             return i.dom;
         }
     }
     for (const SourceDomainName& i : source_domain_aliases) {
-        if (!strcasecmp(i.name, name)) {
+        if (!qore_ascii_strcasecmp(i.name, name)) {
             return i.dom;
         }
     }

@@ -337,7 +337,11 @@ void HashDeclList::resolveExternalParentHashDecls(qore_root_ns_private* root) {
                 // the tree is destroyed (qore#8591); a parent whose namespace has been cleared is not in this tree
                 bool other_tree = true;
                 typed_hash_decl_private::get(*current_parent)->withNamespaceLocked(
-                    [&other_tree, root](const qore_ns_private& n) {
+                    [&other_tree, root, hdp](const qore_ns_private& n) {
+#ifdef DEBUG
+                        // the namespace of the parent has been read, and its root is read next (qore#8591)
+                        qore_decl_path_test_hook(hdp->getName(), 18);
+#endif
                         other_tree = n.getRoot() != root;
                     });
                 if (other_tree) {

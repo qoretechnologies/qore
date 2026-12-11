@@ -203,6 +203,15 @@ member function under API 2.4 (#8591): the reflection module finds the namespace
 it is in, and retains the Program that declares a typed hash, as either can be deleted in another thread.  The layout
 of `TypedHashDecl` is unchanged, and a module built with the previous headers does not use them.
 
+`qore_ascii_tolower()`, `qore_ascii_toupper()`, `qore_ascii_strcasecmp()`, `qore_ascii_strncasecmp()` and
+`qore_ascii_casecmp_sized()` (qore/common.h) add inline functions under API 2.4 (#9175), and the inline comparators
+`ltcstrcase`, `ltstrcase` and `eqstrcase` there compare with them (`qore_ascii_strcasecmp()`, and
+`qore_ascii_casecmp_sized()` for `ltstrcase`) instead of the C library's `strcasecmp()`: protocol tokens are compared
+without regard to ASCII case whatever the locale of the process.  No exported symbol or layout changes; in the C
+locale both comparisons order strings without NUL bytes alike, so a module built with the previous headers (which
+keeps its own inline copy of the old comparators) agrees with the library except under a locale that folds ASCII
+letters otherwise.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

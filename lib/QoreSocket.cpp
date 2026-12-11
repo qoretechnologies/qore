@@ -329,7 +329,7 @@ bool qore_find_http_media_type_param(const char* content_type, const char* name,
         while (*p && *p != ';') {
             ++p;
         }
-        if (pname_len == name_len && !strncasecmp(pname, name, name_len)) {
+        if (pname_len == name_len && !qore_ascii_strncasecmp(pname, name, name_len)) {
             param.value = std::move(value);
             param.begin = begin - content_type;
             param.end = p - content_type;
@@ -4798,8 +4798,10 @@ static int qore_socket_exec_send_http_message(QoreSocket* s, QoreHashNode* info,
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -4843,8 +4845,10 @@ static int qore_socket_exec_send_http_response(QoreSocket* s, QoreHashNode* info
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -4880,8 +4884,10 @@ static int qore_socket_exec_send_http_chunked_headers(QoreSocket* s, QoreHashNod
         return -1;
     }
 
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
 
@@ -7269,8 +7275,10 @@ void my_socket_priv::setSseGotCr(bool got_cr) const {
 int my_socket_priv::getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         const char* method, const char* path, const char* http_version, const QoreHashNode* headers,
         size_t size, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     socket->priv->getSendHttpMessageHeaders(hdr, info, method, path, http_version, headers, size, source);
@@ -7280,8 +7288,10 @@ int my_socket_priv::getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& 
 int my_socket_priv::getSendHttpMessageChunkedHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         const char* method, const char* path, const char* http_version, const QoreHashNode* headers,
         int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     hdr.sprintf("%s %s HTTP/%s", method, path && path[0] ? path : "/", http_version);
@@ -7306,8 +7316,10 @@ void my_socket_priv::getSendHttpResponseStatusLine(QoreString& hdr, QoreHashNode
 
 int my_socket_priv::getSendHttpResponseHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info, int code,
         const char* desc, const char* http_version, const QoreHashNode* headers, size_t size, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     getSendHttpResponseStatusLine(hdr, info, code, desc, http_version);
@@ -7317,8 +7329,10 @@ int my_socket_priv::getSendHttpResponseHeaders(ExceptionSink* xsink, QoreString&
 
 int my_socket_priv::getSendHttpResponseChunkedHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,
         int code, const char* desc, const char* http_version, const QoreHashNode* headers, int source) const {
-    // the header values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink)) {
+    // the header values are written to the message as C strings, which would be cut at a NUL character; a name is
+    // an ASCII HTTP token, as for every other HTTP/1.1, HTTP/2 and HTTP/3 writer (q_check_http_field_name()): one that
+    // is empty, not a token or a pseudo-header field name would be written as given and read as another field
+    if (q_check_http_header_values(headers, "SOCKET-SEND-ERROR", xsink, QHNR_TOKEN)) {
         return -1;
     }
     getSendHttpResponseStatusLine(hdr, info, code, desc, http_version);
@@ -7947,8 +7961,8 @@ static std::string qore_cares_hosts_file(const std::string& debug_hosts_file) {
 static bool qore_is_localhost_name(const std::string& name) {
     static constexpr char suffix[] = ".localhost";
     static constexpr size_t suffix_len = sizeof(suffix) - 1;
-    return !strcasecmp(name.c_str(), "localhost")
-        || (name.size() >= suffix_len && !strcasecmp(name.c_str() + name.size() - suffix_len, suffix));
+    return !qore_ascii_strcasecmp(name.c_str(), "localhost")
+        || (name.size() >= suffix_len && !qore_ascii_strcasecmp(name.c_str() + name.size() - suffix_len, suffix));
 }
 
 //! Reads the addresses that a hosts file gives a name
@@ -8002,7 +8016,7 @@ static void qore_hosts_file_addresses(const std::string& path, const std::string
             }
             end = line.find_first_of(blanks, start);
             size_t len = (end == std::string::npos ? line.size() : end) - start;
-            if (len == name.size() && !strncasecmp(line.c_str() + start, name.c_str(), len)) {
+            if (len == name.size() && !qore_ascii_strncasecmp(line.c_str() + start, name.c_str(), len)) {
                 addrs.push_back(a);
                 break;
             }
@@ -25810,7 +25824,7 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
             if (ce_it != stream->headers.end() && !ce_it->second.empty()) {
                 const std::string& ce = ce_it->second.back();
                 // "identity" means no encoding — treat as uncompressed
-                if (!ce.empty() && strcasecmp(ce.c_str(), "identity") != 0) {
+                if (!ce.empty() && qore_ascii_strcasecmp(ce.c_str(), "identity") != 0) {
                     has_content_encoding = true;
                 }
             }

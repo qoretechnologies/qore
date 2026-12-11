@@ -41,12 +41,14 @@ module ConnectionProvider {
     # the functional domains of the module's own code (qore#6954): it registers process-wide functionality (data
     # provider factories, types, apps or callbacks) and waits before restarting I/O (PROCESS_CONTROL); its connection
     # monitor starts its threads and keeps its state in thread data (THREAD_CONTROL, THREAD_INFO); its locks
-    # (THREAD_CLASS); the clients of its FTP, HTTP and file system connections (NETWORK, FILESYSTEM), whose
+    # (THREAD_CLASS); the loading of the data provider modules of the subtypes of its FTP and file system connections
+    # for the information that a connection gives, also to code that was lent the connection and may not load modules
+    # (MODULE; qore#9178); the clients of its FTP, HTTP and file system connections (NETWORK, FILESYSTEM), whose
     # public members check the calling code (AbstractConnection::checkCallerClientDomains()); the connection
     # provider modules of the environment (EXTERNAL_INFO), which it loads in Programs of its own
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
-        "THREAD_CLASS";
+        "THREAD_CLASS,MODULE";
     version = "3.2";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
@@ -278,10 +280,40 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_2 ConnectionProvider 3.2
+    Security behaviour changes: a module that depends on them requires <tt>ConnectionProvider >= 3.2</tt>.
     - @ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
       @ref ConnectionProvider::AbstractConnection::handlePingFailed() "AbstractConnection::handlePingFailed()" now
       raise \c PERMISSION-DENIED when called directly by restricted or tenant code that does not own the connection
       (<a href="https://github.com/qoretechnologies/qore/issues/9213">issue 9213</a>)
+    - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" gives code restricted from external
+      information its directory as the root directory: its URL methods, its information and its ping results show
+      the root directory, its data provider gives that code the paths relative to it, and its errors (of \c get(),
+      \c getAsync(), the poll operations, \c getDataProvider() and the \c "path" option of the \c "filepoller"
+      subtype) and the status that its information shows do not name the directory; the public members of a
+      connection (\c url, \c opts and the others), \c getFileLocationRedirect() and the \c ssl_cert_path and
+      \c ssl_key_path options in the information of the other connections still name host paths
+      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>)
+    - the error that a refusal of the file system policy of code that a connection was lent to raises, for a file that
+      the connection reads (the directory of a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection",
+      the certificate and key files of an @ref ConnectionProvider::HttpConnection "HttpConnection", a REST connection
+      or a DataStream connection), and the error of a file of the connection that cannot be read, is a
+      \c FILESYSTEM-ACCESS-DENIED error that does not name the path (the code of a sandbox's denial, as before), decided
+      by the calling code where the client or the TLS file is read, so also for \c ping() and the poll operations (the
+      polling ping of a connection with ping options, of the WebSocket and SSE connections, and of a REST connection of
+      any module that creates its client itself included); the refusal, and the \c ILLEGAL-FILESYSTEM-ACCESS error
+      that the HTTP client raises for the connection's files to code restricted from the file system domain (also
+      without a sandbox), is no fault of the connection: it changes neither its status, whether it is up, nor the time
+      of its last check
+      (<a href="https://github.com/qoretechnologies/qore/issues/9177">issue 9177</a>)
+    - the information of a connection (@ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()"
+      and the data provider subtypes of an @ref ConnectionProvider::FtpConnection "FtpConnection" and a
+      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection") is given to code that the host lent the
+      connection to also when that code may not load modules (\c PO_NO_MODULES): the module declares the
+      \c MODULE functional domain for the loading of the data provider modules of the subtypes, which was refused
+      with \c INVALID-FUNCTION-ACCESS unless the host had asked for it first (<a href="https://github.com/qoretechnologies/qore/issues/9178">issue 9178</a>); code that a sandbox governs
+      can therefore make the process load these modules, whose names are constants of the module code (see
+      @ref sandbox_lent_connections)
     - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
       is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
       \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;
@@ -320,11 +352,6 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       connection's server and directory with its login: a \c url, \c username or \c password constructor option that
       names another target raises \c DATA-PROVIDER-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/7874">issue 7874</a>)
-    - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" gives code restricted from external
-      information its directory as the root directory: its URL methods, its information, its ping results and its
-      errors do not name the directory, and its data provider gives that code the paths relative to it (see
-      @ref ConnectionProvider::FilesystemConnection "FilesystemConnection")
-      (<a href="https://github.com/qoretechnologies/qore/issues/7954">issue 7954</a>)
     - the @ref FileDataProvider::FileDataProvider "FileDataProvider" that
       @ref ConnectionProvider::FilesystemConnection::getDataProvider() "FilesystemConnection::getDataProvider()"
       returns is rooted at and locked to the connection's directory, and it is read-only if the connection is

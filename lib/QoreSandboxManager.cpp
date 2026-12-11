@@ -1161,7 +1161,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
             host.pop_back();
         }
         for (char& c : host) {
-            c = static_cast<char>(qore_tolower(c));
+            c = static_cast<char>(qore_ascii_tolower(c));
         }
         return host;
     }

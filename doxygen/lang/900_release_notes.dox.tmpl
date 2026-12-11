@@ -1279,6 +1279,18 @@
     connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
     \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
 
+    @par The HTTP/1.1 Send Methods of Socket Refuse a Header Field Name That Is Not an ASCII HTTP Token
+    @ref Qore::Socket::sendHTTPMessage() "Socket::sendHTTPMessage()",
+    @ref Qore::Socket::sendHTTPResponse() "Socket::sendHTTPResponse()" and their variants raise \c SOCKET-SEND-ERROR for
+    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name (earlier versions wrote such a
+    name as given), so an HttpServer handler response with such a header name is not sent; see @ref socket_http_fields.
+
+    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
+    A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
+    space, a separator or a character that is not ASCII raises \c HTTP-CLIENT-HEADER-ERROR (\c HTTP-CLIENT-OPTION-ERROR
+    for a default header) instead of being sent; one that starts with \c ":" is not sent over HTTP/1.1 (earlier
+    versions sent it as given), and is not refused; see @ref httpclient_header_names.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
@@ -1947,6 +1959,11 @@
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
+    @par Redeclaring a Constant of a Required Module
+    A module, or code outside a module, can declare a public constant of a module that it requires again with the same
+    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
+    @ref user_module_inherited_exports; <a href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
 
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
@@ -3390,6 +3407,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
+      - the \c %%E{VAR} field of a file appender's names gives no host environment for code restricted from external
+        information (see @ref logger_v1_1; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - see @ref logger_v1_1 for all changes
 
     - @ref mailmessageintro "MailMessage" module
@@ -3673,6 +3692,8 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - the functions that read host information for their caller give code restricted from external information none
+        of it (see @ref util_3_0; <a href="https://github.com/qoretechnologies/qore/issues/9170">issue 9170</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
@@ -4109,6 +4130,10 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
+      regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
+      (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
