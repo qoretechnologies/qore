@@ -1624,8 +1624,8 @@ class CalibrationTest(unittest.TestCase):
 
     def test_repository_budgets_of_apple_clang_are_strict(self):
         # the reviewer's run with the budget file of the repository, chosen by the build's target and compiler: the
-        # calibrated build passes, one with -fno-omit-frame-pointer fails, one of Apple clang 17 (no budget file yet)
-        # is skipped
+        # calibrated build passes, one with -fno-omit-frame-pointer fails, one of an Apple clang without a budget file
+        # (16) is skipped
         path = ROOT / "tools" / "stack-usage-budgets-arm64-apple-darwin-clang21.txt"
         settings, budgets = csu.parse_budgets(path.read_text(), str(path))
         su = "".join("/src/lib/x.cpp:%d:%s\t%d\tstatic\n" % (i, func, budget - 16)
@@ -1635,11 +1635,90 @@ class CalibrationTest(unittest.TestCase):
             "cxx_flags": settings["cxx-flags"], "hardening": settings["hardening"], "ipo": settings["ipo"]}
         for change, rc_expected, text in (({}, 0, "OK: %d function(s) within budget" % len(budgets)),
                 ({"cxx_flags": settings["cxx-flags"] + " -fno-omit-frame-pointer"}, 1, "FAILED: MISCALIBRATED"),
-                ({"version": "17.0.0.17000013"}, 77, "SKIPPED: UNCALIBRATED-COMPILER")):
+                ({"version": "16.0.0.16000026"}, 77, "SKIPPED: UNCALIBRATED-COMPILER")):
             with build_dir(su, **dict(build, **change)) as d:
                 rc, out, err = run(["--skip-exit-code", "77", str(d)])
                 self.assertEqual(rc_expected, rc, "%s: %s" % (change, out + err))
                 self.assertIn(text, out)
+
+    # the frames that the test-macos job 281534 (pipeline 77936, AppleClang 17.0.0.17000013, arm64) printed when it
+    # was skipped without a budget file of its compiler, from which stack-usage-budgets-arm64-apple-darwin-clang17.txt
+    # was made with --make-budgets
+    APPLE_CLANG17_LOG = """stack-usage-frame: @compiler AppleClang
+stack-usage-frame: @compiler-version 17.0.0.17000013
+stack-usage-frame: @build-type release
+stack-usage-frame: @build-type-flags -O3 -DNDEBUG
+stack-usage-frame: @cxx-flags -fno-strict-aliasing -std=c++20
+stack-usage-frame: @hardening __SSP__=1
+stack-usage-frame: @ipo 0
+stack-usage-frame: @target arm64-apple-darwin
+stack-usage-frame: 3744 QoreIRInterpreter::execute
+stack-usage-frame: 736 tryExecuteInterpreterInlineIRFunction
+stack-usage-frame: 720 tryExecuteInterpreterInlineIRStaticMethod
+stack-usage-frame: 48 evalAndRef
+stack-usage-frame: 64 AbstractQoreNode::eval
+stack-usage-frame: 192 AbstractMethodCallNode::exec
+stack-usage-frame: 192 AbstractMethodCallNode::execByNameTmpArgsDispatchEntry
+stack-usage-frame: 864 NormalMethodFunction::evalMethodTmpArgs
+stack-usage-frame: 864 StaticMethodFunction::evalMethodTmpArgs
+stack-usage-frame: 880 qore_method_private::evalNormalVariant
+stack-usage-frame: 16 UserMethodVariant::evalMethod
+stack-usage-frame: 384 UserVariantBase::eval
+stack-usage-frame: 448 UserClosureVariant::evalClosure
+stack-usage-frame: 320 UserVariantBase::evalTiered
+stack-usage-frame: 144 UserVariantBase::evalIntern
+stack-usage-frame: 960 QoreFunction::evalFunction
+stack-usage-frame: 944 QoreFunction::evalFunctionTmpArgs
+stack-usage-frame: 0 UserFunctionVariant::evalFunction
+stack-usage-frame: 80 FunctionCallNode::evalImpl
+stack-usage-frame: 144 StaticMethodCallNode::evalImpl
+stack-usage-frame: 96 StatementBlock::execIntern
+stack-usage-frame: 80 StatementBlock::execImpl
+stack-usage-frame: 304 AbstractStatement::exec
+stack-usage-frame: 112 ReturnStatement::execImpl
+"""
+
+    def test_repository_budgets_of_apple_clang_17(self):
+        # the budget file of Apple clang 17 is the one --make-budgets makes from the job's frames (settings and
+        # budgets), names the functions of the clang21 file, is chosen for the job's build, which passes it strictly
+        # with those frames; another flag fails as MISCALIBRATED
+        path = ROOT / "tools" / "stack-usage-budgets-arm64-apple-darwin-clang17.txt"
+        settings, budgets = csu.parse_budgets(path.read_text(), str(path))
+        made_settings, made_budgets = csu.parse_budgets(csu.make_budgets(self.APPLE_CLANG17_LOG))
+        self.assertEqual(made_settings, settings)
+        self.assertEqual([b[:2] for b in made_budgets], [b[:2] for b in budgets])
+        _, clang21 = csu.parse_budgets((ROOT / "tools" / "stack-usage-budgets-arm64-apple-darwin-clang21.txt")
+            .read_text())
+        self.assertEqual([b[0] for b in clang21], [b[0] for b in budgets])
+        frames = {line.split()[2]: int(line.split()[1]) for line in self.APPLE_CLANG17_LOG.splitlines()
+            if not line.startswith("stack-usage-frame: @")}
+        self.assertEqual(sorted(frames), sorted(b[0] for b in budgets))
+        build = {"compiler": "AppleClang", "version": "17.0.0.17000013", "build_type": "release",
+            "target": "arm64-apple-darwin24.6.0", "build_type_flags": "-O3 -DNDEBUG",
+            "cxx_flags": "-fno-strict-aliasing -std=c++20", "hardening": "__SSP__=1", "ipo": "0", "single_unit": "1"}
+        self.assertEqual(path, csu.select_budgets(build["target"], compiler="AppleClang", version=build["version"]))
+        su = "".join("/src/lib/x.cpp:%d:%s\t%d\tstatic\n" % (i, func, size)
+            for i, (func, size) in enumerate(sorted(frames.items()), 1))
+        for change, rc_expected, text in (({}, 0, "stack usage: OK: 24 function(s) within budget"),
+                ({"cxx_flags": "-fno-strict-aliasing -std=c++20 -fno-omit-frame-pointer"}, 1,
+                    "FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are not calibrated "
+                    "for this build: cxx-flags"),
+                ({"hardening": "__SSP_STRONG__=2"}, 1, "FAILED: MISCALIBRATED"),
+                ({"single_unit": "0"}, 1, "FAILED: MISCALIBRATED")):
+            with build_dir(su, **dict(build, **change)) as d:
+                rc, out, err = run(["--skip-exit-code", "77", str(d)])
+                self.assertEqual(rc_expected, rc, "%s: %s" % (change, out + err))
+                self.assertIn(text, out)
+                self.assertIn("budgets calibrated for AppleClang, release build for arm64-apple-darwin", out)
+                self.assertNotIn("SKIPPED", out)
+        # the largest frame 161 bytes larger than the job's exceeds its margin of 160 bytes by 1
+        frames["QoreIRInterpreter::execute"] += 161
+        su = "".join("/src/lib/x.cpp:%d:%s\t%d\tstatic\n" % (i, func, size)
+            for i, (func, size) in enumerate(sorted(frames.items()), 1))
+        with build_dir(su, **build) as d:
+            rc, out, err = run(["--skip-exit-code", "77", str(d)])
+            self.assertEqual(1, rc, out + err)
+            self.assertRegex(out, r"OVER\s+QoreIRInterpreter::execute\s+3905 B\s+budget\s+3904 B\s+\(\+1\)")
 
     def test_target_without_budget_file_is_skipped(self):
         # a Release build of a target that has no budget file (riscv64, macOS on x86_64) is UNCALIBRATED-TARGET:
