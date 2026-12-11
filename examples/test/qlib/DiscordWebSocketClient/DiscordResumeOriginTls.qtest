@@ -21,10 +21,15 @@
 %requires ../../TlsClientOptionsFixture.qm
 %exec-class DiscordResumeOriginTlsTest
 
-#! Answers every request with 404: no WebSocket upgrade
+#! Answers every request with 404: no WebSocket upgrade; counts the requests
 class NotFoundHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        hits.inc();
         return makeResponse(404, "no gateway here", {"Content-Type": MimeTypeText});
     }
 }
@@ -51,6 +56,8 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         *TlsClientOptionsServer resume;
         #! the WebSocket URL of the resume server
         string resume_url;
+        #! the handler of the resume server, which counts its requests
+        NotFoundHandler resume_handler();
         #! the server of the gateway URL that the client is given, with a certificate of another CA
         *TlsClientOptionsServer first;
         #! the WebSocket URL of the first server
@@ -71,7 +78,7 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         remove ENV.SSL_CERT_FILE;
         remove ENV.SSL_CERT_DIR;
         if (!TlsClientOptionsServer::unavailable()) {
-            resume = new TlsClientOptionsServer(new NotFoundHandler());
+            resume = new TlsClientOptionsServer(resume_handler);
             resume_url = "wss" + resume.url.substr(5) + "/";
             first = new TlsClientOptionsServer(new NotFoundHandler());
             first_url = "wss" + first.url.substr(5) + "/";
@@ -125,8 +132,10 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             on_exit c.disconnect();
             c.ready(resume_url);
             c.preamble();
+            int hits = resume_handler.hits.getCount();
             string err = errorText(connectError(c, what));
             assertRegex("certificate verify failed", err, what + ": the resume server is verified");
+            assertEq(hits, resume_handler.hits.getCount(), what + ": the resume server got no request");
         }
         # a pinned certificate is that of the client's origin, and is not given to another origin either
         ResumeOriginClient c({"url": "wss://127.0.0.2:1/", "token": "t", "connect_timeout": 10s,
@@ -134,7 +143,9 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
         on_exit c.disconnect();
         c.ready(resume_url);
         c.preamble();
+        int hits = resume_handler.hits.getCount();
         assertRegex("certificate verify failed", errorText(connectError(c, "pin")), "pin");
+        assertEq(hits, resume_handler.hits.getCount(), "pin: the resume server got no request");
     }
 
     trusted() {
@@ -147,9 +158,11 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             c.ready(resume_url);
             c.preamble();
             # the TLS handshake succeeds: the upgrade fails
+            int hits = resume_handler.hits.getCount();
             string err = errorText(connectError(c, what));
             assertFalse(err =~ /certificate verify failed/, what + ": the resume server is verified with the CA");
             assertRegex("404", err, what + ": the resume server was reached");
+            assertTrue(resume_handler.hits.getCount() > hits, what + ": the resume server got the request");
         }
     }
 
@@ -197,8 +210,10 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             assertRegex("404", err, what + ": the first server was reached with the opt-out");
             c.ready(resume_url);
             c.preamble();
+            int hits = resume_handler.hits.getCount();
             err = errorText(connectError(c, what + ": resume"));
             assertRegex("certificate verify failed", err, what + ": the resume server is verified");
+            assertEq(hits, resume_handler.hits.getCount(), what + ": the resume server got no request");
         }
     }
 

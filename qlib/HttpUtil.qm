@@ -1185,7 +1185,11 @@ public class HttpRedirectFollower {
     }
 
     #! Returns @ref True if two URLs have the same origin
-    /** @throw HTTP-CLIENT-URL-ERROR a URL is invalid or has no host
+    /** The schemes are compared as they are written: two schemes that name the same protocol, such as \c rests and
+        \c https, give different origins, so that a decision that depends on the origin treats them as different
+        servers, which fails closed (the TLS settings of one origin are not given to the other)
+
+        @throw HTTP-CLIENT-URL-ERROR a URL is invalid or has no host
     */
     static bool isSameOrigin(string url1, string url2) {
         return HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url1))

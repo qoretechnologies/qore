@@ -31,6 +31,7 @@ class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
         addTestCase("the requests verify the target of a redirect to another origin", \requests());
         addTestCase("the SSE requests verify the target of a redirect to another origin", \sse());
         addTestCase("the pin and the client certificate apply only to the origin of the client", \originBound());
+        addTestCase("a redirect chain verifies every other origin, and is back on A with A's settings", \chains());
         set_return_value(main());
     }
 
@@ -184,6 +185,47 @@ class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
             throw "TEST-ERROR", "no event of the SSE observable";
         }
         return ev;
+    }
+
+    #! A -> B -> A: B is verified, and the request back on A has the opt-out of A; A -> B -> C: B and C are verified
+    chains() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                {
+                    RestClientIo rc = newClient(proto, opt_out);
+                    on_exit rc.close();
+                    int a_final = s.a_final_requests.getCount();
+                    refused(sub () { rc.restGet("/aba"); }, what + ": A -> B -> A without B's CA");
+                    assertEq(a_final, s.a_final_requests.getCount(), what + ": A -> B -> A: A was not reached again");
+                }
+                {
+                    RestClientIo rc = newClient(proto, opt_out, {"ssl_ca_file": s.pki_b.ca_file});
+                    on_exit rc.close();
+                    # B is verified with its CA, and A, whose CA is not trusted, is reached again with its opt-out
+                    int a_final = s.a_final_requests.getCount();
+                    assertEq("A-OK", rc.restGet("/aba").body, what + ": A -> B -> A");
+                    assertEq(a_final + 1, s.a_final_requests.getCount(), what + ": A -> B -> A: A was reached again");
+                    # C is not verified with the CA of B
+                    int c_requests = s.c_requests.getCount();
+                    bool reached = False;
+                    try {
+                        rc.restGet("/abc");
+                        reached = True;
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertRegex("certificate verify failed", ex.desc, what + ": A -> B -> C without C's CA");
+                    }
+                    assertFalse(reached, what + ": A -> B -> C: the unverified server C was accepted");
+                    assertEq(c_requests, s.c_requests.getCount(), what + ": nothing was sent to C");
+                }
+                RestClientIo rc = newClient(proto, opt_out, {"ssl_ca_file": s.bc_ca_file});
+                on_exit rc.close();
+                int c_requests = s.c_requests.getCount();
+                assertEq("C-OK", rc.restGet("/abc").body, what + ": A -> B -> C with the CAs of B and C");
+                assertEq(c_requests + 1, s.c_requests.getCount(), what + ": C was reached");
+            }
+        }
     }
 }
 
