@@ -24,11 +24,13 @@ public namespace FixedVariantReader {
     #! reads the environment with a fixed variant
     public class EnvReader {
         *string read(string name) {
+            # live-provider-optin: reads the test's planted variable that the caller names; no credential
             return getenv(name);
         }
 
         #! reads the environment with a variant found at run time: the argument has no type
         *string readDyn(auto name) {
+            # live-provider-optin: reads the test's planted variable that the caller names; no credential
             return getenv(name);
         }
     }
@@ -38,11 +40,13 @@ public namespace FixedVariantReader {
 
     #! the variant of getenv() is fixed when the module is parsed
     public *string sub read_env(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return getenv(name);
     }
 
     #! the variant of getenv() is found at run time: the argument has no type
     public *string sub read_env_dyn(auto name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return getenv(name);
     }
 
@@ -73,6 +77,7 @@ public namespace FixedVariantReader {
 
     #! fixed variant, in a closure of the module's own
     public *string sub read_env_closure(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         code c = *string sub (string n) { return getenv(n); };
         return c(name);
     }
@@ -131,16 +136,19 @@ public namespace FixedVariantReader {
 
     #! fixed variant, in a closure of the module's own that its worker thread runs
     public *string sub read_env_worker(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return run_in_worker(auto sub () { return getenv(name); });
     }
 
     #! variant found at run time, in a closure of the module's own that its worker thread runs
     public *string sub read_env_dyn_worker(auto name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return run_in_worker(auto sub () { return getenv(name); });
     }
 
     #! the process-information variable, in a closure of the module's own that its worker thread runs
     public auto sub read_env_var_worker(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return run_in_worker(auto sub () { return ENV{name}; });
     }
 

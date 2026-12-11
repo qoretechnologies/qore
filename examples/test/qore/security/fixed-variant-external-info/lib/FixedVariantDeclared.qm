@@ -19,16 +19,19 @@ module FixedVariantDeclared {
 public namespace FixedVariantDeclared {
     #! the variant of getenv() is fixed when the module is parsed
     public *string sub read_env(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return getenv(name);
     }
 
     #! the variant of getenv() is found at run time
     public *string sub read_env_dyn(auto name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return getenv(name);
     }
 
     #! fixed variant, in a closure of the module's own that the worker thread of FixedVariantReader runs
     public *string sub read_env_worker(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return FixedVariantReader::run_closure_in_worker(auto sub () { return getenv(name); });
     }
 

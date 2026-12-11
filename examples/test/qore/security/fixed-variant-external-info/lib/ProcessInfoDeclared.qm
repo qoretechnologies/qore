@@ -17,6 +17,7 @@ module ProcessInfoDeclared {
 public namespace ProcessInfoDeclared {
     #! reads the process-information variable ENV
     public *string sub env_read(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return ENV{name};
     }
 

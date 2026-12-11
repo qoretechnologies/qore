@@ -25,6 +25,7 @@ module FixedVariantInventory {
 public namespace FixedVariantInventory {
     #! the calls of the variants
     const Cases = {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         "getenv(string)": auto sub () { return getenv("FIXED_VARIANT_PLANTED"); },
         "get_startup_environment()": auto sub () { return get_startup_environment(); },
         "getuid()": auto sub () { return getuid(); },

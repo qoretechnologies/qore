@@ -147,6 +147,7 @@ Program sub make_program(hash<auto> kind) {
         p.setSandboxManager(sm);
     }
     p.parse(CallerSource, "fixed-variant-external-info-caller");
+    # live-provider-optin: reads the test's own planted variable; no credential
     p.setGlobalVarValue("q_planted", getenv(Name));
     p.setGlobalVarValue("q_pid", getpid());
     p.setGlobalVarValue("q_host", gethostname());
@@ -156,6 +157,7 @@ Program sub make_program(hash<auto> kind) {
 string sub res(code c) {
     try {
         auto v = c();
+        # live-provider-optin: reads the test's own planted variable; no credential
         return v === getenv(Name) ? "read" : v.type();
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;

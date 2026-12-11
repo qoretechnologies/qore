@@ -23,11 +23,13 @@ public namespace ProcessInfoReader {
 
     #! reads the process-information variable ENV
     public *string sub env_read(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
         return ENV{name};
     }
 
     #! reads the process-information variables ENV and QORE_ARGV: whether they are empty
     public string sub info_size() {
+        # live-provider-optin: tells only whether the environment is empty; no credential
         return sprintf("ENV:%s QORE_ARGV:%s", ENV.size() ? "set" : "empty", QORE_ARGV.size() ? "set" : "empty");
     }
 
