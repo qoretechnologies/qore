@@ -140,6 +140,16 @@ object in a thread-local variable, which every read that borrows an object stron
 path is evaluated (`QoreScopedEvalHolder::pinBorrowed()`), or before the temporaries of an operand evaluated as a
 statement of its own are released, and so is the key of a hash literal while its value is evaluated.
 
+The left operand is held only while its operator runs; an object that a variable reads through a weak reference is held
+by the statement as well (`QoreStatementTempScope::holdWeakRead()`), as a weak reference, when the read gives it
+borrowed (`VarRefNode::evalImpl()` tells it by the weak-borrow mark) and other code can assign the variable during the
+statement: a closure-bound variable (also a local that a reference was taken to), or the variable that a reference held
+by a local refers to; a global or thread-local variable gives a reference of its own.  A closure or a reference can
+assign such a variable in a part of the statement that is evaluated after the operator that read it has returned its
+operand, as in `(w ?? 0) + r` where reading `r` runs a closure that assigns `w`.  The weak reference of a local that no
+other code can reach stays in the variable, and keeps the memory of the object valid, unless the statement itself
+assigns the variable, which the operators handle as above.
+
 ## Values read from variables
 
 A read of a variable that gives the code a reference of its own to the value gives a temporary of the statement,
@@ -221,13 +231,15 @@ An argument is released at the return of the call:
 These reads are not held:
 
 - a value borrowed from the variable: a local that holds the value itself, and a variable that holds a weak
-  reference, which reads as its target; no mode keeps such a value after the variable is assigned another value in
-  the same statement (`o.name() + (o = NOTHING)` and `(o && (o = NOTHING))` destroy the object before the rest of the
-  statement runs).  The IR interpreter reads a local's value from its slot cache with a reference of its own, which
-  kept the operand of an operator to the end of the statement; a load of an IR-only local that is used once, as the
-  operand of an operator whose value keeps no reference to it (`ToBool`, `Not`, a comparison, `InstanceOfBool`,
-  `Exists*`, `Elements*`, `IsNullOrNothing`), and that no write to the local can release before it is used, is
-  borrowed as the base of a method call is (`interpreter_borrowed_bases`, `qore_ir_operator_keeps_no_operand()`);
+  reference, which reads as its target (in the AST interpreter the statement holds a weak reference to such an
+  object, which does not keep it alive; see above); no mode keeps such a value after the variable is assigned
+  another value in the same statement (`o.name() + (o = NOTHING)` and `(o && (o = NOTHING))` destroy the object before
+  the rest of the statement runs).  The IR interpreter reads a local's value from its slot cache with a reference of
+  its own, which kept the operand of an operator to the end of the statement; a load of an IR-only local that is used
+  once, as the operand of an operator whose value keeps no reference to it (`ToBool`, `Not`, a comparison,
+  `InstanceOfBool`, `Exists*`, `Elements*`, `IsNullOrNothing`), and that no write to the local can release before it
+  is used, is borrowed as the base of a method call is (`interpreter_borrowed_bases`,
+  `qore_ir_operator_keeps_no_operand()`);
 - the reads made while a reference is resolved: the lvalue expression of a reference is evaluated in the context of
   the code that created the reference, with the temp scope of the statement suspended
   (`QoreStatementTempScopeSuspension`, the first member of `RuntimeReferenceHelperBase`), so the variable that it

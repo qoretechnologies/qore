@@ -15,6 +15,8 @@
 %exec-class BorrowedOperandLifetimeTest
 
 our list<string> g_dtor_log;
+# a global variable that holds a weak reference (testWeakClosureBoundLeftOperand())
+our auto g_weak_operand;
 
 class LifetimeObj {
     public {
@@ -104,6 +106,7 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
         addTestCase("list assignment with borrowed RHS", \testListAssignmentBorrowedRhs());
         addTestCase("compound assignment with borrowed RHS", \testCompoundAssignmentBorrowedRhs());
         addTestCase("hash literal key borrowed across its value", \testHashLiteralKeyBorrowed());
+        addTestCase("weak closure-bound left operand", \testWeakClosureBoundLeftOperand());
         set_return_value(main());
     }
 
@@ -674,6 +677,109 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             auto k = sprintf("%s", "key_read_from_a_variable");
             auto h = {(k ?? "x"): ((k = NOTHING) ?? 1), "b": 2};
             assertEq({"key_read_from_a_variable": 1, "b": 2}, h, "key through ?? freed by its value");
+        }
+    }
+
+    testWeakClosureBoundLeftOperand() {
+        # the left operand is an object read through a weak reference from a closure-bound variable; the right
+        # operand is a plain variable holding a reference whose read runs memberGate(), whose closure clears the weak
+        # reference and the only strong reference: the object is deleted while the operator uses it, which must not
+        # free its memory (qore#8997)
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_plus");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (w ?? 0) + r;
+            assertEq(("dtor:wcl_plus",), g_dtor_log, "(w ?? 0) + r: the object is destroyed by the right operand");
+            assertEq(NOTHING, w);
+            assertEq(Type::Int, x.type(), "(w ?? 0) + r gives the sum of a deleted object and 5");
+        }
+        # a weak local read directly as an operand: the IR interpreter and native code read it without a reference of
+        # their own (qore#9249), so these forms are run by the AST interpreter only
+        if ((new Program(get_parse_options())).getExecMode() == EM_AST) {
+            testWeakClosureBoundDirectOperand();
+        }
+        # the weak reference is a local variable that a reference was taken to, cleared through the reference
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_ref");
+            auto w := o;
+            reference rw = \w;
+            GateTrigger gt(int sub () { o = NOTHING; rw = NOTHING; return 5; });
+            reference r = \gt.prop;
+            assertFalse((w ?? 0) === r, "local weak reference cleared through a reference");
+            assertEq(("dtor:wcl_ref",), g_dtor_log, "local weak reference cleared through a reference: destroyed");
+        }
+        # the weak reference read through a reference
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_via_ref");
+            auto w := o;
+            reference rw = \w;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (rw ?? 0) + r;
+            assertEq(Type::Int, x.type(), "weak reference read through a reference: the sum of a deleted object and 5");
+            assertEq(("dtor:wcl_via_ref",), g_dtor_log, "weak reference read through a reference: destroyed");
+        }
+        # the weak reference is read in the body of a closure that it is bound to
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_in_closure");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            code f = auto sub () { return (w ?? 0) + r; };
+            auto x = f();
+            assertEq(Type::Int, x.type(), "weak reference read in a closure: the sum of a deleted object and 5");
+            assertEq(("dtor:wcl_in_closure",), g_dtor_log, "weak reference read in a closure: destroyed");
+        }
+        # the weak reference is a global variable, whose read gives a reference of its own
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_global");
+            g_weak_operand := o;
+            GateTrigger gt(int sub () { o = NOTHING; g_weak_operand = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (g_weak_operand ?? 0) + r;
+            assertEq(Type::Int, x.type(), "global weak reference: the sum of a deleted object and 5");
+            assertEq(("dtor:wcl_global",), g_dtor_log, "global weak reference: destroyed");
+        }
+        # a weak read in a loop condition: each iteration replaces the weak reference that the statement holds
+        {
+            auto o = new LifetimeObj("wcl_loop");
+            auto w := o;
+            int n = 0;
+            code clear = int sub () { if (++n == 3) { o = NOTHING; w = NOTHING; } return n; };
+            GateTrigger gt(clear);
+            reference r = \gt.prop;
+            while ((w ?? 0) !== r && n < 5) {
+            }
+            assertEq(5, n, "a weak read in a loop condition");
+            assertEq(NOTHING, w);
+        }
+    }
+
+    testWeakClosureBoundDirectOperand() {
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_eq");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            assertFalse(w === r, "w === r: a deleted object is not identical to 5");
+            assertEq(("dtor:wcl_eq",), g_dtor_log, "w === r: the object is destroyed by the right operand");
+        }
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_ne");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            assertTrue(w != r, "w != r");
+            assertEq(("dtor:wcl_ne",), g_dtor_log, "w != r: the object is destroyed by the right operand");
         }
     }
 }

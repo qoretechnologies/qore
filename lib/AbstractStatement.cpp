@@ -34,6 +34,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/StatementBlock.h"
+#include "qore/intern/WeakReferenceNode.h"
 
 #include <typeinfo>
 
@@ -195,6 +196,18 @@ void QoreStatementTempScope::holdRead(const void* site, const QoreValue& value, 
     ValueHolder ref(value.refSelf(), xsink);
     QoreValue replaced = scope->put(site, *ref);
     ref.release();
+    replaced.discard(xsink);
+}
+
+void QoreStatementTempScope::holdWeakRead(const void* site, QoreObject* obj, ExceptionSink* xsink) {
+    QoreStatementTempScope* scope = qore_current_temp_scope;
+    if (!scope) {
+        return;
+    }
+    // the weak reference is released here if the scope cannot take it
+    ValueHolder weak(new WeakReferenceNode(obj), xsink);
+    QoreValue replaced = scope->put(site, *weak);
+    weak.release();
     replaced.discard(xsink);
 }
 

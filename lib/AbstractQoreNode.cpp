@@ -353,7 +353,6 @@ QoreValue qore_eval_resolve_weakref(QoreValue rv, bool needs_deref, ExceptionSin
 QoreValue AbstractQoreNode::eval(bool& needs_deref, ExceptionSink* xsink) const {
     if (!needs_eval_flag) {
         needs_deref = false;
-        qore_clear_weak_object_borrow();
         return this;
     }
 
@@ -377,7 +376,6 @@ QoreValue AbstractQoreNode::eval(bool& needs_deref, ExceptionSink* xsink) const 
 QoreValue qore_abstract_node_ops::evalImpl(AbstractQoreNode* b, RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) {
     if (!b->needs_eval_flag) {
         needs_deref = false;
-        qore_clear_weak_object_borrow();
         return b;
     }
 

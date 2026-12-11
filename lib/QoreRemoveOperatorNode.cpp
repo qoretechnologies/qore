@@ -57,7 +57,6 @@ QoreValue QoreRemoveOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsi
     assert(needs_deref);
     if (static_assignment) {
         needs_deref = false;
-        qore_clear_weak_object_borrow();
     }
     return rv;
 }

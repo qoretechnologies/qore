@@ -84,7 +84,6 @@ const QoreValue QoreImplicitArgumentNode::get() const {
 
 QoreValue QoreImplicitArgumentNode::evalImpl(bool &needs_deref, ExceptionSink *xsink) const {
     needs_deref = false;
-    qore_clear_weak_object_borrow();
     if (offset == -1)
         return const_cast<QoreListNode*>(thread_get_implicit_args());
 

@@ -137,6 +137,23 @@ public:
     */
     DLLLOCAL static void holdRead(const void* site, const QoreValue& value, ExceptionSink* xsink);
 
+    //! gives the innermost scope of the thread a weak reference of its own to an object read through a weak reference
+    /** A variable that holds a weak reference, or a reference to one, gives the object borrowed
+        (VarRefNode::evalImpl() tells it by the weak-borrow mark, qore_last_weak_object_borrow_tls): a later part of
+        the statement that assigns the variable another value - through a closure, if it is closure-bound, or through
+        a reference to it - releases the weak reference, and with it the object if nothing else refers to it, while an
+        earlier part of the statement still uses it.  The scope then holds a weak reference to the object
+        (QoreObject::tRef()) until the statement ends: the object can be deleted as before (a weak reference does not
+        keep it alive), but its memory stays valid, so a deleted object is used instead of freed memory (qore#8997).
+        Nothing is done if there is no scope.
+
+        @param site the variable reference read; a read again by the same variable reference in the same scope, for
+        a later element of a map, replaces the previous weak reference, which is released
+        @param obj the object read
+        @param xsink for exceptions raised by the destructor of a value replaced
+    */
+    DLLLOCAL static void holdWeakRead(const void* site, QoreObject* obj, ExceptionSink* xsink);
+
     //! hands a value that the caller owns to the innermost scope of the thread
     /** @return true if the scope took the value; false if there is no scope, in which case the caller still owns it
     */
@@ -208,11 +225,13 @@ private:
 
 //! returns the object if @p v is the object most recently weak-borrowed on this thread, and consumes the mark
 /** Only a value of type NT_OBJECT can match (see qore_last_weak_object_borrow_tls in QoreLibIntern.h); the caller
-    pins the object returned with tRef(), so that a weak reference is not upgraded to a strong one (qore#8997)
+    pins the object returned with tRef(), so that a weak reference is not upgraded to a strong one (qore#8997).  A weak
+    read gives the object as a plain pointer, so the value is compared by its tag and pointer, inline, before the type
+    of the node is read; the type is still tested, as the mark can be stale
 */
 DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreObject* qore_take_weak_object_borrow(const QoreValue& v) {
     const QoreObject* obj = qore_last_weak_object_borrow_tls;
-    if (obj && v.getType() == NT_OBJECT && v.getInternalNode() == obj) [[unlikely]] {
+    if (obj && v.isPlainPointer() && v.getPtr() == obj && v.getPtr()->getType() == NT_OBJECT) [[unlikely]] {
         qore_last_weak_object_borrow_tls = nullptr;
         return const_cast<QoreObject*>(obj);
     }

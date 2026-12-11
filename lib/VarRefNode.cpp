@@ -212,10 +212,32 @@ QoreValue VarRefNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSi
     // that a later part of the statement that assigns the variable, or the variable that a reference refers to,
     // another value cannot release the value that an earlier part of the statement read and is still using, as in
     // the other execution modes, which keep the read's reference in the temp scope of the statement until
-    // DiscardTemps.  A value borrowed from the variable (a local that holds the value itself, or a weak reference
-    // to it) is not held: it is not a temporary, and the other modes do not keep it either
-    if (needs_deref && !*xsink) {
-        QoreStatementTempScope::holdRead(this, v, xsink);
+    // DiscardTemps.  A value borrowed from a local variable that holds the value itself is not held: it is not a
+    // temporary, and the other modes do not keep it either
+    if (needs_deref) {
+        if (!*xsink) {
+            QoreStatementTempScope::holdRead(this, v, xsink);
+        }
+    } else if (v.isPlainPointer()) {
+        // only a node can be the object that the thread last read weakly: the mark is read for a node only; the
+        // node type is still tested, as the mark can be stale (see qore_last_weak_object_borrow_tls)
+        const QoreObject* mark = qore_last_weak_object_borrow_tls;
+        if (mark && v.getPtr() == mark && v.getPtr()->getType() == NT_OBJECT) [[unlikely]] {
+            // an object read through a weak reference is borrowed: if other code can assign the variable during
+            // the statement - a closure-bound variable (also a local that a reference was taken to), or the variable
+            // that a reference held by a local refers to - and so release the weak reference, the statement holds a
+            // weak reference of its own to the object, so that a later part of the statement cannot free the object
+            // that an earlier part is still using (qore#8997).  The weak reference of a local variable that no other
+            // code can reach stays in the variable to the end of the statement unless the statement assigns it,
+            // which the operators handle (QoreLeftOperandEvalHolder, QoreBorrowedValuePin); a global or thread-local
+            // variable gives a reference of its own (Var::eval()).  The variable type is tested first: ref.id is a
+            // LocalVar only for a local or closure-bound variable.  The read of a local resolves a reference that the
+            // local holds inside the read (LocalVarValue::eval()), so isRef() looks the variable up again; it runs
+            // only for a weak-borrowed object read from a local that is not closure-bound
+            if (!*xsink && (type != VT_LOCAL || ref.id->closureUse() || ref.id->isRef())) {
+                QoreStatementTempScope::holdWeakRead(this, v.get<QoreObject>(), xsink);
+            }
+        }
     }
     return v;
 }
