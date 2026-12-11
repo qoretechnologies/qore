@@ -23,6 +23,7 @@
 class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
     public {
         const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
     }
 
     private {
@@ -214,6 +215,12 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
                 t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", (str,));
             }), "add foreign constraint \"oki_fk\" target column " + Name + ": the target column name is not valid "
                 "in its encoding$");
+            # a referential action: converting it to upper case raised INVALID-ENCODING
+            foreach string act in ("on_delete", "on_update") {
+                checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint " + act + " " + e, getError(sub () {
+                    t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", NOTHING, {act: str});
+                }), "^invalid " + act + " referential action " + Value + "; expecting one of: ");
+            }
             # a column that is not a string: its value was written with "%y"
             string ListValue = "\\(value: a list that holds a string that is not valid in its encoding\\)$";
             checkException("INDEX-ERROR", "index list column " + e, getError(sub () {
@@ -233,7 +240,12 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
                 t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", ((str,),));
             }), ListValue);
         }
-        # valid names and columns are given as before
+        # valid names, actions and columns are given as before
+        checkException("FOREIGN-CONSTRAINT-ERROR", "foreign constraint on_delete valid", getError(sub () {
+            t.getAddForeignConstraintSql("oki_fk", ("name",), "oki_t", NOTHING, {"on_delete": "zz"});
+        }), "^invalid on_delete referential action \"zz\"; expecting one of: ");
+        assertEq("SET NULL", SqlUtil::normalize_fk_action("set_null", "on_delete"));
+        assertEq("CASCADE", SqlUtil::normalize_fk_action("cascade", "on_update"));
         checkException("PRIMARY-KEY-ERROR", "primary key valid", getError(sub () {
             t.getAddPrimaryKeySql("oki_pk", ("name",));
         }), "add primary key \"oki_pk\": already has primary key \"PRIMARY\" with columns: ");
