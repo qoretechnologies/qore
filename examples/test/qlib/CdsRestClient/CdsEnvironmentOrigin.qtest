@@ -1,0 +1,263 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the requests of CDS clients to the environment that the discovery gives, with the verification opt-outs, the pin and the CA file of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The environment that the Global Discovery Service gives a Dynamics client after its login is another origin than
+    the URL of the client: the verification opt-out and the pin of the client, given as options or set with the
+    methods of HTTPClient, apply only to the origin of its URL, and the requests to the environment are verified with
+    the trust options of the client, also under the Tolerant process-wide mode; a connection moved to the environment
+    gets verification in place of an opt-out, and is not moved with a pin or a client certificate (qore#9124).
+
+    The discovery service is Microsoft's own host, which a local test cannot serve: the test client points itself at
+    the environment server of the test with setEnvironmentURL(), which the client gives the discovery as the code that
+    sets the environment's URL; the connection's discovery is given by its discoverInstance() extension point.  The
+    environment server has a certificate of a CA of its own, which the process does not trust.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires CdsRestClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class CdsEnvironmentOriginTest
+
+#! Answers every request and counts them
+class EnvHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hits.inc();
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A CDS client that is pointed at an environment as after its discovery
+class TestCdsRestClient inherits CdsRestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect = True) : CdsRestClient(opts, do_not_connect) {
+    }
+
+    switchEnvironment(string url) {
+        setEnvironmentURL(url);
+    }
+}
+
+#! A Dynamics connection whose discovery answers from the test rather than from Microsoft
+class TestDynamicsConnection inherits DynamicsRestConnection {
+    private {
+        hash<auto> found;
+    }
+
+    constructor(hash<auto> config, hash<auto> found) : DynamicsRestConnection(config) {
+        self.found = found;
+    }
+
+    private *hash<auto> discoverInstance(string token) {
+        return found;
+    }
+
+    hash<auto> completeAuthorization(hash<auto> resp) {
+        return processOAuth2TokenResponse(resp) ?? {};
+    }
+}
+
+class CdsEnvironmentOriginTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer conf;
+        *TlsClientOptionsServer env;
+        EnvHandler conf_handler();
+        EnvHandler env_handler();
+    }
+
+    constructor() : QUnit::Test("CDS environment origin", "1.0") {
+        addTestCase("an environment of another origin is verified", \refusedTest());
+        addTestCase("an environment of another origin is verified under the Tolerant mode", \tolerantTest());
+        addTestCase("an environment of another origin is reached with its CA file", \caFileTest());
+        addTestCase("an environment of the origin of the client keeps its settings", \sameOriginTest());
+        addTestCase("a copy for the environment is verified", \copyTest());
+        addTestCase("the options of the environment", \environmentOptionsTest());
+        addTestCase("a connection moved to the environment", \connectionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            conf = new TlsClientOptionsServer(conf_handler, MimeTypeJson);
+            env = new TlsClientOptionsServer(env_handler, MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete conf;
+        delete env;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the TLS settings of the client for the server of its URL, which apply only to its origin
+    private list<hash<auto>> variants() {
+        return (
+            {"what": "ssl_verify_cert False", "opts": {"ssl_verify_cert": False}},
+            {"what": "acceptAllCertificates(True)", "method": True},
+            {"what": "the pin of the server of the client", "opts": {"ssl_pinned_cert": conf.pki.localhost_cert}},
+        );
+    }
+
+    private TestCdsRestClient makeClient(hash<auto> v, *hash<auto> extra) {
+        TestCdsRestClient rc({
+            "url": conf.url,
+            "api_profile": "dynamics",
+            "oauth2_token_url": conf.url + "/token",
+            "oauth2_auth_url": conf.url + "/authorize",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "token": "tok",
+        } + v.opts + extra);
+        if (v.method) {
+            rc.acceptAllCertificates(True);
+        }
+        return rc;
+    }
+
+    #! Checks that the call fails in the TLS handshake with the environment server, which it does not reach
+    private refused(code call, string what) {
+        int hits = env_handler.hits.getCount();
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("certificate verify failed",
+                ex.desc + " " + (ex.arg.typeCode() == NT_HASH ? (ex.arg.desc ?? "") : ""),
+                sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+        assertFalse(reached, what + ": a request was made to an unverified environment server");
+        assertEq(hits, env_handler.hits.getCount(), what + ": the environment server was not reached");
+    }
+
+    refusedTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestCdsRestClient rc = makeClient(v);
+            # premise: the settings apply to the server of the client
+            assertEq(True, rc.get("accounts").body.ok, v.what + ": own origin");
+            rc.switchEnvironment(env.url + "/");
+            refused(sub () { rc.get("accounts"); }, v.what);
+            # the settings of the origin of the client apply to it again
+            rc.setURL(conf.url + "/");
+            assertEq(True, rc.get("accounts").body.ok, v.what + ": own origin again");
+        }
+    }
+
+    tolerantTest() {
+        checkPki();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        foreach hash<auto> v in (variants()) {
+            TestCdsRestClient rc = makeClient(v);
+            rc.switchEnvironment(env.url + "/");
+            refused(sub () { rc.get("accounts"); }, "Tolerant: " + v.what);
+        }
+    }
+
+    caFileTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestCdsRestClient rc = makeClient(v, {"ssl_ca_file": env.pki.ca_file});
+            rc.switchEnvironment(env.url + "/");
+            int hits = env_handler.hits.getCount();
+            assertEq(True, rc.get("accounts").body.ok, v.what);
+            assertEq(hits + 1, env_handler.hits.getCount(), v.what + ": the environment server was reached");
+        }
+    }
+
+    sameOriginTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestCdsRestClient rc = makeClient(v);
+            rc.switchEnvironment(conf.url + "/env/");
+            assertEq(True, rc.get("accounts").body.ok, v.what);
+        }
+    }
+
+    copyTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestCdsRestClient rc = makeClient(v);
+            rc.switchEnvironment(env.url + "/");
+            RestClient copy = cast<RestClient>(rc.copyWithUrl(env.url + "/"));
+            refused(sub () { copy.get("accounts"); }, v.what + ": copy");
+            # a copy for the URL of the client keeps its options
+            RestClient own = cast<RestClient>(rc.copyWithUrl(conf.url + "/"));
+            if (!v.method) {
+                assertEq(True, own.get("accounts").body.ok, v.what + ": copy for the URL of the client");
+            }
+            # a copy for the environment is reached with its CA file, without the pin of the client
+            rc = makeClient(v, {"ssl_ca_file": env.pki.ca_file});
+            rc.switchEnvironment(env.url + "/");
+            copy = cast<RestClient>(rc.copyWithUrl(env.url + "/"));
+            int hits = env_handler.hits.getCount();
+            assertEq(True, copy.get("accounts").body.ok, v.what + ": copy with the CA file");
+            assertEq(hits + 1, env_handler.hits.getCount(), v.what + ": copy with the CA file");
+        }
+    }
+
+    environmentOptionsTest() {
+        hash<auto> inst = {"url": "dynamics://env.example.invalid", "organization": "org"};
+        assertEq(inst, CdsRestClientBase::getEnvironmentOptions(inst, NOTHING));
+        assertEq(inst, CdsRestClientBase::getEnvironmentOptions(inst, {"ssl_ca_file": "/x"}));
+        assertEq(inst, CdsRestClientBase::getEnvironmentOptions(inst, {"ssl_verify_cert": True}));
+        assertEq(inst + {"ssl_verify_cert": True},
+            CdsRestClientBase::getEnvironmentOptions(inst, {"ssl_verify_cert": False}));
+        assertEq(inst + {"ssl_verify_cert": True, "accept_all_certs": False},
+            CdsRestClientBase::getEnvironmentOptions(inst, {"accept_all_certs": True}));
+        assertEq(inst + {"ssl_verify_cert": True, "ssl_verify_mode": SSL_VERIFY_PEER},
+            CdsRestClientBase::getEnvironmentOptions(inst, {"ssl_verify_mode": SSL_VERIFY_NONE}));
+        foreach hash<auto> opts in ({"ssl_pinned_cert": "x"}, {"ssl_cert_path": "/x"}, {"ssl_cert_data": "x"}) {
+            assertEq(inst - "url", CdsRestClientBase::getEnvironmentOptions(inst, opts), sprintf("%y", keys opts));
+        }
+    }
+
+    connectionTest() {
+        hash<auto> base = {"oauth2_client_id": "id", "oauth2_client_secret": "secret"};
+        hash<auto> found = {"url": "dynamics://env.example.invalid", "organization": "org"};
+        hash<auto> resp = {"access_token": "at", "refresh_token": "rt"};
+        {
+            TestDynamicsConnection c({"name": "d", "desc": "d", "opts": base + {"ssl_verify_cert": False}}, found);
+            hash<auto> rv = c.completeAuthorization(resp);
+            assertEq(found.url, rv.url, "opt-out");
+            assertTrue(rv.ssl_verify_cert, "opt-out: the environment is verified");
+            assertTrue(rv{RestConnection::ReauthorizationRequiredOption}, "opt-out");
+        }
+        {
+            TestDynamicsConnection c({"name": "d", "desc": "d", "opts": base + {"ssl_pinned_cert": "x"}}, found);
+            hash<auto> rv = c.completeAuthorization(resp);
+            assertFalse(rv.hasKey("url"), "pin: the connection is not moved");
+            assertEq("org", rv.organization, "pin");
+            assertNothing(rv{RestConnection::ReauthorizationRequiredOption}, "pin");
+        }
+        {
+            TestDynamicsConnection c({"name": "d", "desc": "d", "opts": base}, found);
+            hash<auto> rv = c.completeAuthorization(resp);
+            assertEq(found.url, rv.url, "without TLS options");
+            assertNothing(rv.ssl_verify_cert, "without TLS options");
+        }
+    }
+}

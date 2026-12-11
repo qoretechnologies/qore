@@ -273,6 +273,26 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @ref RestClient::RestClient::addDefaultHeaders() "addDefaultHeaders()", and its request is not made through the
     methods that a subclass of the client overrides.
 
+    A URL that the user gives for the client is its own origin: the \c url option of the client (its configured
+    origin), a URL set with @ref RestClient::RestClient::setURL() "setURL()" on another origin than one that a server
+    gave the client, and the URL given for a copy of the client
+    (@ref RestClient::AbstractRestClient::copyWithUrl() "copyWithUrl()", such as the \c url option of a data provider
+    that copies its client), whose copy has the TLS options of the client.  A URL that a server gives the client, such
+    as the instance URL of a login or token response, is another origin, unless it is on the origin of the URL of the
+    client: a client that the server points at it
+    (@ref RestClient::RestClient::setServerGivenURL() "RestClient::setServerGivenURL()") or a copy of the client for it
+    (@ref RestClient::AbstractRestClient::copyForOtherOrigin() "copyForOtherOrigin()") verifies it with the trust
+    options of the client, without its verification opt-out, its pin and its client certificate, also under the
+    \c Tolerant mode for a client with such settings, and the requests of the client to its own origin keep its
+    settings (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).  While the client is on
+    such an origin, its TLS methods (\c acceptAllCertificates(), \c setSslVerifyMode(), \c resetSslVerifyMode(),
+    \c setSslPinnedCertificate()) change the settings of its configured origin, which apply when it returns there,
+    and \c setCertificate(), \c setPrivateKey() and \c setCertificateAndPrivateKey() raise
+    \c REST-ORIGIN-TLS-ERROR.  A non-blocking token request to
+    the configured origin from such an origin is made with a client of its own with the settings of the configured
+    origin; a client certificate set with \c setCertificate() is not given to it, so that a token server that
+    requires it refuses the request (give it as an option to use it there).
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -303,6 +323,21 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed and tenant
       callers that do not own the connection (trusted library code is allowed;
       <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+    - a URL that a server gives a synchronous client, such as the instance URL of a login response, is another origin
+      than the URL of the client unless it is on its origin: the client that the server points at it with the new
+      @ref RestClient::RestClient::setServerGivenURL() "setServerGivenURL()" verifies it with its trust options,
+      without its verification opt-out and its pin (also those set with methods) and never presents its client
+      certificate to it (\c REST-ORIGIN-TLS-ERROR), while its requests to its own origin, such as its token requests,
+      keep its settings; the TLS settings of such a client follow the origin of its URL
+      (@ref RestClient::RestClient::setURL() "setURL()"), a copy for that origin has the TLS options of
+      @ref RestClient::AbstractRestClient::copyForOtherOrigin() "copyForOtherOrigin()", and the new
+      @ref RestClient::rest_tls_options_bound_to_origin() "rest_tls_options_bound_to_origin()" tells whether options
+      have settings that apply only to their origin; a URL that the user gives is the client's own origin; while the
+      client is on such an origin, its TLS methods (@ref RestClient::RestClient::acceptAllCertificates()
+      "acceptAllCertificates()" and the others) change the settings of its configured origin and
+      @ref RestClient::RestClient::setCertificate() "setCertificate()" is refused; a blocking token request does not
+      restore the URL of the client when the login response has pointed it at another URL
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - a REST connection refuses an \c ssl_ca_file that holds a private key, no certificate in PEM format (the only
       format that the TLS handshake loads from it), a malformed certificate, or more than 8 MiB when it is created,
       with \c CONNECTION-OPTION-ERROR naming the option (see
@@ -1427,6 +1462,36 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     return rv;
 }
 
+#! Returns @ref True if TLS client options have settings that apply only to the origin that they are given for
+/** The settings that apply only to the origin of the client that they are given to: a verification opt-out
+    (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True", or a \c ssl_verify_mode without
+    \c SSL_VERIFY_PEER), a pinned certificate (\c ssl_pinned_cert) and a client certificate or key
+    (\c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data); a client does not use them for another
+    origin, such as one that a server gives it in a login response (qore#9124)
+
+    @param opts the TLS options of a client
+
+    @return @ref True if the options have a setting that applies only to the origin that they are given for
+
+    @since RestClient 2.7
+*/
+public bool sub rest_tls_options_bound_to_origin(*hash<auto> opts) {
+    if (exists opts.ssl_pinned_cert || exists opts.ssl_cert_path || exists opts.ssl_cert_data
+        || exists opts.ssl_key_path || exists opts.ssl_key_data) {
+        return True;
+    }
+    try {
+        if ((exists opts.ssl_verify_cert && !rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert))
+            || (exists opts.accept_all_certs && rest_tls_bool_option("accept_all_certs", opts.accept_all_certs))) {
+            return True;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        # a value that is not a boolean value is not taken as verification
+        return True;
+    }
+    return exists opts.ssl_verify_mode && !(opts.ssl_verify_mode.toInt() & SSL_VERIFY_PEER);
+}
+
 #! Returns the TLS options that apply to a server other than the one whose certificate the options pin
 /** For TLS options that are given for clients of more than one server, such as those of the deliveries to webhook
     servers (a client gives its TLS options to a client of another origin with
@@ -1857,6 +1922,11 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         client (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"), so that the token and
         the credentials of this client are never sent to a server that is not verified; the pings of a REST
         connection with a \c ping_path that is the URL of another origin are made with it (qore#9124)
+
+        A URL that the user gives for the client is its own origin: a copy for a URL that the user gives (ex: the
+        \c url option of a data provider that copies its client) is made with copyWithUrl(), and has the TLS options
+        of this client; a URL that a server gives (ex: the instance URL of a login response) is another origin, and
+        the copy for it is made with this method
 
         The default implementation returns copyWithUrl(); the subclasses that have TLS options override it, as
         @ref RestClient::RestClient "RestClient" and \c RestClientIo do
@@ -2780,6 +2850,15 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes the token and credential requests of the client (see @ref enterTokenRequest())
         transient Gate token_request_gate();
+
+        #! The origins that a server gave the client (see @ref setServerGivenURL()), as origin keys (qore#9124)
+        transient *hash<string, bool> server_given_origins;
+
+        #! The TLS settings of the configured origin while the client is on an origin that a server gave it (qore#9124)
+        transient *hash<auto> configured_origin_tls;
+
+        #! Serializes the changes of the TLS settings that follow the origin of the URL (qore#9124)
+        transient Mutex origin_tls_lock();
     }
 
     private {
@@ -4275,6 +4354,63 @@ hash<auto> ans = rest.del("/orders/1");
         return rv;
     }
 
+    #! Sets the URL of the client
+    /** As @ref Qore::HTTPClient::setURL() "HTTPClient::setURL()"; the TLS settings of a client that a server gave a
+        URL of another origin (see @ref setServerGivenURL()) follow the origin of the URL: on an origin that a server
+        gave the client, its server is verified with the trust options of the client, without its verification
+        opt-out and its pin, which apply to its other origins (qore#9124)
+
+        The settings are made stricter before the URL changes to an origin that a server gave the client, and
+        restored exactly only after it has changed to another origin, so that no request to an origin that a server
+        gave the client is made with the settings of the configured origin; while the client is on an origin that a
+        server gave it, its TLS methods change the settings of the configured origin (see acceptAllCertificates()),
+        and the changes of the URL and of the settings are serialized; a URL on an origin that a server gave the
+        client is refused with \c REST-ORIGIN-TLS-ERROR when the client has a client certificate
+
+        @param url the new URL
+
+        @throw REST-ORIGIN-TLS-ERROR the URL is on an origin that a server gave the client and the client has a client
+        certificate
+
+        @since %RestClient 2.7 the TLS settings follow the origin of the URL for a client that a server gave a URL of
+        another origin
+    */
+    nothing setURL(string url) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        if (!server_given_origins) {
+            HTTPClient::setURL(url);
+            return;
+        }
+        if (isServerGivenOrigin(url)) {
+            # a client certificate, set after the origin was recorded, is not presented to it
+            if (hasOriginBoundClientCertificate()) {
+                throw "REST-ORIGIN-TLS-ERROR", sprintf("%s: the client has a client certificate, which applies "
+                    "only to the origin of its URL, and is not presented to %y, which a server gave the client",
+                    self.className(), get_masked_url(url));
+            }
+            # stricter settings first; restored if the URL is not changed and the client was not on such an origin
+            *string old_url = HTTPClient::getURL();
+            bool was_server_given = old_url.val() && isServerGivenOrigin(old_url);
+            useServerGivenOriginTls();
+            on_error if (!was_server_given) {
+                useConfiguredOriginTls();
+            }
+            HTTPClient::setURL(url);
+            return;
+        }
+        # the URL first: the settings of the configured origin are restored only when the client has left the
+        # origin that a server gave it
+        HTTPClient::setURL(url);
+        useConfiguredOriginTls();
+    }
+
     #! Returns the URL of the proxy; a URL with credentials is refused to restricted code that does not own the client
     /** @param code the URL format code, see @ref Qore::HTTPClient::getProxyURL()
 
@@ -4346,7 +4482,8 @@ hash<auto> ans = rest.del("/orders/1");
             rest_other_origin_copy.copy = rv;
             return rv;
         }
-        return copyWithUrlIntern(new_url, False);
+        # a copy for an origin that a server gave this client is a copy for another origin (qore#9124)
+        return copyWithUrlIntern(new_url, isServerGivenOrigin(new_url));
     }
 
     #! Returns a new RestClient pointed at a URL that may be on another origin than this client
@@ -5942,12 +6079,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @return a client for the token request, which does not follow redirects, or @ref nothing if the token endpoint
         is on the origin of this client: the token request is then made with this client
     */
-    private:internal *RestClient getOtherOriginTokenClient(string orig_url, string token_url) {
+    private:internal *RestClient getOtherOriginTokenClient(string orig_url, string token_url,
+            *bool same_client) {
         if (HttpRedirectFollower::isSameOrigin(orig_url, token_url)) {
             return;
         }
+        # the token request of the configured origin from an origin that a server gave the client is made with the
+        # TLS settings of the configured origin: by the client itself in a blocking request, which restores its URL
+        # (setURL() restores the settings), or by a client with those settings in a non-blocking one, which leaves
+        # the URL of this client unchanged (qore#9124)
+        bool configured = isServerGivenOrigin(orig_url) && saved_opts.url.val()
+            && HttpRedirectFollower::isSameOrigin(saved_opts.url, token_url);
+        if (configured && same_client) {
+            return;
+        }
         # the TLS options of this client for the origin of the token endpoint
-        hash<auto> opts = otherOriginTlsOptions(orig_url, token_url) + {
+        hash<auto> opts = (configured ? configuredOriginTlsOptions() : otherOriginTlsOptions(orig_url, token_url)) + {
             "url": token_url,
             "data": "url",
             "max_redirects": 0,
@@ -5966,12 +6113,52 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         # the credentials of the connection that are bound to the origin of the token endpoint, which govern that
         # origin
-        if (*hash<RestConnectionTlsCredentials> credentials = getTokenOriginCredentials(token_url)) {
+        RestClient rv;
+        if (configured && connection_tls_credentials) {
+            # tls-options: none - the token endpoint of the configured origin, whose TLS credentials it presents
+            rv = new RestClient(opts, True, connection_tls_credentials);
+        } else if (*hash<RestConnectionTlsCredentials> credentials = getTokenOriginCredentials(token_url)) {
             # tls-options: none - the token endpoint of another origin, with the options of rest_tls_options_for_url()
-            return new RestClient(opts, True, credentials);
+            rv = new RestClient(opts, True, credentials);
+        } else {
+            # tls-options: none - the token endpoint of another origin, with the TLS options of
+            # rest_tls_options_for_url()
+            rv = new RestClient(opts, True);
         }
-        # tls-options: none - the token endpoint of another origin, with the TLS options of rest_tls_options_for_url()
-        return new RestClient(opts, True);
+        if (configured) {
+            applyConfiguredOriginTls(rv);
+        }
+        return rv;
+    }
+
+    #! Returns the TLS options of the configured origin of this client for a client of that origin
+    /** The trust options and the client certificate options of this client (without the client certificate
+        options when the TLS credentials of a connection, which are given to the client with them, are used); its
+        verification settings, also those set with methods, are applied with applyConfiguredOriginTls() (qore#9124).
+        A client certificate set with @ref Qore::Socket::setCertificate() "setCertificate()" is not given to that
+        client: a token server of the configured origin that requires it refuses the non-blocking token request
+        (it fails closed); give it as an option (\c ssl_cert_path or \c ssl_cert_data) to use it there
+    */
+    private:internal hash<auto> configuredOriginTlsOptions() {
+        list<string> names = ServiceTlsTrustOptions;
+        if (!connection_tls_credentials) {
+            names += ("ssl_cert_path", "ssl_cert_data", "ssl_key_path", "ssl_key_data", "ssl_key_password");
+        }
+        return (map {$1: saved_opts{$1}}, names, exists saved_opts{$1}) ?? {};
+    }
+
+    #! Applies the TLS settings of the configured origin of this client, saved when it left it, to a client of that origin
+    private:internal applyConfiguredOriginTls(RestClient rc) {
+        *hash<auto> h = configured_origin_tls;
+        if (exists h.verify_mode) {
+            rc.setSslVerifyMode(h.verify_mode);
+        }
+        if (h.pin) {
+            rc.setSslPinnedCertificate(h.pin);
+        }
+        if (h.accept_all) {
+            rc.acceptAllCertificates(True);
+        }
     }
 
     #! Returns the TLS options of this client for a client of another origin
@@ -5988,7 +6175,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param new_url the URL of the other origin
     */
     private:internal hash<auto> otherOriginTlsOptions(string orig_url, string new_url) {
-        hash<auto> rv = rest_tls_options_for_url(saved_opts, orig_url, new_url);
+        hash<auto> rv;
+        if (isServerGivenOrigin(new_url)) {
+            # an origin that a server gave this client, which has TLS settings of its configured origin: the trust
+            # options, with verification (qore#9124)
+            rv = (map {$1: saved_opts{$1}}, ServiceTlsTrustOptions, exists saved_opts{$1}) ?? {};
+            rv.ssl_verify_cert = True;
+            return rv;
+        }
+        rv = rest_tls_options_for_url(saved_opts, orig_url, new_url);
         # this client does not take the ssl_verify_mode option: the mode with SSL_VERIFY_PEER that
         # rest_tls_options_for_url() gives another origin is given as ssl_verify_cert, which it takes
         if (exists rv.ssl_verify_mode) {
@@ -5999,6 +6194,504 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             rv.ssl_verify_cert = True;
         }
         return rv;
+    }
+
+    #! Points the client at a URL that a server gave it, such as the instance URL of a login response
+    /** A URL that a server gives the client (ex: in a login or token response) is another origin than the configured
+        origin of the client (the origin of its \c url option), unless it is on that origin: the TLS settings of the
+        client that apply only to its configured origin, a verification opt-out and a pinned certificate, whether given
+        as options or set with the methods of @ref Qore::HTTPClient "HTTPClient", are not used for it; the client
+        verifies its server with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the
+        system's CA certificates without them), whatever the process-wide TLS verification mode, as a copy of the
+        client made with @ref copyForOtherOrigin() does (qore#9124).  The TLS settings follow the URL of the client
+        from then on (see @ref setURL()): a request to the configured origin, such as a token request, is made with
+        the settings of that origin, and a copy for the origin that the server gave (copyWithUrl()) has the TLS
+        options of copyForOtherOrigin().
+
+        A client without a verification opt-out, a pin or a client certificate is pointed at the URL as with
+        @ref setURL(): it follows its own verification setting or the process-wide TLS verification mode.
+
+        A URL that the user gives for the client (the \c url option, @ref setURL()) is its own origin.
+
+        @param url the URL that a server gave the client
+
+        @throw REST-ORIGIN-TLS-ERROR the URL is on another origin and the client has a client certificate (given with
+        \c ssl_cert_path or \c ssl_cert_data, or set with @ref Qore::Socket::setCertificate() "setCertificate()"; not
+        part of the TLS credentials of a connection, which are bound to their origins), which a client cannot remove
+        and which is presented only to its configured origin: the URL of the other origin is to be given as the URL
+        of the client
+
+        @since %RestClient 2.7
+    */
+    private setServerGivenURL(string url) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        if (hasOriginBoundTls(url)) {
+            # also checked for an origin already recorded: a client certificate set with a method after it was
+            # recorded is not presented to it either
+            if (hasOriginBoundClientCertificate()) {
+                throw "REST-ORIGIN-TLS-ERROR", sprintf("%s: the server gave the client the URL %y of another origin "
+                    "than its URL, to which its client certificate, which applies only to the origin of its URL, is "
+                    "not presented; give the URL of the other origin as the URL of the client", self.className(),
+                    get_masked_url(url));
+            }
+            server_given_origins{getOriginKey(url)} = True;
+        }
+        setURL(url);
+    }
+
+    #! Returns @ref True if a URL that a server gives the client is another origin than its configured origin, and the client has TLS settings for its configured origin only
+    /** A URL on another origin than the configured origin of the client (the origin of its \c url option) is reached
+        without the TLS settings of the client that apply only to that origin (see @ref setServerGivenURL()): a
+        verification opt-out or a pin (as options or set with the methods of @ref Qore::HTTPClient "HTTPClient"), or a
+        client certificate (not part of the TLS credentials of a connection).  A client that gives such a URL as an
+        option to update after a login (see @ref getUpdateOptionsAfterLogin()) does not give it as its \c url option,
+        as a client made from the updated options would take it for its configured origin (qore#9124).
+
+        @param url the URL that a server gave the client
+
+        @since %RestClient 2.7
+    */
+    private bool hasOriginBoundTls(string url) {
+        if (isServerGivenOrigin(url)) {
+            return True;
+        }
+        if (*string conf = saved_opts.url) {
+            try {
+                if (HttpRedirectFollower::isSameOrigin(conf, url)) {
+                    return False;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a URL that cannot be compared is another origin
+            }
+        }
+        # the settings of the configured origin, also while the client is on an origin that a server gave it
+        if (configured_origin_tls) {
+            return configured_origin_tls.bound;
+        }
+        return hasOriginBoundTlsSettings();
+    }
+
+    #! Returns @ref True if the client has TLS settings that apply only to its configured origin
+    private:internal bool hasOriginBoundTlsSettings() {
+        return getAcceptAllCertificates() || getSslPinnedCertificate()
+            || (isSslVerifyModeSet() && !(getSslVerifyMode() & SSL_VERIFY_PEER)) || hasOriginBoundClientCertificate();
+    }
+
+    #! Returns @ref True if the client has a client certificate that is not part of the TLS credentials of a connection
+    /** A client certificate given as an option or set with
+        @ref Qore::Socket::setCertificate() "setCertificate()"; the TLS credentials of a connection are bound to their
+        origins
+    */
+    private:internal bool hasOriginBoundClientCertificate() {
+        return !connection_tls_credentials
+            && (exists saved_opts.ssl_cert_path || exists saved_opts.ssl_cert_data
+                || exists HTTPClient::getHttpConfig().ssl_cert_data);
+    }
+
+    #! Returns @ref True if the URL is on an origin that a server gave the client (see @ref setServerGivenURL())
+    private:internal bool isServerGivenOrigin(string url) {
+        if (!server_given_origins) {
+            return False;
+        }
+        try {
+            return server_given_origins{getOriginKey(url)} ?? False;
+        } catch (hash<ExceptionInfo> ex) {
+            # a URL that cannot be parsed is not on an origin that a server gave the client
+        }
+        return False;
+    }
+
+    #! Returns the key of the origin of a URL
+    private:internal static string getOriginKey(string url) {
+        return HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url));
+    }
+
+    #! Uses the TLS settings for an origin that a server gave the client: verification, without the opt-out and the pin
+    /** The settings of the configured origin are saved, and the TLS methods of the client change the saved settings
+        while the client is on such an origin (qore#9124)
+    */
+    private:internal useServerGivenOriginTls() {
+        if (exists configured_origin_tls) {
+            # already on such an origin: its server is verified (an origin is recorded only for a client with
+            # verification settings)
+            if (HTTPClient::getAcceptAllCertificates()) {
+                HTTPClient::acceptAllCertificates(False);
+            }
+            if (HTTPClient::getSslPinnedCertificate()) {
+                HTTPClient::setSslPinnedCertificate();
+            }
+            if (!HTTPClient::isSslVerifyModeSet() || !(HTTPClient::getSslVerifyMode() & SSL_VERIFY_PEER)) {
+                HTTPClient::setSslVerifyMode(SSL_VERIFY_PEER);
+            }
+            return;
+        }
+        # values of any type are added below, so the hash is not narrowed to the types of the first values
+        hash<auto!> h = {
+            "accept_all": HTTPClient::getAcceptAllCertificates(),
+            "pin": HTTPClient::getSslPinnedCertificate(),
+            "bound": hasOriginBoundTlsSettings(),
+        };
+        if (HTTPClient::isSslVerifyModeSet()) {
+            h.verify_mode = HTTPClient::getSslVerifyMode();
+        }
+        configured_origin_tls = h;
+        if (!h.accept_all && !h.pin && !exists h.verify_mode) {
+            # no verification setting: the process-wide mode applies, as for a copy for another origin
+            return;
+        }
+        if (h.accept_all) {
+            HTTPClient::acceptAllCertificates(False);
+        }
+        if (h.pin) {
+            HTTPClient::setSslPinnedCertificate();
+        }
+        HTTPClient::setSslVerifyMode(((h.verify_mode ?? 0) & SSL_VERIFY_PEER) ? h.verify_mode : SSL_VERIFY_PEER);
+    }
+
+    #! Restores the TLS settings of the configured origin of the client exactly as they were saved
+    /** The accept-all setting, the pinned certificate and the verification mode of the client are replaced by those
+        of its configured origin (with any change made with the TLS methods of the client while it was on an origin
+        that a server gave it), so that no setting of that origin is kept for the configured origin (qore#9124)
+    */
+    private:internal useConfiguredOriginTls() {
+        *hash<auto> h = configured_origin_tls;
+        if (!h) {
+            return;
+        }
+        if (exists h.verify_mode) {
+            HTTPClient::setSslVerifyMode(h.verify_mode);
+        } else {
+            HTTPClient::resetSslVerifyMode();
+        }
+        *SSLCertificate pin = h.pin;
+        HTTPClient::setSslPinnedCertificate(pin);
+        HTTPClient::acceptAllCertificates(h.accept_all ?? False);
+        # the saved settings are removed only when they have been restored
+        remove configured_origin_tls;
+    }
+
+    #! Updates whether the saved settings of the configured origin apply only to it
+    private:internal updateConfiguredOriginBound() {
+        configured_origin_tls.bound = configured_origin_tls.accept_all || configured_origin_tls.pin
+            || (exists configured_origin_tls.verify_mode && !(configured_origin_tls.verify_mode & SSL_VERIFY_PEER))
+            || hasOriginBoundClientCertificate();
+    }
+
+    #! Raises REST-ORIGIN-TLS-ERROR for a client certificate set while the client is on an origin that a server gave it
+    private:internal checkCertificateChange(string method) {
+        if (exists configured_origin_tls) {
+            throw "REST-ORIGIN-TLS-ERROR", sprintf("%s::%s(): the client is on %y, which a server gave it: a client "
+                "certificate applies only to the origin of the client and can be set only while the client is on "
+                "it", self.className(), method, get_masked_url(HTTPClient::getURL() ?? ""));
+        }
+    }
+
+    #! Accepts all server certificates, or not; see @ref Qore::Socket::acceptAllCertificates()
+    /** While the client is on an origin that a server gave it (see @ref setServerGivenURL()), the setting is made
+        for its configured origin, and applies when the client returns to it; the server that the client is on stays
+        verified (qore#9124)
+
+        @param accept_all the setting
+
+        @since %RestClient 2.7 the setting is made for the configured origin while the client is on an origin that a
+        server gave it
+    */
+    nothing acceptAllCertificates(bool accept_all = True) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        if (exists configured_origin_tls) {
+            configured_origin_tls.accept_all = accept_all;
+            updateConfiguredOriginBound();
+            return;
+        }
+        HTTPClient::acceptAllCertificates(accept_all);
+    }
+
+    #! Sets the TLS verification mode; see @ref Qore::Socket::setSslVerifyMode()
+    /** While the client is on an origin that a server gave it (see @ref setServerGivenURL()), the mode is set for its
+        configured origin, and applies when the client returns to it; the server that the client is on stays verified
+        (qore#9124)
+
+        @param mode the mode (see @ref Qore::SslVerifyModes)
+
+        @throw SOCKET-SSL-ERROR invalid mode
+
+        @since %RestClient 2.7 the mode is set for the configured origin while the client is on an origin that a
+        server gave it
+    */
+    nothing setSslVerifyMode(int mode) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        if (exists configured_origin_tls) {
+            # the check of Socket::setSslVerifyMode()
+            if (mode < 0) {
+                throw "SOCKET-SSL-ERROR", sprintf("%s::setSslVerifyMode(): invalid SSL verification mode %d; use "
+                    "resetSslVerifyMode() to follow the process-wide TLS verification mode", self.className(), mode);
+            }
+            configured_origin_tls.verify_mode = mode;
+            updateConfiguredOriginBound();
+            return;
+        }
+        HTTPClient::setSslVerifyMode(mode);
+    }
+
+    #! Resets the TLS verification mode; see @ref Qore::Socket::resetSslVerifyMode()
+    /** While the client is on an origin that a server gave it (see @ref setServerGivenURL()), the mode is reset for
+        its configured origin, and the server that the client is on stays verified (qore#9124)
+
+        @since %RestClient 2.7 the mode is reset for the configured origin while the client is on an origin that a
+        server gave it
+    */
+    nothing resetSslVerifyMode() {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        if (exists configured_origin_tls) {
+            remove configured_origin_tls.verify_mode;
+            updateConfiguredOriginBound();
+            return;
+        }
+        HTTPClient::resetSslVerifyMode();
+    }
+
+    #! Pins the certificate of the server, or clears the pin; see @ref Qore::Socket::setSslPinnedCertificate()
+    /** While the client is on an origin that a server gave it (see @ref setServerGivenURL()), the pin is set for its
+        configured origin, and applies when the client returns to it; the server that the client is on is not
+        pinned and stays verified (qore#9124)
+
+        @param cert the certificate to pin, or @ref nothing to clear the pin
+
+        @since %RestClient 2.7 the pin is set for the configured origin while the client is on an origin that a server
+        gave it
+    */
+    nothing setSslPinnedCertificate(*SSLCertificate cert) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        if (exists configured_origin_tls) {
+            configured_origin_tls.pin = cert;
+            updateConfiguredOriginBound();
+            return;
+        }
+        HTTPClient::setSslPinnedCertificate(cert);
+    }
+
+    #! Pins the certificate of the server given in PEM format; see setSslPinnedCertificate(*SSLCertificate)
+    /** @param pem the certificate in PEM format
+
+        @since %RestClient 2.7 the pin is set for the configured origin while the client is on an origin that a server
+        gave it
+    */
+    nothing setSslPinnedCertificate(string pem) {
+        setSslPinnedCertificate(new SSLCertificate(pem));
+    }
+
+    #! Pins the certificate of the server given in DER format; see setSslPinnedCertificate(*SSLCertificate)
+    /** @param der the certificate in DER format
+
+        @since %RestClient 2.7 the pin is set for the configured origin while the client is on an origin that a server
+        gave it
+    */
+    nothing setSslPinnedCertificate(binary der) {
+        setSslPinnedCertificate(new SSLCertificate(der));
+    }
+
+    #! Sets the client certificate; see @ref Qore::Socket::setCertificate()
+    /** @param certificate the certificate
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it (see @ref setServerGivenURL()):
+        a client certificate applies only to the origin of the client (qore#9124)
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setCertificate(SSLCertificate certificate) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setCertificate");
+        HTTPClient::setCertificate(certificate);
+    }
+
+    #! Sets the client certificate and its private key; see @ref Qore::Socket::setCertificateAndPrivateKey()
+    /** @param certificate the certificate
+        @param private_key the private key
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it (see @ref setServerGivenURL()):
+        a client certificate applies only to the origin of the client (qore#9124)
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setCertificateAndPrivateKey(SSLCertificate certificate, SSLPrivateKey private_key) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setCertificateAndPrivateKey");
+        HTTPClient::setCertificateAndPrivateKey(certificate, private_key);
+    }
+
+    #! Sets the client certificate given in PEM format; see setCertificate(SSLCertificate)
+    /** @param pem the certificate in PEM format
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setCertificate(string pem) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setCertificate");
+        HTTPClient::setCertificate(pem);
+    }
+
+    #! Sets the client certificate given in DER format; see setCertificate(SSLCertificate)
+    /** @param der the certificate in DER format
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setCertificate(binary der) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setCertificate");
+        HTTPClient::setCertificate(der);
+    }
+
+    #! Sets the private key of the client certificate; see @ref Qore::Socket::setPrivateKey()
+    /** @param private_key the private key
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it (see @ref setServerGivenURL())
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setPrivateKey(SSLPrivateKey private_key) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setPrivateKey");
+        HTTPClient::setPrivateKey(private_key);
+    }
+
+    #! Sets the private key of the client certificate given in PEM format; see setPrivateKey(SSLPrivateKey)
+    /** @param pem the private key in PEM format
+        @param password the password of the key, if any
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setPrivateKey(string pem, *string password) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setPrivateKey");
+        HTTPClient::setPrivateKey(pem, password);
+    }
+
+    #! Sets the private key of the client certificate given in DER format; see setPrivateKey(SSLPrivateKey)
+    /** @param der the private key in DER format
+
+        @throw REST-ORIGIN-TLS-ERROR the client is on an origin that a server gave it
+
+        @since %RestClient 2.7 refused while the client is on an origin that a server gave it
+    */
+    nothing setPrivateKey(binary der) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        checkCertificateChange("setPrivateKey");
+        HTTPClient::setPrivateKey(der);
+    }
+
+    #! Points the client at a URL that it derives from its current URL, such as another API path of its server
+    /** A URL derived from a URL on an origin that a server gave the client is a URL that the server gave it (see
+        @ref setServerGivenURL()); any other is set with @ref setURL() (qore#9124)
+
+        @param url the derived URL
+
+        @since %RestClient 2.7
+    */
+    private setDerivedURL(string url) {
+        # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
+        bool lck = !origin_tls_lock.lockOwner();
+        if (lck) {
+            origin_tls_lock.lock();
+        }
+        on_exit if (lck) {
+            origin_tls_lock.unlock();
+        }
+        *string cur = HTTPClient::getURL();
+        if (cur.val() && isServerGivenOrigin(cur)) {
+            setServerGivenURL(url);
+        } else {
+            setURL(url);
+        }
     }
 
     #! Returns the headers of the \c headers option of this client for a token request to another origin
@@ -6117,16 +6810,20 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
         # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
         # methods of HTTPClient) are not used for it (qore#9124)
-        *RestClient token_client = set_url ? getOtherOriginTokenClient(orig_url, oauth2_token_url) : NOTHING;
+        *RestClient token_client = set_url ? getOtherOriginTokenClient(orig_url, oauth2_token_url, True) : NOTHING;
         if (token_client) {
             set_url = False;
         }
         # set the full URL if the token URL is possibly on another server
+        *string token_url_set;
         if (set_url) {
             setURL(oauth2_token_url);
+            token_url_set = getURL();
         }
-        # restore the URL on exit if necessary
-        on_exit if (set_url) {
+        # restore the URL on exit if necessary: not when the login response has pointed the client at another URL
+        # (ex: the URL of the account or instance that it gives), also when its processing fails after that, nor when
+        # another thread has changed the URL meanwhile (qore#9124)
+        on_exit if (set_url && getURL() == token_url_set) {
             setURL(orig_url);
         }
 

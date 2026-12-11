@@ -134,6 +134,14 @@ printf("%Y\n", ans.body);
     - @ref CdsRestClient::CdsRestConnection::getOAuth2Options() "CdsRestConnection::getOAuth2Options()" raises
       \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code is
       allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+    - the environment that the discovery gives is another origin than the URL of the client: its requests are
+      verified with the trust options of the client, without its verification opt-out and its pin, the login of a
+      client with a client certificate fails with \c REST-ORIGIN-TLS-ERROR, and a connection moved to it gets verification in place
+      of an opt-out, and is not moved with a pinned certificate or a client certificate (see
+      @ref CdsRestClient::CdsRestClientBase::getEnvironmentOptions() "getEnvironmentOptions()"); a connection or
+      option set saved before with the environment's URL as its \c url keeps it as its configured origin: save it
+      again or give the discovery URL to get this behaviour
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - a Dynamics connection is created without a URL and discovers its environment from the credential;
       see @ref cdsrestclient_discovery
     - an API profile's scopes are resolved against the connection URL again when the URL changes, so a
@@ -568,6 +576,8 @@ public class CdsRestClientBase {
         @param set_url called with the environment's URL, so that <b>this</b> client reaches it at once and
         not only the next one built from the options returned here; @ref nothing for the asynchronous
         client, whose URL is immutable by design because its connection manager pools by URL
+        @param tls_opts the TLS options of the client: the options returned for the environment do not have those
+        that apply only to the origin of the client (see @ref getEnvironmentOptions(); qore#9124)
 
         @return the options to update
 
@@ -576,17 +586,16 @@ public class CdsRestClientBase {
         @since CdsRestClient 2.2
     */
     static *hash<auto> discoverAfterLogin(*hash<auto> new_opts, hash<auto> h, string url, *string org,
-            *LoggerInterface logger, *code set_url) {
+            *LoggerInterface logger, *code set_url, *hash<auto> tls_opts) {
         if (!h.access_token.val() || !CdsRestClientBase::needsEnvironmentDiscovery(url)) {
             return new_opts;
         }
+        *string env_url;
         try {
             if (*hash<auto> inst = CdsRestClientBase::discoverInstanceOptions(h.access_token, org,
                     logger)) {
-                new_opts += inst;
-                if (set_url) {
-                    set_url(regex_subst(inst.url, "^[a-z]+:", "https:"));
-                }
+                env_url = regex_subst(inst.url, "^[a-z]+:", "https:");
+                new_opts += CdsRestClientBase::getEnvironmentOptions(inst, tls_opts, logger);
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
@@ -595,7 +604,57 @@ public class CdsRestClientBase {
                     ex.desc);
             }
         }
+        # outside of the discovery's error handling: a client that cannot be pointed at the environment, as its
+        # client certificate applies only to its origin, fails its login (qore#9124)
+        if (env_url && set_url) {
+            set_url(env_url);
+        }
         return new_opts;
+    }
+
+    #! Returns the options of a connection moved to the environment that the discovery gave, for its TLS options
+    /** The environment, which the Global Discovery Service gives, is another origin than the discovery service: the
+        TLS settings of the connection that apply only to the origin that they are given for (see
+        @ref RestClient::rest_tls_options_bound_to_origin() "rest_tls_options_bound_to_origin()") are not used for
+        it, as a client made from options with the environment's URL would use them for it (qore#9124): a
+        verification opt-out is replaced by verification (\c ssl_verify_cert @ref True "True", \c accept_all_certs
+        @ref False "False", a \c ssl_verify_mode with \c SSL_VERIFY_PEER), with the trust options of the connection;
+        a pinned certificate and a client certificate, which an option update cannot remove, keep the connection on
+        its URL (the environment's URL is not returned): a synchronous client that discovers the environment after its
+        login is pointed at it without the pin, and one with a client certificate fails with
+        \c REST-ORIGIN-TLS-ERROR, while an asynchronous client stays on the URL of the connection; the environment's
+        URL is to be given as the URL of the connection to use them with it
+
+        @param inst the options of the environment (\c url and \c organization)
+        @param tls_opts the TLS options of the connection or client
+        @param logger any logger
+
+        @return the options to update
+
+        @since CdsRestClient 2.2
+    */
+    static hash<auto> getEnvironmentOptions(hash<auto> inst, *hash<auto> tls_opts, *LoggerInterface logger) {
+        if (!RestClient::rest_tls_options_bound_to_origin(tls_opts)) {
+            return inst;
+        }
+        if (exists tls_opts.ssl_pinned_cert || exists tls_opts.ssl_cert_path || exists tls_opts.ssl_cert_data
+            || exists tls_opts.ssl_key_path || exists tls_opts.ssl_key_data) {
+            if (logger) {
+                logger.error("Dynamics: the environment's URL %y is not set as the connection's URL: the pinned "
+                    "certificate or the client certificate of the connection applies only to its URL; set the "
+                    "environment's URL as the connection's URL to use them with it",
+                    get_masked_url(inst.url.toString()));
+            }
+            return inst - "url";
+        }
+        hash<auto> rv = inst + {"ssl_verify_cert": True};
+        if (exists tls_opts.accept_all_certs) {
+            rv.accept_all_certs = False;
+        }
+        if (exists tls_opts.ssl_verify_mode) {
+            rv.ssl_verify_mode = tls_opts.ssl_verify_mode.toInt() | SSL_VERIFY_PEER;
+        }
+        return rv;
     }
 
     #! Resolves an API profile's scopes against the connection URL, re-resolving any that have gone stale
@@ -880,8 +939,23 @@ CdsRestClient rest({
         if (refresh) {
             return new_opts;
         }
+        # the environment, which the discovery gives, is another origin than the discovery service: the TLS
+        # settings of the client that apply only to its origin are not used for it (qore#9124)
         return CdsRestClientBase::discoverAfterLogin(new_opts, h, getURL(), NOTHING, getInternalLogger(),
-            \self.setURL());
+            \self.setEnvironmentURL(), saved_opts);
+    }
+
+    #! Points the client at the URL of the environment that the discovery gave
+    /** The environment is another origin than the discovery service: the TLS settings of the client that apply only
+        to its origin are not used for it (see @ref RestClient::RestClient::setServerGivenURL()
+        "RestClient::setServerGivenURL()"; qore#9124)
+
+        @param url the URL of the environment
+
+        @since CdsRestClient 2.2
+    */
+    private setEnvironmentURL(string url) {
+        setServerGivenURL(url);
     }
 }
 
@@ -1375,12 +1449,17 @@ public class DynamicsRestConnection inherits CdsRestConnection {
         }
         try {
             if (*hash<auto> inst = discoverInstance(resp.access_token)) {
+                # the TLS options of the connection that apply only to its origin are not given to the environment,
+                # which the discovery gives (qore#9124)
+                inst = CdsRestClientBase::getEnvironmentOptions(inst, real_opts, getLogger());
                 new_opts += inst;
                 # the token just issued is for the discovery service, and the connection now targets an
                 # environment: a different resource, which no refresh will move it to.  So the platform is
                 # asked for a second authorization, now that there is an environment to name in it
-                new_opts{RestConnection::ReauthorizationRequiredOption} = True;
-                info("Dynamics: environment discovered; a second authorization is needed to reach it");
+                if (inst.url) {
+                    new_opts{RestConnection::ReauthorizationRequiredOption} = True;
+                    info("Dynamics: environment discovered; a second authorization is needed to reach it");
+                }
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
@@ -1679,7 +1758,7 @@ public class CdsRestClientIo inherits RestClientIo::RestClientIo, CdsRestClientB
     */
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
         return CdsRestClientBase::discoverAfterLogin(RestClientIo::getUpdateOptionsAfterLogin(h), h,
-            getUrl(), NOTHING, logger);
+            getUrl(), NOTHING, logger, NOTHING, saved_opts);
     }
 }
 

@@ -1,0 +1,627 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the requests of Salesforce clients to the instance URL of a login response, with the verification opt-outs, the pin and the CA file of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The instance URL that the Salesforce login response gives is another origin than the login URL of the client: the
+    verification opt-out and the pin of the client, given as options or set with the methods of HTTPClient, apply
+    only to the origin of its URL, and the requests to the instance are verified with the trust options of the client,
+    also under the Tolerant process-wide mode; the token requests to the login server keep the settings of its origin
+    (qore#9124).  The login server and the instance server have certificates of CAs of their own, which the process
+    does not trust.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires FsUtil
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires SalesforceRestClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class SalesforceInstanceOriginTest
+
+#! The REST API versions of the servers
+const Apis = ({"version": "60.0", "url": "/services/data/v60.0", "label": "Test"},);
+
+#! Answers the requests of the API: the API versions and any other request
+class ApiAnswers {
+    static hash<HttpResponseInfo> answer(AbstractHttpRequestHandler h, hash<auto> hdr) {
+        if (hdr.path =~ /^\/?services\/data\/?(\?.*)?$/) {
+            return h.makeResponse(200, make_json(Apis), {"Content-Type": MimeTypeJson});
+        }
+        return h.makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The login server: answers the token requests (\c /token) with the instance URL, and the requests of the API
+class LoginHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter tokens();
+        string instance_url;
+        string id_url;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /^\/?token/) {
+            tokens.inc();
+            return makeResponse(200, make_json({
+                "access_token": "tok",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "instance_url": instance_url,
+                "id": id_url,
+            }), {"Content-Type": MimeTypeJson});
+        }
+        return ApiAnswers::answer(self, hdr);
+    }
+}
+
+#! The instance server: counts the requests that reach it
+class InstanceHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hits.inc();
+        return ApiAnswers::answer(self, hdr);
+    }
+}
+
+#! A client that records the URL and the TLS settings of its requests and makes none
+class BulkProbe inherits SalesforceRestClient {
+    public {
+        list<hash<auto>> requests = ();
+    }
+
+    constructor(hash<auto> opts) : SalesforceRestClient(opts, True) {
+    }
+
+    hash<auto> doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info,
+            softbool decode_errors = True, *hash<auto> hdr) {
+        record();
+    }
+
+    private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
+            *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+        record();
+    }
+
+    private record() {
+        push requests, {
+            "url": getURL(),
+            "accept_all": getAcceptAllCertificates(),
+            "mode_set": isSslVerifyModeSet(),
+            "mode": getSslVerifyMode(),
+            "pin": exists getSslPinnedCertificate(),
+        };
+        throw "PROBE-STOP";
+    }
+}
+
+class SalesforceInstanceOriginTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer login;
+        *TlsClientOptionsServer inst;
+        LoginHandler login_handler();
+        InstanceHandler inst_handler();
+        #! a CA file with the CAs of both servers
+        *TmpDir tmp;
+        string both_ca_file;
+    }
+
+    constructor() : QUnit::Test("Salesforce instance origin", "1.0") {
+        addTestCase("an instance of another origin is verified", \refusedTest());
+        addTestCase("an instance of another origin is verified under the Tolerant mode", \tolerantTest());
+        addTestCase("an instance of another origin is reached with its CA file", \caFileTest());
+        addTestCase("an instance of the origin of the client keeps its settings", \sameOriginTest());
+        addTestCase("setVerifyApi() verifies an instance of another origin", \setVerifyApiTest());
+        addTestCase("the instance URL is not given as the URL to update", \updateOptionsTest());
+        addTestCase("the connection does not take the instance URL as its URL", \connectionTest());
+        addTestCase("a client certificate is not presented to an instance of another origin", \clientCertTest());
+        addTestCase("SalesforceRestClientIo: the API client of another origin is verified", \ioTest());
+        addTestCase("the TLS settings follow the origin of the URL", \followTest());
+        addTestCase("options without a URL keep the login host as the origin of the client", \noUrlTest());
+        addTestCase("the bulk API is reached on the origin of the instance, verified", \bulkTest());
+        addTestCase("the TLS methods on the instance change the settings of the login server", \methodsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            login = new TlsClientOptionsServer(login_handler, MimeTypeJson);
+            inst = new TlsClientOptionsServer(inst_handler, MimeTypeJson);
+            login_handler.id_url = login.url + "/id/org/user";
+            tmp = new TmpDir("sf-instance-origin-");
+            both_ca_file = tmp.path + "/cas.pem";
+            File f();
+            f.open2(both_ca_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(login.pki.ca_pem + inst.pki.ca_pem);
+            f.close();
+        }
+    }
+
+    globalTearDown() {
+        delete login;
+        delete inst;
+        delete tmp;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the TLS settings of the client for the login server, which apply only to its origin
+    private list<hash<auto>> variants() {
+        return (
+            {"what": "ssl_verify_cert False", "opts": {"ssl_verify_cert": False}},
+            {"what": "acceptAllCertificates(True)", "method": True},
+            {"what": "the pin of the login server", "opts": {"ssl_pinned_cert": login.pki.localhost_cert}},
+        );
+    }
+
+    private SalesforceRestClient makeClient(hash<auto> v, *hash<auto> extra) {
+        SalesforceRestClient rc({
+            "url": login.url,
+            "oauth2_token_url": login.url + "/token",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+        } + v.opts + extra, True);
+        if (v.method) {
+            rc.acceptAllCertificates(True);
+        }
+        return rc;
+    }
+
+    #! Checks that the call fails in the TLS handshake with the instance server, which it does not reach
+    private refused(code call, string what) {
+        int hits = inst_handler.hits.getCount();
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("certificate verify failed",
+                ex.desc + " " + (ex.arg.typeCode() == NT_HASH ? (ex.arg.desc ?? "") : ""),
+                sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+        assertFalse(reached, what + ": a request was made to an unverified instance server");
+        assertEq(hits, inst_handler.hits.getCount(), what + ": the instance server was not reached");
+    }
+
+    refusedTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v);
+            int tokens = login_handler.tokens.getCount();
+            refused(\rc.login(), v.what);
+            # premise: the token request reached the login server with the settings of its origin
+            assertEq(tokens + 1, login_handler.tokens.getCount(), v.what + ": login server");
+        }
+    }
+
+    tolerantTest() {
+        checkPki();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v);
+            refused(\rc.login(), "Tolerant: " + v.what);
+        }
+    }
+
+    caFileTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {"ssl_ca_file": inst.pki.ca_file});
+            int hits = inst_handler.hits.getCount();
+            rc.login();
+            assertEq(True, rc.get("sobjects").body.ok, v.what);
+            assertGt(hits, inst_handler.hits.getCount(), v.what + ": the instance server was reached");
+            assertEq(inst.url + "/services/data/v60.0", rc.getURL(), v.what);
+            # a new login reaches the login server with the settings of its origin, and the instance again after it
+            int tokens = login_handler.tokens.getCount();
+            rc.login();
+            assertEq(tokens + 1, login_handler.tokens.getCount(), v.what + ": a new login");
+            hits = inst_handler.hits.getCount();
+            assertEq(True, rc.get("sobjects").body.ok, v.what + ": after a new login");
+            assertEq(hits + 1, inst_handler.hits.getCount(), v.what + ": after a new login");
+            # the settings of the client are those of the origin of its URL
+            if (v.method) {
+                assertFalse(rc.getAcceptAllCertificates(), v.what + ": on the instance");
+                rc.setURL(login.url);
+                assertTrue(rc.getAcceptAllCertificates(), v.what + ": on the login server");
+            }
+        }
+    }
+
+    sameOriginTest() {
+        checkPki();
+        login_handler.instance_url = login.url;
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v);
+            rc.login();
+            assertEq(True, rc.get("sobjects").body.ok, v.what);
+            assertEq(login.url + "/services/data/v60.0", rc.getURL(), v.what);
+        }
+    }
+
+    setVerifyApiTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {
+                "token": "tok",
+                "instance_url": inst.url,
+                "id_service_url": login.url + "/id/org/user",
+            });
+            rc.processApis(Apis);
+            rc.setVerifyApi();
+            refused(sub () { rc.get("sobjects"); }, v.what);
+        }
+    }
+
+    updateOptionsTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> v in (variants()) {
+            *hash<auto> updated;
+            SalesforceRestClient rc = makeClient(v, {
+                "ssl_ca_file": inst.pki.ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            });
+            rc.login();
+            assertEq(inst.url, updated.instance_url, v.what);
+            assertFalse(updated.hasKey("url"), v.what + ": the instance URL is not the URL of the client");
+        }
+        # an instance of the origin of the client is given as its URL
+        login_handler.instance_url = login.url;
+        foreach hash<auto> v in (variants()) {
+            *hash<auto> updated;
+            SalesforceRestClient rc = makeClient(v, {"update_options": sub (hash<auto> h) { updated += h; }});
+            rc.login();
+            assertEq(regex_subst(login.url, "^https:", "sfrests:"), updated.url, v.what + ": same origin");
+        }
+        # a client without TLS settings that apply only to its origin gives the instance URL as before; it trusts the
+        # CAs of both servers
+        login_handler.instance_url = inst.url;
+        {
+            *hash<auto> updated;
+            SalesforceRestClient rc = makeClient({}, {
+                "ssl_ca_file": both_ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            });
+            rc.login();
+            assertEq(regex_subst(inst.url, "^https:", "sfrests:"), updated.url, "without settings");
+            assertEq(True, rc.get("sobjects").body.ok, "without settings");
+        }
+    }
+
+    connectionTest() {
+        checkPki();
+        hash<auto> resp = {
+            "access_token": "tok",
+            "token_type": "Bearer",
+            "instance_url": inst.url,
+            "id": login.url + "/id/org/user",
+        };
+        hash<auto> base = {
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+        };
+        foreach hash<auto> opts in (({"ssl_verify_cert": False}, {"ssl_pinned_cert": login.pki.localhost_cert})) {
+            SalesforceRestConnection conn("sf", "sf", login.url, {}, base + opts);
+            hash<auto> rv = conn.processOAuth2TokenResponse(resp);
+            assertEq(inst.url, rv.instance_url, sprintf("%y", keys opts));
+            assertFalse(rv.hasKey("url"), sprintf("%y: the instance URL is not the URL of the connection",
+                keys opts));
+        }
+        SalesforceRestConnection conn("sf", "sf", login.url, {}, base);
+        hash<auto> rv = conn.processOAuth2TokenResponse(resp);
+        assertEq(regex_subst(inst.url, "^https:", "sfrests:"), rv.url, "without TLS options");
+    }
+
+    #! a client certificate, which a client cannot remove, applies only to the origin of the client: the client does
+    #! not reach an instance of another origin with it
+    clientCertTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> opts in (
+                {"ssl_cert_path": login.client_cert_file, "ssl_key_path": login.client_key_file},
+                {"ssl_cert_data": login.client_cert, "ssl_key_data": login.client_key},
+            ) {
+            string what = sprintf("%y", keys opts);
+            SalesforceRestClient rc = makeClient({}, opts + {"ssl_ca_file": both_ca_file});
+            int hits = inst_handler.hits.getCount();
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.login(), NOTHING, what);
+            assertEq(hits, inst_handler.hits.getCount(), what + ": the instance server was not reached");
+        }
+        # a client certificate set with a method
+        {
+            SalesforceRestClient rc = makeClient({}, {"ssl_ca_file": both_ca_file});
+            rc.setCertificate(login.client_cert);
+            rc.setPrivateKey(login.client_key);
+            int hits = inst_handler.hits.getCount();
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.login(), NOTHING, "setCertificate()");
+            assertEq(hits, inst_handler.hits.getCount(), "setCertificate(): the instance server was not reached");
+        }
+        # an instance of the origin of the client is reached with it
+        login_handler.instance_url = login.url;
+        SalesforceRestClient rc = makeClient({}, {
+            "ssl_cert_path": login.client_cert_file,
+            "ssl_key_path": login.client_key_file,
+            "ssl_ca_file": both_ca_file,
+        });
+        rc.login();
+        assertEq(True, rc.get("sobjects").body.ok, "same origin");
+    }
+
+    #! the settings of the client stay those of the instance when the URL does not change, a non-blocking token request
+    #! to the login server leaves the client on the instance, and settings made with methods on the instance are not
+    #! used for it
+    followTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {"ssl_ca_file": inst.pki.ca_file});
+            rc.login();
+            string api_url = inst.url + "/services/data/v60.0";
+            # a URL that the client does not take leaves it on the instance with the settings of the instance
+            {
+                bool taken = False;
+                try {
+                    rc.setURL("xyz://localhost:1/");
+                    taken = True;
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                assertFalse(taken, v.what + ": an invalid URL is not taken");
+            }
+            assertEq(api_url, rc.getURL(), v.what + ": an invalid URL");
+            assertFalse(rc.getAcceptAllCertificates(), v.what + ": an invalid URL");
+            assertTrue(rc.isSslVerifyModeSet() && (rc.getSslVerifyMode() & SSL_VERIFY_PEER),
+                v.what + ": an invalid URL");
+            assertEq(NOTHING, rc.getSslPinnedCertificate(), v.what + ": an invalid URL");
+
+            # a non-blocking token request to the login server is made with the settings of its origin, and leaves
+            # the client on the instance
+            int tokens = login_handler.tokens.getCount();
+            AbstractPollOperation op = rc.startOAuth2PollSendRecv();
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 30s);
+            }
+            assertEq(tokens + 1, login_handler.tokens.getCount(), v.what + ": non-blocking token request");
+            assertEq(api_url, rc.getURL(), v.what + ": non-blocking token request");
+            assertFalse(rc.getAcceptAllCertificates(), v.what + ": non-blocking token request");
+            int hits = inst_handler.hits.getCount();
+            assertEq(True, rc.get("sobjects").body.ok, v.what + ": after the non-blocking token request");
+            assertEq(hits + 1, inst_handler.hits.getCount(), v.what + ": after the non-blocking token request");
+        }
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {
+                "token": "tok",
+                "instance_url": inst.url,
+                "id_service_url": login.url + "/id/org/user",
+            });
+            rc.processApis(Apis);
+            rc.setVerifyApi();
+            # a client certificate set on the login server after the instance was recorded is not presented to it
+            rc.setURL(login.url);
+            rc.setCertificate(login.client_cert);
+            rc.setPrivateKey(login.client_key);
+            int hits = inst_handler.hits.getCount();
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.setVerifyApi(), NOTHING, v.what + ": setCertificate()");
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.setURL(), inst.url + "/services/data/v60.0",
+                v.what + ": setCertificate(), setURL()");
+            assertEq(hits, inst_handler.hits.getCount(), v.what + ": setCertificate()");
+        }
+    }
+
+    #! the bulk API URL is derived from the path of the URL only, and its requests are verified: an instance host with
+    #! "data" in it or starting with "v" and a digit is kept
+    bulkTest() {
+        checkPki();
+        foreach string host in ("mydata.my.example.com", "v1x.example.com", "datav2.example.com") {
+            foreach hash<auto> v in (variants()) {
+                string what = sprintf("%s: %s", host, v.what);
+                string instance = "https://" + host;
+                BulkProbe rc({
+                    "url": login.url,
+                    "oauth2_token_url": login.url + "/token",
+                    "oauth2_client_id": "client",
+                    "oauth2_client_secret": "secret",
+                    "oauth2_grant_type": "client_credentials",
+                    "token": "tok",
+                    "instance_url": instance,
+                    "id_service_url": login.url + "/id/org/user",
+                } + v.opts);
+                if (v.method) {
+                    rc.acceptAllCertificates(True);
+                }
+                rc.processApis(Apis);
+                rc.setVerifyApi();
+                assertThrows("PROBE-STOP", \rc.doBulkRequest(), ("GET", "job"), what + ": doBulkRequest()");
+                assertThrows("PROBE-STOP", \rc.bulkJobAddBatch(), ("id", "x", BulkJobCsv),
+                    what + ": bulkJobAddBatch()");
+                assertEq(2, rc.requests.size(), what);
+                foreach hash<auto> req in (rc.requests) {
+                    assertEq(instance + "/services/async/60.0", req.url, what + ": the URL of the bulk API");
+                    assertFalse(req.accept_all, what + ": accept-all");
+                    assertFalse(req.pin, what + ": pin");
+                    assertTrue(req.mode_set && (req.mode & SSL_VERIFY_PEER), what + ": verification");
+                }
+                # the client is back on the instance with its settings
+                assertEq(instance + "/services/data/v60.0", rc.getURL(), what);
+                assertFalse(rc.getAcceptAllCertificates(), what);
+            }
+        }
+        # a bulk request to an instance whose CA is not trusted is refused with the opt-out of the login server
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {
+                "token": "tok",
+                "instance_url": inst.url,
+                "id_service_url": login.url + "/id/org/user",
+            });
+            rc.processApis(Apis);
+            rc.setVerifyApi();
+            refused(sub () { rc.doBulkRequest("GET", "job"); }, v.what + ": doBulkRequest()");
+        }
+    }
+
+    #! the TLS methods called while the client is on the instance change the settings of the login server, which
+    #! apply when it returns there; the instance stays verified, and the settings of the login server are restored
+    #! exactly
+    methodsTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {
+                "token": "tok",
+                "instance_url": inst.url,
+                "id_service_url": login.url + "/id/org/user",
+            });
+            rc.processApis(Apis);
+            rc.setVerifyApi();
+            rc.acceptAllCertificates(True);
+            refused(sub () { rc.get("sobjects"); }, v.what + ": acceptAllCertificates() on the instance");
+            rc.setSslVerifyMode(SSL_VERIFY_NONE);
+            refused(sub () { rc.get("sobjects"); }, v.what + ": setSslVerifyMode() on the instance");
+            rc.setSslPinnedCertificate(inst.pki.localhost_cert);
+            refused(sub () { rc.get("sobjects"); }, v.what + ": setSslPinnedCertificate() on the instance");
+            assertEq(NOTHING, rc.getSslPinnedCertificate(), v.what + ": on the instance");
+            rc.resetSslVerifyMode();
+            refused(sub () { rc.get("sobjects"); }, v.what + ": resetSslVerifyMode() on the instance");
+            assertTrue(rc.isSslVerifyModeSet() && (rc.getSslVerifyMode() & SSL_VERIFY_PEER),
+                v.what + ": resetSslVerifyMode() on the instance");
+            # a client certificate is refused on the instance
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.setCertificate(), login.client_cert,
+                v.what + ": setCertificate() on the instance");
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.setPrivateKey(), login.client_key,
+                v.what + ": setPrivateKey() on the instance");
+            assertThrows("REST-ORIGIN-TLS-ERROR", \rc.setCertificateAndPrivateKey(),
+                (new SSLCertificate(login.client_cert), new SSLPrivateKey(login.client_key)),
+                v.what + ": setCertificateAndPrivateKey() on the instance");
+            # a client certificate is not set on the instance
+            assertEq(NOTHING, rc.getHttpConfig().ssl_cert_data, v.what + ": on the instance");
+            # the settings made on the instance apply on the login server
+            rc.setURL(login.url);
+            assertTrue(rc.getAcceptAllCertificates(), v.what + ": on the login server");
+            assertFalse(rc.isSslVerifyModeSet(), v.what + ": on the login server");
+            assertTrue(exists rc.getSslPinnedCertificate(), v.what + ": on the login server");
+        }
+        # the settings of the login server are restored exactly: settings removed on the instance are not kept
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc = makeClient(v, {
+                "token": "tok",
+                "instance_url": inst.url,
+                "id_service_url": login.url + "/id/org/user",
+            });
+            rc.processApis(Apis);
+            rc.setVerifyApi();
+            rc.acceptAllCertificates(False);
+            rc.setSslPinnedCertificate();
+            rc.resetSslVerifyMode();
+            rc.setURL(login.url);
+            assertFalse(rc.getAcceptAllCertificates(), v.what + ": restored exactly");
+            assertEq(NOTHING, rc.getSslPinnedCertificate(), v.what + ": restored exactly");
+            assertFalse(rc.isSslVerifyModeSet(), v.what + ": restored exactly");
+        }
+    }
+
+    #! options without a URL, with a token and an instance URL (ex: options updated after a login), keep the login host
+    #! as the origin of a client whose TLS settings apply only to their origin
+    noUrlTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            SalesforceRestClient rc({
+                "oauth2_auth_url": login.url,
+                "oauth2_token_url": login.url + "/token",
+                "oauth2_client_id": "client",
+                "oauth2_client_secret": "secret",
+                "oauth2_grant_type": "client_credentials",
+                "token": "tok",
+                "instance_url": inst.url,
+                "id_service_url": login.url + "/id/org/user",
+            } + v.opts, True);
+            if (v.method) {
+                # the method's setting is not part of the options: the instance is the URL of the client
+                continue;
+            }
+            assertEq(login.url, rc.getURL(), v.what);
+            rc.processApis(Apis);
+            rc.setVerifyApi();
+            refused(sub () { rc.get("sobjects"); }, v.what);
+        }
+        # options without TLS settings target the instance as before
+        SalesforceRestClient rc({
+            "oauth2_auth_url": login.url,
+            "oauth2_token_url": login.url + "/token",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+            "token": "tok",
+            "instance_url": inst.url,
+        }, True);
+        assertEq(inst.url, rc.getURL(), "without TLS settings");
+    }
+
+    ioTest() {
+        checkPki();
+        list<hash<auto>> io_variants = (
+            {"ssl_verify_cert": False},
+            {"accept_all_certs": True},
+            {"ssl_pinned_cert": login.pki.localhost_cert},
+        );
+        hash<auto> base = {
+            "url": login.url,
+            "token": "tok",
+            "token_type": "Bearer",
+            "instance_url": inst.url,
+            "id_service_url": login.url + "/id/org/user",
+        };
+        foreach hash<auto> opts in (io_variants) {
+            string what = sprintf("%y", opts);
+            {
+                SalesforceRestClientIo rc(base + opts);
+                on_exit rc.close();
+                refused(sub () {
+                    SalesforceRestClientIo api = rc.getApiClient();
+                    on_exit api.close();
+                    api.restGet("sobjects");
+                }, what);
+            }
+            SalesforceRestClientIo rc(base + opts + {"ssl_ca_file": inst.pki.ca_file});
+            on_exit rc.close();
+            SalesforceRestClientIo api = rc.getApiClient();
+            on_exit api.close();
+            int hits = inst_handler.hits.getCount();
+            assertEq(True, api.restGet("sobjects").body.ok, what);
+            assertEq(hits + 1, inst_handler.hits.getCount(), what + ": the instance server was reached");
+        }
+        # an instance of the origin of the client keeps its settings
+        foreach hash<auto> opts in (io_variants) {
+            SalesforceRestClientIo rc(base + opts + {"instance_url": login.url});
+            on_exit rc.close();
+            SalesforceRestClientIo api = rc.getApiClient();
+            on_exit api.close();
+            assertEq(True, api.restGet("sobjects").body.ok, sprintf("%y: same origin", opts));
+        }
+    }
+}

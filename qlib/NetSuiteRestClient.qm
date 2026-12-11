@@ -92,6 +92,14 @@ printf("%Y\n", ans.body);
     - @ref NetSuiteRestClient::NetSuiteRestConnection::getOAuth2Options() "NetSuiteRestConnection::getOAuth2Options()"
       raises \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code
       is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+    - the URL of the account that the login response gives is another origin than the URL of the client unless it is
+      on its origin: its requests are verified with the trust options of the client, without its verification
+      opt-out and its pin, a client with a client certificate refuses it (\c REST-ORIGIN-TLS-ERROR), and the account
+      is not given as an option to update when the TLS options of the client apply only to its origin; the URL of the
+      account of the \c account_id option is the URL of the client; a connection or option set saved before with the
+      account's URL as its \c url keeps it as its configured origin: save it again or give the login URL to get this
+      behaviour
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - added the @ref NetSuiteRestClient::NetSuiteRestClientIo "NetSuiteRestClientIo" class, which makes the
       module's requests with the async I/O of the @ref restclientiointro "RestClientIo" module;
       @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()" of a
@@ -183,17 +191,35 @@ NetSuiteRestClient rest(opts);
 
         @throw RESTCLIENT-ERROR invalid option passed to constructor, unsupported data serialization, etc
     */
-    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient(NetSuiteRestClientBase::getOptions(opts), True) {
+    constructor(hash<auto> opts, *softbool do_not_connect)
+            : RestClient(NetSuiteRestClient::getClientOptions(opts), True) {
         if (opts.account_id.val()) {
             account_id = opts.account_id;
-            string url = replace(DefaultUrl, "{{account_id}}", account_id);
-            setURL(url);
         }
         if (!do_not_connect) {
             if (!token || !account_id) {
                 loginIntern();
             }
         }
+    }
+
+    #! Returns the options of the client: the URL of the account of the \c account_id option is its URL
+    /** The URL of an account that the user gives is the URL of the client, whose TLS options apply to it; the URL of
+        an account that the login response gives is another origin (qore#9124)
+    */
+    private static hash<auto> getClientOptions(hash<auto> opts) {
+        hash<auto> rv = NetSuiteRestClientBase::getOptions(opts);
+        if (opts.account_id.val()) {
+            rv.url = replace(DefaultUrl, "{{account_id}}", opts.account_id.toString());
+        }
+        return rv;
+    }
+
+    #! Returns the URL of the given account
+    /** @since %NetSuiteRestClient 1.1
+    */
+    private string getAccountUrl(string account_id) {
+        return replace(DefaultUrl, "{{account_id}}", account_id);
     }
 
     #! Checks if a login is necessary; if so, then the login is performed
@@ -209,9 +235,12 @@ NetSuiteRestClient rest(opts);
     private setOAuth2LoginInfo(hash<auto> h) {
         RestClient::setOAuth2LoginInfo(h);
         if (h.company != account_id) {
+            # the URL of the account that the login response gave is another origin than the URL of the client
+            # unless it is on its origin: the TLS settings of the client that apply only to its origin are not used
+            # for it; the account is set only when the client is pointed at it, so that a refusal is repeated at the
+            # next login (qore#9124)
+            setServerGivenURL(getAccountUrl(h.company.toString()));
             account_id = h.company;
-            string url = replace(DefaultUrl, "{{account_id}}", account_id);
-            setURL(url);
             debug("NetSuiteRestClient: set account ID to %y from OAuth2 response", h.company);
         }
     }
@@ -243,10 +272,17 @@ NetSuiteRestClient rest(opts);
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
         *hash<auto> new_opts = RestClient::getUpdateOptionsAfterLogin(h);
         if (h.company) {
+            # the account, which the login response gives, is not given as an option of the client if the client
+            # does not use its TLS settings for its URL: a client made from the options would take its URL for the
+            # origin of its settings (qore#9124)
+            bool other_origin = hasOriginBoundTls(getAccountUrl(h.company.toString()));
             if (h.company != account_id) {
-                new_opts.account_id = account_id = h.company;
-                string url = replace(DefaultUrl, "{{account_id}}", account_id);
-                setURL(url);
+                # the account is set only when the client is pointed at it (qore#9124)
+                setServerGivenURL(getAccountUrl(h.company.toString()));
+                account_id = h.company;
+                if (!other_origin) {
+                    new_opts.account_id = account_id;
+                }
             }
             string new_oauth2_auth_url = replace(DefaultAuthUrl, "{{account_id}}", account_id + ".app");
             if (oauth2_auth_url != new_oauth2_auth_url) {
@@ -261,8 +297,10 @@ NetSuiteRestClient rest(opts);
                 new_opts.oauth2_token_url = oauth2_token_url = new_oauth2_token_url;
             }
 
-            string new_url = replace(DefaultUrl, "{{account_id}}", account_id);
-            if (new_url != getURL()) {
+            string new_url = getAccountUrl(account_id);
+            if (other_origin) {
+                remove new_opts{"oauth2_auth_url", "oauth2_token_url"};
+            } else if (new_url != getURL()) {
                 new_opts.url = new_url;
                 # use netsuite:// as scheme
                 new_opts.url =~ s/^https:/netsuite:/;
