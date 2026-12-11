@@ -3157,6 +3157,8 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     }
     statementByLabelIndex.clear();
 
+    // no code is pending any more (qore#9230)
+    code_pending = false;
     // with PO_ALLOW_REPARSE, the Program is back in its committed state, so it can be used at runtime again; without
     // it, it cannot be parsed again
     if (atomic_rollback) {
@@ -3996,6 +3998,9 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 commit_entry_restricted = true;
                 parsing_in_progress = false;
             }
+            // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
+            // add pending code again with PO_ALLOW_REPARSE (qore#9230)
+            code_pending = false;
             // lifts the restriction when the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
             public:
@@ -7267,31 +7272,39 @@ void QoreProgram::parse(FILE* fp, const char* name, ExceptionSink* xsink, Except
 
 void QoreProgram::parse(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* wS,
         int wm) {
-    if (!str || str->empty())
+    if (!str || str->empty()) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(str, lstr, xsink, wS, wm);
 }
 
 void QoreProgram::parse(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* wS,
         int wm, const QoreString* source, int offset) {
-    if (!str || str->empty())
+    if (!str || str->empty()) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(str, lstr, xsink, wS, wm, source, offset);
 }
 
 void QoreProgram::parse(const char* code, const char* label, ExceptionSink* xsink, ExceptionSink* wS, int wm) {
-    if (!code || !code[0])
+    if (!code || !code[0]) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(code, label, xsink, wS, wm);
 }
 
 void QoreProgram::parse(const char* code, const char* label, ExceptionSink* xsink, ExceptionSink* wS, int wm,
         const char* source, int offset) {
-    if (!code || !code[0])
+    if (!code || !code[0]) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(code, label, xsink, wS, wm, source, offset);
 }

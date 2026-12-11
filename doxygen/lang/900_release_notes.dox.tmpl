@@ -4149,6 +4149,13 @@
       its class raised an exception; the method is now called as in the module from source
       (<a href="https://github.com/qoretechnologies/qore/issues/9237">issue 9237</a>)
 
+    - @ref Qore::Program::parse() "Program::parse()" with empty code did not commit the code that
+      @ref Qore::Program::parsePending() "Program::parsePending()" had added, which stayed pending; it is now committed,
+      as @ref Qore::Program::parseCommit() "Program::parseCommit()" does, and the call still does nothing if no code is
+      pending; the same applies to an empty file or stream that the C++ API parses (\c QoreProgram::parseFile() and
+      \c QoreProgram::parse() with a \c FILE*) (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue
+      9230</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)

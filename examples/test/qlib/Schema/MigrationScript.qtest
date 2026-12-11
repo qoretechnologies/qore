@@ -10,6 +10,9 @@
 %requires FsUtil
 %requires SqlUtil
 %requires Schema
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
 
 %exec-class MigrationScriptTest
 
@@ -58,6 +61,7 @@ public class ScriptTestDatasource inherits AbstractDatasource {
 class MigrationScriptTest inherits QUnit::Test {
     constructor() : QUnit::Test("MigrationScript", "1.0", \ARGV) {
         addTestCase("script migration runs end to end via MigrationExecutor", \scriptEndToEndTest());
+        addTestCase("script migration on SQLite commits its changes", \sqliteScriptTest());
         addTestCase("script migration via execute_migration_action()", \executeMigrationActionTest());
         addTestCase("script migration runtime error rolls back transaction", \scriptRuntimeErrorRollbackTest());
         addTestCase("script migration syntax error throws PARSE-EXCEPTION naming script file and rolls back",
@@ -106,6 +110,40 @@ sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> sch
         assertEq(1, ds.commits, "successful script migration commits");
         assertEq(0, ds.rollbacks, "successful script migration does not roll back");
         assertTrue(logs.size() >= 1, "verbose log callback received executor messages");
+    }
+
+    # a script migration end to end with a SQLite database: the script's function is called, and its change is
+    # committed (qore#9230)
+    sqliteScriptTest() {
+%ifdef NO_SQLITE3
+        testSkip("sqlite3 module unavailable");
+%endif
+        TmpDir td("qore-9230-");
+        string db = td.path + "/schema.db";
+        string script_path = td.path + "/migrate_v2.q";
+        writeScript(script_path, "
+%modern
+sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> schema_info, int verbose) {
+    ds.exec(\"insert into meta (ver) values (%v)\", schema_info.version);
+}
+");
+        Datasource ds("sqlite3:@" + db);
+        ds.exec("create table meta (ver varchar(20))");
+        ds.commit();
+        Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED);
+        list<auto> migrations = ({
+            "version": "2.0",
+            "post_align": ({
+                "id": "run_script",
+                "action": "script",
+                "file": script_path,
+            },),
+        },);
+        exec.executeMigrations(migrations, "1.0", "2.0", "post_align", NOTHING,
+            {"name": "test_schema", "version": "2.0"});
+        # another connection reads what the migration committed
+        Datasource check("sqlite3:@" + db);
+        assertEq({"ver": ("2.0",)}, check.select("select ver from meta"));
     }
 
     executeMigrationActionTest() {
