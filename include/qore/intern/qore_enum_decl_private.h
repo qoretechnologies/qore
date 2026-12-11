@@ -166,10 +166,6 @@ public:
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
     }
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return getNamespace();
-    }
 
     //! The original of a copy of a binary module's enum or of one added to a Program at run time (see orig_ref)
     DLLLOCAL void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const {
@@ -396,7 +392,9 @@ public:
         qore#8591): an enum can outlive its namespace, as a class can
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        std::lock_guard<std::mutex> al(nsLock());
+        std::mutex& m = nsLock();
+        qore_decl_ns_clear_lock(m, name.c_str());
+        std::lock_guard<std::mutex> al(m, std::adopt_lock);
         if (ns.load(std::memory_order_relaxed) == n) {
             ns.store(nullptr, std::memory_order_release);
         }
