@@ -116,12 +116,10 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
         foreach string str in (invalidStrings()) {
             checkException("COLUMN-ERROR", "native type " + str.encoding(), getError(sub () {
                 t.getAddColumnSql("zz", {"native_type": str});
-            }), "column \"zz\": native type a string that is not valid in its encoding is not registered in the "
-                "native type map \\(valid values: ");
+            }), "column \"zz\": the native type is not valid in its encoding \\(valid values: ");
             checkException("COLUMN-ERROR", "native type with a qore type " + str.encoding(), getError(sub () {
                 t.getAddColumnSql("zz", {"native_type": str, "qore_type": "string"});
-            }), "column \"zz\": native type a string that is not valid in its encoding is not registered in the "
-                "native type map \\(valid values: ");
+            }), "column \"zz\": the native type is not valid in its encoding \\(valid values: ");
             checkException("COLUMN-ERROR", "qore type " + str.encoding(), getError(sub () {
                 t.getAddColumnSql("zz", {"qore_type": str});
             }), "column \"zz\": qore type a string that is not valid in its encoding cannot be mapped to a column "
@@ -133,6 +131,13 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
             }), "column \"zz\": qore type a string that is not valid in its encoding cannot be mapped to a column "
                 "type \\(valid values: ");
         }
+        # a column name that is not valid in its encoding was written with "%y" in the errors of the column options (a
+        # UTF-16 name cannot be a column name: the lookup of the existing column raises ENCODING-CONVERSION-ERROR)
+        string cname = binary_to_string(<61ff>, "UTF-8");
+        checkException("COLUMN-ERROR", "column name", getError(sub () {
+            t.getAddColumnSql(cname, {"qore_type": "zz"});
+        }), "column a name that is not valid in its encoding: qore type \"zz\" cannot be mapped to a column type "
+            "\\(valid values: ");
         checkException("COLUMN-ERROR", "qore type valid", getError(sub () {
             t.getAddColumnSql("zz", {"qore_type": "zz"});
         }), "column \"zz\": qore type \"zz\" cannot be mapped to a column type \\(valid values: ");

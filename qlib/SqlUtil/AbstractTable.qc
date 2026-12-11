@@ -3988,9 +3988,12 @@ string sql = table.getDropTriggerSql("trig_mytable");
     #! validates column options
     private validateColumnOptions(string cname, reference<hash> opt, bool nullable) {
         hash copt = getColumnDescOptions();
+        # the column name as an error writes it: a name that is not valid in its encoding is described (qore#9006)
+        string col = DataProvider::AbstractDataProvider::getErrorName(cname);
 
         # check valid options and option value types
-        validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s", name, cname));
+        validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s", name,
+            cname.isEncodingValid() ? cname : "(a name that is not valid in its encoding)"));
 
         hash otm = getTypeMapImpl();
         # the description of the native type: none when the type is not in the map, which is checked below
@@ -3999,9 +4002,8 @@ string sql = table.getDropTriggerSql("trig_mytable");
         # a native type that is not valid in its encoding is in no type map, and it cannot be written into the SQL;
         # looking it up would raise ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (qore#9006)
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(opt.native_type)) {
-            throw "COLUMN-ERROR", sprintf("%s column %y: native type %s is not registered in the native type map "
-                "(valid values: %y)", getDesc(), cname,
-                DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), otm.keys());
+            throw "COLUMN-ERROR", sprintf("%s column %s: the native type is not valid in its encoding (valid values: "
+                "%y)", getDesc(), col, otm.keys());
         }
 
         # first try to handle non-registered type (like eg. Oracle's objects)
@@ -4026,16 +4028,16 @@ string sql = table.getDropTriggerSql("trig_mytable");
                     opt.native_type = qtm{opt.qore_type};
                 }
                 if (!opt.native_type)
-                    throw "COLUMN-ERROR", sprintf("%s column %y: qore type %s cannot be mapped to a column type "
-                        "(valid values: %y)", getDesc(), cname,
+                    throw "COLUMN-ERROR", sprintf("%s column %s: qore type %s cannot be mapped to a column type "
+                        "(valid values: %y)", getDesc(), col,
                         DataProvider::AbstractDataProvider::getErrorValue(opt.qore_type), qtm.keys());
             }
 
             # get native type description
             th = otm{opt.native_type};
             if (!th) {
-                throw "COLUMN-ERROR", sprintf("%s column %y: native type %s mapped from qore type %s is not "
-                    "registered in the native type map (valid values: %y)", getDesc(), cname,
+                throw "COLUMN-ERROR", sprintf("%s column %s: native type %s mapped from qore type %s is not "
+                    "registered in the native type map (valid values: %y)", getDesc(), col,
                     DataProvider::AbstractDataProvider::getErrorValue(opt.native_type),
                     DataProvider::AbstractDataProvider::getErrorValue(opt.qore_type), otm.keys());
             }
@@ -4047,12 +4049,12 @@ string sql = table.getDropTriggerSql("trig_mytable");
 
         if (exists opt.size) {
             if (!th.size)
-                throw "COLUMN-ERROR", sprintf("%s column %y: size %s given but type %s does not take a size "
-                    "attribute", getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
+                throw "COLUMN-ERROR", sprintf("%s column %s: size %s given but type %s does not take a size "
+                    "attribute", getDesc(), col, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
                     DataProvider::AbstractDataProvider::getErrorValue(opt.native_type));
             if (th.size_range && (opt.size < th.size_range[0] || opt.size > th.size_range[1]))
-                throw "COLUMN-ERROR", sprintf("%s column %y: size %s is not valid for type %s; must be between %d "
-                    "and %d inclusive", getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
+                throw "COLUMN-ERROR", sprintf("%s column %s: size %s is not valid for type %s; must be between %d "
+                    "and %d inclusive", getDesc(), col, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
                     DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), th.size_range[0],
                     th.size_range[1]);
         } else {
@@ -4060,8 +4062,8 @@ string sql = table.getDropTriggerSql("trig_mytable");
                 opt.size = th.default_size;
             } else {
                 if (th.size == SZ_MAND) {
-                    throw "COLUMN-ERROR", sprintf("%s column %y: type %s requires a size argument but none was supplied "
-                        "(options: %s)", getDesc(), cname,
+                    throw "COLUMN-ERROR", sprintf("%s column %s: type %s requires a size argument but none was supplied "
+                        "(options: %s)", getDesc(), col,
                         DataProvider::AbstractDataProvider::getErrorValue(opt.native_type),
                         DataProvider::AbstractDataProvider::getErrorValue(opt));
                 }
@@ -4074,8 +4076,8 @@ string sql = table.getDropTriggerSql("trig_mytable");
             opt.size = 0;
             if (exists opt.scale) {
                 if (th.scale_range && (opt.scale < th.scale_range[0] || opt.scale > th.scale_range[1]))
-                    throw "COLUMN-ERROR", sprintf("%s column %y: scale %s is not valid for type %s; must be between "
-                        "%d and %d inclusive", getDesc(), cname,
+                    throw "COLUMN-ERROR", sprintf("%s column %s: scale %s is not valid for type %s; must be between "
+                        "%d and %d inclusive", getDesc(), col,
                         DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
                         DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), th.scale_range[0],
                         th.scale_range[1]);
@@ -4083,8 +4085,8 @@ string sql = table.getDropTriggerSql("trig_mytable");
                 opt.scale = th.default_scale ?? 0;
             }
         } else if (opt.scale) {
-            throw "COLUMN-ERROR", sprintf("%s column %y: scale %s is not valid for type %s; it is not a numeric type",
-                getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
+            throw "COLUMN-ERROR", sprintf("%s column %s: scale %s is not valid for type %s; it is not a numeric type",
+                getDesc(), col, DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
                 DataProvider::AbstractDataProvider::getErrorValue(opt.native_type));
         } else {
             opt.precision = opt.scale = 0;
