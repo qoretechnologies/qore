@@ -248,6 +248,39 @@ class OtherOriginTokenMethodOptOutTest inherits QUnit::Test {
                 o.value(rc);
                 accepted(sub () { r.value(rc); }, what + " with the CA file of the token endpoint");
             }
+            # the copy for another origin
+            string what = sprintf("tolerant: %s: copyForOtherOrigin()", o.key);
+            {
+                RestClient rc(oauth2Options(tok.url + "/token"), True);
+                o.value(rc);
+                RestClient copy = cast<RestClient>(rc.copyForOtherOrigin(tok.url));
+                refused(sub () { copy.setToken("Bearer", "x"); copy.get("/token"); }, what);
+            }
+            RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_ca_file": tok.pki.ca_file}, True);
+            o.value(rc);
+            RestClient copy = cast<RestClient>(rc.copyForOtherOrigin(tok.url));
+            accepted(sub () { copy.setToken("Bearer", "x"); copy.get("/token"); },
+                what + " with the CA file of the token endpoint");
+        }
+        # a ssl_verify_mode option with SSL_VERIFY_PEER, which the synchronous client does not take, with an opt-out
+        # set with a method, and alone
+        hash<string, code> with_mode = {
+            "acceptAllCertificates(True)": sub (RestClient rc) { rc.acceptAllCertificates(True); },
+            "no method": sub (RestClient rc) {},
+        };
+        foreach hash<auto> o in (with_mode.pairIterator()) {
+            foreach int mode in (SSL_VERIFY_PEER, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT) {
+                string what = sprintf("tolerant: ssl_verify_mode %d option: %s", mode, o.key);
+                foreach hash<auto> r in (tokenRequests().pairIterator()) {
+                    RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_verify_mode": mode}, True);
+                    o.value(rc);
+                    refused(sub () { r.value(rc); }, what + ": " + r.key);
+                }
+                RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_verify_mode": mode}, True);
+                o.value(rc);
+                RestClient copy = cast<RestClient>(rc.copyForOtherOrigin(tok.url));
+                refused(sub () { copy.setToken("Bearer", "x"); copy.get("/token"); }, what + ": copyForOtherOrigin()");
+            }
         }
     }
 
@@ -272,12 +305,19 @@ class OtherOriginTokenMethodOptOutTest inherits QUnit::Test {
         foreach hash<auto> r in (tokenRequests().pairIterator()) {
             RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_ca_file": tok.pki.ca_file,
                 "headers": {"X-Custom": "custom", "User-Agent": "token-ua", "Cookie": "c=secret",
-                    "X-Secret": "secret"}, "sensitive_headers": ("X-Secret",)}, True);
+                    "X-Secret": "secret", "Authorization": "Basic eDp5", "X-Api-Key": "api-key", "X-Later": "later",
+                    "Content-Language": "en"}, "sensitive_headers": ("X-Secret",)}, True);
+            # declared sensitive after the client was created
+            rc.addSensitiveHeaders("X-Later");
             accepted(sub () { r.value(rc); }, r.key);
             assertEq("custom", token_handler.last_hdr."x-custom", r.key + ": a header of the client");
             assertEq("token-ua", token_handler.last_hdr."user-agent", r.key + ": the User-Agent of the client");
             assertEq(NOTHING, token_handler.last_hdr.cookie, r.key + ": no credential header");
             assertEq(NOTHING, token_handler.last_hdr."x-secret", r.key + ": no header declared sensitive");
+            assertEq(NOTHING, token_handler.last_hdr."x-later", r.key + ": no header declared sensitive later");
+            assertEq(NOTHING, token_handler.last_hdr."x-api-key", r.key + ": no API key header");
+            assertNeq("Basic eDp5", token_handler.last_hdr.authorization, r.key + ": not the Authorization header");
+            assertEq(NOTHING, token_handler.last_hdr."content-language", r.key + ": no content header");
             assertRegex("application/x-www-form-urlencoded", token_handler.last_hdr."content-type",
                 r.key + ": the content type of the token request");
         }

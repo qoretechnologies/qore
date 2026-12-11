@@ -816,8 +816,6 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             .ssl_verify_cert, "unpinned connection without a setting");
     }
 
-    #! the client certificate of the runtime client is presented to the runtime's origin only: the control plane of
-    #! another origin, which requires a client certificate, gets a manager without it (qore#9124)
     #! a sandboxed borrower that creates a router with a manager that the host lends to it may not copy the manager for
     #! the control plane of another origin; a manager with a pin is then used for the control plane (it checks the pin
     #! there, fail closed), but a manager that presents a client certificate, which it would present to the control
@@ -855,6 +853,8 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         }
     }
 
+    #! the client certificate of the runtime client is presented to the runtime's origin only: the control plane of
+    #! another origin, which requires a client certificate, gets a manager without it (qore#9124)
     clientCertTest() {
         if (!pki) {
             testSkip("no PKI");

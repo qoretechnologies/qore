@@ -265,8 +265,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @ref Qore::Socket::setSslCaLocations() "setSslCaLocations()" or
     @ref Qore::Socket::setSslTrustStore() "setSslTrustStore()", which apply only to the client's own connection: a
     token server that only such a CA verifies is refused, and the CA is given as an option to apply it to other
-    origins.  It sends the headers of the \c headers option of the client, without the credential headers, those
-    declared sensitive and those of the request's content, but not the headers added with
+    origins.  It sends the headers of the \c headers option of the client, without the credential headers, which are
+    recognized by name (the credential headers of
+    @ref RestClient::RestDiagnostics::isSensitiveHeader() "RestDiagnostics::isSensitiveHeader()" and the headers
+    declared sensitive for the client), the \c Content-* and \c Transfer-Encoding headers, and the \c Accept,
+    \c Accept-Encoding and \c Host headers, which the token request sets, but not the headers added with
     @ref RestClient::RestClient::addDefaultHeaders() "addDefaultHeaders()", and its request is not made through the
     methods that a subclass of the client overrides.
 
@@ -1351,9 +1354,13 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
       \c ssl_verify_mode without \c SSL_VERIFY_PEER), which apply only to the origin that they are given for
       (qore#9124): the new client verifies its server with the trust options (or the system's CA certificates without
       them); a \c ssl_verify_mode with \c SSL_VERIFY_PEER is returned, or else \c ssl_verify_cert @ref True "True" for
-      a client with a pin, an opt-out or a \c ssl_verify_cert that is true, which the new client then verifies
-      whatever the process-wide TLS verification mode (see set_global_tls_verify_mode()); a client without a
-      verification setting gives none, and the new client follows the process-wide mode, as the client does
+      a client with a pin, an opt-out or a \c ssl_verify_cert that is true, with which a new
+      @ref restclientiointro "RestClientIo" client, or a new @ref RestClient::RestClient "RestClient" given
+      \c ssl_verify_cert, verifies its server whatever the process-wide TLS verification mode (see
+      set_global_tls_verify_mode()); a synchronous @ref RestClient::RestClient "RestClient" does not take the
+      \c ssl_verify_mode option, so a caller that creates one gives it \c ssl_verify_cert @ref True "True" in place of
+      a returned \c ssl_verify_mode; a client without a verification setting gives none, and the new client follows
+      the process-wide mode, as the client does
 
     A client of the caller's own origin, or one for which the caller gives TLS options of its own, is not affected;
     TLS options that are given for more than one server (ex: those of the deliveries to webhook servers) are taken
@@ -5968,7 +5975,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Returns the TLS options of this client for a client of another origin
-    /** The options of rest_tls_options_for_url() for the options of this client; a verification setting or a pin
+    /** The options of rest_tls_options_for_url() for the options of this client, with \c ssl_verify_cert
+        @ref True "True" in place of a \c ssl_verify_mode, which this client does not take; a verification setting or a
+        pin
         set with a method of @ref Qore::HTTPClient "HTTPClient" (@ref Qore::Socket::acceptAllCertificates()
         "acceptAllCertificates()", @ref Qore::Socket::setSslVerifyMode() "setSslVerifyMode()",
         @ref Qore::Socket::setSslPinnedCertificate() "setSslPinnedCertificate()"), which the options do not have, turns
@@ -5980,31 +5989,36 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private:internal hash<auto> otherOriginTlsOptions(string orig_url, string new_url) {
         hash<auto> rv = rest_tls_options_for_url(saved_opts, orig_url, new_url);
+        # this client does not take the ssl_verify_mode option: the mode with SSL_VERIFY_PEER that
+        # rest_tls_options_for_url() gives another origin is given as ssl_verify_cert, which it takes
+        if (exists rv.ssl_verify_mode) {
+            remove rv.ssl_verify_mode;
+            rv.ssl_verify_cert = True;
+        }
         if (getAcceptAllCertificates() || isSslVerifyModeSet() || getSslPinnedCertificate()) {
-            if (!exists rv.ssl_verify_mode || !(rv.ssl_verify_mode.toInt() & SSL_VERIFY_PEER)) {
-                remove rv.ssl_verify_mode;
-                rv.ssl_verify_cert = True;
-            }
+            rv.ssl_verify_cert = True;
         }
         return rv;
     }
 
     #! Returns the headers of the \c headers option of this client for a token request to another origin
-    /** @return the headers given with the \c headers option, without the credential headers, those declared
-        sensitive for this client, and the headers of the content of a request (qore#9124)
+    /** @return the headers given with the \c headers option, without the credential headers (recognized by name:
+        those of @ref RestClient::RestDiagnostics::isSensitiveHeader() "RestDiagnostics::isSensitiveHeader()" and
+        those declared sensitive for this client), the \c Content-* and \c Transfer-Encoding headers, and the
+        \c Accept, \c Accept-Encoding and \c Host headers, which the token request sets (qore#9124)
     */
     private:internal *hash<auto> getTokenRequestHeaders() {
         if (saved_opts.headers.typeCode() != NT_HASH) {
             return;
         }
-        # the headers that the token request sets itself
+        # the headers that the token request sets itself, besides those of its content (Content-*)
         hash<string, bool> own = {
-            "accept": True, "accept-encoding": True, "content-encoding": True, "content-length": True,
-            "content-type": True, "host": True, "transfer-encoding": True,
+            "accept": True, "accept-encoding": True, "host": True, "transfer-encoding": True,
         };
         hash<auto> rv;
         foreach hash<auto> i in (saved_opts.headers.pairIterator()) {
-            if (RestDiagnostics::isSensitiveHeader(i.key, sensitive_headers) || own{i.key.lwr()}) {
+            string lk = i.key.lwr();
+            if (RestDiagnostics::isSensitiveHeader(i.key, sensitive_headers) || own{lk} || lk =~ /^content-/) {
                 continue;
             }
             rv{i.key} = i.value;
