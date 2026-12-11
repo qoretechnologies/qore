@@ -162,7 +162,10 @@ rc.bulkJobClose(h.id);
       when its TLS options apply only to its origin; options without a \c url, with a token and an \c instance_url,
       and with such TLS options, give the client the login URL, and the instance is reached as another origin; the
       bulk API URL is derived from the path of the URL only (@ref SalesforceRestClient::SalesforceRestClient::getBulkUrl()
-      "getBulkUrl()"); a connection or option set saved before with the instance URL as its \c url keeps it as its
+      "getBulkUrl()"); @ref SalesforceRestClient::SalesforceRestPingPollOperation "SalesforceRestPingPollOperation"
+      points its client at the instance with the new
+      @ref SalesforceRestClient::SalesforceRestClient::useInstanceUrl() "useInstanceUrl()"; a connection or option
+      set saved before with the instance URL as its \c url keeps it as its
       configured origin: save it again or give the login URL as its \c url to get this behaviour; a
       @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo" without a \c url and with such TLS
       options makes its request of the API versions (\c /services/data) to the login host
@@ -1303,6 +1306,26 @@ sfrest.logout();
         debug("SalesforceRestClient: API set to %y %y URL: %y", api_used, ah, getSafeURL());
     }
 
+    #! Points the client at the instance URL that the login response gave it
+    /** The instance URL, which the login response gives, is another origin than the login URL of the client unless it
+        is on its origin: the TLS settings of the client that apply only to the origin of its URL (a verification
+        opt-out, a pin) are not used for it, and a client with a client certificate refuses it (see
+        @ref RestClient::RestClient::setServerGivenURL() "RestClient::setServerGivenURL()"; qore#9124)
+
+        @throw SALESFORCE-INSTANCE-ERROR the instance URL is not known; a login must be made first
+        @throw REST-ORIGIN-TLS-ERROR the instance URL is on another origin than the URL of the client, which has a
+        client certificate
+
+        @since %SalesforceRestClient 2.1
+    */
+    useInstanceUrl() {
+        if (!instance_url.val()) {
+            throw "SALESFORCE-INSTANCE-ERROR", "the Salesforce org instance URL is not known; a login must be "
+                "performed first";
+        }
+        setServerGivenURL(instance_url);
+    }
+
     #! Return OAuth2 options
     /** @return a hash of OAuth2 options
     */
@@ -1785,8 +1808,9 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
     private gotOAuth2LoginInfo(hash<auto> h) {
         SalesforceRestClient src = cast<SalesforceRestClient>(rc);
         src.gotOAuth2LoginInfo(h, True);
-        # set the URL to the Salesforce.com URL for REST API calls
-        src.setURL(h.instance_url);
+        # set the URL to the Salesforce.com URL for REST API calls: the instance URL, which the login response gave,
+        # is another origin than the login URL of the client unless it is on its origin (qore#9124)
+        src.useInstanceUrl();
 
         # get APIs if necessary
         if (!src.getApis()) {

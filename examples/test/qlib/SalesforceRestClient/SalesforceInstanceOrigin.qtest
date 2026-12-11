@@ -133,6 +133,11 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
         addTestCase("options without a URL keep the login host as the origin of the client", \noUrlTest());
         addTestCase("the bulk API is reached on the origin of the instance, verified", \bulkTest());
         addTestCase("the TLS methods on the instance change the settings of the login server", \methodsTest());
+        addTestCase("a connection reloaded from its updated options keeps the instance as another origin",
+            \reloadTest());
+        addTestCase("the client certificate is not presented to the instance by the API client of the Io client",
+            \ioClientCertTest());
+        addTestCase("the polling ping operation verifies an instance of another origin", \pollTest());
         set_return_value(main());
     }
 
@@ -622,6 +627,200 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
             SalesforceRestClientIo api = rc.getApiClient();
             on_exit api.close();
             assertEq(True, api.restGet("sobjects").body.ok, sprintf("%y: same origin", opts));
+        }
+    }
+
+    #! the options of a connection whose clients log in with client credentials at the login server
+    private hash<auto> connectionBase() {
+        return {
+            "oauth2_token_url": login.url + "/token",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+        };
+    }
+
+    #! Returns a connection made again from the URL and the options of a connection after the updates of its options,
+    #! as a connection that is saved and loaded again
+    private SalesforceRestConnection reload(hash<auto> opts, *hash<auto> updated) {
+        string url = updated.url ?? login.url;
+        return new SalesforceRestConnection("sf", "sf", url, {}, opts + (updated - ("url",)));
+    }
+
+    #! a connection whose options were updated after a login (by a client of the connection, or with the token
+    #! response of the authorization code flow), saved and loaded again, keeps the instance as another origin: its
+    #! clients, synchronous and asynchronous, do not reach an instance that they cannot verify with their trust options
+    reloadTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        hash<auto> resp = {
+            "access_token": "tok",
+            "token_type": "Bearer",
+            "instance_url": inst.url,
+            "id": login.url + "/id/org/user",
+        };
+        foreach hash<auto> opts in (({"ssl_verify_cert": False}, {"ssl_pinned_cert": login.pki.localhost_cert})) {
+            string what = sprintf("%y", keys opts);
+            hash<auto> conf = connectionBase() + opts;
+            # the options updated by a client of the connection, which trusts the instance with its CA file, and with
+            # the token response of the authorization code flow, which does not reach the instance
+            list<hash<auto>> updates = ();
+            {
+                *hash<auto> updated;
+                SalesforceRestConnection conn("sf", "sf", login.url, {}, conf + {"ssl_ca_file": inst.pki.ca_file});
+                conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
+                SalesforceRestClient rc = conn.get();
+                assertEq(True, rc.get("sobjects").body.ok, what + ": premise");
+                assertEq(inst.url, updated.instance_url, what + ": premise: the options were updated");
+                push updates, updated;
+            }
+            {
+                *hash<auto> updated;
+                SalesforceRestConnection conn("sf", "sf", login.url, {}, conf);
+                conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
+                conn.processOAuth2TokenResponse(resp);
+                assertEq(inst.url, updated.instance_url, what + ": premise: the options were updated");
+                push updates, updated;
+            }
+            foreach hash<auto> updated in (updates) {
+                string w = sprintf("%s: update %d", what, $#);
+                assertEq(NOTHING, updated.url, w + ": the instance is not the URL of the connection");
+                SalesforceRestConnection conn = reload(conf, updated);
+                refused(sub () {
+                    SalesforceRestClient rc = conn.get();
+                    rc.get("sobjects");
+                }, w + ": a client of the reloaded connection");
+                refused(sub () {
+                    SalesforceRestClientIo io = cast<SalesforceRestClientIo>(conn.getAsync());
+                    on_exit io.close();
+                    SalesforceRestClientIo api = io.getApiClient();
+                    on_exit api.close();
+                    api.restGet("sobjects");
+                }, w + ": an Io client of the reloaded connection");
+                # with the CA of the instance, the instance is reached, verified
+                SalesforceRestConnection vconn = reload(conf + {"ssl_ca_file": inst.pki.ca_file}, updated);
+                int hits = inst_handler.hits.getCount();
+                SalesforceRestClient rc = vconn.get();
+                assertEq(True, rc.get("sobjects").body.ok, w + ": with the CA file");
+                assertGt(hits, inst_handler.hits.getCount(), w + ": with the CA file: the instance was reached");
+            }
+        }
+        # a connection with a client certificate: the clients of the reloaded connection do not present it to the
+        # instance, which requires a client certificate and whose CA they trust
+        on_exit login_handler.instance_url = inst.url;
+        login_handler.instance_url = inst.mtls_url;
+        foreach hash<auto> opts in (
+                {"ssl_cert_path": login.client_cert_file, "ssl_key_path": login.client_key_file},
+                {"ssl_cert_data": login.client_cert, "ssl_key_data": login.client_key},
+            ) {
+            string what = sprintf("%y", keys opts);
+            hash<auto> conf = connectionBase() + opts + {"ssl_ca_file": both_ca_file};
+            *hash<auto> updated;
+            SalesforceRestConnection conn("sf", "sf", login.url, {}, conf);
+            conn.setUpdateOptionsCode(sub (hash<auto> h) { updated += h; });
+            conn.processOAuth2TokenResponse(resp + {"instance_url": inst.mtls_url});
+            assertEq(inst.mtls_url, updated.instance_url, what + ": premise: the options were updated");
+            assertEq(NOTHING, updated.url, what + ": the instance is not the URL of the connection");
+            SalesforceRestConnection rconn = reload(conf, updated);
+            int hits = inst_handler.hits.getCount();
+            assertThrows("REST-ORIGIN-TLS-ERROR", sub () {
+                SalesforceRestClient rc = rconn.get();
+                rc.get("sobjects");
+            }, NOTHING, what + ": a client of the reloaded connection");
+            assertEq(hits, inst_handler.hits.getCount(), what + ": the instance was not reached");
+            bool reached = False;
+            try {
+                SalesforceRestClientIo io = cast<SalesforceRestClientIo>(rconn.getAsync());
+                on_exit io.close();
+                SalesforceRestClientIo api = io.getApiClient();
+                on_exit api.close();
+                api.restGet("sobjects");
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            assertFalse(reached, what + ": an Io client of the reloaded connection presented its certificate");
+            assertEq(hits, inst_handler.hits.getCount(), what + ": the instance was not reached by the Io client");
+        }
+    }
+
+    #! the API client of a SalesforceRestClientIo, which is a copy for the instance, does not present the client
+    #! certificate of the client to an instance of another origin; the instance requires a client certificate, and the
+    #! client trusts the CAs of both servers
+    ioClientCertTest() {
+        checkPki();
+        foreach hash<auto> opts in (
+                {"ssl_cert_path": login.client_cert_file, "ssl_key_path": login.client_key_file},
+                {"ssl_cert_data": login.client_cert, "ssl_key_data": login.client_key},
+            ) {
+            string what = sprintf("%y", keys opts);
+            hash<auto> base = {
+                "url": login.url,
+                "token": "tok",
+                "token_type": "Bearer",
+                "id_service_url": login.url + "/id/org/user",
+                "ssl_ca_file": both_ca_file,
+            } + opts;
+            # premise: the instance server is reached with the certificate when it is the URL of the client
+            {
+                SalesforceRestClientIo rc(base + {"url": inst.mtls_url, "instance_url": inst.mtls_url});
+                on_exit rc.close();
+                SalesforceRestClientIo api = rc.getApiClient();
+                on_exit api.close();
+                int hits = inst_handler.hits.getCount();
+                assertEq(True, api.restGet("sobjects").body.ok, what + ": premise");
+                assertEq(hits + 1, inst_handler.hits.getCount(), what + ": premise");
+            }
+            SalesforceRestClientIo rc(base + {"instance_url": inst.mtls_url});
+            on_exit rc.close();
+            int hits = inst_handler.hits.getCount();
+            bool reached = False;
+            try {
+                SalesforceRestClientIo api = rc.getApiClient();
+                on_exit api.close();
+                api.restGet("sobjects");
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            assertFalse(reached, what + ": the client certificate was presented to the instance");
+            assertEq(hits, inst_handler.hits.getCount(), what + ": the instance was not reached");
+        }
+    }
+
+    #! the polling ping operation logs in and points the client at the instance as at a URL that the login server gave
+    #! it
+    pollTest() {
+        checkPki();
+        login_handler.instance_url = inst.url;
+        foreach hash<auto> opts in (({"ssl_verify_cert": False}, {"ssl_pinned_cert": login.pki.localhost_cert})) {
+            string what = sprintf("%y", keys opts);
+            {
+                SalesforceRestConnection conn("sf", "sf", login.url, {}, connectionBase() + opts);
+                refused(sub () {
+                    drive(new SalesforceRestPingPollOperation(conn, conn.get(False), conn.getRealOptions()));
+                }, what);
+            }
+            SalesforceRestConnection conn("sf", "sf", login.url, {}, connectionBase() + opts
+                + {"ssl_ca_file": inst.pki.ca_file});
+            SalesforceRestClient rc = conn.get(False);
+            int hits = inst_handler.hits.getCount();
+            drive(new SalesforceRestPingPollOperation(conn, rc, conn.getRealOptions()));
+            assertGt(hits, inst_handler.hits.getCount(), what + ": with the CA file: the instance was reached");
+        }
+    }
+
+    #! Drives a poll operation to its goal
+    private drive(AbstractPollOperation op) {
+        on_exit op.abort();
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                timeout remaining = deadline - microseconds(clock_get_monotonic_us());
+                if (remaining <= 0) {
+                    throw "TEST-TIMEOUT", "the poll operation did not reach its goal";
+                }
+                Socket::poll((info,), remaining);
+            }
         }
     }
 }
