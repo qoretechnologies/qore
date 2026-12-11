@@ -1286,6 +1286,10 @@ protected:
     //! true if the call entered a Program that is not a module's from module code and suspended the replacement of
     //! the options that module code takes from its own Program (see runtime_suspend_module_own_access_override())
     bool resume_module_own_access = false;
+    //! true if library code makes the call for a call reference that other code created (qore#9172); once the frame
+    //! is pushed (restore_stack), true only if it is the thread's innermost foreign call reference call frame, whose
+    //! predecessor old_foreign_call_ref_frame then holds: the frame of a builtin variant is not one
+    bool call_ref_foreign = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the
@@ -1331,14 +1335,17 @@ protected:
     //! qore_relieve_module_declared_domains()); no Program for code that is not the module's own running in the
     //! Program of a module that declares domains (qore#8634); its domains are set only with its Program, by the capture
     QoreCallerCode caller_code{QoreCallerCode::NoDomInit()};
-    //! the creator's parse options if the call is made through a call reference (see QoreCallReferenceCallHelper)
-    const QoreCallRefCreatorOptions* call_ref_po = nullptr;
-    //! the frame that was the thread's innermost frame of a foreign call reference call before this one (qore#9172)
-    const QoreStackLocation* old_foreign_call_ref_frame = nullptr;
-    //! true if library code makes the call for a call reference that other code created (qore#9172)
-    bool call_ref_foreign = false;
-    //! true if the frame is the thread's innermost foreign call reference call frame, to be restored
-    bool restore_foreign_call_ref_frame = false;
+    // The creator's options of a call reference are read only by the variant search, before the frame is pushed;
+    // the previous foreign call reference call frame is saved only when it is pushed (qore#9172).  Share the storage
+    // for these disjoint phases of the call rather than enlarge every frame.
+    union {
+        //! the creator's parse options if the call is made through a call reference (see
+        //! QoreCallReferenceCallHelper); only until the frame is pushed
+        const QoreCallRefCreatorOptions* call_ref_po = nullptr;
+        //! the frame that was the thread's innermost frame of a foreign call reference call before this one, once
+        //! this frame is pushed as one (call_ref_foreign and restore_stack; qore#9172)
+        const QoreStackLocation* old_foreign_call_ref_frame;
+    };
     //! the runtime parse options override of code entered in a module Program from another Program; see init()
     RuntimeParseOptionsOverrideHelper module_po_override;
     QoreProgram* exec_pgm = nullptr;
