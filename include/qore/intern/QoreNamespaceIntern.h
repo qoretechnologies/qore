@@ -3143,6 +3143,12 @@ public:
     DLLLOCAL void refLeftOutDecls(const qore_root_ns_private& src);
 
     DLLLOCAL ~qore_root_ns_private() {
+#ifdef DEBUG
+        if (pgm) {
+            // the namespaces of the declarations are cleared next (qore#8591)
+            qore_root_ns_test_hook(pgm, 10);
+        }
+#endif
         // first, while the data of the root namespace is intact: a reader in another thread looks up the Program that
         // owns the namespace of a class through it (qore#8155)
         clearClassNamespaces();

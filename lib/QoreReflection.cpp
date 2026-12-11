@@ -1250,20 +1250,26 @@ bool QoreReflectionCaller::appliesModuleExports(const QoreProgram* target) const
     return !(pgm_id && qore_program_private::programCreatedBy(*target, pgm_id));
 }
 
-bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const {
-    if (!ns || !appliesModuleExports(target)) {
-        return true;
-    }
-    // as when the module is imported (qore_ns_private::copyMergeCommittedNamespace()): a namespace that the module
-    // declares without "public" is not exported, nor is anything in it; a namespace that the module imported was
-    // exported by the module that declares it
-    for (const QoreNamespace* i = ns; i; i = i->getParent()) {
+//! Returns true if a module exports the namespace \a ns and the namespaces that contain it
+/** As when the module is imported (qore_ns_private::copyMergeCommittedNamespace()): a namespace that the module
+    declares without "public" is not exported, nor is anything in it; a namespace that the module imported was
+    exported by the module that declares it.  The caller keeps the namespace tree from being destroyed.
+*/
+static bool qore_reflection_ns_exported(const QoreNamespace& ns) {
+    for (const QoreNamespace* i = &ns; i; i = i->getParent()) {
         const qore_ns_private* p = qore_ns_private::get(*i);
         if (!p->root && !p->builtin && !p->pub && !p->imported) {
             return false;
         }
     }
     return true;
+}
+
+bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const {
+    if (!ns || !appliesModuleExports(target)) {
+        return true;
+    }
+    return qore_reflection_ns_exported(*ns);
 }
 
 bool QoreReflectionCaller::canSeeDeclaration(const QoreProgram* target, const QoreNamespace* ns,
@@ -1287,10 +1293,35 @@ bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClas
     if (!cls || cls->isSystem()) {
         return true;
     }
+    const qore_class_private* priv = qore_class_private::get(*cls);
     // an imported class shares its declaration with the original: the Program and namespace that declare it, and
-    // its public flag
-    const QoreProgram* spgm = cls->getSourceProgram();
-    return canSeeDeclaration(spgm ? spgm : target, cls->getNamespace(), cls->isModulePublic());
+    // its public flag; the source Program, which another thread can delete, is read under the lock of the class,
+    // under which it is cleared before it can be freed (as in qore_class_code_restricts_lent_domain()): its options
+    // and creators are read without a lock, so the boundary of a source Program that is being deleted is decided as
+    // for a live one (qore#8591); a released source Program, or none, leaves it to the target
+    bool applies;
+    {
+        std::lock_guard<std::mutex> al(priv->dataLock());
+        const QoreProgram* src = priv->spgm.load(std::memory_order_acquire);
+        applies = appliesModuleExports(src ? src : target);
+    }
+    if (!applies) {
+        return true;
+    }
+    if (!cls->isModulePublic()) {
+        return false;
+    }
+    // the namespace that declares the class is walked while the Program that owns it cannot destroy it, as for the
+    // other reflection lookups of the namespace of a declaration (qore_program_find_decl_namespace(), qore#8591)
+    QoreNamespaceEntry ns_entry;
+    if (const qore_ns_private* n = priv->enterNamespace(ns_entry)) {
+        return qore_reflection_ns_exported(*n->ns);
+    }
+    // a public class whose namespace has been cleared has none to hide it (a destroyed root namespace has cleared
+    // the namespaces of its classes first); a namespace that the calling thread cannot enter hides the class (fails
+    // closed): only a thread unknown to Qore cannot, on which no QoreReflectionCaller can be made (its constructor
+    // reads the thread's data), so the line is a defense in depth
+    return !priv->hasNamespace();
 }
 
 int QoreReflectionCaller::checkModuleExport(bool visible, const char* kind, const char* name,

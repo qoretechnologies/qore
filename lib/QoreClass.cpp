@@ -10103,6 +10103,14 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
     }
 }
 
+DLLLOCAL void qore_decl_ns_clear_lock(std::mutex& m, const char* name) {
+    if (!m.try_lock()) {
+        // another thread holds the lock: reported before the wait (qore#8591)
+        qore_decl_path_test_hook(name, 19);
+        m.lock();
+    }
+}
+
 //! sets the test hook called by the readers of the path of a hashdecl or an enum after they have read its namespace
 //! and before they use it (qore#8592): 9 in TypedHashDecl::getNamespacePath(), 10 in QoreEnumDecl::getNamespacePath(),
 //! 11 when a new instance of a generic hashdecl added at run time reads the root of the generic's namespace,
@@ -10113,8 +10121,11 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
 //! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591),
 //! 15 in QoreNamespaceEntry::enterDeclNamespace() after it has referenced the runtime namespace lock of the root of
 //! the namespace of a hashdecl or an enum of another Program and before it takes its read lock, 16 once it holds the
-//! read lock, with the name of the declaration, and 17 in HashDeclList::resolveExternalParentHashDecls() before it
-//! reads the namespace of the parent of a hashdecl, with the name of the hashdecl (qore#8591); debug builds only
+//! read lock, with the name of the declaration, 17 in HashDeclList::resolveExternalParentHashDecls() before it
+//! reads the namespace of the parent of a hashdecl and 18 once it has read it, before it reads its root, with the name
+//! of the hashdecl, and 19 when the root namespace of a Program that clears the namespace of a class, hashdecl or enum
+//! before it destroys its namespace tree finds the lock of the declaration held by another thread, before it waits
+//! for it (qore_decl_ns_clear_lock()), with the name of the declaration (qore#8591); debug builds only
 /** At points 9 to 11 and 13 the hook is called with no lock held: it can wait for another thread that destroys the
     namespace (at 13 the Program is retained if it was read by getProgramDepRef(), and not if by getProgram()).
     At point 14 the thread holds the read lock of the runtime namespace of the root namespace of the generic's
@@ -10129,7 +10140,11 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
     deletes the Program that owns the namespace.  At point 16 it holds the read lock of the runtime namespace of that
     Program, which keeps the deleting thread from destroying the namespace: the hook must not wait for that thread.
     At point 17 the thread holds the parse context and the runtime namespace write lock of the Program that it
-    imports into, and no lock of the Program of the parent: it can wait for a thread that deletes that Program
+    imports into, and no lock of the Program of the parent: it can wait for a thread that deletes that Program.
+    At point 18 it holds the lock of the namespace of the parent as well, which the root namespace of the Program of
+    the parent takes to clear it before the tree is destroyed: the hook can wait until that thread reaches point 19.
+    At point 19 the thread holds no lock of the declaration (it waits for it next); it destroys a Program, so the hook
+    must not wait for a thread that holds the lock.
 */
 extern "C" DLLLOCAL void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
     decl_path_hook.store(hook, std::memory_order_release);
@@ -10154,10 +10169,12 @@ DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& 
 }
 
 //! sets the test hook called by the root namespace of a Program before it is destroyed, when it waits for the readers
-//! of the namespaces of its classes in other threads (qore#8155): 9 if a reader holds the read lock of its runtime
-//! namespace, which it waits for (qore#8591), then 6 before it takes the write lock of its runtime namespace, 8 once it
-//! has it; debug builds only, looked up by test modules with dlsym()
-/** The hook is called with no lock held at 9 and 6, and with the write lock at 8: it must not take the read lock then
+//! of the namespaces of its classes in other threads (qore#8155): 10 before it clears the namespaces of the
+//! declarations of its tree (qore#8591), 9 if a reader holds the read lock of its runtime namespace, which it waits for
+//! (qore#8591), then 6 before it takes the write lock of its runtime namespace, 8 once it has it; debug builds only,
+//! looked up by test modules with dlsym()
+/** The hook is called with no lock held at 10, 9 and 6, and with the write lock at 8: it must not take the read lock
+    then
 */
 extern "C" DLLEXPORT void qore_dbg_set_root_ns_hook(void (*hook)(const QoreProgram*, int)) {
     root_ns_hook.store(hook, std::memory_order_release);

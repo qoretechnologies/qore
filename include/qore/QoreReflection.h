@@ -1122,7 +1122,10 @@ public:
     //! Returns true if the caller may see a class
     /** The class is checked against the Program that declares it (a class imported into another Program keeps
         its declaring Program and namespace), or against \a target if it has none; builtin classes are always
-        visible.  See canSeeDeclaration().
+        visible.  See canSeeDeclaration().  The Program that declares the class is read under the lock of the class,
+        and its namespace is walked while that Program cannot destroy it, as another thread can delete them: a
+        Program that is being deleted decides as it did while alive.  A public class whose namespace has been cleared
+        is visible; one whose namespace the calling thread cannot enter is not.
 
         @param target the Program of the reflection handle
         @param cls the class; nullptr is always visible
