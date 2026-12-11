@@ -140,7 +140,10 @@ printf("%Y\n", ans.body);
       of an opt-out, and is not moved with a pinned certificate or a client certificate (see
       @ref CdsRestClient::CdsRestClientBase::getEnvironmentOptions() "getEnvironmentOptions()"); a connection or
       option set saved before with the environment's URL as its \c url keeps it as its configured origin: save it
-      again or give the discovery URL to get this behaviour
+      again or give the discovery URL to get this behaviour; the discovery service is verified with the trust options
+      of the client or connection (its CA options or trust store), whatever the process-wide TLS verification mode,
+      without its verification opt-out, pin or client certificate (see
+      @ref CdsRestClient::CdsRestClientBase::discoverInstanceOptions() "discoverInstanceOptions()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - a Dynamics connection is created without a URL and discovers its environment from the credential;
       see @ref cdsrestclient_discovery
@@ -441,6 +444,14 @@ public class CdsRestClientBase {
         return CdsRestClientBase::getHost(url) == PlaceholderHost;
     }
 
+    #! Returns the URL of the discovery service that the clients use, or @ref nothing for the Global Discovery Service
+    /** An extension point for reaching the discovery service another way (ex: a test server)
+
+        @since CdsRestClient 2.2
+    */
+    private *string getDiscoveryUrl() {
+    }
+
     #! Returns the host of the given URL
     /** @param url the URL to read
 
@@ -477,6 +488,12 @@ public class CdsRestClientBase {
         which may not have been updated yet
         @param org the environment to select, where the credential reaches more than one
         @param logger any logger to report the alternatives to
+        @param tls_opts the TLS options of the client or connection that discovers the environment: the discovery
+        service is verified with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the
+        system's CA certificates without them), whatever the process-wide TLS verification mode; its verification
+        opt-out, pin and client certificate, which apply only to the origin of its URL, are not used (qore#9124)
+        @param url the URL of the discovery service; the default is the Global Discovery Service
+        (<tt>https://</tt>@ref GlobalDiscoveryHost)
 
         @return the connection options to update, or @ref nothing when no environment could be chosen
 
@@ -484,14 +501,16 @@ public class CdsRestClientBase {
 
         @since CdsRestClient 2.2
     */
-    static *hash<auto> discoverInstanceOptions(string token, *string org, *LoggerInterface logger) {
-        # tls-options: none - the vendor's fixed discovery endpoint, verified with the system's CAs
+    static *hash<auto> discoverInstanceOptions(string token, *string org, *LoggerInterface logger,
+            *hash<auto> tls_opts, *string url) {
+        # the discovery service is another origin than the URL of the client: it is verified with the
+        # trust options of the client only (qore#9124)
         RestClientIo::RestClientIo rest({
-            "url": "https://" + GlobalDiscoveryHost,
+            "url": url ?? ("https://" + GlobalDiscoveryHost),
             "data": "json",
             "token": token,
             "token_type": "Bearer",
-        });
+        } + RestClient::rest_service_tls_options({}, tls_opts, True));
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", DiscoveryInstancesPath,
@@ -577,7 +596,9 @@ public class CdsRestClientBase {
         not only the next one built from the options returned here; @ref nothing for the asynchronous
         client, whose URL is immutable by design because its connection manager pools by URL
         @param tls_opts the TLS options of the client: the options returned for the environment do not have those
-        that apply only to the origin of the client (see @ref getEnvironmentOptions(); qore#9124)
+        that apply only to the origin of the client (see @ref getEnvironmentOptions(); qore#9124), and the discovery
+        service is verified with its trust options (see @ref discoverInstanceOptions())
+        @param discovery_url the URL of the discovery service; the default is the Global Discovery Service
 
         @return the options to update
 
@@ -586,14 +607,14 @@ public class CdsRestClientBase {
         @since CdsRestClient 2.2
     */
     static *hash<auto> discoverAfterLogin(*hash<auto> new_opts, hash<auto> h, string url, *string org,
-            *LoggerInterface logger, *code set_url, *hash<auto> tls_opts) {
+            *LoggerInterface logger, *code set_url, *hash<auto> tls_opts, *string discovery_url) {
         if (!h.access_token.val() || !CdsRestClientBase::needsEnvironmentDiscovery(url)) {
             return new_opts;
         }
         *string env_url;
         try {
             if (*hash<auto> inst = CdsRestClientBase::discoverInstanceOptions(h.access_token, org,
-                    logger)) {
+                    logger, tls_opts, discovery_url)) {
                 env_url = regex_subst(inst.url, "^[a-z]+:", "https:");
                 new_opts += CdsRestClientBase::getEnvironmentOptions(inst, tls_opts, logger);
             }
@@ -942,7 +963,7 @@ CdsRestClient rest({
         # the environment, which the discovery gives, is another origin than the discovery service: the TLS
         # settings of the client that apply only to its origin are not used for it (qore#9124)
         return CdsRestClientBase::discoverAfterLogin(new_opts, h, getURL(), NOTHING, getInternalLogger(),
-            \self.setEnvironmentURL(), saved_opts);
+            \self.setEnvironmentURL(), saved_opts, getDiscoveryUrl());
     }
 
     #! Points the client at the URL of the environment that the discovery gave
@@ -1472,7 +1493,17 @@ public class DynamicsRestConnection inherits CdsRestConnection {
     /** The one call the discovery makes; an extension point for reaching Microsoft another way.
     */
     private *hash<auto> discoverInstance(string token) {
-        return CdsRestClientBase::discoverInstanceOptions(token, real_opts.organization, getLogger());
+        # the discovery service is verified with the trust options of the connection (qore#9124)
+        return CdsRestClientBase::discoverInstanceOptions(token, real_opts.organization, getLogger(), real_opts,
+            getDiscoveryUrl());
+    }
+
+    #! Returns the URL of the discovery service, or @ref nothing for the Global Discovery Service
+    /** An extension point for reaching the discovery service another way (ex: a test server)
+
+        @since CdsRestClient 2.2
+    */
+    private *string getDiscoveryUrl() {
     }
 
     #! Re-derives the URL when the environment is set or changed
@@ -1758,7 +1789,7 @@ public class CdsRestClientIo inherits RestClientIo::RestClientIo, CdsRestClientB
     */
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
         return CdsRestClientBase::discoverAfterLogin(RestClientIo::getUpdateOptionsAfterLogin(h), h,
-            getUrl(), NOTHING, logger, NOTHING, saved_opts);
+            getUrl(), NOTHING, logger, NOTHING, saved_opts, getDiscoveryUrl());
     }
 }
 

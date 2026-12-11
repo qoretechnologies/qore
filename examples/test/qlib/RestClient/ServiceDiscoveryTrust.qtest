@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the discovery requests of the CDS and Confluence clients with the CA options and the trust store of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The discovery services of the CDS (Dynamics) and Confluence clients (the Global Discovery Service, the
+    accessible-resources endpoint of the Atlassian gateway) are verified with the trust options of the client or
+    connection that discovers (its CA file, CA directory or trust store), whatever the process-wide TLS verification
+    mode; its verification opt-out, pin and client certificate, which apply only to the origin of its URL, are not
+    used (qore#9124).
+
+    The discovery services are vendor hosts, which a local test cannot serve: the test gives the URL of a local server
+    with a certificate of a CA of its own, which the process does not trust, to the discovery functions, and to the
+    clients and connections with their getDiscoveryUrl() extension point.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires CdsRestClient
+%requires ConfluenceRestClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class ServiceDiscoveryTrustTest
+
+#! The discovery server: answers the requests of both discovery services and counts them
+class DiscoveryHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hits.inc();
+        if (hdr.path =~ /accessible-resources/) {
+            return makeResponse(200, make_json(({"id": "cloud1", "url": "https://site.example.invalid"},)),
+                {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, make_json({"value": ({"Url": "https://env.example.invalid", "UniqueName": "org1"},)}),
+            {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The URL of the discovery server of the test
+our string DiscoveryUrl;
+
+class TestCdsRestClient inherits CdsRestClient {
+    constructor(hash<auto> opts) : CdsRestClient(opts, True) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
+    }
+}
+
+class TestCdsRestClientIo inherits CdsRestClientIo {
+    constructor(hash<auto> opts) : CdsRestClientIo(opts) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
+    }
+
+    hash<auto> loginWith(hash<auto> h) {
+        return gotOAuth2LoginInfo(h);
+    }
+}
+
+class TestDynamicsConnection inherits DynamicsRestConnection {
+    constructor(hash<auto> config) : DynamicsRestConnection(config) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
+    }
+
+    hash<auto> completeAuthorization(hash<auto> resp) {
+        return processOAuth2TokenResponse(resp) ?? {};
+    }
+}
+
+class TestConfluenceRestClient inherits ConfluenceRestClient {
+    constructor(hash<auto> opts) : ConfluenceRestClient(opts, True) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
+    }
+}
+
+class TestConfluenceRestClientIo inherits ConfluenceRestClientIo {
+    constructor(hash<auto> opts) : ConfluenceRestClientIo(opts) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
+    }
+
+    hash<auto> loginWith(hash<auto> h) {
+        return gotOAuth2LoginInfo(h);
+    }
+}
+
+class TestConfluenceConnection inherits ConfluenceRestConnection {
+    constructor(hash<auto> config) : ConfluenceRestConnection(config) {
+    }
+
+    private *string getDiscoveryUrl() {
+        return DiscoveryUrl;
+    }
+
+    hash<auto> completeAuthorization(hash<auto> resp) {
+        return processOAuth2TokenResponse(resp) ?? {};
+    }
+}
+
+class ServiceDiscoveryTrustTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer disco;
+        DiscoveryHandler handler();
+    }
+
+    constructor() : QUnit::Test("service discovery trust", "1.0") {
+        addTestCase("the discovery functions verify the service with the trust options", \functionTest());
+        addTestCase("the clients and connections give their trust options to the discovery", \wiringTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            disco = new TlsClientOptionsServer(handler, MimeTypeJson);
+            DiscoveryUrl = disco.url;
+        }
+    }
+
+    globalTearDown() {
+        delete disco;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the discovery calls: CDS and Confluence
+    private hash<string, code> calls() {
+        return {
+            "CDS": *hash<auto> sub (*hash<auto> tls_opts) {
+                return CdsRestClientBase::discoverInstanceOptions("tok", NOTHING, NOTHING, tls_opts, disco.url);
+            },
+            "Confluence": *hash<auto> sub (*hash<auto> tls_opts) {
+                return ConfluenceRestClientBase::discoverSiteOptions("tok", NOTHING, tls_opts, disco.url);
+            },
+        };
+    }
+
+    #! Checks that the call fails in the TLS handshake with the discovery server, which it does not reach
+    private refused(code call, string what) {
+        int hits = handler.hits.getCount();
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("certificate verify failed",
+                ex.desc + " " + (ex.arg.typeCode() == NT_HASH ? (ex.arg.desc ?? "") : ""),
+                sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+        assertFalse(reached, what + ": a request was made to an unverified discovery server");
+        assertEq(hits, handler.hits.getCount(), what + ": the discovery server was not reached");
+    }
+
+    functionTest() {
+        checkPki();
+        foreach hash<auto> i in (calls().pairIterator()) {
+            code call = i.value;
+            # trusted with the CA options or the trust store of the client
+            foreach hash<auto> tls_opts in (
+                    {"ssl_ca_file": disco.pki.ca_file},
+                    {"ssl_ca_path": disco.pki.ca_path},
+                    {"ssl_trust_store": disco.pki.trustStore()},
+                    # the opt-out is not used, the CA file is
+                    {"ssl_ca_file": disco.pki.ca_file, "ssl_verify_cert": False},
+                ) {
+                string what = sprintf("%s: %y", i.key, keys tls_opts);
+                int hits = handler.hits.getCount();
+                *hash<auto> rv = call(tls_opts);
+                assertTrue(exists rv.url, what);
+                assertEq(hits + 1, handler.hits.getCount(), what + ": the discovery server was reached");
+            }
+            # without trust: the opt-out, the pin and the client certificate of the client are not used
+            foreach *hash<auto> tls_opts in (
+                    NOTHING,
+                    {"ssl_verify_cert": False},
+                    {"accept_all_certs": True},
+                    {"ssl_verify_mode": SSL_VERIFY_NONE},
+                    {"ssl_pinned_cert": disco.pki.localhost_cert},
+                ) {
+                refused(sub () { call(tls_opts); }, sprintf("%s: %y", i.key, keys tls_opts));
+            }
+            # also under the Tolerant mode
+            {
+                TlsVerifyMode mode = get_global_tls_verify_mode();
+                on_exit set_global_tls_verify_mode(mode);
+                set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+                refused(sub () { call(); }, i.key + ": Tolerant");
+                refused(sub () { call({"ssl_verify_cert": False}); }, i.key + ": Tolerant: opt-out");
+            }
+        }
+    }
+
+    #! the clients and connections discover with their own trust options: the discovery succeeds with the CA file of
+    #! the client and fails without it (a failed discovery does not fail the login: the environment or site is then not
+    #! given as an option to update)
+    wiringTest() {
+        checkPki();
+        hash<auto> tok = {"access_token": "tok", "token_type": "Bearer"};
+        foreach hash<auto> tls_opts in ({"ssl_ca_file": disco.pki.ca_file}, {"ssl_verify_cert": False}, {}) {
+            bool trusted = exists tls_opts.ssl_ca_file;
+            string what = sprintf("%y", keys tls_opts);
+            # CDS: synchronous client
+            {
+                *hash<auto> updated;
+                TestCdsRestClient rc({
+                    "url": "https://" + CdsRestClientBase::GlobalDiscoveryHost,
+                    "update_options": sub (hash<auto> h) { updated += h; },
+                    "oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret",
+                } + tls_opts);
+                int hits = handler.hits.getCount();
+                rc.gotOAuth2LoginInfo(tok);
+                check(trusted, hits, updated.organization, "org1", "CDS client: " + what);
+            }
+            # CDS: Io client
+            {
+                *hash<auto> updated;
+                TestCdsRestClientIo rc({
+                    "url": "https://" + CdsRestClientBase::GlobalDiscoveryHost,
+                    "update_options": sub (hash<auto> h) { updated += h; },
+                    "token": "old",
+                    "token_type": "Bearer",
+                    "oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret",
+                } + tls_opts);
+                on_exit rc.close();
+                int hits = handler.hits.getCount();
+                rc.loginWith(tok);
+                check(trusted, hits, updated.organization, "org1", "CDS Io client: " + what);
+            }
+            # CDS: connection
+            {
+                TestDynamicsConnection c({"name": "d", "desc": "d", "opts": {"oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret"} + tls_opts});
+                int hits = handler.hits.getCount();
+                hash<auto> rv = c.completeAuthorization({"access_token": "at", "refresh_token": "rt"});
+                check(trusted, hits, rv.organization, "org1", "CDS connection: " + what);
+            }
+            # Confluence: synchronous client
+            {
+                *hash<auto> updated;
+                TestConfluenceRestClient rc({
+                    "url": ConfluenceRestClientBase::GatewayUrl,
+                    "update_options": sub (hash<auto> h) { updated += h; },
+                    "oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret",
+                } + tls_opts);
+                int hits = handler.hits.getCount();
+                rc.gotOAuth2LoginInfo(tok);
+                check(trusted, hits, updated.cloud_id, "cloud1", "Confluence client: " + what);
+            }
+            # Confluence: Io client
+            {
+                *hash<auto> updated;
+                TestConfluenceRestClientIo rc({
+                    "url": ConfluenceRestClientBase::GatewayUrl,
+                    "update_options": sub (hash<auto> h) { updated += h; },
+                    "token": "old",
+                    "token_type": "Bearer",
+                    "oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret",
+                } + tls_opts);
+                on_exit rc.close();
+                int hits = handler.hits.getCount();
+                rc.loginWith(tok);
+                check(trusted, hits, updated.cloud_id, "cloud1", "Confluence Io client: " + what);
+            }
+            # Confluence: connection
+            {
+                TestConfluenceConnection c({"name": "c", "desc": "c", "opts": {"oauth2_client_id": "id",
+                    "oauth2_client_secret": "secret"} + tls_opts});
+                int hits = handler.hits.getCount();
+                hash<auto> rv = c.completeAuthorization({"access_token": "at", "refresh_token": "rt"});
+                check(trusted, hits, rv.cloud_id, "cloud1", "Confluence connection: " + what);
+            }
+        }
+    }
+
+    private check(bool trusted, int hits, auto found, string expected, string what) {
+        if (trusted) {
+            assertEq(expected, found, what + ": discovered");
+            assertEq(hits + 1, handler.hits.getCount(), what + ": the discovery server was reached");
+        } else {
+            assertEq(NOTHING, found, what + ": not discovered");
+            assertEq(hits, handler.hits.getCount(), what + ": the discovery server was not reached");
+        }
+    }
+}
