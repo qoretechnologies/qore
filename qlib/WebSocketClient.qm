@@ -382,6 +382,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - logged messages, connection URLs and connection errors are masked, binary messages are logged with their size
+      only
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
       scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
@@ -3074,7 +3077,7 @@ ws.connect();
             }
         } catch (hash<ExceptionInfo> ex) {
             try {
-                logError("async connect error: %s: %s", ex.err, ex.desc);
+                logError("async connect error: %s: %s", ex.err, http_mask_data(ex.desc));
             } catch () {}
             if (ready_queue) {
                 ready_queue.push({"error": ex});
@@ -4050,7 +4053,10 @@ ws.setEventQueue();
     /** @since WebSocketClient 2.0
     */
     ping(*data msg) {
-        logDebug("sending PING %y (open: %y)", LoggerUtil::getArgSummary(msg), isOpen());
+        # the payload is masked only when it is logged, as this runs for every message (qore#9192)
+        if (isDebugEnabled()) {
+            logDebug("sending PING %y (open: %y)", http_get_masked_excerpt(msg), isOpen());
+        }
         if (poll_op) {
             poll_op.sendPing(msg);
             wakeAsyncIo();
@@ -4061,7 +4067,10 @@ ws.setEventQueue();
     /** @since WebSocketClient 1.6.1
     */
     pong(*data msg) {
-        logDebug("sending PONG %y (open: %y)", LoggerUtil::getArgSummary(msg), isOpen());
+        # the payload is masked only when it is logged, as this runs for every message (qore#9192)
+        if (isDebugEnabled()) {
+            logDebug("sending PONG %y (open: %y)", http_get_masked_excerpt(msg), isOpen());
+        }
         if (poll_op) {
             poll_op.sendPong(msg);
             wakeAsyncIo();
@@ -4088,7 +4097,10 @@ ws.setEventQueue();
         \c HTTP3-FLOW-CONTROL is raised; the message was not sent then
     */
     send(string str) {
-        logDebug("sending string: %y (open: %y)", LoggerUtil::getArgSummary(str), isOpen());
+        # the message is masked only when it is logged, as this runs for every message (qore#9192)
+        if (isDebugEnabled()) {
+            logDebug("sending string: %y (open: %y)", http_get_masked_excerpt(str), isOpen());
+        }
         sendTextIntern(str);
     }
 
@@ -4136,7 +4148,10 @@ ws.setEventQueue();
         \c HTTP3-FLOW-CONTROL is raised; the message was not sent then
     */
     send(binary bin) {
-        logDebug("sending binary: %y (open: %y)", LoggerUtil::getArgSummary(bin), isOpen());
+        # only the size of a binary message is logged (qore#9192)
+        if (isDebugEnabled()) {
+            logDebug("sending binary: %y (open: %y)", http_mask_value(bin), isOpen());
+        }
         sendBinaryIntern(bin);
     }
 
@@ -4180,8 +4195,12 @@ ws.setEventQueue();
         \c HTTP3-FLOW-CONTROL is raised; the message was not sent then
     */
     send(data msg, int op, bool fin) {
-        logDebug("sending message: %y op: %d/%y fin: %y (open: %y)", LoggerUtil::getArgSummary(msg), op,
-            WSOPMap{op} ?? "unknown", fin, isOpen());
+        # the message is masked only when it is logged, as this runs for every message; a binary message is
+        # logged with its size only (qore#9192)
+        if (isDebugEnabled()) {
+            logDebug("sending message: %y op: %d/%y fin: %y (open: %y)",
+                http_get_masked_excerpt(msg), op, WSOPMap{op} ?? "unknown", fin, isOpen());
+        }
         # during the close handshake of a connection taken by this client, its operation raises
         # WEBSOCKET-CLOSING-ERROR
         *object po = poll_op ?? closing_op;
@@ -4908,7 +4927,10 @@ ws.setEventQueue();
         if (callback) {
             callback(buf);
         } else {
-            logWarn("Ignoring TEXT message: %y", buf);
+            # the message is masked only when it is logged, as this can run for every message (qore#9192)
+            if (isWarnEnabled()) {
+                logWarn("Ignoring TEXT message: %y", http_get_masked_excerpt(buf));
+            }
         }
         return WSEDC_CONTINUE;
     }
@@ -4927,7 +4949,10 @@ ws.setEventQueue();
         if (callback) {
             callback(buf);
         } else {
-            logWarn("Ignoring BINARY message: %y", buf);
+            # only the size of a binary message is logged (qore#9192)
+            if (isWarnEnabled()) {
+                logWarn("Ignoring BINARY message: %y", http_get_masked_excerpt(buf));
+            }
         }
         return WSEDC_CONTINUE;
     }
@@ -6383,7 +6408,7 @@ ws.setEventQueue();
                 if (ex.err != "WEBSOCKET-ACTION-TIMEOUT") {
                     rethrow;
                 }
-                logInfo("Reconnect: %s: %s; continuing with the connect attempts", ex.err, ex.desc);
+                logInfo("Reconnect: %s: %s; continuing with the connect attempts", ex.err, http_mask_data(ex.desc));
             }
 
             # connect to the new gateway
@@ -6426,12 +6451,13 @@ ws.setEventQueue();
                     }
                     ++retries;
                     if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
-                        logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err, ex.desc);
+                        logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err,
+                            http_mask_data(ex.desc));
                         rethrow;
                     }
                     timeout delay = getReconnectDelay();
                     logInfo("Reconnect %d: failed to connect to WebSocket server: %s: %s; sleeping for %y and "
-                        "retrying", retries, ex.err, ex.desc, milliseconds(delay));
+                        "retrying", retries, ex.err, http_mask_data(ex.desc), milliseconds(delay));
 
                     # a wake-up object delays the next attempt, because sleep() is protected with
                     # PO_NO_PROCESS_CONTROL; its generation is read before the checks below, so a wake-up made after
@@ -6476,7 +6502,7 @@ ws.setEventQueue();
             }
         } catch (hash<ExceptionInfo> ex) {
             try {
-                logError("Failed to reconnect: %s", get_exception_string(ex));
+                logError("Failed to reconnect: %s", http_get_masked_exception_string(ex));
             } catch (hash<ExceptionInfo> ex0) {
                 if (ex0.err != "OBJECT-ALREADY-DELETED") {
                     rethrow;
@@ -6548,7 +6574,7 @@ ws.setEventQueue();
     private reconnectPreamble() {
         # disconnect if still connected
         disconnectIntern();
-        logInfo("Reconnect to %y", get_masked_url(url));
+        logInfo("Reconnect to %y", http_mask_url(url));
     }
 
     #! Connects to the server when reconnecting
@@ -6754,7 +6780,8 @@ ws.setEventQueue();
 
     #! Finalize connection (shared between HTTP/1.1 and HTTP/2)
     private finishConnect() {
-        logInfo("Connected to %y (http2: %y, http3: %y)", get_masked_url(url), http2_websocket, http3_websocket);
+        # the query of the URL can hold a credential (qore#9192)
+        logInfo("Connected to %y (http2: %y, http3: %y)", http_mask_url(url), http2_websocket, http3_websocket);
         ++num_connects;
         cid = seq.next();
     }
@@ -7587,7 +7614,7 @@ class MyObserver inherits Observer {
         try {
             connect(NOTHING, \info);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Failed to connect to WebSocket server: %s", get_exception_string(ex));
+            logError("Failed to connect to WebSocket server: %s", http_get_masked_exception_string(ex));
             rethrow;
         }
     }
@@ -7611,7 +7638,8 @@ class MyObserver inherits Observer {
                 "data": ex,
                 "cid": getEventConnectionId(),
             });
-            auto buf_summary = LoggerUtil::getArgSummary(buf);
+            # masked, as it is written to the log and to stderr (qore#9192)
+            auto buf_summary = http_get_masked_excerpt(buf);
             # Emit to stderr only as a last resort — when no observer is subscribed to
             # EVENT_WS_ERROR, data-processing errors would otherwise be silently dropped if the
             # logger has no appender, and the caller would see an unexplained timeout (e.g.,
@@ -7654,8 +7682,11 @@ class MyObserver inherits Observer {
                     get_exception_string(ex));
             }
         } else {
-            logWarn("Ignoring binary WebSocket event data message: %y; cannot handle when serialization is %y",
-                LoggerUtil::getArgSummary(buf), serialization);
+            # only the size of a binary message is logged (qore#9192)
+            if (isWarnEnabled()) {
+                logWarn("Ignoring binary WebSocket event data message: %y; cannot handle when serialization is %y",
+                    http_get_masked_excerpt(buf), serialization);
+            }
         }
         return WSEDC_CONTINUE;
     }
@@ -7810,8 +7841,8 @@ public class WebSocketPingPollOperation inherits ConnectionProvider::HttpClientI
             };
         }
         if (logger) {
-            # the URL is logged without its password
-            logger.logArgs("INFO", "WebSocketConnection async ping start: url=%y", get_masked_url(base_url));
+            # the URL is logged without its password and query values (qore#9192)
+            logger.logArgs("INFO", "WebSocketConnection async ping start: url=%y", http_mask_url(base_url));
         }
     }
 
@@ -11240,7 +11271,7 @@ public class WebSocketConnectPollOperation inherits Qore::AbstractPollOperation<
             # Clean up on failure; exceptions are ignored during cleanup
             try { wsc.disconnect(); } catch () {}
             try {
-                wsc.logArgs(LoggerLevel::ERROR, "async connect error: %s: %s", ex.err, ex.desc);
+                wsc.logArgs(LoggerLevel::ERROR, "async connect error: %s: %s", ex.err, http_mask_data(ex.desc));
             } catch () {}
             if (ready_queue) {
                 ready_queue.push({"error": ex});

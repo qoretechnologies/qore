@@ -461,7 +461,10 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y (%y) body: %y", method, rest.getSafeUrl(), path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y (%y) body: %s", method, http_mask_url(rest.getSafeUrl()), http_mask_url(path),
+                        http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -494,8 +497,10 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         int retries = 0;
         while (True) {
             try {
-                debug("REST (raw) %y %y (%y) %d byte(s) %y", method, rest.getSafeUrl(), path, body.size(),
-                    content_type);
+                if (isDebugEnabled()) {
+                    debug("REST (raw) %y %y (%y) %d byte(s) %y", method, http_mask_url(rest.getSafeUrl()),
+                        http_mask_url(path), body.size(), content_type);
+                }
                 return rest.restDoRawRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {

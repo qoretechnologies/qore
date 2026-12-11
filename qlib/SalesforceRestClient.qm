@@ -149,6 +149,9 @@ rc.bulkJobClose(h.id);
     @section salesforcerestclientrelnotes Release Notes
 
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
+    - the \c REST-PING-ERROR exception of a connection ping that cannot retrieve the Salesforce APIs gives the response
+      body masked and the request URI with its query values masked; it gave no body before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - @ref SalesforceRestClient::SalesforceRestConnection::getOAuth2Options()
       "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed and tenant callers that
       do not own the connection (trusted library code is allowed;
@@ -1709,11 +1712,14 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
     private checkOtherStates() {
         if (state == SPS_GET_APIS) {
             hash<auto> resp = poller.getOutput();
+            string body = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
             if ((resp."code" / 100) == 2) {
                 AbstractRestSchemaValidator validator = rc.getValidator();
-                on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, resp.info{"request-uri",
-                    "response-uri"});
-                string body = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
+                on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, {
+                    "request-uri": resp.info."request-uri".val()
+                        ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
+                    "response-uri": resp.info."response-uri",
+                });
                 hash<RestResponseClientInfo> info = validator.parseResponse(method, path, resp."code", body,
                     resp.info."response-headers" + {"content-type": resp.info."body-content-type"});
                 cast<SalesforceRestClient>(rc).processApis(info.body);
@@ -1721,8 +1727,11 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
                 return;
             }
 
+            # the body and the request URI are masked, as the exception can be logged (qore#9192)
             throw "REST-PING-ERROR", sprintf("failed to retrieve Salesforce APIs: %y returned from %y; response "
-                "body: %y", resp.info."response-uri", resp.info."request-uri", body);
+                "body: %y", resp.info."response-uri", resp.info."request-uri".val()
+                    ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
+                http_get_masked_excerpt(body));
         }
 
         RestPingPollOperation::checkOtherStates();

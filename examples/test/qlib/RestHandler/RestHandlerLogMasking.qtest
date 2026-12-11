@@ -512,7 +512,9 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         }
         # full: the query values are logged; the keys that http_is_sensitive_key() names stay masked
         string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, {"request_query_log_masking": "full"});
-        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"SECRET-ARG-code\"", log);
+        # code (an OAuth code) is a sensitive name (qore#9192); state is not
+        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"<masked>\", "
+            "state: \"SECRET-ARG-state\"", log);
     }
 
     testRejectedAuthorization() {

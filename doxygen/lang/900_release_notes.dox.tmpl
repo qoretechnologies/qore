@@ -4125,6 +4125,11 @@
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
 
+    - the logs of the library modules (RestClient, WebSocketClient, HttpServer, the REST data providers, the
+      debugger modules and others) mask the bodies, messages and URLs that they log with
+      @ref HttpServer::http_mask_value() "http_mask_value()" and @ref HttpServer::http_mask_url() "http_mask_url()",
+      or log only their size or type (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
       character sequence (<a href="https://github.com/qoretechnologies/qore/issues/8952">issue 8952</a>)

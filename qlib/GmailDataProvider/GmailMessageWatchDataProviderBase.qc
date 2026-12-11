@@ -385,8 +385,11 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
             if (page_token.val()) {
                 this_uri += "&pageToken=" + encode_url(page_token);
             }
-            LoggerWrapper::debug("Gmail polling using URI: %y epoch: %y poll_interval: %ds", this_uri, poll_epoch,
-                poll_secs);
+            # the URI holds the query and the page token (qore#9192)
+            if (LoggerWrapper::isDebugEnabled()) {
+                LoggerWrapper::debug("Gmail polling using URI: %y epoch: %y poll_interval: %ds",
+                    http_mask_url(this_uri), poll_epoch, poll_secs);
+            }
             hash<auto> res = rest.restGet(this_uri).body;
             ++pages;
             if (res.messages) {
@@ -537,7 +540,7 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                     msg.attachments += getAttachment(att, part.headers);
                 } catch (hash<ExceptionInfo> att_ex) {
                     LoggerWrapper::warn("Gmail: failed to retrieve attachment %y for message %y: %s",
-                        aid, msg.id, get_exception_string(att_ex));
+                        aid, msg.id, http_get_masked_exception_string(att_ex));
                 }
             }
         }
@@ -600,7 +603,8 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 LoggerWrapper::info("Gmail: applied superseded action %y to message %y", action, item.id);
             } catch (hash<ExceptionInfo> ex) {
                 LoggerWrapper::warn("Gmail: could not apply superseded action %y to message %y: %s; the message "
-                    "is left in place and will not be raised again", action, item.id, get_exception_string(ex));
+                    "is left in place and will not be raised again", action, item.id,
+                    http_get_masked_exception_string(ex));
             }
         }
     }
@@ -614,14 +618,14 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
                 return retrieve_attachments ? addAttachments(msg) : msg;
             }
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Gmail error retrieving example message: %s", get_exception_string(ex));
+            LoggerWrapper::error("Gmail error retrieving example message: %s", http_get_masked_exception_string(ex));
         }
     }
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        LoggerWrapper::error("Gmail error retrieving emails: %s; polling again in %ds", get_exception_string(ex),
-            poll_secs);
+        LoggerWrapper::error("Gmail error retrieving emails: %s; polling again in %ds",
+            http_get_masked_exception_string(ex), poll_secs);
     }
 
     #! Logs an informational message about a polling cycle

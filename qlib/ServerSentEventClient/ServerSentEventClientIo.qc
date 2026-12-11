@@ -913,7 +913,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                     reader.cancel();
                     return;
                 }
-                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err, ex.desc)) {
+                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err,
+                        http_mask_data(ex.desc))) {
                     reader.cancel();
                     return;
                 }
@@ -1123,7 +1124,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
             validateIncomingEvent(evt);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Error processing SSE event: %s", get_exception_string(ex));
+            logError("Error processing SSE event: %s", http_get_masked_exception_string(ex));
             return;
         }
 
@@ -1184,7 +1185,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         try {
             reader = openStreamInRun(state, True);
         } catch (hash<ExceptionInfo> ex) {
-            logInfo("SSE reconnect failed: %s: %s", ex.err, ex.desc);
+            logInfo("SSE reconnect failed: %s: %s", ex.err, http_mask_data(ex.desc));
             # the run is closing: the thread terminates
             AutoLock al(m);
             return state.stop ? NOTHING : {};

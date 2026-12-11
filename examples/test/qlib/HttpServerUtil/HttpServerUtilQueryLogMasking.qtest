@@ -158,10 +158,11 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
             "Authorization": "<masked>",
         }, http_mask_value(hdr, HttpQueryLogMasking::MaskAll));
         # the query of a request target is not masked, but the other masking applies: URL-bearing headers keep
-        # every query value masked, and sensitive keys are masked
+        # every query value masked, sensitive keys are masked, and so is the value of a sensitive name in the text
+        # of a string, which the target is too (qore#9192)
         assertEq({
             "method": "GET",
-            "path": "cb?code=c1&page=2&tenant_ref=t1",
+            "path": "cb?code=<masked>&page=2&tenant_ref=t1",
             "Location": "https://x.invalid/a?page=<masked>",
             "Authorization": "<masked>",
         }, http_mask_value(hdr, HttpQueryLogMasking::Full));
@@ -239,8 +240,10 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
             "empty": "",
             "nested": "<masked>",
         }, http_mask_query_args(args, HttpQueryLogMasking::MaskAll));
-        assertEq(args + {"nested": {"token": "<masked>", "cursor": "x1"}},
-            http_mask_query_args(args, HttpQueryLogMasking::Full));
+        # with Full, the keys that http_is_sensitive_key() names are masked (qore#9192: code, sig, key and
+        # X-Amz-Signature are among them)
+        assertEq(args + {"code": "<masked>", "sig": "<masked>", "key": "<masked>", "X-Amz-Signature": "<masked>",
+            "nested": {"token": "<masked>", "cursor": "x1"}}, http_mask_query_args(args, HttpQueryLogMasking::Full));
         assertEq("<masked>", http_mask_query_args(args, HttpQueryLogMasking::NameMasked, "page").page);
         # a value that is not a hash is masked as with http_mask_value()
         assertEq(({"token": "<masked>"},), http_mask_query_args(({"token": "t"},)));
@@ -254,8 +257,11 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
             {"code": "c", "page": "2"}));
         assertEq("{code: \"<masked>\", page: \"<masked>\"}", h.getMaskedArgsLogString(
             {"query_log_mask": {"mode": "name-masked", "names": "page"}}, {"code": "c", "page": "2"}));
-        assertEq("{code: \"c\", page: \"2\"}", h.getMaskedArgsLogString(
+        # with Full, only the keys that http_is_sensitive_key() names are masked, such as code (qore#9192)
+        assertEq("{code: \"<masked>\", page: \"2\"}", h.getMaskedArgsLogString(
             {"query_log_mask": {"mode": "full"}}, {"code": "c", "page": "2"}));
+        assertEq("{state: \"s\", page: \"2\"}", h.getMaskedArgsLogString(
+            {"query_log_mask": {"mode": "full"}}, {"state": "s", "page": "2"}));
         # a masking that cannot be read masks every value
         assertEq("{code: \"<masked>\", page: \"<masked>\"}", h.getMaskedArgsLogString(
             {"query_log_mask": {"mode": "invalid"}}, {"code": "c", "page": "2"}));

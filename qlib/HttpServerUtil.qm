@@ -359,7 +359,7 @@ list<string> types = http_split_list(accept);
     |!Mode|!Value|!Query values masked
     |@ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked"|\c "name-masked"|the values of parameters with a sensitive name (the default)
     |@ref HttpServer::HttpQueryLogMasking::MaskAll "MaskAll"|\c "mask-all"|every value; for deployments whose logs must not hold any query value
-    |@ref HttpServer::HttpQueryLogMasking::Full "Full"|\c "full"|none; for debugging only, as credentials are logged
+    |@ref HttpServer::HttpQueryLogMasking::Full "Full"|\c "full"|only the values of parameters whose names @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes as sensitive (as the server masks every log message by default; a mask function set with @ref HttpServer::HttpServer::setMaskCode() "setMaskCode()" replaces it); for debugging only, as other credentials (such as \c state) are logged
 
     With @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked", a parameter name is sensitive, without regard
     to case, if it is one of @ref HttpServer::HttpSensitiveQueryParamNames "HttpSensitiveQueryParamNames"
@@ -402,6 +402,32 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
 
 
     @section httputil1_7 HttpServerUtil 1.7
+    - the masking of logged data fails closed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>):
+      @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" also takes plurals, names that contain a
+      credential stem (such as \c SecretAccessKey, \c clientSecretValue, \c client_assertion, \c pass_phrase,
+      \c privkey, \c totp_seed, \c connstr, \c dsn and \c SAMLResponse), session IDs, signatures, OAuth codes and
+      keys as sensitive;
+      @ref HttpServer::http_mask_data() "http_mask_data()" masks the names of http_is_sensitive_key() up to the end
+      of the line (a value in matching quotes, or after \c ";" in braces, with doubled quotes or \c "}}" as escapes,
+      alone) and, whatever the name, the credentials of authorization schemes (whose names it compares without
+      regard to case), PEM private keys, multipart values, datasource passwords, name/value pairs (also with the
+      value before the name) and the user information and parameter values of every URL; and
+      @ref HttpServer::http_mask_value() "http_mask_value()" masks the value of a pair with a sensitive name;
+      @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" masks the path
+      parameters of a request target, such as \c ";jsessionid=...", by their names too; with the query log masking
+      mode @ref HttpServer::HttpQueryLogMasking::Full "Full", the values of parameters whose names
+      http_is_sensitive_key() takes as sensitive (such as \c code and \c X-Amz-Signature) are masked in the logs of
+      the server, as the server masks every log message by default (a mask function set with
+      @ref HttpServer::HttpServer::setMaskCode() "HttpServer::setMaskCode()" replaces it)
+    - added @ref HttpServer::http_get_value_summary() "http_get_value_summary()", which describes a value for a log
+      without its data (a hash key in the shape of a credential is given only by its size),
+      @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()", which gives a masked excerpt of a value
+      of any size in a time that does not depend on its size (the library modules log the data of their peers with
+      it),
+      @ref HttpServer::http_is_loggable_text_body() "http_is_loggable_text_body()" and
+      @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - added @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams()
       "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
       names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
@@ -2015,7 +2041,13 @@ public enum HttpQueryLogMasking : string {
     #! query value
     MaskAll = "mask-all",
 
-    #! No query value is masked; for debugging only, as the credentials that a request target carries are logged
+    #! No query value is masked by the mode; for debugging only, as credentials of the request target are logged
+    /** The server masks every log message, and the \c masked_path key of the request context, with its mask of log
+        messages: by default @ref http_mask_data() (a mask function set with
+        @ref HttpServer::HttpServer::setMaskCode() "setMaskCode()" replaces it), which masks the values of parameters
+        whose names @ref http_is_sensitive_key() takes as sensitive (such as \c code, \c sig, \c key and
+        \c X-Amz-Signature); the values of other names (such as \c state) are logged
+    */
     Full = "full",
 }
 
@@ -2364,14 +2396,24 @@ string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMaski
             start = fragment;
         }
     }
-    if (start == -1) {
-        return path;
-    }
     bool mask_all = mode == HttpQueryLogMasking::MaskAll;
+    # the path parameters (";name=value" in a segment of the path, such as ";jsessionid=..."), are masked as the
+    # query parameters are (qore#9192)
+    int path_end = start == -1 ? work.size() : start;
+    *binary head;
+    {
+        int semi = work.find(";");
+        if (semi != -1 && semi < path_end) {
+            head = http_mask_path_params(work.substr(0, path_end), enc, mask_all, names);
+        }
+    }
+    if (start == -1) {
+        return head ? binary_to_string(head, enc) : path;
+    }
 
     int end = work.size();
     # the result is built as bytes, so that no piece is converted from the encoding of the working copy
-    binary rv = binary(work.substr(0, start + 1));
+    binary rv = head ? head + binary(work.substr(start, 1)) : binary(work.substr(0, start + 1));
     int pos = start + 1;
     # the next position of each separator, found again only when it has been passed, so that the target is scanned
     # once for each of them
@@ -2433,6 +2475,40 @@ string sub mask_sensitive_url_query_values_intern(string path, HttpQueryLogMaski
         pos = separator + 1;
     }
     return binary_to_string(rv, enc);
+}
+
+# masks the values of the path parameters of a path (as ";jsessionid=..."), given as bytes taken as ISO-8859-1, by
+# their names, as mask_sensitive_url_query_values() masks query parameters; returns the path as bytes
+binary sub http_mask_path_params(string path, string enc, bool mask_all, *hash<string, bool> names) {
+    # a parameter ends at the next ";" or at the end of its segment
+    return binary(regex_subst(path, ";([^;/=]*+)(=?)([^;/]*+)", string sub (hash<RegexMatchInfo> m) {
+        *string name = m.groups[0];
+        bool has_value = m.groups[1].val() && m.groups[2].val();
+        if (!m.groups[1].val()) {
+            # a parameter without a value; with MaskAll, the parameter can be a value without a name
+            return (mask_all && name.val()) ? ";<masked>" : m.match;
+        }
+        if (!has_value) {
+            # an empty value
+            return m.match;
+        }
+        bool sensitive = mask_all;
+        if (!sensitive) {
+            string cmp_name = force_encoding(name ?? "", enc);
+            try {
+                cmp_name = decode_url(cmp_name);
+            } catch () {
+                # masking remains best-effort without changing request state
+            }
+            try {
+                sensitive = http_is_sensitive_query_param_intern(cmp_name, names);
+            } catch () {
+                # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                sensitive = True;
+            }
+        }
+        return sensitive ? ";" + name + "=<masked>" : m.match;
+    }, RE_Global));
 }
 
 # the labels of the canonical names of the usual encodings, as http_get_charset_label() computes them
@@ -2697,29 +2773,195 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
 
     @param msg a log message with potentially sensitive data; expected to be a string of serialized data
 
-    @return a string with sensitive data removed: the value of every key whose name ends in one of the names in
-    @ref http_is_sensitive_key() followed by a colon, an equals sign or \c ">" is replaced by \c "<masked>...", on every
-    line of the string, as is the password of a URL.  A value in matching quotes is replaced alone, so that the
-    values after it remain readable; any other value is replaced up to the end of its line, because its end is not
-    known.  The time taken is linear in the size of the string.
+    @return a string with sensitive data removed; the masking fails closed, so that text that can carry a credential
+    is masked, also when it is not one:
+    - the value of every key for which @ref http_is_sensitive_key() returns @ref True "True", followed by a colon,
+      an equals sign or \c ">", is replaced by \c "<masked>...", on every line of the string, up to the end of its
+      line, as the end of a value without quotes is not known: it can hold any character, such as a space,
+      \c "&", \c ",", \c ";", a bracket or a quote; only a value in quotes with its matching closing quote (also
+      with escapes, and in serialized text with escaped quotes) is replaced alone, so that the values after it
+      remain readable, when the rest of its line is only closing brackets, the end of a start tag, or a separator
+      and another name (\c <tt>"password": "...", "user": "u"</tt> or an attribute after white space); a value that
+      is \c "<masked>" alone is kept, a value that only starts with it is replaced whole
+    - a query, path or connection string parameter after \c "?", \c "&" or \c ";" with a sensitive name ends at
+      the next \c "&", \c "#" or \c ";" or at the end of its line; a value in braces or quotes
+      (\c <tt>PWD={...}</tt>, \c <tt>Password="..."</tt>, with \c "}}" or a doubled quote as an escape) ends at
+      its matching closing character, else at the end of its line
+    - the value of a pair whose name is sensitive is replaced too: the \c value attribute (before or after the name,
+      up to its closing quote, also on another line) and the text up to the end tag (also on other lines) of an XML
+      or HTML element with a sensitive \c name or \c key attribute (\c <tt>name="password" value="..."</tt>), the
+      value after a \c name or \c key in serialized data (\c <tt>{"name": "password", "value": "..."}</tt>) or
+      right before it (\c <tt>{"value": "...", "name": "password"}</tt>; a value that is not next to the name is
+      found only by @ref http_mask_value(), which checks the whole hash), and the second element of a list that
+      starts with a sensitive name (\c <tt>["password", "..."]</tt>)
+    - the credential of an authorization scheme anywhere in the text, without regard to case (\c Basic, \c Bearer,
+      \c Negotiate, \c NTLM, \c DPoP, \c SSWS, \c Token, \c ApiKey, \c SharedKey, \c SharedAccessSignature and
+      others), and the parameters of a scheme that has them (\c Digest, \c Hawk, \c OAuth, \c AWS4-HMAC-SHA256 and
+      others) up to the end of the line; a scheme name in text, as in \c "the token expired", masks the word after it
+    - the key of a PEM private key block (<tt>-----BEGIN ... PRIVATE KEY-----</tt>) up to its end line
+    - the value of each part of a \c multipart/form-data text, from the empty line after its
+      \c Content-Disposition header up to the next boundary line, as the name of the part does not tell whether it
+      holds a credential
+    - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
+    - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
+      parameter value of a URL with a scheme, as with @ref http_mask_url()
 
-    A string with invalid UTF-8 cannot be processed and is replaced by a message giving its size.
+    Known over-masking: a value without quotes masks the rest of its line, so a log message with one line, such as a
+    serialized body of some MB, is masked from the first sensitive name to its end; a name followed by \c ">" in
+    XML (\c <tt><password>...</password></tt>) masks the rest of its line too, and so does a quoted value followed
+    by other text, as in a list of objects on one line (\c <tt>[{"password": "..."}, {"id": 1}]</tt>).  Not masked:
+    a value in quotes over more than one line after a sensitive name and \c "=" or \c ":" (its lines after the
+    first), an array or object over more than one line as the value of a sensitive name (its lines after the first,
+    as in \c <tt>{"api_keys": [</tt> followed by one key per line), and a YAML block scalar
+    (\c <tt>password: |</tt>).
 
-    @note this algorithm works on text, so it can have false positives and it can miss sensitive data, such as a value
-    continuing on further lines; when the data is available before serialization, use @ref http_mask_value()
+    The time taken is linear in the size of the string.  A string with invalid UTF-8, or one that the regular
+    expression engine cannot process, is replaced by a message giving its size.
 
-    @since HttpServerUtil 1.6 masks all lines and all values on a line, the same names as @ref http_is_sensitive_key()
-    and URL passwords; before, it masked only the first \c pass or \c password
+    @note this algorithm works on text, so it can have false positives, and it can miss sensitive data that has none
+    of the forms above; when the data is available before serialization, use @ref http_mask_value(); a value that
+    is only data, such as the arguments of a tool call or the body of a request to a service, is best logged as
+    metadata with @ref http_get_value_summary()
+
+    @since HttpServerUtil 1.6 masks all lines and all values on a line, the same names as @ref http_is_sensitive_key(),
+    URL user information and parameters, datasource passwords, authorization scheme credentials, private keys,
+    multipart values and name/value pairs; before, it masked only the first \c pass or \c password
 */
 public string sub http_mask_data(string msg) {
     # a string that is not valid in its encoding cannot be matched, so it cannot be masked; it is not given
     if (!msg.isEncodingValid()) {
         return sprintf("<masked: invalid string of %d bytes>", msg.size());
     }
-    # INVARIANT: keep the names in step with http_is_sensitive_key(), and consume a value only when its end is certain;
-    # a quantifier here must be possessive, because a value can be many megabytes long; a value already masked is kept,
-    # with what follows it
-    msg =~ s/((?:(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?|private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)\\*["']?\s*[=:>]+|pass(?:word)?\s)\s*+)(?!"?<masked>(?:\.\.\.)?(?:"|[,;&})\]\s]|$))(?:\\*"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"(?=\s*(?:[,;&})\]\n]|$))|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'(?=\s*(?:[,;&})\]\n]|$))|.*)/$1<masked>.../gi;
+    int size = msg.size();
+    try {
+        return http_mask_data_intern(msg);
+    } catch () {
+        # a string that cannot be masked, as when it exceeds a limit of the regular expression engine, is not given
+        return sprintf("<masked: string of %d bytes>", size);
+    }
+}
+
+# the value after a sensitive name in http_mask_data(): a value in quotes with its matching closing quote (also with
+# escapes, and in serialized text with escaped quotes) alone, when the rest of the line after it is only closing
+# brackets and the end of the line, the end of a start tag, or a separator and another name ("," and "user=", or
+# white space and an attribute); any other value to the end of its line, as its end is not known: a value without
+# quotes can hold any character, such as a space, "&", ",", ";", a bracket or a quote, and text after a quoted value
+# that is not another name can be part of it (qore#9192); a value that is "<masked>" alone is kept
+const HttpMaskDataValuePattern =
+    "(?!\\\\*[\"']?<masked>(?:\\.\\.\\.)?\\\\*[\"']?(?:[,;&})\\]\\r\\n]|$))(?:(?:\\\\\"(?:[^\"\\\\\\n]++|\\\\"
+    "\\\\)*+\\\\\"|\\\\*\"[^\"\\\\\\n]*+(?:\\\\.[^\"\\\\\\n]*+)*+\"|'[^'\\\\\\n]*+(?:\\\\.[^'\\\\\\n]*+)*+\\'"
+    ")(?=[ \\t]*+(?:[}\\])][ \\t]*+)*+(?:$|[\\r\\n]|/?>|[,;&]\\s*+\\\\*[\"']?[\\w.$@-]++\\\\*[\"']?[ \\t]*+[="
+    ":]|(?<=[ \\t])[\\w.$@-]++[ \\t]*+=[ \\t]*+\\\\*[\"']))|.*)";
+
+# the value of a parameter after "?", "&" or ";" in http_mask_data(); see http_mask_data_intern()
+const HttpMaskDataParamValuePattern =
+    "(?!<masked>(?:[&#;\\s]|$))(?:(?:\\{(?:[^}\\r\\n]++|\\}\\})*+\\}|\"(?:[^\"\\r\\n]++|\"\")*+\"|'(?:[^'\\r"
+    "\\n]++|'')*+')(?=[&#;\\s]|$)|[{\"'][^\\r\\n]*+|[^&#;\\r\\n]*+)";
+
+# the value of a pair before its name in http_mask_data(): a value in quotes with its matching closing quote, or a
+# value without quotes up to a separator; a value that is not followed by the name is skipped whole, so that the time
+# taken is linear
+const HttpMaskDataPairValuePattern =
+    "(?>\\\\\"(?:[^\"\\\\\\n]++|\\\\\\\\)*+\\\\\"|\"[^\"\\\\\\n]*+(?:\\\\.[^\"\\\\\\n]*+)*+\"|'[^'\\\\\\n"
+    "]*+(?:\\\\.[^'\\\\\\n]*+)*+'|[^\\s,;}\\]\"'\\\\]++)(*SKIP)";
+
+# the names before a separator in http_mask_data(); a name that is not followed by a separator is skipped whole, so
+# that the time taken is linear
+const HttpMaskDataNamePattern = "(?<![\\w.-])([\\w.-]++)(*SKIP)[ \\t]*+\\\\*[\"']?\\s*+[=:>]";
+
+# the names of pairs in http_mask_data(): the name or key attribute of an XML element, the name or key of serialized
+# data and the first element of a list
+const HttpMaskDataPairNamePattern = "(?:\\b(?:name|key|id|field|param|parameter|property)\\s*=\\s*\\\\*[\"']|\\b(?:name|key)\\\\*[\"']?\\s*[:=]\\s*\\\\*[\"']|\\[\\s*\\\\*[\"'])([^\"'\\\\<>\\[\\]{}\\r\\n]{1,128})\\\\*[\"']";
+
+# the most names in one regular expression in http_mask_data()
+const HttpMaskDataNameBatch = 64;
+
+# masks a message; see http_mask_data()
+string sub http_mask_data_intern(string msg) {
+    # INVARIANT: the time taken is linear in the size of the string: a quantifier is possessive or bounded, or a run
+    # that cannot match is skipped whole; the value shapes are masked whatever the names in the text
+
+    # PEM private keys: the key up to its end line, or up to the end of the string
+    msg =~ s/(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)(?!<masked>)[^-]*+(?:-(?!----END )[^-]*+)*+(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?/$1<masked>/g;
+    # the value of each part of a multipart text, from the empty line after its headers to the next boundary line;
+    # a line ends at a newline or at an escaped one ("\r\n" or "\n" in serialized text)
+    msg =~ s/(Content-Disposition:(?:[^\r\n\\]++|\\(?![rn]))*+(*SKIP)(?:(?:\r?\n|\\r\\n|\\n)(?!\r?\n|\\r\\n|\\n)(?:[^\r\n\\]++|\\(?![rn]))*+){0,16}+(?:\r?\n|\\r\\n|\\n)(?:\r?\n|\\r\\n|\\n))(?!<masked>)(?:[^\r\n\\]++|\\(?![rn])|(?:\r?\n|\\r\\n|\\n)(?!--))*+/$1<masked>/gi;
+
+    # the values of pairs with a sensitive name; before the values of sensitive names, as the name of a pair can be
+    # a value with a sensitive name itself, as in {"key": "api_key", ...}
+    {
+        hash<string, bool> names = {};
+        foreach *string name in (regex_extract(msg, HttpMaskDataPairNamePattern, RE_Global | RE_Caseless)) {
+            if (name && !exists names{name}) {
+                names{name} = http_is_sensitive_key(name);
+            }
+        }
+        # with many sensitive names, any name of a pair
+        string generic = "[^\"'\\\\<>\\[\\]{}\\r\\n]{1,128}";
+        # the value attribute of an XML element after its name, up to its matching closing quote (also on another
+        # line) or the end of the text; the rest of a start tag is scanned once: a start in it finds the same end
+        http_mask_data_names(\msg, names,
+            "(\\b(?:name|key|id|field|param|parameter|property)\\s*=\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'](?:[^<>v]++|\\Bv|v(?!alue\\s*+=\\s*+\\\\*[\"']))*+(*SKIP)\\bvalue\\s*+=\\s*+\\\\*([\"']))"
+            "(?!<masked>\\2)"
+            "(?:(?<=\")(?:[^\"\\\\]++|\\\\.)*+|(?<=')(?:[^'\\\\]++|\\\\.)*+)",
+            "$1<masked>", generic);
+        # the value attribute of an XML element before its name; a value not followed by the name is skipped whole
+        http_mask_data_names(\msg, names, "(\\bvalue\\s*=\\s*\\\\*([\"']))(?!<masked>\\2)"
+            "(?:(?<=\")(?:[^\"\\\\]++|\\\\.)*+|(?<=')(?:[^'\\\\]++|\\\\.)*+)(*SKIP)(?=\\\\*\\2[^<>]{0,512}?"
+            "\\b(?:name|key|id|field|param|parameter|property)\\s*=\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'])", "$1<masked>", generic);
+        # the text of an XML element that is not empty ("<x/>"), up to its end tag (also on another line) or the end of
+        # the text; the rest of a start tag is scanned once, as above
+        http_mask_data_names(\msg, names, "(\\b(?:name|key)\\s*=\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'][^<>]*+(*SKIP)>)(?<!\\/>)(?!<masked><\\/)(?:[^<]++|<(?!\\/))*+", "$1<masked>",
+            generic);
+        # the value after a name in serialized data
+        http_mask_data_names(\msg, names, "(\\b(?:name|key)\\\\*[\"']?\\s*[:=]\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"']\\s*,\\s*\\\\*[\"']?(?:value|val|data)\\\\*[\"']?\\s*[:=]\\s*)" + HttpMaskDataValuePattern,
+            "$1<masked>...", generic);
+        # the value before a name in serialized data
+        http_mask_data_names(\msg, names, "(\\b(?:value|val|data)\\\\*[\"']?\\s*[:=]\\s*)(?!\\\\*[\"']?<masked>)"
+            + HttpMaskDataPairValuePattern + "(?=\\s*,\\s*\\\\*[\"']?(?:name|key)\\\\*[\"']?\\s*[:=]\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'])", "$1<masked>...", generic);
+        # the second element of a list
+        http_mask_data_names(\msg, names, "(\\[\\s*\\\\*[\"'](?:", ")\\\\*[\"']\\s*,\\s*)"
+            + HttpMaskDataValuePattern,
+            "$1<masked>...", generic);
+    }
+
+    # the values of sensitive names: the names before a separator in the text are checked with
+    # http_is_sensitive_key(), so that the names masked here are those masked in hashes
+    {
+        hash<string, bool> names = {};
+        foreach *string name in (regex_extract(msg, HttpMaskDataNamePattern, RE_Global)) {
+            if (name && !exists names{name}) {
+                names{name} = http_is_sensitive_key(name);
+            }
+        }
+        # a parameter of a URL query, of a path or of a connection string (after "?", "&" or ";") ends at the next
+        # parameter or at the end of the line, so that the other parameters stay readable; a value can hold a space,
+        # as in a decoded query or a connection string; a value in braces or quotes (ODBC and ADO.NET connection
+        # strings, where "}}" and a doubled quote are escapes) ends at its matching closing character followed by the
+        # end of the parameter, else at the end of the line; a value already masked is kept
+        http_mask_data_names(\msg, names, "([?&;](?:", ")=)" + HttpMaskDataParamValuePattern, "$1<masked>",
+            "[\\w.-]++");
+        # any other value, after "=", ":" or ">", to the end of its line, unless it is in quotes
+        http_mask_data_names(\msg, names, "((?<![\\w.?&;-])(?<!<\\/)(?:",
+            ")[ \\t]*+\\\\*[\"']?\\s*+[=:>]++\\s*+)" + HttpMaskDataValuePattern, "$1<masked>...", "[\\w.-]++");
+    }
+    # a value after "pass" or "password" and white space, as in the PASS command of FTP
+    # (a name followed by a separator was masked above)
+    msg = regex_subst(msg, "(pass(?:word)?\\s\\s*+)(?![=:>])" + HttpMaskDataValuePattern, "$1<masked>...",
+        RE_Global | RE_Caseless);
+
+    # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
+    # without regard to case, as HTTP compares scheme names (RFC 9110 11.1)
+    msg =~ s/\b(basic|bearer|negotiate|ntlm|dpop|ssws|token|api-?key|sharedkey(?:lite)?|sharedaccesssignature
+        |googlelogin|sapisidhash)[ \t]++(?!<masked>(?:[\s"'<>,;\\]|$))[^\s"',;\\]++/$1 <masked>/gix;
+    msg =~ s/\b((?:digest|hawk|oauth|mutual|hoba)[ \t]++(?=[\w-]+\s*=)|aws4-hmac-sha256[ \t]++
+        |aws[ \t]++(?=[a-z0-9]{16,}:)|signature[ \t]++(?=keyid\s*=))(?!<masked>(?:[\r\n]|$))[^\r\n]++/$1<masked>/gix;
+
     # the password of a URL, masked up to the "@" also across a "/" and a ":", as a message can give a URL that
     # parse_url() refuses (a raw "/" or "?" in a password, which Qore 2 accepted; qore#8827), and masking more than
     # the password is harmless here; in two passes, so that the time taken is linear in the size of the string; it was
@@ -2731,7 +2973,42 @@ public string sub http_mask_data(string msg) {
     # 2: a URL whose user part has a quote (as "o'brien"): its user part and password run reach past the quote, which
     # only the last URL start before it can, so the scans of successive attempts do not overlap, and need no skip
     msg =~ s/(:\/\/[^\/\s:@"']*+["'][^\/\s:@]*+:)[^\s@"']++@/$1<masked>@/g;
+    # 3: user information without a password, which can be a token ("https://token@host/")
+    msg =~ s/(\/\/)[^\/?#\s<>"'@:\\]++(*SKIP)@/$1<masked>@/g;
+
+    # the password of a Qore datasource string (driver:user/password@db) up to its last "@", as Qore parses it; a URL
+    # ("scheme://") is not a datasource
+    msg =~ s/(?<![\w.+-])([A-Za-z][\w-]*+:(?!\/\/)[^\s\/:@"'(){}<>,;=\\]*+\/)[^\s"'\\@]*+(*SKIP)@(?:[^\s"'\\@]*+@)*+/$1<masked>@/g;
+
+    # every query, fragment and path parameter value of a URL with a scheme, keeping its name, as with
+    # http_mask_url(): a match starts at the first parameter of a URL, and each further match continues at the end of
+    # the one before it (\G), so that only the parameters of URLs are masked; a URL without a parameter is skipped
+    # whole ((*SKIP) after its run), so that a URL start inside the run is not scanned again: the time taken is linear
+    # (#9192)
+    msg =~ s/((?:\b[a-z][a-z0-9+.-]*+(*SKIP):(?:\\?\/){2}[^\s"'<>?#;]*+(*SKIP)[?#;]|\G[?&#;])
+        (?:[^=?&#;\s"'<>\\]*+=)?+)(?:<masked>|[^?&#;\s"'<>\\]*+)/$1<masked>/gix;
     return msg;
+}
+
+# masks the values of the sensitive names given in a message with a regular expression made from the prefix, the
+# names and the suffix, in batches; with more sensitive names than a few batches, the values of all names that match
+# the generic pattern are masked instead, so that the time taken stays linear in the size of the message; see
+# http_mask_data()
+nothing sub http_mask_data_names(reference<string> msg, hash<string, bool> names, string prefix, string suffix,
+        string replacement, string generic) {
+    list<string> sensitive = select keys names, names{$1};
+    if (!sensitive) {
+        return;
+    }
+    if (sensitive.size() > HttpMaskDataNameBatch * 4) {
+        msg = regex_subst(msg, prefix + generic + suffix, replacement, RE_Global | RE_Caseless);
+        return;
+    }
+    for (int i = 0; i < sensitive.size(); i += HttpMaskDataNameBatch) {
+        # the names are matched literally: they cannot contain a backslash, so they cannot contain "\E"
+        list<string> batch = map "\\Q" + $1 + "\\E", sensitive[i..(i + HttpMaskDataNameBatch - 1)];
+        msg = regex_subst(msg, prefix + batch.join("|") + suffix, replacement, RE_Global | RE_Caseless);
+    }
 }
 
 #! Returns the masked path of a request target: its query values masked, decoded and masked as a log message
@@ -2767,11 +3044,43 @@ public string sub http_mask_request_path(string target, *code mask_data) {
 }
 
 #! returns @ref True if the value of a key with the given name must not be logged
-/** Without regard to case, a key is sensitive if its name ends in \c pass, \c password, \c passwd, \c passphrase,
-    \c pwd, \c secret, \c token, \c apikey, \c api_key, \c api-key, \c authorization, \c cookie, \c credential,
-    \c credentials, \c privatekey, \c private_key, \c private-key, \c bearer, \c jwt, \c auth, \c sensitive or
-    \c sensitive_data, such as \c refresh_token, \c clientSecret and \c Set-Cookie.  Names like \c max_tokens,
-    \c token_type, \c passenger and \c author describe data and are not sensitive.
+/** The rule fails closed: a name that can name a credential is sensitive, and only names that describe other data
+    are excepted.  Without regard to case, a key is sensitive if:
+    - it contains \c secret, \c credential, \c cookie, \c authoriz, \c bearer, \c jwt, \c signature,
+      \c assertion, \c verifier, \c sensitive, \c saml or \c mnemonic, or one of \c password, \c passwd,
+      \c passphrase, \c passcode, \c api_key, \c private_key, \c priv_key, \c master_key, \c app_key,
+      \c access_key, \c signing_key, \c encryption_key, \c decryption_key, \c wrapping_key, \c session_id,
+      \c sess_id, \c session_key, \c session_token, \c access_token, \c refresh_token, \c id_token,
+      \c auth_token, \c api_token, \c bearer_token, \c client_token, \c personal_token, \c security_token,
+      \c otp_seed, \c totp_seed, \c hotp_seed, \c mfa_seed, \c wallet_seed, \c recovery_seed, \c seed_phrase,
+      \c conn_str, \c connection_string, \c database_url, \c db_url, \c jdbc_url or \c odbc_url with or without a
+      \c "-", \c "_", \c "." or space between their words, such as \c clientSecretValue, \c SecretAccessKey,
+      \c accessKey, \c x-api-key, \c client_assertion, \c code_verifier, \c jsessionid, \c Set-Cookie,
+      \c pass_phrase, \c privkey, \c connstr and \c SAMLResponse
+    - one of its words (split at \c "-", \c "_", \c ".", spaces and the case changes of camel case, with any final
+      \c "s" and digits removed) is \c pass, \c pwd, \c pw, \c token, \c auth, \c key, \c sig, \c otp, \c totp,
+      \c hotp, \c hmac, \c pin, \c cred, \c creds or \c dsn, and every word after it, if any, describes the form
+      of a value (such as \c value, \c data, \c id, \c b64, \c hex, \c header or \c param), such as \c tokens,
+      \c refresh_token, \c Ocp-Apim-Subscription-Key, \c private_key_id, \c sig, \c otp and \c db_pw; except:
+      - \c key after a word that names a key of data (\c public, \c primary, \c foreign, \c partition, \c sort,
+        \c object, \c cache, \c routing, \c row, \c range, \c lookup, \c group, \c index, \c unique, \c composite,
+        \c natural, \c surrogate, \c map, \c shard, \c cluster, \c dedup, \c message or \c record), such as
+        \c public_key or \c partition_key
+      - \c tokens after a word that names a count of tokens (such as \c max, \c total, \c prompt, \c completion,
+        \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num, such as \c max_tokens
+        and \c maxOutputTokens
+    - its last word is \c code and it is the only word or follows a word that names a kind of credential code
+      (such as \c auth, \c oauth, \c device, \c verification, \c recovery or \c otp), such as \c code and
+      \c auth_code; with the same words of the form of a value after it
+    - its last word ends in \c pass, \c pwd, \c token or \c auth, also with a final \c "s" or digits, such as
+      \c mytoken, \c oauth2 and \c dbpass, except a count of tokens as above
+
+    Names like \c max_tokens, \c token_type, \c passenger, \c author, \c public_key and \c status_code describe data
+    and are not sensitive.
+
+    Known over-masking: the name \c key alone is sensitive (it can name an API key), so the value of a key named
+    \c key is masked also when it names data, as \c "status" in \c <tt>{"key": "status", "value": 1}</tt>; and
+    \c pin, \c sig and \c auth are sensitive also where they name other data.
 
     Masking too much in a log message is harmless; a credential in a log file has to be treated as compromised.
 
@@ -2779,11 +3088,136 @@ public string sub http_mask_request_path(string target, *code mask_data) {
 
     @return @ref True if the value of the key must not be logged
 
+    @note this function does not throw exceptions for any value of \a key
+
     @since HttpServerUtil 1.6
 */
 public bool sub http_is_sensitive_key(string key) {
-    # INVARIANT: keep the names in step with http_mask_data()
-    return key =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?|private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)$/i;
+    try {
+        return http_is_sensitive_key_intern(key);
+    } catch () {
+        # a name that cannot be checked is taken as sensitive
+        return True;
+    }
+}
+
+# the words of a key name that name a credential, unless a word that does not describe the form of a value follows
+# them; see http_is_sensitive_key()
+const HttpSensitiveKeyWords = {
+    "pass": True, "pwd": True, "pw": True, "token": True, "auth": True, "key": True, "sig": True, "otp": True,
+    "totp": True, "hotp": True, "hmac": True, "pin": True, "cred": True, "creds": True, "dsn": True,
+};
+
+# the words after a sensitive word of a key name that describe the form of its value; see http_is_sensitive_key()
+const HttpSensitiveKeyValueWords = {
+    "value": True, "val": True, "data": True, "str": True, "string": True, "text": True, "b64": True,
+    "base64": True, "hex": True, "raw": True, "enc": True, "encoded": True, "encrypted": True, "header": True,
+    "hdr": True, "param": True, "parameter": True, "field": True, "id": True, "list": True, "plain": True,
+    "cleartext": True, "byte": True, "json": True, "input": True, "hash": True, "content": True, "secret": True,
+};
+
+# the words before "key" that name a key of data, not a credential; see http_is_sensitive_key()
+const HttpDataKeyWords = {
+    "public": True, "primary": True, "foreign": True, "partition": True, "sort": True, "object": True,
+    "cache": True, "routing": True, "row": True, "range": True, "lookup": True, "group": True, "index": True,
+    "unique": True, "composite": True, "natural": True, "surrogate": True, "map": True, "shard": True,
+    "cluster": True, "dedup": True, "message": True, "record": True,
+};
+
+# the words before "tokens" that name a count of tokens; see http_is_sensitive_key()
+const HttpTokenCountWords = {
+    "max": True, "min": True, "num": True, "total": True, "prompt": True, "completion": True, "input": True,
+    "output": True, "cached": True, "cache": True, "reasoning": True, "remaining": True, "used": True,
+    "audio": True, "text": True, "image": True, "thought": True, "candidate": True, "tool": True, "context": True,
+    "accepted": True, "rejected": True, "prediction": True,
+};
+
+# the words before "code" that name a kind of credential code; see http_is_sensitive_key()
+const HttpCredentialCodeWords = {
+    "auth": True, "authorization": True, "oauth": True, "device": True, "user": True, "verification": True,
+    "verify": True, "otp": True, "mfa": True, "totp": True, "recovery": True, "backup": True, "reset": True,
+    "security": True, "access": True, "confirmation": True, "confirm": True, "pairing": True, "activation": True,
+    "sms": True, "login": True, "signin": True, "invite": True, "invitation": True, "time": True, "magic": True,
+    "one": True, "pass": True, "secret": True, "grant": True, "pin": True,
+};
+
+# returns True if a key name is sensitive; see http_is_sensitive_key()
+bool sub http_is_sensitive_key_intern(string key) {
+    # the bytes of a name that is not valid text are taken as ISO-8859-1, in which each byte is a character
+    if (!key.isEncodingValid()) {
+        key = force_encoding(key, "ISO-8859-1");
+    }
+    # INVARIANT: keep the stems in step with the documentation of http_is_sensitive_key()
+    if (key =~ /pass[-_. ]?(?:word|wd|phrase|code)|secret|credential|cookie|authoriz|bearer|jwt|signature
+            |assertion|verifier|sensitive|saml|mnemonic
+            |(?:api|private|priv|master|app|access|signing|encryption|decryption|wrapping)[-_. ]?key
+            |sess(?:ion)?[-_. ]?(?:id|key|token)
+            |(?:access|refresh|id|auth|api|bearer|client|personal|security)[-_. ]?token
+            |(?:otp|totp|hotp|mfa|wallet|recovery)[-_. ]?seed|seed[-_. ]?phrase
+            |conn(?:ection)?[-_. ]?str(?:ing)?|(?:database|db|jdbc|odbc)[-_. ]?ur[il]/ix) {
+        return True;
+    }
+    # the words of the name, in lower case: a run of lower-case letters and digits with an optional capital first
+    # letter, or a run of capitals that does not start a capitalized word
+    list<string> words = map $1.lwr(), (regex_extract(key, "([A-Z]?[a-z0-9]+|[A-Z]+(?![a-z]))", RE_Global) ?? ());
+    int count = words.size();
+    if (!count) {
+        return False;
+    }
+    for (int i = 0; i < count; ++i) {
+        # a word is compared without its digits and a final "s" (as in "tokens" or "key2")
+        string word = http_sensitive_key_word(words[i]);
+        bool code;
+        if (!HttpSensitiveKeyWords{word}) {
+            if (word != "code" || (count > 1
+                    && (!i || !HttpCredentialCodeWords{http_sensitive_key_word(words[i - 1])}))) {
+                continue;
+            }
+            code = True;
+        }
+        # every word after it must describe the form of a value
+        bool value_form = True;
+        for (int j = i + 1; j < count; ++j) {
+            if (!HttpSensitiveKeyValueWords{http_sensitive_key_word(words[j])}) {
+                value_form = False;
+                break;
+            }
+        }
+        if (!value_form) {
+            continue;
+        }
+        if (!code && i) {
+            string prev = http_sensitive_key_word(words[i - 1]);
+            if (word == "key" && HttpDataKeyWords{prev}) {
+                continue;
+            }
+            if (word == "token" && (words[i] =~ /s$/ ? HttpTokenCountWords{prev} : (prev == "max" || prev == "min"
+                    || prev == "num"))) {
+                continue;
+            }
+        }
+        return True;
+    }
+    # the last word ends in a stem, as in "mytoken", "oauth2" or "dbpass"; a count of tokens is not sensitive
+    string last = words[count - 1];
+    if (last =~ /(?:pass|pwd|token|auth)s?[0-9]*$/) {
+        if (last =~ /tokens[0-9]*$/ && (count > 1 && HttpTokenCountWords{http_sensitive_key_word(words[count - 2])}
+                || last =~ /^(?:max|min|num|total|prompt|completion|input|output|cached|reasoning)tokens/)) {
+            return False;
+        }
+        return True;
+    }
+    return False;
+}
+
+# returns a word of a key name as it is compared: without its digits and a final "s"
+string sub http_sensitive_key_word(string word) {
+    # digits are removed only at the end, as in "key2" or "oauth2"
+    word =~ s/[0-9]+$//;
+    if (word.size() >= 3 && word =~ /s$/ && word !~ /ss$/) {
+        word = word.substr(0, -1);
+    }
+    return word;
 }
 
 #! returns a copy of a value that is safe to log
@@ -2816,6 +3250,11 @@ logger.debug("request args: %y", http_mask_value(args));
       is replaced by a message giving its size
     - binary values are replaced by a message giving their size, as the bytes of a credential are not hidden by being
       logged in hexadecimal
+    - the value of a pair with a sensitive name is \c "<masked>": the \c value, \c values, \c val, \c data or
+      \c content key of a hash with a \c name, \c key, \c field, \c param, \c parameter, \c property, \c header
+      or \c attribute key (without regard to case) whose string value is sensitive (as
+      <tt>{"name": "password", "value": "..."}</tt>), and the second element of a list of two elements whose first is
+      a sensitive name (as <tt>("password", "...")</tt>)
     - hashes and lists more than 32 levels deep are replaced by a message
 
     @param query_mode how the query values of a request target are masked (see @ref httpserverutil_query_log_masking)
@@ -2829,6 +3268,259 @@ logger.debug("request args: %y", http_mask_value(args));
 public auto sub http_mask_value(auto value, HttpQueryLogMasking query_mode = HttpQueryLogMasking::NameMasked,
         *softlist<string> query_names) {
     return http_mask_value_intern(value, 0, False, False, query_mode, http_query_param_cmp_names(query_names));
+}
+
+#! returns the string of an exception for a log, as with @ref Util::get_exception_string(), with its credentials masked
+/** The description and the argument of an exception, such as the response headers and body that an HTTP or REST
+    client gives in the argument of an error, are masked as with @ref http_mask_value() before the string is made
+
+    @par Example:
+    @code{.py}
+logger.error("%s", http_get_masked_exception_string(ex));
+    @endcode
+
+    @param ex the exception
+
+    @return the string of the exception with its credentials masked; if it cannot be made, a string with the error
+    code of the exception only
+
+    @note this function does not throw exceptions for any value of \a ex
+
+    @since HttpServerUtil 1.7
+*/
+public string sub http_get_masked_exception_string(hash<auto> ex) {
+    try {
+        return get_exception_string(http_mask_value(ex));
+    } catch () {
+        return sprintf("<masked exception: %s>", ex.err.typeCode() == NT_STRING ? http_mask_data(ex.err) : "unknown");
+    }
+}
+
+#! returns @ref True "True" if a message body with the given headers can be logged as text, masked
+/** The rule fails closed: only a body of a known text type without a content encoding is logged as text, after
+    masking; any other body, such as \c application/octet-stream, \c application/pdf, \c application/jwt, an image, a
+    compressed body or a body without a \c Content-Type, is logged by its size, type and encoding only, as its
+    bytes can hold credentials that text masking cannot find.
+
+    The text types, without regard to case and without parameters, are \c text/<em>any</em>, \c application/json,
+    \c application/xml, \c application/yaml and every \c application/<em>name</em>+json, \c +xml or \c +yaml type,
+    \c application/x-yaml, \c application/x-www-form-urlencoded, \c application/x-ndjson, \c application/ndjson,
+    \c application/jsonl, \c application/graphql, \c application/javascript, \c application/sql and
+    \c image/svg+xml.  A \c Content-Encoding of \c identity is no encoding.
+
+    @par Example:
+    @code{.py}
+bool b = http_is_loggable_text_body({"content-type": "application/json; charset=utf-8"}); # True
+    @endcode
+
+    @param hdr the headers of the message, with the \c Content-Type and \c Content-Encoding fields in any case
+
+    @return @ref True "True" if a body with the given headers can be logged as text, masked
+
+    @note this function does not throw exceptions for any value of \a hdr
+
+    @since HttpServerUtil 1.7
+*/
+public bool sub http_is_loggable_text_body(*hash<auto> hdr) {
+    try {
+        # the fields in lower case: a handler can give its response headers in any case
+        *hash<auto> fields = hdr.headers instanceof hash ? hdr.headers : hdr;
+        fields = map {$1.key.lwr(): $1.value}, fields.pairIterator(), $1.key.typeCode() == NT_STRING;
+        auto ce = fields."content-encoding";
+        if (ce.typeCode() == NT_LIST) {
+            ce = ce.join(",");
+        }
+        if (ce.val() && ce !~ /^\s*identity\s*$/i) {
+            return False;
+        }
+        auto ct = fields."content-type";
+        if (ct.typeCode() == NT_LIST) {
+            # more than one type cannot be trusted
+            if (ct.size() != 1) {
+                return False;
+            }
+            ct = ct[0];
+        }
+        if (ct.typeCode() != NT_STRING || !ct.isEncodingValid()) {
+            return False;
+        }
+        # the type without parameters
+        ct =~ s/;.*//s;
+        ct = trim(ct).lwr();
+        return ct =~ /^(?:text\/[a-z0-9.+-]+|application\/(?:[a-z0-9.-]+\+)?(?:json|xml|yaml)
+            |application\/(?:x-yaml|x-www-form-urlencoded|x-ndjson|ndjson|jsonl|graphql|javascript|sql)
+            |image\/svg\+xml)$/x;
+    } catch () {
+        return False;
+    }
+}
+
+#! returns a masked excerpt of a value of any size, for a log or an exception text
+/** The value is cut down to an excerpt of a size that does not depend on the size of the value: at most 20 elements
+    of each hash and list and at most 100 in all, and the first 1024 characters of each string and key name; binary
+    data of more than 100 bytes and an object are described; the excerpt is masked with @ref http_mask_value(), and
+    then each string of the result is cut to its first 100 characters, as with
+    @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()"; a string is masked before it is cut to
+    100 characters, so that a credential at the end of the excerpt is masked whole.  The time taken does not depend on
+    the size of the value, so that it can be used where a peer gives the value, such as the body of a message that
+    cannot be handled, also where it is not logged.
+
+    A hash that is a pair with a sensitive name (see @ref http_mask_value()) is found before it is cut, so its value
+    is masked also when the cut drops its name; the name keys are compared without regard to case.  This check fails
+    closed to bound its work: in a hash of more than 256 keys, or with a name of more than 256 characters, the value
+    keys (\c value, \c values, \c val, \c data and \c content) are masked.
+
+    @par Example:
+    @code{.py}
+logger.error("cannot handle message %y", http_get_masked_excerpt(buf));
+    @endcode
+
+    @param value the value
+
+    @return the masked excerpt of the value; if it cannot be made, the description of
+    @ref http_get_value_summary()
+
+    @note this function does not throw exceptions for any value of \a value
+
+    @since HttpServerUtil 1.7
+*/
+public auto sub http_get_masked_excerpt(auto value) {
+    try {
+        int budget = HttpExcerptMaxElements;
+        auto masked = http_mask_value(http_get_excerpt(value, \budget, HttpExcerptMaskSize,
+            LoggerUtil::MaxSummaryElements));
+        # the masked excerpt has at most HttpExcerptMaxElements elements, with the messages of omitted elements
+        budget = HttpExcerptMaxElements * 2;
+        return http_get_excerpt(masked, \budget, LoggerUtil::MaxSummaryLogStringSize, HttpExcerptMaxElements * 2);
+    } catch () {
+        return http_get_value_summary(value);
+    }
+}
+
+# the most elements of all hashes and lists in an excerpt; see http_get_masked_excerpt()
+const HttpExcerptMaxElements = 100;
+# the size of each string of an excerpt that is masked; see http_get_masked_excerpt()
+const HttpExcerptMaskSize = 1024;
+
+# returns an excerpt of a value: strings and key names cut to the given size, at most the given number of elements of
+# each hash and list and the budget in all; see http_get_masked_excerpt()
+auto sub http_get_excerpt(auto v, reference<int> budget, int max_string, int max_elements) {
+    switch (v.typeCode()) {
+        case NT_STRING:
+            return v.size() > max_string ? v.substr(0, max_string) + "..." : v;
+        case NT_BINARY:
+            return v.size() > LoggerUtil::MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", v.size()) : v;
+        case NT_OBJECT:
+            return sprintf("%s object", v.className());
+        case NT_HASH: {
+            hash<auto> rv = {};
+            int count = 0;
+            # a pair is found in the whole hash, before it is cut: the cut can drop its name
+            bool pair = http_is_sensitive_pair_quick(v);
+            foreach hash<auto> i in (v.pairIterator()) {
+                if (count == max_elements || budget <= 0) {
+                    rv."_info_" = sprintf("%d hash keys omitted", v.size() - count);
+                    break;
+                }
+                ++count;
+                --budget;
+                rv{http_get_excerpt(i.key, \budget, max_string, max_elements)}
+                    = (pair && http_is_pair_value_key(i.key))
+                    ? "<masked>"
+                    : http_get_excerpt(i.value, \budget, max_string, max_elements);
+            }
+            return rv;
+        }
+        case NT_LIST: {
+            list<auto> rv = ();
+            int count = 0;
+            foreach auto e in (v) {
+                if (count == max_elements || budget <= 0) {
+                    push rv, sprintf("remaining %d elements omitted", v.size() - count);
+                    break;
+                }
+                ++count;
+                --budget;
+                push rv, http_get_excerpt(e, \budget, max_string, max_elements);
+            }
+            return rv;
+        }
+    }
+    return v;
+}
+
+# returns True if a key name can be logged by http_get_value_summary(): a short identifier that has no shape of a
+# credential, as a credential can be the key of a map (an API key mapped to its account); see http_get_value_summary()
+bool sub http_is_loggable_key_name(string key) {
+    if (!key.isEncodingValid() || key !~ /^[A-Za-z_$@][A-Za-z0-9_.$@:-]{0,31}$/) {
+        return False;
+    }
+    # INVARIANT: keep in step with the documentation of http_get_value_summary()
+    # a run of 6 digits, a run of 16 letters, digits, "_" and "-" with a digit and a letter, the prefixes of API keys
+    # and tokens, a JWT
+    return key !~ /[0-9]{6}|(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{16})(?=[A-Za-z_-]*+[0-9])(?=[0-9_-]*+[A-Za-z])
+        |^(?:sk|rk)-|^(?:sk|pk|rk)_(?:live|test)_
+        |^(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|hf|npm|shp(?:at|ss|ca|pa)|whsec)_|^xox[abeoprs]-
+        |^(?:AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{8}|^AIza|^eyJ/x;
+}
+
+#! returns a description of a value that gives its shape and no data, for logs that need no data
+/** A value that is only data, such as the arguments of a tool call or the body of a request to a service, can hold a
+    credential in any form; such a value is logged without its data, so that no form is missed:
+    - a hash gives the number and the names of its keys; as a credential can be the key of a map (an API key mapped
+      to its account), a key name is given only if it is a short identifier without the shape of a credential: at
+      most 32 characters, a letter, \c "_", \c "$" or \c "@" followed by letters, digits, \c "_", \c "-", \c ".",
+      \c "$", \c "@" or \c ":", without a run of 6 digits or a run of 16 or more letters, digits, \c "_" and
+      \c "-" with a digit and a letter (as \c abcd1234-efgh5678), and
+      without the prefix of an API key or a token (such as \c "sk-", \c "ghp_", \c "xoxb-", \c "AKIA" or the
+      \c "eyJ" of a JWT); any other name is given as \c "<key of N bytes>"; at most 32 names are given
+    - a list gives the number of its elements
+    - a string and binary data give their size in bytes
+    - any other value gives its type alone, such as \c "int" or \c "date"
+    - no value gives \c "no value"
+
+    @par Example:
+    @code{.py}
+# "hash of 2 keys: (name, password)"
+string str = http_get_value_summary({"name": "x", "password": "y"});
+logger.debug("REST POST %y body: %s", http_mask_url(path), http_get_value_summary(body));
+    @endcode
+
+    @param value the value to describe
+
+    @return a description of the value that holds none of its data
+
+    @note this function does not throw exceptions for any value of \a value
+
+    @see @ref http_mask_value() to log data with its credentials masked
+
+    @since HttpServerUtil 1.7
+*/
+public string sub http_get_value_summary(auto value) {
+    switch (value.typeCode()) {
+        case NT_NOTHING:
+            return "no value";
+        case NT_HASH: {
+            int count = value.size();
+            list<string> names = ();
+            foreach string key in (keys value) {
+                if (names.size() == 32) {
+                    push names, "...";
+                    break;
+                }
+                push names, http_is_loggable_key_name(key) ? key : sprintf("<key of %d bytes>", key.size());
+            }
+            return sprintf("hash of %d key%s%s", count, count == 1 ? "" : "s",
+                count ? ": (" + names.join(", ") + ")" : "");
+        }
+        case NT_LIST:
+            return sprintf("list of %d element%s", value.size(), value.size() == 1 ? "" : "s");
+        case NT_STRING:
+            return sprintf("string of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
+        case NT_BINARY:
+            return sprintf("binary of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
+    }
+    return value.type();
 }
 
 #! returns a copy of a string with the credentials that URLs in it can carry masked
@@ -2889,6 +3581,50 @@ public string sub http_mask_url(string str) {
     return str;
 }
 
+# returns True if a hash names a value with a sensitive name, as {"name": "password", "value": "..."}; see
+# http_mask_value()
+bool sub http_is_sensitive_pair(hash<auto> h) {
+    foreach hash<auto> item in (h.pairIterator()) {
+        if (item.key =~ /^(?:name|key|field|param|parameter|property|header|attribute)$/i
+                && item.value.typeCode() == NT_STRING && http_is_sensitive_key(item.value)) {
+            return True;
+        }
+    }
+    return False;
+}
+
+# the most keys of a hash that http_is_sensitive_pair_quick() checks; see http_get_masked_excerpt()
+const HttpPairQuickMaxKeys = 256;
+
+# the most characters of a pair name that http_is_sensitive_pair_quick() checks
+const HttpPairQuickMaxName = 256;
+
+# returns True if a hash names a value with a sensitive name, as http_is_sensitive_pair(), with work bounded whatever
+# the size of the hash and of its values, failing closed: a hash with more than HttpPairQuickMaxKeys keys, and a name
+# longer than HttpPairQuickMaxName characters, are taken as sensitive pairs; see http_get_masked_excerpt()
+bool sub http_is_sensitive_pair_quick(hash<auto> h) {
+    if (h.size() > HttpPairQuickMaxKeys) {
+        return True;
+    }
+    foreach string key in (keys h) {
+        # the longest key of a pair name has 9 characters
+        if (key.size() > 9 || key !~ /^(?:name|key|field|param|parameter|property|header|attribute)$/i) {
+            continue;
+        }
+        auto name = h{key};
+        if (name.typeCode() == NT_STRING
+                && (name.size() > HttpPairQuickMaxName || http_is_sensitive_key(name))) {
+            return True;
+        }
+    }
+    return False;
+}
+
+# returns True if a key holds the value of a pair; see http_is_sensitive_pair()
+bool sub http_is_pair_value_key(string key) {
+    return key =~ /^(?:value|values|val|data|content)$/i;
+}
+
 # returns True if a key names a header whose value can hold a URL with credentials; see http_mask_value()
 bool sub http_is_url_key(string key) {
     return key =~ /^(?:location|content-location|refresh|link|referer|destination)$/i;
@@ -2927,9 +3663,12 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
                     query_mode = HttpQueryLogMasking::MaskAll;
                 }
             }
+            # a hash that names a value with a sensitive name, as {"name": "password", "value": "..."}, has the value
+            # masked too
+            bool pair = http_is_sensitive_pair(value);
             hash<auto!> rv = {};
             foreach hash<auto> item in (value.pairIterator()) {
-                rv{item.key} = http_is_sensitive_key(item.key)
+                rv{item.key} = (http_is_sensitive_key(item.key) || (pair && http_is_pair_value_key(item.key)))
                     ? "<masked>"
                     : http_mask_value_intern(item.value, depth + 1, http_is_url_key(item.key),
                         http_is_request_target_key(item.key), query_mode, query_names);
@@ -2939,6 +3678,11 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
         case NT_LIST: {
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
+            }
+            # a list of a sensitive name and its value, as ("password", "..."), has the value masked
+            if (value.size() == 2 && value[0].typeCode() == NT_STRING && http_is_sensitive_key(value[0])
+                    && exists value[1]) {
+                return (value[0], "<masked>");
             }
             return map http_mask_value_intern($1, depth + 1, url, target, query_mode, query_names), value;
         }

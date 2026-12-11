@@ -435,10 +435,11 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         string http_version = resp.http_version ?? HttpClientIoPollOperation::getHttpVersion(resp.protocol);
         string status_message = resp.status_message ?? "";
         hash<auto> hdrs = resp.headers;
-        if (logger && resp.redirects) {
+        # the URLs are masked only if they are logged (qore#9192)
+        if (logger && resp.redirects && logger.isDebugEnabled()) {
             foreach hash<HttpRedirectInfo> r in (resp.redirects) {
-                logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code, r.request_url,
-                    r.target_url);
+                logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code,
+                    http_mask_url(r.request_url), http_mask_url(r.target_url));
             }
         }
         hash<auto> info = {
@@ -584,9 +585,10 @@ public class HttpPingPollOperation inherits HttpClientIoPollOperation {
                 HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-ping",
                     http_opts, 0), HttpClientIoPollOperation::getRequestParts(base_url, path ?? "/")), logger) {
         self.err_code = err_code;
-        if (logger) {
+        # the path is masked only if it is logged (qore#9192)
+        if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("%s async ping start: method=%s path=%y url=%y",
-                log_prefix, self.method, self.path, get_masked_url(base_url)));
+                log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path, http_mask_url(base_url)));
         }
     }
 
@@ -639,9 +641,10 @@ public class HttpRequestPollOperation inherits HttpClientIoPollOperation {
                 HttpClientIoPollOperation::getRequestBody(method, body),
                 HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-request",
                     http_opts), HttpClientIoPollOperation::getRequestParts(base_url, path)), logger) {
-        if (logger) {
+        # the path is masked only if it is logged (qore#9192)
+        if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("HttpRequest async start: method=%s path=%y url=%y",
-                self.method, self.path, get_masked_url(base_url)));
+                self.method, self.path ? http_mask_url(self.path) : self.path, http_mask_url(base_url)));
         }
     }
 }

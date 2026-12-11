@@ -91,6 +91,9 @@ module DebugProgramControl {
     @ref DebugProgramControl::DebugProgramControl::describeDataBreakpointValue() "describeDataBreakpointValue()").
 
     @subsection dc_v0_1_3 v0.1.3
+    - the debug log gives the command of a received message and the size of a script read from stdin, not their
+      data, which has the values of the debugged program
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - data breakpoints, which pause the thread that changes a watched value, with conditions and hit conditions, and
       which all clients share (see @ref debugging_data_breakpoints and @ref dc_data_breakpoints;
       <a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>)
@@ -691,7 +694,8 @@ public namespace DebugProgramControl {
             debug("read stdin");
             # empty input is an empty script
             string script = stdin.read(-1, 0) ?? "";
-            debug("%s", script);
+            # only the size: the script can hold credentials (qore#9192)
+            debug("read a script of %d bytes from stdin", script.size());
             return script;
         }
 
@@ -893,7 +897,8 @@ public namespace DebugProgramControl {
 
         #! process message in debugging thread, if message is related to debugged thread then put it in particular queue
         public *hash<auto> processCommand(hash<auto> cx, hash<auto> receiveData) {
-            debug("processCommand: %y", receiveData);
+            # only the command: the data of a command has values of the debugged program (qore#9192)
+            debug("processCommand: cmd: %y", receiveData.cmd);
             hash<auto> sendData;
             auto result;
             try {
@@ -980,7 +985,8 @@ public namespace DebugProgramControl {
                                 }
                                 break;
                             case 'set':
-                                debug("set session: %y", receiveData.value);
+                                # only the type: the session data has values of the debugged program (qore#9192)
+                                debug("set session: %s", receiveData.value.type());
                                 # go through provided list and match current programs, no sophisticated matching algorithm
                                 result = hash();
                                 foreach string pgmName in (keys receiveData.value) {

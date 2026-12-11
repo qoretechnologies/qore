@@ -334,6 +334,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - DpqlActionSessionConnection (#8620): its checks run in child processes of its own binary started without
         #   an execution mode, as each case builds its own Program and connection state
         # - QdpDpql (#9039): its checks run qdp in child processes of its own binary started without an execution mode
+        # - QdpDebugMask (#9192): its checks run qdp in child processes of its own binary started without an execution
+        #   mode, as the checks are of what qdp writes to its console
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -430,6 +432,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/DataProvider/QdpListenNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpInfo.qtest",
                                  "examples/test/qlib/DataProvider/QdpDpql.qtest",
+                                 "examples/test/qlib/DataProvider/QdpDebugMask.qtest",
                                  "examples/test/qore/classes/File/FileForegroundTty.qtest",
                                  "examples/test/qore/parser/type-name-encoding.qtest",
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",

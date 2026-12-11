@@ -173,7 +173,8 @@ public class McpToolCallDataProvider inherits McpClientDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.name);
-        @debug("Calling tool %y with arguments: %y", req.name, req.arguments);
+        # only the names of the arguments: their values are data that can hold a credential (qore#9192)
+        debug("Calling tool %y with arguments: %s", http_mask_value(req.name), http_get_value_summary(req.arguments));
         hash<auto> result = mcp.callTool(req.name, req.arguments);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {

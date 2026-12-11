@@ -665,7 +665,7 @@ public class McpClient {
 
         mgr = createConnectionManager();
 
-        logDebug("McpClient created for URL: %s", get_masked_url(url));
+        logDebug("McpClient created for URL: %s", http_mask_url(url));
     }
 
     #! Destructor - closes the connection
@@ -1619,7 +1619,9 @@ public class McpClient {
         - onResourcesChanged: called when the server's resource list changes
         - onPromptsChanged: called when the server's prompt list changes
         - onLogMessage: called when the server sends a log message (receives: string level, *auto data, *string logger)
-        - onError: called when an error occurs (receives: string error_message)
+        - onError: called when an error occurs (receives: string error_message); the message is not masked, as the
+          callback can need its details: mask it before logging it (with \c http_mask_data() of the
+          \c HttpServerUtil module)
         - onConnected: called when SSE connection is established
         - onDisconnected: called when SSE connection is closed
 
@@ -1766,7 +1768,7 @@ public class McpClient {
             obs.registerObserver(observer);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("subscriptions/listen failed: %s: %s", ex.err, ex.desc);
+            logDebug("subscriptions/listen failed: %s: %s", ex.err, http_mask_data(ex.desc));
             return False;
         }
 
@@ -1838,7 +1840,7 @@ public class McpClient {
             obs.registerObserver(observer);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Listener start failed: %s: %s", ex.err, ex.desc);
+            logDebug("Listener start failed: %s: %s", ex.err, http_mask_data(ex.desc));
             return False;
         }
 
@@ -1896,8 +1898,9 @@ public class McpClient {
         try {
             msg = parse_json(data.data);
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Failed to parse SSE message (event %y, keys %y): %s: %s: %y", data.event,
-                keys data, ex.err, ex.desc, data.data);
+            # only the size of the data: it can hold a credential in any form (qore#9192)
+            logDebug("Failed to parse SSE message (event %y, keys %y): %s: %s: %s", data.event,
+                keys data, ex.err, http_mask_data(ex.desc), http_get_value_summary(data.data));
             invokeCallback("onError", (("Failed to parse SSE message: " + ex.desc),));
             return;
         }
@@ -2007,7 +2010,7 @@ public class McpClient {
                     },
                 };
                 string body = make_json(notif);
-                logDebug("Sending cancellation (async): %s", body);
+                logDebugMessage("Sending cancellation (async): %s", notif);
 
                 hash<auto> headers = {
                     "Content-Type": "application/json",
@@ -2029,7 +2032,7 @@ public class McpClient {
                 }
             } catch (hash<ExceptionInfo> ex) {
                 logDebug("Failed to submit cancellation for request %s: %s: %s",
-                    id, ex.err, ex.desc);
+                    id, ex.err, http_mask_data(ex.desc));
             }
         }
     }
@@ -2076,7 +2079,7 @@ public class McpClient {
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "MCP-STREAMABLE-UNSUPPORTED" && allow_legacy_fallback) {
                     logDebug("Streamable HTTP unsupported (%s); trying the HTTP+SSE transport",
-                        ex.desc);
+                        http_mask_data(ex.desc));
                     # A server that rejects the POST may be serving the deprecated HTTP+SSE
                     # transport of protocol 2024-11-05, where the endpoint to post to is
                     # announced on an event stream the client opens with GET.
@@ -2190,7 +2193,7 @@ public class McpClient {
             "params": req_params,
         };
         string body = make_json(request);
-        logDebug("Sending modern request: %s", body);
+        logDebugMessage("Sending modern request: %s", request);
 
         {
             inflight_lck.lock();
@@ -2288,7 +2291,7 @@ public class McpClient {
                     # a tool with invalid annotations is excluded by listTools(); if one is
                     # called anyway, send no Mcp-Param-* headers rather than malformed ones
                     logDebug("Not mirroring parameters of tool %y into headers: %s: %s",
-                        params.name, ex.err, ex.desc);
+                        params.name, ex.err, http_mask_data(ex.desc));
                 }
             }
         }
@@ -2403,7 +2406,7 @@ public class McpClient {
         try {
             listTools();
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Could not refresh tool schemas: %s: %s", ex.err, ex.desc);
+            logDebug("Could not refresh tool schemas: %s: %s", ex.err, http_mask_data(ex.desc));
         }
     }
 
@@ -2494,7 +2497,7 @@ public class McpClient {
         # request that omits it entirely, and every official SDK sends one
         request.params = params ?? {};
         string body = make_json(request);
-        logDebug("Sending HTTP+SSE request: %s", body);
+        logDebugMessage("Sending HTTP+SSE request: %s", request);
 
         hash<auto> headers = {
             "Content-Type": "application/json",
@@ -2554,7 +2557,7 @@ public class McpClient {
 
         string body = make_json(request);
 
-        logDebug("Sending request: %s", body);
+        logDebugMessage("Sending request: %s", request);
 
         # Track in-flight request for cancellation on close()
         {
@@ -2584,7 +2587,8 @@ public class McpClient {
         # Check for session ID in response headers
         if (resp.headers{McpSessionHeader.lwr()}) {
             session_id = resp.headers{McpSessionHeader.lwr()};
-            logDebug("Received session ID: %s", session_id);
+            # the session ID is not logged: it identifies the session to the server like a bearer token (qore#9192)
+            logDebug("Received session ID: <masked>");
         }
 
         if (resp.status_code < 200 || resp.status_code >= 300) {
@@ -2610,7 +2614,7 @@ public class McpClient {
         request.params = params ?? {};
 
         string body = make_json(request);
-        logDebug("Sending streamable request: %s", body);
+        logDebugMessage("Sending streamable request: %s", request);
 
         # Track in-flight request for cancellation on close()
         {
@@ -2641,13 +2645,15 @@ public class McpClient {
                     || ex.err == "HTTPCLIENT-REQUEST-ERROR") {
                 rethrow;
             }
-            throw "MCP-STREAMABLE-ERROR", sprintf("Streamable HTTP request failed: %s: %s", ex.err, ex.desc);
+            throw "MCP-STREAMABLE-ERROR", sprintf("Streamable HTTP request failed: %s: %s", ex.err,
+                http_mask_data(ex.desc));
         }
 
         # Check for session ID in response headers
         if (resp.headers{McpSessionHeader.lwr()}) {
             session_id = resp.headers{McpSessionHeader.lwr()};
-            logDebug("Received session ID: %s", session_id);
+            # the session ID is not logged: it identifies the session to the server like a bearer token (qore#9192)
+            logDebug("Received session ID: <masked>");
         }
 
         if ((resp.status_code / 100) != 2) {
@@ -2692,7 +2698,7 @@ public class McpClient {
             try {
                 msg = parse_json(evt.data);
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("Failed to parse SSE message: %s: %s", ex.err, ex.desc);
+                logDebug("Failed to parse SSE message: %s: %s", ex.err, http_mask_data(ex.desc));
                 invokeCallback("onError", (("Failed to parse SSE message: " + ex.desc),));
                 continue;
             }
@@ -2774,11 +2780,12 @@ public class McpClient {
         if (!sse_endpoint_wanted) {
             # this stream was not opened to establish the HTTP+SSE transport; the announcement
             # is informational and must not change the transport in use
+            # the endpoint carries the session ID in its query (qore#9192)
             logDebug("Ignoring an endpoint event on a stream that is not establishing the "
-                "HTTP+SSE transport: %y", path);
+                "HTTP+SSE transport: %y", http_mask_url(path));
             return;
         }
-        logDebug("HTTP+SSE transport: posting messages to %y", path);
+        logDebug("HTTP+SSE transport: posting messages to %y", http_mask_url(path));
         sse_post_endpoint = path;
         http_sse_transport = True;
         endpoint_cond.broadcast();
@@ -2850,7 +2857,9 @@ public class McpClient {
             auto result = cb(message.params ?? {});
             sendServerResponse(message.id, result.typeCode() == NT_HASH ? result : {});
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Callback %s threw handling %s: %s: %s", event, method, ex.err, ex.desc);
+            logDebug("Callback %s threw handling %s: %s: %s", event, method, ex.err, http_mask_data(ex.desc));
+            # the server that sent the request gets the error of its callback as it is: it is not logged here
+            # (sendServerResponse() logs only the metadata of the response)
             sendServerResponse(message.id, NOTHING, {
                 "code": MCP_Err_InternalError,
                 "message": sprintf("%s: %s", ex.err, ex.desc),
@@ -2870,7 +2879,7 @@ public class McpClient {
             response.result = result ?? {};
         }
         string body = make_json(response);
-        logDebug("Answering server request: %s", body);
+        logDebugMessage("Answering server request: %s", response);
 
         hash<auto> headers = {
             "Content-Type": "application/json",
@@ -2882,7 +2891,8 @@ public class McpClient {
         try {
             mgr.request(url, "POST", url_path, headers, body);
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Failed to answer server request %y: %s: %s", id, ex.err, ex.desc);
+            logDebug("Failed to answer server request %y: %s: %s", id, ex.err, http_mask_data(ex.desc));
+            # the callback gets the message unmasked, as documented for onError; only the log is masked
             invokeCallback("onError", (sprintf("failed to answer server request: %s", ex.desc),));
         }
     }
@@ -2904,7 +2914,7 @@ public class McpClient {
 
         string body = make_json(request);
 
-        logDebug("Sending notification: %s", body);
+        logDebugMessage("Sending notification: %s", request);
 
         # Build headers
         hash<auto> headers = {
@@ -2933,7 +2943,7 @@ public class McpClient {
             try {
                 call_function_args(cb, args);
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("Callback %s threw exception: %s: %s", event, ex.err, ex.desc);
+                logDebug("Callback %s threw exception: %s: %s", event, ex.err, http_mask_data(ex.desc));
             }
         }
     }
@@ -3006,6 +3016,65 @@ public class McpClient {
         return creator_proof
             ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
             : new HttpClientIo::HttpClientConnectionManager(mgr_opts);
+    }
+
+    #! Internal: Returns True if debug messages are logged
+    private bool isDebugEnabled() {
+        return logger ? logger.isDebugEnabled() : False;
+    }
+
+    #! Internal: Logs the metadata of a JSON-RPC message, only if debug messages are logged
+    /** The arguments, parameters and results of a message are data of the user or of the server, which can hold a
+        credential in any form, so only their shape is logged: the method, the ID, the name of a tool or prompt, the
+        masked URI of a resource, the names of the keys of the parameters and arguments, and the size of the message
+        (qore#9192)
+    */
+    private logDebugMessage(string fmt, auto msg) {
+        if (isDebugEnabled()) {
+            logDebug(fmt, getMessageSummary(msg));
+        }
+    }
+
+    #! Internal: Returns the metadata of a JSON-RPC message for the log: no value of its parameters or result
+    private static string getMessageSummary(auto msg) {
+        if (msg.typeCode() != NT_HASH) {
+            return http_get_value_summary(msg);
+        }
+        list<string> parts = ();
+        # the method and the ID are given by the caller or by the server, so they are masked too
+        if (msg.method.typeCode() == NT_STRING) {
+            push parts, sprintf("method: %y", http_mask_data(msg.method));
+        }
+        if (exists msg.id) {
+            push parts, sprintf("id: %y", msg.id.typeCode() == NT_STRING ? http_mask_data(msg.id) : msg.id);
+        }
+        auto params = msg.params;
+        if (params.typeCode() == NT_HASH) {
+            if (params.name.typeCode() == NT_STRING) {
+                push parts, sprintf("name: %y", http_mask_data(params.name));
+            }
+            if (params.uri.typeCode() == NT_STRING) {
+                push parts, sprintf("uri: %y", http_mask_url(params.uri));
+            }
+        }
+        if (exists params) {
+            push parts, "params: " + http_get_value_summary(params);
+        }
+        if (params.typeCode() == NT_HASH && exists params.arguments) {
+            push parts, "arguments: " + http_get_value_summary(params.arguments);
+        }
+        if (exists msg.result) {
+            push parts, "result: " + http_get_value_summary(msg.result);
+        }
+        if (msg.error.typeCode() == NT_HASH) {
+            push parts, sprintf("error code: %y", msg.error.code);
+        }
+        try {
+            push parts, sprintf("%d bytes", make_json(msg).size());
+        } catch () {
+            # a message that cannot be serialized is described without its size
+        }
+        return parts.join(", ");
     }
 
     #! Internal: Logs a debug message

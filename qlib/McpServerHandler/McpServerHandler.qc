@@ -1864,8 +1864,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             info("subscription stream %y closed",
                 cast<McpSubscriptionStream>(conn).getSubscriptionId());
         } else if (conn instanceof McpServerConnection) {
-            info("SSE connection closed for session %y",
-                cast<McpServerConnection>(conn).getSession());
+            # the legacy session ID is a bearer value: it is not logged (qore#9192)
+            info("SSE connection closed for a legacy session");
         }
     }
 
@@ -1981,8 +1981,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (inlist(ex.err, ProtocolErrorCodes)) {
                 rethrow;
             }
-            error("Error executing tool with params %y: %s", http_mask_value(params),
-                http_mask_data(get_exception_string(ex)));
+            # only the shape of the arguments: they are data that can hold a credential (qore#9192)
+            error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
+                http_get_value_summary(params.arguments), http_mask_data(get_exception_string(ex)));
             return {
                 "content": ({
                     "type": "text",
@@ -2136,8 +2137,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (ex.err == "MCP-CAPABILITY-ERROR" || ex.err == "MCP-REQUEST-STATE-ERROR") {
                 rethrow;
             }
-            error("Error getting prompt with params %y: %s", http_mask_value(params),
-                http_mask_data(get_exception_string(ex)));
+            # only the shape of the arguments: they are data that can hold a credential (qore#9192)
+            error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
+                http_get_value_summary(params.arguments), http_mask_data(get_exception_string(ex)));
             throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ex.err, ex.desc);
         }
     }
@@ -2402,7 +2404,10 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         try {
             return completionCompleteIntern(cx, params);
         } catch (hash<ExceptionInfo> ex) {
-            error("Error in completion/complete with params %y: %s", http_mask_value(params),
+            # only the shape of the value: it is data that can hold a credential (qore#9192)
+            *hash<auto> argument = params.argument.typeCode() == NT_HASH ? params.argument : NOTHING;
+            error("Error in completion/complete of argument %y with value %s: %s",
+                http_mask_value(argument.name), http_get_value_summary(argument.value),
                 http_mask_data(get_exception_string(ex)));
             return {
                 "completion": {
@@ -3490,7 +3495,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         {
             AutoWriteLock al(rwl);
             if (!smap{sessionId}.tasks{taskId}) {
-                throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %y", taskId, sessionId);
+                throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
+                    McpServerHandler::getSessionLogId(sessionId));
             }
             hash<McpTaskInfo> task = smap{sessionId}.tasks{taskId};
             task.status = status;
@@ -3510,7 +3516,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     private setTaskResult(string sessionId, string taskId, *hash<auto> result, *hash<auto> error) {
         *hash<McpTaskInfo> task = getTaskInfo(sessionId, taskId);
         if (!task) {
-            throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %y", taskId, sessionId);
+            throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
+                McpServerHandler::getSessionLogId(sessionId));
         }
 
         {
@@ -3520,7 +3527,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             {
                 AutoWriteLock al(rwl);
                 if (!smap{sessionId}.tasks{taskId}) {
-                    throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %y", taskId, sessionId);
+                    throw "MCP-TASK-ERROR", sprintf("Task %y not found in session %s", taskId,
+                        McpServerHandler::getSessionLogId(sessionId));
                 }
                 task = smap{sessionId}.tasks{taskId};
 
@@ -3565,11 +3573,12 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             setTaskResult(sessionId, taskId, result, error_info);
         } catch (hash<ExceptionInfo> ex) {
             if (!getTaskInfo(sessionId, taskId)) {
-                info("Task %y (session %y) was removed before its result could be stored "
-                    "(session torn down during execution); discarding result", taskId, sessionId);
+                info("Task %y (session %s) was removed before its result could be stored "
+                    "(session torn down during execution); discarding result", taskId,
+                    McpServerHandler::getSessionLogId(sessionId));
             } else {
-                error("Failed to store result for task %y (session %y): %s", taskId, sessionId,
-                    get_exception_string(ex));
+                error("Failed to store result for task %y (session %s): %s", taskId,
+                    McpServerHandler::getSessionLogId(sessionId), http_get_masked_exception_string(ex));
             }
         }
     }
@@ -4435,9 +4444,25 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         callCancelHandlers(cancel_keys, reason);
 
         if (cancelledTaskIds || syncCount) {
-            info("Session %y: cancelled %d task(s) and %d synchronous request(s): %s", sessionId,
-                cancelledTaskIds.size(), syncCount, reason);
+            info("Session %s: cancelled %d task(s) and %d synchronous request(s): %s",
+                McpServerHandler::getSessionLogId(sessionId), cancelledTaskIds.size(), syncCount, reason);
         }
+    }
+
+    #! Returns the form of a session ID in the log: a fingerprint, as the ID is a bearer value (qore#9192)
+    /** The server finds a session by its ID alone, so a logged ID would let anyone who reads the log use the session;
+        the fingerprint, the first 12 hexadecimal digits of the SHA-256 hash of the ID, tells the log lines of a
+        session apart without giving the ID
+
+        @param sid the session ID
+
+        @return \c "<session fingerprint XXXXXXXXXXXX>", or \c "<no session>" without an ID
+    */
+    static string getSessionLogId(*string sid) {
+        if (!sid.val()) {
+            return "<no session>";
+        }
+        return sprintf("<session fingerprint %s>", SHA256(sid).substr(0, 12));
     }
 
     #! Checks if the current tool call has been cancelled
@@ -4455,13 +4480,14 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         }
         # the JSON-RPC request ID (cx.id is the ID of the HTTP connection)
         if (!ctx.handler || !ctx.sid || !exists ctx.cx.jsonid) {
-            ctx.handler.info("isCallCancelled: missing context: handler=%y sid=%y cx.jsonid=%y",
-                exists ctx.handler, ctx.sid, ctx.cx.jsonid);
+            ctx.handler.info("isCallCancelled: missing context: handler=%y sid=%s cx.jsonid=%y",
+                exists ctx.handler, McpServerHandler::getSessionLogId(ctx.sid), ctx.cx.jsonid);
             return False;
         }
         bool rv = ctx.handler.isRequestCancelled(ctx.sid, ctx.cx.jsonid);
         if (rv) {
-            ctx.handler.info("isCallCancelled: request %y in session %y IS cancelled", ctx.cx.jsonid, ctx.sid);
+            ctx.handler.info("isCallCancelled: request %y in session %s IS cancelled", ctx.cx.jsonid,
+                McpServerHandler::getSessionLogId(ctx.sid));
         }
         return rv;
     }

@@ -27,6 +27,8 @@
 %requires(reexport) DataProvider
 %requires(reexport) ConnectionProvider
 %requires(reexport) McpClient
+# masks the request and response data in the log
+%requires HttpServerUtil >= 1.6
 
 %modern
 

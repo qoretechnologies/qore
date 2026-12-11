@@ -114,6 +114,10 @@ module RestSchemaValidator {
       external references of a schema document and the directory that their files are read from, and restores them
       from serialized data only if trusted code of the same process serialized and deserializes it (<a href="https://github.com/qoretechnologies/qore/issues/9182">issue
       9182</a>)
+    - a response body that cannot be serialized is given as a masked excerpt in the log and in the \c ACCEPT-ERROR
+      exception, and the request or response body and the response headers are masked (the body as an excerpt) in
+      the \c DESERIALIZATION-ERROR exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
     - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
@@ -4772,9 +4776,12 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 }
                 *hash<auto> dh = DataDeserializationSupport{ct};
                 if (!dh) {
+                    # the body is masked: the exception text is logged, and a request body can hold a credential,
+                    # such as the password of a login form (qore#9192)
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize request body; content-type is: %y; "
-                        "types supported: %y; response body: %y", ct,
-                        (keys DataDeserializationSupport) + (MimeTypeMultipartFormData,), http_body);
+                        "types supported: %y; request body: %y", ct,
+                        (keys DataDeserializationSupport) + (MimeTypeMultipartFormData,),
+                        http_get_masked_excerpt(http_body));
                 }
 
                 # Convert body to binary for non-text content types (e.g. CBOR)
@@ -4842,10 +4849,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     if (!DataSerializationSupport{base_ct}) {
                         log(LoggerLevel::ERROR, "error serializing response with unsupported "
                             "Content-Type %y required by the REST handler response: failed with response body: %Y",
-                            ct, response_body);
+                            ct, http_get_masked_excerpt(response_body));
                         throw "ACCEPT-ERROR", sprintf("cannot serialize response; you claim to accept only: %y; "
                             "types supported: %y (required by REST response handler); discarding response: %y",
-                            content_types, keys DataSerializationSupport, response_body),
+                            content_types, keys DataSerializationSupport, http_get_masked_excerpt(response_body)),
                             {"types": ctl};
                     }
                 } else {
@@ -4857,7 +4864,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 if (!ctl) {
                     throw "ACCEPT-ERROR", sprintf("cannot serialize response; you claim to accept only: %y; types "
                         "supported: %y; discarding response: %y", content_types, keys DataSerializationSupport,
-                        response_body), {"types": keys DataSerializationSupport};
+                        http_get_masked_excerpt(response_body)), {"types": keys DataSerializationSupport};
                 }
                 bool ok;
                 hash<ExceptionInfo> ex;
@@ -4915,8 +4922,11 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     ? http_get_field(hdr, "content-type")[0]
                     : http_get_field(hdr, "content-type")) ?? "";
                 if (!raw_ct.val()) {
+                    # the body and the headers are masked: the exception text is logged, and they can hold
+                    # credentials, such as the session cookie of a Set-Cookie header (qore#9192)
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize response body without a content-type; "
-                        "response body: %y; headers: %y", response_body, hdr);
+                        "response body: %y; headers: %y", http_get_masked_excerpt(response_body),
+                        http_mask_value(hdr));
                 }
                 *string ct = mime_get_base_type(raw_ct);
                 *hash<auto> dh = ct ? DataDeserializationSupport{ct} : NOTHING;
@@ -4927,9 +4937,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     dh = DataDeserializationSupport{MimeTypeOctetStream};
                 }
                 if (!dh) {
+                    # the body is masked: the exception text is logged (qore#9192)
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize response body; content-type is: %y; "
                         "types supported: %y; response body: %y", http_get_field(hdr, "content-type"),
-                        keys DataDeserializationSupport, response_body);
+                        keys DataDeserializationSupport, http_get_masked_excerpt(response_body));
                 }
 
                 # Convert the body to binary for non-text content types (e.g. CBOR, octet-stream); binary formats

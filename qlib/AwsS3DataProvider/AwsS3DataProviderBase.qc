@@ -355,7 +355,9 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             *hash<auto> query) {
         string path = getRequestPath(bucket, key, query);
         checkAddressing(bucket);
-        debug("S3 poll %s %y", method, path);
+        if (isDebugEnabled()) {
+            debug("S3 poll %s %y", method, http_mask_url(path));
+        }
         return new AwsS3PollOperation(rest, method, path, bucket, key);
     }
 
@@ -381,7 +383,9 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         int retries = 0;
         while (True) {
             try {
-                debug("S3 %s %y", method, path);
+                if (isDebugEnabled()) {
+                    debug("S3 %s %y", method, http_mask_url(path));
+                }
                 # NOTE: "restDoRequestAssumingXml()", not "restDoRequest()".  S3 answers
                 # CreateMultipartUpload and CompleteMultipartUpload with XML and no Content-Type header at
                 # all, which the REST client refuses to deserialize; S3 only ever returns XML in that

@@ -268,6 +268,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed and tenant
       callers that do not own the connection (trusted library code is allowed;
       <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+    - the logged response bodies of a failed OAuth2 token request and of the authentication errors of a connection
+      ping, and the logged schema location of a connection ping, are masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -5809,10 +5812,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers are logged with their credentials redacted
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            maskDiagnosticUrl(real_url ?? url), $1.err, $1.desc,
+            maskDiagnosticUrl(real_url ?? url), $1.err, http_mask_data($1.desc),
             info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
             RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw", sensitive_headers), info."response-body");
+            RestDiagnostics::headers(info."response-headers-raw", sensitive_headers),
+            http_get_masked_excerpt(info."response-body"));
 
         # get auth headers
         *hash<auto> hdr = getOAuth2AuthHeaders();
@@ -8835,11 +8839,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         }
 
         if (real_opts.openapi3 && !rc.getValidator().managesUriPath()) {
-            rc.debug("RestConnection ping: get OpenApi 3 schema: %y", real_opts.openapi3);
+            rc.debug("RestConnection ping: get OpenApi 3 schema: %y", http_mask_url(real_opts.openapi3));
             state = SPS_GET_OPENAPI3;
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.openapi3);
         } else if (real_opts.swagger && !rc.getValidator().managesUriPath()) {
-            rc.debug("RestConnection ping: get Swagger schema: %y", real_opts.swagger);
+            rc.debug("RestConnection ping: get Swagger schema: %y", http_mask_url(real_opts.swagger));
             state = SPS_GET_SWAGGER;
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.swagger);
         } else if (rc.requiresOAuth2Token()) {
@@ -8961,10 +8965,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                     }
                 }
                 conn.authFailure();
+                # the body is masked, as the exception can be logged (qore#9192)
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
                     resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
                         : resp.info."request-uri",
-                    LoggerUtil::getArgSummary(body));
+                    http_get_masked_excerpt(body));
             }
 
             if (state == SPS_OAUTH2_GET_TOKEN || state == SPS_OAUTH2_REFRESH_TOKEN) {
@@ -8991,10 +8996,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                     continue;
                 }
                 conn.authFailure();
+                # the body is masked, as the exception can be logged (qore#9192)
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
                     resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
                         : resp.info."request-uri",
-                    LoggerUtil::getArgSummary(body));
+                    http_get_masked_excerpt(body));
             }
 
             if (state == SPS_REST_PING) {
@@ -9006,7 +9012,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 if (check_auth && rc.isAuthTokenError(resp."code",
                         resp.info."response-headers", False, resp.info."body-content-type", body)) {
                     rc.detail("Found auth error in response with code: %d Content-Type: %y body: %y", resp."code",
-                        resp.info."body-content-type", LoggerUtil::getArgSummary(body));
+                        resp.info."body-content-type", http_get_masked_excerpt(body));
                     doStartRefresh();
                     continue;
                 }
@@ -9032,7 +9038,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                         if (check_auth) {
                             doStartRefresh();
                             rc.detail("Found auth error in response with code: %d Content-Type: %y body: %y",
-                                resp."code", resp.info."body-content-type", respinfo.body);
+                                resp."code", resp.info."body-content-type", http_get_masked_excerpt(respinfo.body));
                         }
                         err = True;
                     }
@@ -9051,10 +9057,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
 
                 conn.authFailure();
+                # the body is masked, as the exception can be logged (qore#9192)
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
                     resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
                         : resp.info."request-uri",
-                    LoggerUtil::getArgSummary(body));
+                    http_get_masked_excerpt(body));
             }
 
             checkOtherStates();
