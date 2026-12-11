@@ -85,7 +85,8 @@ DLLLOCAL void qore_mongo_set_log_handler();
 //! Gives the client the module's handler of the driver's structured log, which masks the credentials of every client
 /** libmongoc's structured log (turned on with the \c MONGODB_LOG_* environment variables) does not go through the
     handler of qore_mongo_set_log_handler(); the module's handler masks each text of an entry and writes the entry
-    where libmongoc's default handler would (qoretechnologies/qore#8944).
+    where libmongoc's default handler would (qoretechnologies/qore#8944).  The structured log exists from libmongoc
+    1.30.0 on: with an older driver, which has none, nothing is set and \c true is returned.
 
     @return true if the handler was set, false if not (the client must not be used then)
 */
