@@ -74,12 +74,19 @@ void GlobalVariableList::mergePublic(const GlobalVariableList& old, QoreProgram*
             continue;
         }
         Var* v = new Var(const_cast<Var*>(i->second));
-        // recorded before the reference is published in the importer's namespace
-        if (module_var_importer) {
-            const char* mod = i->second->getModuleName();
-            v->setTrustedModuleVarImport(module_var_importer, mod ? mod : module_name, ns_path);
+        // the new reference holds a reference to the variable, which is released with it if it cannot be added; the
+        // references added before stay in the list, which releases them (qore#9051)
+        try {
+            // recorded before the reference is published in the importer's namespace
+            if (module_var_importer) {
+                const char* mod = i->second->getModuleName();
+                v->setTrustedModuleVarImport(module_var_importer, mod ? mod : module_name, ns_path);
+            }
+            last = vmap.insert(last, map_var_t::value_type(v->getName(), v));
+        } catch (...) {
+            v->deref(nullptr);
+            throw;
         }
-        last = vmap.insert(last, map_var_t::value_type(v->getName(), v));
     }
 }
 
