@@ -17,14 +17,17 @@ every module compiled again by its next build (qore#6221).
 The project uses the identity rules of the Qore build (qore_aot_runtime_identity_targets() in
 cmake/QoreMacrosIntern.cmake) and its qlib AOT module rules (qore_user_module()), with stand-ins for libqore (it
 records the identity in the generated header) and for qcc (it writes that identity into the module).  Instead of
-waiting, a test moves every file of the test back in time before it changes a source, which leaves their order
-unchanged: make 3.81 compares modification times in whole seconds.
+waiting, a source that the test changes is made the newest file of the test by a whole second: make 3.81 compares
+modification times in whole seconds.
 
-The test never reads the wall clock: every modification time that it sets or compares is relative to the modification
-times of the files of the test.  A clock that steps back (macOS CI virtual machines: qore#8240) leaves the files that
-were written before the step in the future of the clock that GNU Make reads, which warns "Clock skew detected"; before
-each build the test moves every file back so that none is newer than a file written just then (see settle()), which
-keeps their order, and the build output is checked for any warning.
+Every modification time that the test sets or compares is relative to the modification times of the files of the
+test: an edited source is made the newest file by a second (touch()), never stamped with the clock and compared with
+other files.  The clock still stamps the files that the builds write and a probe file written before each build.  A
+clock that steps back (macOS CI virtual machines: qore#8240) leaves the files that were written before the step in the
+future of the clock that GNU Make reads, which warns "Clock skew detected"; before each build the test moves every
+file back so that none is newer than the probe, and with the Makefile generator at least a second older than it by
+whole seconds (see settle()), which keeps their order, and the build output is checked for any warning.  A step of the
+clock during a build is not covered.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -42,29 +45,29 @@ ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
 
 # moves the modification time of every file below a directory back by a number of nanoseconds (forward if negative),
-# relative to its own, or by a number of seconds
+# relative to its own
 AGE = r'''import os
 from pathlib import Path
 def shift(root, ns):
     for path in [Path(root), *Path(root).rglob("*")]:
         info = path.lstat()
         os.utime(path, ns=(info.st_atime_ns - ns, info.st_mtime_ns - ns), follow_symlinks=False)
-def age(root, seconds):
-    shift(root, seconds * 1_000_000_000)
 '''
 
 # the libqore stand-in: compiles the identity of the generated header in, as lib/qore_aot_runtime_identity.cpp does;
 # when the file "edit-during-build" exists, the fingerprinted codegen.cpp is changed while it "compiles", after the
-# fingerprint was checked by this build
+# fingerprint was checked by this build, and made the newest file of the test by a second, as the test's touch() does
+# (not stamped with the clock: make 3.81 would not see it newer than the fingerprint written in the same second)
 FAKE_LIBQORE = AGE + r'''import re
 import sys
 header, output, root = map(Path, sys.argv[1:])
 trigger = root / "source" / "edit-during-build"
 if trigger.exists():
     trigger.unlink()
-    age(root, 10)
     codegen = root / "source" / "codegen.cpp"
     codegen.write_text(codegen.read_text() + "// changed while libqore compiles\n")
+    newest = max(path.lstat().st_mtime_ns for path in [root, *root.rglob("*")] if path != codegen)
+    os.utime(codegen, ns=(newest + 1_000_000_000, newest + 1_000_000_000))
 identity = re.search(r'QORE_AOT_RUNTIME_IDENTITY "([0-9a-f]+)"', header.read_text()).group(1)
 output.write_text(identity + "\n")
 '''
@@ -94,6 +97,9 @@ class AotRuntimeIdentityRebuildTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="qore-aot-identity-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        # the generator of the build, and the seconds by which the clock steps back before each edit
+        self.generator = None
+        self.edit_step = 0
         self.source, self.build = self.root / "source", self.root / "build"
         (self.source / "qlib").mkdir(parents=True)
         for name in MODULES:
@@ -164,9 +170,14 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
     def settle(self):
         """Moves every file of the test back so that none is newer than a file written now, keeping their order
 
-        A file that is newer than one written now was written before the clock stepped back: GNU Make, which compares
-        it with the clock, would warn that it is in the future.  The file written now has the time of the clock that
-        stamps the files; nothing is moved if no file is newer.
+        A file that is newer than one written now was written before the clock stepped back, or made the newest by
+        touch(): GNU Make, which compares it with the clock, would warn that it is in the future.  The file written now
+        has the time of the clock that stamps the files.  With the Makefile generator, every file is moved to at least
+        a second before it, by whole seconds, which keeps the order of their times in whole seconds: make 3.81
+        compares those, so a file that the build writes in the same second as an older file, or that a move by a
+        fraction of a second brought into that second, would not be newer than it.  With Ninja, which compares the
+        files with the times in its own log, nothing is moved further than needed: an edited source moved before the
+        time that the log has for an output would not be newer than it.
         """
         probe = self.root / "settle-probe"
         probe.write_bytes(b"")
@@ -175,10 +186,17 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
             newest = max(path.lstat().st_mtime_ns for path in [self.root, *self.root.rglob("*")] if path != probe)
         finally:
             probe.unlink()
-        if newest > now:
-            self.shift(newest - now)
+        if self.generator == "Ninja":
+            if newest > now:
+                self.shift(newest - now)
+            return
+        excess = newest - (now - 1_000_000_000)
+        if excess > 0:
+            # whole seconds, rounded up
+            self.shift(-(-excess // 1_000_000_000) * 1_000_000_000)
 
     def configure(self, generator):
+        self.generator = generator
         return self.run_cmake("-G", generator, "-S", self.source, "-B", self.build)
 
     def compiles(self):
@@ -195,9 +213,6 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         namespace = {}
         exec(AGE, namespace)
         namespace["shift"](self.root, ns)
-
-    def age(self, seconds):
-        self.shift(seconds * 1_000_000_000)
 
     def touch(self, path):
         """Makes a file the newest of the test by a second, without changing its content"""
@@ -221,10 +236,13 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         return identity
 
     def edit(self, name, text):
-        """Changes a source after time has passed since the last build"""
-        self.age(5)
+        """Changes a source, which becomes the newest file of the test by a second (whatever the clock that stamped
+        it), after the clock stepped back by step seconds (self.edit_step) since the files were written"""
+        if self.edit_step:
+            self.shift(-self.edit_step * 1_000_000_000)
         path = self.source / name
         path.write_text(path.read_text() + text)
+        self.touch(path)
 
     def run_generator(self, generator):
         all_modules = sorted(f"{name}.qmod" for name in MODULES)
@@ -323,6 +341,56 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
                 if log.exists():
                     log.unlink()
                 self.run_generator(generator)
+
+    def test_settle(self):
+        # with the Makefile generator, settle() moves every file to at least a second before a file written now, by
+        # whole seconds, which keeps the order of their times in whole seconds (make 3.81); with Ninja, only a file
+        # newer than one written now is moved, by as much as needed
+        def times():
+            return {path.name: path.lstat().st_mtime_ns for path in self.source.iterdir()}
+
+        def written_now():
+            probe = self.root / "probe"
+            probe.write_text("")
+            now = probe.lstat().st_mtime_ns
+            probe.unlink()
+            return now
+        for generator in ("Unix Makefiles", "Ninja"):
+            # a file in the future of the clock, and older ones in other seconds
+            reference = written_now()
+            for name, offset in (("a", 300_000_000), ("b", -1_300_000_000), ("c", -2_700_000_000)):
+                path = self.source / name
+                path.write_text("")
+                os.utime(path, ns=(reference + offset, reference + offset))
+            before = times()
+            self.generator = generator
+            self.settle()
+            now = written_now()
+            after = times()
+            moves = {before[name] - after[name] for name in before}
+            self.assertEqual(1, len(moves), generator)
+            move = moves.pop()
+            newest = max(after.values())
+            if generator == "Ninja":
+                # no file is newer than a file written then, and the newest one is not moved further
+                self.assertLessEqual(newest, now, generator)
+                self.assertGreater(newest, now - 1_000_000_000, generator)
+            else:
+                self.assertEqual(0, move % 1_000_000_000, generator)
+                self.assertLessEqual(newest, now - 1_000_000_000, generator)
+                seconds = {name: t // 1_000_000_000 - before[name] // 1_000_000_000 for name, t in after.items()}
+                self.assertEqual({name: -move // 1_000_000_000 for name in after}, seconds, generator)
+
+    def test_clock_steps_back_before_edits(self):
+        # every source edit comes after the clock stepped back by 7 seconds since the files were written (every file
+        # is moved 7 seconds forward first): each edited source is still newer than every file of the test, and the
+        # builds compile what they should (GNU Make only: Ninja compares the files with its own log, which moving them
+        # forward contradicts).  A step during a build is not covered: the files that the build reads after it would
+        # be in the future of its clock
+        if not (shutil.which("make") or shutil.which("gmake")):
+            self.skipTest("make is required")
+        self.edit_step = 7
+        self.run_generator("Unix Makefiles")
 
 
 if __name__ == "__main__":
