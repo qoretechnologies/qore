@@ -79,12 +79,16 @@ class qore_ns_private;
       (qore#8948);
     - otherwise (another module, or code outside a module redeclaring a module's declaration): it is a duplicate
       declaration, and the parse fails (qore#8948); classes, constants and enums use
-      q_inherited_api_redeclaration() instead, which keeps them.
+      q_inherited_api_redeclaration() instead, which keeps them when they are the same declaration (qore#9136,
+      qore#9159).
 */
 enum class QoreInheritedRedeclaration {
     KEEP,           //!< keep the inherited declaration; the redeclaration adds no export
     KEEP_EXPORT,    //!< keep the inherited declaration; exported as the Program's own
     DUPLICATE,      //!< a duplicate declaration
+    //! keep the inherited declaration of another module without an export if the redeclaration is the same
+    //! declaration; one with another value is an error (qore#9159)
+    KEEP_IF_EQUAL,
 };
 
 //! Returns how a public redeclaration of an inherited public declaration is handled
@@ -103,23 +107,43 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
 }
 
 //! Returns how a public redeclaration of a public class, constant or enum that an imported namespace has is handled
-/** As q_inherited_redeclaration(), except that a declaration of another module, or of code outside a module, is kept
-    in place of the parsed one without an export, as before qore#8948: a module that requires another module, or
-    whose Program inherited the other module's declarations, and declares one of them again loads, and the
-    declaration of the other module is the one used (qore#9136); the module does not export it, as it is not its own
-    (qore#8948)
+/** As q_inherited_redeclaration(), except that a declaration of another module, or of code outside a module, is not
+    a duplicate: a module that requires another module, or whose Program inherited the other module's declarations,
+    and declares one of them again loads, and the declaration of the other module is the one used (qore#9136); the
+    module does not export it, as it is not its own (qore#8948).  A constant or an enum declared again must have the
+    value, or the members and values, of the other module's: the redeclaration is compared with it, and one that
+    differs is an error, as the code of the parse would use another value than the one that it declares (qore#9159).
+    A class cannot be compared (its API can be the same with other code), so the redeclaration of another module's
+    class is an error, as in Qore 2.2.1 (qore#9159).
 
     @param existing_module the module of the declaration that the namespace has, if any
     @param new_module the module of the declaration that the parse makes, if any
 
-    @return QoreInheritedRedeclaration::KEEP_EXPORT if both are of the same module, else
-    QoreInheritedRedeclaration::KEEP
+    @return QoreInheritedRedeclaration::KEEP if the declaration that the namespace has has no module,
+    QoreInheritedRedeclaration::KEEP_EXPORT if both are of the same module, else
+    QoreInheritedRedeclaration::KEEP_IF_EQUAL
 */
 DLLLOCAL inline QoreInheritedRedeclaration q_inherited_api_redeclaration(const char* existing_module,
         const char* new_module) {
     QoreInheritedRedeclaration rv = q_inherited_redeclaration(existing_module, new_module);
-    return rv == QoreInheritedRedeclaration::DUPLICATE ? QoreInheritedRedeclaration::KEEP : rv;
+    return rv == QoreInheritedRedeclaration::DUPLICATE ? QoreInheritedRedeclaration::KEEP_IF_EQUAL : rv;
 }
+
+//! Returns true while the redeclaration of another module's constant is initialized for its comparison (qore#9159)
+/** A pure builtin pseudo-method call on values in its initializer is folded to its value then (see
+    QoreDotEvalOperatorNode::parseFoldPureCall()); the redeclaration is dropped after the comparison, so no parse tree
+    that is compiled or stored is changed
+*/
+DLLLOCAL bool qore_parse_redeclaration_fold_active();
+
+//! Marks the initialization of a redeclaration of another module's constant for its comparison (qore#9159)
+class QoreRedeclarationFoldHelper {
+public:
+    DLLLOCAL QoreRedeclarationFoldHelper();
+    DLLLOCAL ~QoreRedeclarationFoldHelper();
+    QoreRedeclarationFoldHelper(const QoreRedeclarationFoldHelper&) = delete;
+    QoreRedeclarationFoldHelper& operator=(const QoreRedeclarationFoldHelper&) = delete;
+};
 
 //! Makes room for one more element in a vector, growing its capacity geometrically
 /** Called before a change that must be recorded in the vector, so that the record cannot fail once the change is
@@ -331,6 +355,10 @@ public:
     std::vector<std::string> pending_enum_exports;
     // the same for typedefs (qore#8975)
     std::vector<std::string> pending_typedef_exports;
+    //! the redeclarations of public constants of other modules that the pending parse makes in this namespace and
+    //! that the constants are kept in place of: compared with them once their values are initialized, as one with
+    //! another value is an error (parseCheckConstantRedeclarations(); qore#9159)
+    ConstantRedeclarationList pending_const_redecls;
 
     // 0 = root namespace, ...
     unsigned depth = 0;
@@ -947,6 +975,19 @@ public:
     //! resolves the typedefs declared in this parse, each in the namespace that declares it
     DLLLOCAL int parseInitTypedefs();
     DLLLOCAL int parseInitConstants();
+
+    //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace
+    //! with the constants kept in their place, and raises a parse error for each with another value (qore#9159);
+    //! releases the redeclarations
+    /** Called once all the constants of the parse are initialized (parseCheckConstantRedeclarationTree()), so that
+        initializing a redeclaration initializes no other constant
+
+        @return 0 if every redeclaration has the value of its constant, -1 otherwise
+    */
+    DLLLOCAL int parseCheckConstantRedeclarations();
+
+    //! Calls parseCheckConstantRedeclarations() in this namespace and in its subnamespaces
+    DLLLOCAL int parseCheckConstantRedeclarationTree();
     DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false);
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);

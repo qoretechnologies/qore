@@ -1451,6 +1451,16 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
             if (redecl == QoreInheritedRedeclaration::KEEP) {
                 continue;
             }
+            if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
+                // the constant of another module: the redeclaration is kept until the constants are initialized and
+                // compared with it then, as one with another value is an error (qore#9159); the list takes the
+                // entry, so that it is not released with the list of the parse
+                assert(ns);
+                ns->pending_const_redecls.reserveOne();
+                ns->pending_const_redecls.add(i->second);
+                i->second = nullptr;
+                continue;
+            }
             if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
                 // the Program declares the constant, so it exports the inherited one as its own from now on; the
                 // record for the rollback is allocated before the setting is changed, so that the change is always

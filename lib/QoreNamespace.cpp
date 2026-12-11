@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_set>
 #include <memory>
 #include <mutex>
@@ -4979,6 +4980,11 @@ int qore_root_ns_private::parseInit() {
     if (qore_ns_private::parseInit() && !err) {
         err = -1;
     }
+    // a redeclaration of a constant of another module must have its value, or the code of the parse would use another
+    // value than the one that it declares (qore#9159); compared once every constant of the parse is initialized
+    if (parseCheckConstantRedeclarationTree() && !err) {
+        err = -1;
+    }
     qore_ns_private::parseResolveAbstract();
 
     // the calls of methods that resolving the abstract methods can create are bound now (qore#7411)
@@ -5159,6 +5165,245 @@ int qore_ns_private::parseInitConstants() {
    return err;
 }
 
+//! Returns the value of a constant that a parse can compare with another one, or nothing if it has no such value
+/** @param ce the constant, initialized
+    @param val the value, which the caller must release with \a xsink
+    @param xsink for the release of the value; an exception that evaluating the constant raises is not left in it
+    @param kept true for the constant that the namespace keeps (of a committed Program, or of an AOT module), whose
+    value can be read by evaluating its reference; false for the redeclaration, whose value is accepted only if it
+    needs no evaluation: its initializer is never run here, as it can have side effects
+
+    @return true if \a val is the value of the constant
+*/
+static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& val, ExceptionSink* xsink,
+        bool kept) {
+    // a constant whose initializer runs when the parse is committed has no value yet; its initializer must not run
+    // here, as it can have side effects (it is not run at all if the redeclaration is refused)
+    if (ce.delayed_eval) {
+        return false;
+    }
+    if (!ce.val.needsEval()) {
+        // a placeholder of an AOT constant whose initializer has not run is not its value
+        if (!ce.hasValue()) {
+            return false;
+        }
+        val = ce.val.refSelf();
+        return true;
+    }
+    // the value of a redeclaration that is still an expression (ex: when the parse has failed, its initializer is
+    // not prepared for a delayed evaluation) is never evaluated here (qore#9159)
+    if (!kept) {
+        return false;
+    }
+    // a constant of a committed Program refers to its value; reading it does not run any initializer of the parse.
+    // Reading the kept constant of an AOT module whose initializer has not run yet runs it, as any reference to the
+    // constant at parse time does (RuntimeConstantRefNode::evalImpl())
+    ExceptionSink eval_xsink;
+    ValueEvalOptimizedRefHolder v(ce.val, &eval_xsink);
+    if (eval_xsink) {
+        // the value cannot be read now (ex: an AOT constant whose initializer has not run)
+        eval_xsink.clear();
+        return false;
+    }
+    val = v.takeReferencedValue();
+    if (val.needsEval()) {
+        val.discard(xsink);
+        val.clear();
+        return false;
+    }
+    return true;
+}
+
+//! How the values of a constant and of its redeclaration compare
+enum class QoreConstantComparison {
+    SAME,           //!< the same value
+    OTHER,          //!< another value
+    TOO_DEEP,       //!< the containers are nested too deeply to be compared
+};
+
+//! Maximum nesting of the containers of the values of a constant and of its redeclaration that are compared
+static constexpr unsigned QORE_CONSTANT_COMPARISON_MAX_DEPTH = 256;
+
+//! Compares the values of a constant and of its redeclaration
+/** As the \c === operator compares them (the same type and value: the keys of a hash in any order, a date the same
+    instant in any time zone, a string the same characters in any encoding, 0.0 and -0.0 the same), except that a
+    float or a number that is not a number (\@nan\@) is the same as another one, also in a list or a hash, as the same
+    declaration gives the same value (qore#9159)
+
+    @param depth the nesting of the containers compared, which is bounded (QORE_CONSTANT_COMPARISON_MAX_DEPTH): deeper
+    containers are not compared (QoreConstantComparison::TOO_DEEP)
+*/
+static QoreConstantComparison q_compare_constant_value(const QoreValue& l, const QoreValue& r, unsigned depth = 0) {
+    qore_type_t t = l.getType();
+    if (t != r.getType()) {
+        return QoreConstantComparison::OTHER;
+    }
+    switch (t) {
+        case NT_FLOAT: {
+            double ld = l.getAsFloat();
+            double rd = r.getAsFloat();
+            if (std::isnan(ld) || std::isnan(rd)) {
+                return std::isnan(ld) && std::isnan(rd) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
+            }
+            break;
+        }
+        case NT_NUMBER: {
+            bool ln = l.get<const QoreNumberNode>()->nan();
+            bool rn = r.get<const QoreNumberNode>()->nan();
+            if (ln || rn) {
+                return ln && rn ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
+            }
+            break;
+        }
+        case NT_LIST: {
+            if (depth >= QORE_CONSTANT_COMPARISON_MAX_DEPTH) {
+                return QoreConstantComparison::TOO_DEEP;
+            }
+            const QoreListNode* ll = l.get<const QoreListNode>();
+            const QoreListNode* rl = r.get<const QoreListNode>();
+            if (ll->size() != rl->size()) {
+                return QoreConstantComparison::OTHER;
+            }
+            for (size_t i = 0, e = ll->size(); i < e; ++i) {
+                QoreConstantComparison rc = q_compare_constant_value(ll->retrieveEntry(i), rl->retrieveEntry(i),
+                    depth + 1);
+                if (rc != QoreConstantComparison::SAME) {
+                    return rc;
+                }
+            }
+            return QoreConstantComparison::SAME;
+        }
+        case NT_HASH: {
+            if (depth >= QORE_CONSTANT_COMPARISON_MAX_DEPTH) {
+                return QoreConstantComparison::TOO_DEEP;
+            }
+            const QoreHashNode* lh = l.get<const QoreHashNode>();
+            const QoreHashNode* rh = r.get<const QoreHashNode>();
+            if (lh->size() != rh->size()) {
+                return QoreConstantComparison::OTHER;
+            }
+            ConstHashIterator i(lh);
+            while (i.next()) {
+                bool exists;
+                QoreValue rv = rh->getKeyValueExistence(i.getKey(), exists);
+                if (!exists) {
+                    return QoreConstantComparison::OTHER;
+                }
+                QoreConstantComparison rc = q_compare_constant_value(i.get(), rv, depth + 1);
+                if (rc != QoreConstantComparison::SAME) {
+                    return rc;
+                }
+            }
+            return QoreConstantComparison::SAME;
+        }
+        default:
+            break;
+    }
+    return l.isEqualHard(r) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
+}
+
+static thread_local unsigned qore_redeclaration_fold_depth = 0;
+
+bool qore_parse_redeclaration_fold_active() {
+    return qore_redeclaration_fold_depth > 0;
+}
+
+QoreRedeclarationFoldHelper::QoreRedeclarationFoldHelper() {
+    ++qore_redeclaration_fold_depth;
+}
+
+QoreRedeclarationFoldHelper::~QoreRedeclarationFoldHelper() {
+    assert(qore_redeclaration_fold_depth);
+    --qore_redeclaration_fold_depth;
+}
+
+int qore_ns_private::parseCheckConstantRedeclarationTree() {
+    int err = 0;
+    if (!pending_const_redecls.empty() && parseCheckConstantRedeclarations()) {
+        err = -1;
+    }
+    for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseCheckConstantRedeclarationTree() && !err) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int qore_ns_private::parseCheckConstantRedeclarations() {
+    int err = 0;
+    QoreProgram* pgm = getProgram();
+    for (ConstantEntry* redecl : pending_const_redecls) {
+        // a parse that has failed is not committed: its redeclarations are only released, as the initializers of a
+        // failed parse are not prepared for a delayed evaluation and must not be evaluated (fail closed; qore#9159)
+        if (qore_program_ops(pgm).parseExceptionRaised()) {
+            break;
+        }
+        assert(redecl);
+        const char* cname = redecl->getName();
+        ConstantEntry* existing = constant.findEntry(cname);
+        // the constant is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(existing);
+        if (!existing) {
+            continue;
+        }
+        // the redeclaration is initialized in this namespace, as the namespace that the parse declared it in is
+        // deleted with the parse; pure builtin calls on values in it are folded, to compare its value (its parse tree
+        // is dropped afterwards)
+        int init_err;
+        {
+            NamespaceParseContextHelper nspch(this);
+            QoreRedeclarationFoldHelper fold_helper;
+            init_err = redecl->parseInit(ClassNs(this));
+        }
+        if (init_err || qore_program_ops(pgm).parseExceptionRaised()) {
+            // the error has been raised; the parse is not committed
+            err = -1;
+            break;
+        }
+        ExceptionSink xsink;
+        QoreValue existing_val, redecl_val;
+        bool comparable = q_get_comparable_constant_value(*existing, existing_val, &xsink, true)
+            && q_get_comparable_constant_value(*redecl, redecl_val, &xsink, false);
+        QoreConstantComparison cmp = comparable ? q_compare_constant_value(existing_val, redecl_val)
+            : QoreConstantComparison::OTHER;
+        if (cmp == QoreConstantComparison::TOO_DEEP) {
+            // containers nested too deeply are not compared
+            comparable = false;
+        }
+        bool equal = comparable && cmp == QoreConstantComparison::SAME;
+        existing_val.discard(&xsink);
+        redecl_val.discard(&xsink);
+        if (xsink) {
+            qore_program_private::addParseException(pgm, xsink);
+            err = -1;
+        }
+        if (equal) {
+            continue;
+        }
+        std::string nspath;
+        getPath(nspath, true);
+        const char* existing_module = existing->getModuleName();
+        // only the constant of a module is compared (q_inherited_api_redeclaration())
+        assert(existing_module);
+        const char* redecl_module = redecl->getModuleName();
+        std::string by(redecl_module ? std::string("module \"") + redecl_module + "\"" : "code outside a module");
+        parse_error(*redecl->loc, "constant \"%s\" has already been defined in namespace \"%s\" by module \"%s\"; %s "
+            "cannot declare it again with %s", cname, nspath.c_str(), existing_module, by.c_str(),
+            comparable ? "another value"
+                : "a value that cannot be compared at parse time");
+        err = -1;
+    }
+    // the redeclarations are no longer needed
+    ExceptionSink xsink;
+    pending_const_redecls.clear(&xsink);
+    if (xsink) {
+        qore_program_private::addParseException(getProgram(), xsink);
+        err = -1;
+    }
+    return err;
+}
+
 int qore_ns_private::parseInitTypedefs() {
     int err = 0;
     size_t count = 0;
@@ -5252,6 +5497,9 @@ void qore_ns_private::parseCommit() {
     pending_const_exports.clear();
     pending_enum_exports.clear();
     pending_typedef_exports.clear();
+    // compared and released when the constants were initialized (qore#9159)
+    assert(pending_const_redecls.empty());
+    pending_const_redecls.clear(nullptr);
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5272,6 +5520,9 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
 
     // delete pending global variable declarations
     pend_gvblist.clear();
+
+    // the redeclarations of constants of other modules that were not compared with them (qore#9159)
+    pending_const_redecls.clear(xsink);
 
     if (atomic_rollback) {
         // Atomic rollback: only remove items tracked in pending_*_names (items committed in prior transactions are
@@ -6522,7 +6773,9 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
             // EnumList::assimilate() keeps a public enum of an imported namespace in place of a public one that the
-            // parse declares again, whatever its module (q_inherited_api_redeclaration(), qore#8948, qore#9136)
+            // parse declares again, or refuses the redeclaration of another module's enum with other members or
+            // values (q_inherited_api_redeclaration(), qore#8948, qore#9136, qore#9159): either way the parsed enum's
+            // value namespace is dropped
             if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
@@ -6540,8 +6793,10 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
             TypedefEntry* existing = ti->second;
             // a child Program can parse a user module that redeclares a public typedef inherited from the parent
             // Program: the inherited typedef is kept and the parsed one dropped, as given by
-            // q_inherited_redeclaration() (qore#8975), as for classes, constants and enums (#5331, qore#8948); a
-            // typedef that the Program's own source declared is a duplicate
+            // q_inherited_redeclaration() (qore#8975), which only typedefs use: a typedef of another module, or of code
+            // outside a module redeclaring a module's typedef, is a duplicate (classes, constants and enums use
+            // q_inherited_api_redeclaration(), qore#9136, qore#9159); a typedef that the Program's own source declared
+            // is a duplicate
             QoreInheritedRedeclaration redecl = (imported && (existing->inherited || existing->mod_imported)
                     && existing->pub && i->second->pub)
                 ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())

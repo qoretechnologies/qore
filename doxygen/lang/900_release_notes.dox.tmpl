@@ -1959,6 +1959,11 @@
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
 
+    @par Redeclaring a Constant of a Required Module
+    A module, or code outside a module, can declare a public constant of a module that it requires again with the same
+    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
+    @ref user_module_inherited_exports; <a href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
+
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
