@@ -5436,7 +5436,15 @@ int qore_ns_private::parseCheckTypedefRedeclarations() {
             err = -1;
             continue;
         }
-        if (!QoreTypeInfo::equal(type, redecl_type)) {
+        // the kept typedef can be a copy of the Program's parent, whose enums are copies of the parent's (EnumList's
+        // copy constructor), while the redeclaration names this Program's enum: copies of the same enum are the same
+        // type here
+        bool same;
+        {
+            QoreEnumCopyIdentityHelper enum_identity;
+            same = QoreTypeInfo::equal(type, redecl_type);
+        }
+        if (!same) {
             std::string nspath;
             getPath(nspath, true);
             parse_error(redecl->loc ? *redecl->loc : get_runtime_location_safe(),
@@ -5551,6 +5559,8 @@ void qore_ns_private::parseCommit() {
     // compared and released when the constants were initialized (qore#9159)
     assert(pending_const_redecls.empty());
     pending_const_redecls.clear(nullptr);
+    // compared and released when the typedefs were resolved (qore#8975)
+    assert(pending_typedef_redecls.empty());
     pending_typedef_redecls.clear();
 }
 

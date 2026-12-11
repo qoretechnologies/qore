@@ -9808,6 +9808,17 @@ static __attribute__((noinline)) bool qore_parameterized_class_types_equal(const
     return true;
 }
 
+static thread_local unsigned qore_enum_copy_identity_depth = 0;
+
+QoreEnumCopyIdentityHelper::QoreEnumCopyIdentityHelper() {
+    ++qore_enum_copy_identity_depth;
+}
+
+QoreEnumCopyIdentityHelper::~QoreEnumCopyIdentityHelper() {
+    assert(qore_enum_copy_identity_depth);
+    --qore_enum_copy_identity_depth;
+}
+
 bool QoreTypeSpec::operator==(const QoreTypeSpec& other) const {
     if (typespec != other.typespec)
         return false;
@@ -9839,7 +9850,10 @@ bool QoreTypeSpec::operator==(const QoreTypeSpec& other) const {
         case QTS_HARDREF:
              return true;
         case QTS_ENUM:
-            return uEd() == other.uEd();
+            // copies of the same original declaration are the same enum only under QoreEnumCopyIdentityHelper
+            return uEd() == other.uEd() || (qore_enum_copy_identity_depth
+                && qore_enum_decl_private::get(*uEd())->getDeclSeq()
+                    == qore_enum_decl_private::get(*other.uEd())->getDeclSeq());
     }
     return false;
 }
