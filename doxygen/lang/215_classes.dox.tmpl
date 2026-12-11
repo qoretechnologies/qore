@@ -1057,7 +1057,11 @@ while (i.next) {}  # parse exception: the call is i.next()
     @ref Qore::Program "Program", a subclass declared there, or a deserialization that runs a
     @ref transient "transient" member's initializer), with the restrictions that a call of the class's code
     would have (for a module's class, those of a sandboxed caller, and the @ref sandboxing "functional domains" that
-    the module declares for its own code).
+    the module declares for its own code).  It therefore sees the state of that @ref Qore::Program "Program", not
+    that of the creating code's: its thread-local data (@ref Qore::get_thread_data() "get_thread_data()"), its
+    options and the functions that tell the running Program; and the initializers of a class of a host Program that
+    a child Program imports run with the host's options, as the class's constructors and methods do (since %Qore
+    3.0; %Qore 2 ran them as the code of the Program that created the object).
 
     @note The automatic <tt>argv</tt> local variable is instantiated as usual in all class methods where there are more arguments than variables declared in the method declaration.\n\n
 

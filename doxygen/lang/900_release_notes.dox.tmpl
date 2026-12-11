@@ -96,6 +96,12 @@
     \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
     <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
+    @par Member Initializers Run in the Program of Their Class
+    A @ref member_initialization "member initializer" runs in the Program of the class that declares it also when the
+    code of another Program creates or deserializes the object, so it sees that Program's state (such as
+    @ref Qore::get_thread_data() "get_thread_data()"), and those of a host class imported into a child Program run
+    with the host's options (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -4155,7 +4161,8 @@
       their side effects (<a href="https://github.com/qoretechnologies/qore/issues/9044">issue 9044</a>)
     - a @ref member_initialization "member initializer" ran as the code of the Program that created the object, or
       deserialized it, instead of the class that declares it, so a module's class created by a sandboxed caller was
-      refused the functional domains that the module declares for its own code (issue #9153)
+      refused the functional domains that the module declares for its own code, and another module's class created by
+      that module's code had them (issue #9153)
     - an error message that names a path or another string with bytes that are not valid in the default encoding (a
       file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
       \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)
