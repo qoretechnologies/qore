@@ -52,9 +52,7 @@ module GoogleRestClient {
         ConnectionSchemeCache::registerScheme("gdrive", GoogleDriveRestConnection::ConnectionScheme);
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
-    # and loads the data provider modules of the subtypes of its connections for the information that a connection
-    # gives, also to code that was lent the connection and may not load modules (qore#9178)
-    domains = "PROCESS_CONTROL,MODULE";
+    domains = "PROCESS_CONTROL";
 }
 
 /** @mainpage GoogleRestClient Module
@@ -106,10 +104,6 @@ printf("%Y\n", ans.body);
     @section Googlerestclientrelnotes Release Notes
 
     @subsection Googlerestclientv1_0_1 GoogleRestClient v1.0.1
-    - the data provider subtypes of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection" are given to
-      code that the host lent the connection to also when that code may not load modules (\c PO_NO_MODULES): the
-      module declares the \c MODULE functional domain for loading the data provider modules of the subtypes
-      (<a href="https://github.com/qoretechnologies/qore/issues/9178">issue 9178</a>)
     - the clients and connections verify the TLS certificate and host name of their server by default;
       \c ssl_verify_cert @ref False "False" opts out (see @ref googlerestclient_tls_verification)
     - the \c "pop3" data provider of a @ref GoogleRestClient::GmailRestConnection "GmailRestConnection" can be
