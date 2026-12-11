@@ -725,10 +725,23 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             assertEq(NOTHING, w);
             assertEq(Type::Int, x.type(), "(w ?? 0) + r gives the sum of a deleted object and 5");
         }
+        # the statement holds the object weakly: it is destroyed when the right operand clears its last strong
+        # reference, during the statement, not when the statement ends; the right operand gives the number of objects
+        # destroyed so far.  The condition of a ternary operator is not an operand that the operator keeps, so this
+        # holds in every execution mode
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_weak_hold_ternary");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return g_dtor_log.size(); });
+            reference r = \gt.prop;
+            assertEq(1, w ? r : -1, "w ? r : -1: the weak hold does not delay the destructor");
+        }
         # a weak local read directly as an operand: the IR interpreter and native code read it without a reference of
         # their own (qore#9249), so these forms are run by the AST interpreter only
         if ((new Program(get_parse_options())).getExecMode() == EM_AST) {
             testWeakClosureBoundDirectOperand();
+            testWeakClosureBoundWeakHold();
         }
         # the weak reference is a local variable that a reference was taken to, cleared through the reference
         g_dtor_log = ();
@@ -788,6 +801,32 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             }
             assertEq(5, n, "a weak read in a loop condition");
             assertEq(NOTHING, w);
+        }
+    }
+
+    # the statement holds an object read weakly as the left operand weakly: it is destroyed when the right operand
+    # clears its last strong reference, during the statement, not when the operator or the statement ends; the right
+    # operand gives the number of objects destroyed so far.  Run by the AST interpreter only: the IR interpreter and
+    # native code read a closure-bound weak variable with a strong reference of their own, which the operator keeps
+    # until it returns
+    testWeakClosureBoundWeakHold() {
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_weak_hold");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return g_dtor_log.size(); });
+            reference r = \gt.prop;
+            assertEq(1, (w ?? 0) + r, "(w ?? 0) + r: the weak hold does not delay the destructor");
+        }
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_via_ref_weak_hold");
+            auto w := o;
+            reference rw = \w;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return g_dtor_log.size(); });
+            reference r = \gt.prop;
+            assertEq(1, (rw ?? 0) + r, "weak reference read through a reference: the weak hold does not delay the "
+                "destructor");
         }
     }
 
