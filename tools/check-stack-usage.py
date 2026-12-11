@@ -985,6 +985,11 @@ def main(argv=None):
         if not config.get("target"):
             raise InputError("%s has no target (the compiler's -dumpmachine triple, which CMake writes): check that "
                 "the compiler runs with -dumpmachine and reconfigure the build" % config_path)
+        # an empty compiler or compiler version would match no budget file and skip the build as UNCALIBRATED-COMPILER
+        for key in ("compiler", "compiler-version"):
+            if not config.get(key):
+                raise InputError("%s has no %s (CMake's CMAKE_CXX_COMPILER_ID and CMAKE_CXX_COMPILER_VERSION): "
+                    "reconfigure the build" % (config_path, key))
         budget_path = Path(args.budgets) if args.budgets else select_budgets(config.get("target", ""),
             compiler=config.get("compiler"), version=config.get("compiler-version"))
         # a target without a budget file of its own is checked against none (the default file, of another target, is

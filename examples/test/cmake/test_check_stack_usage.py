@@ -221,9 +221,10 @@ class RepositoryBudgetsTest(unittest.TestCase):
 
     def test_ci_jobs(self):
         # both jobs fail a build that their budgets are not calibrated for (the default, which no option turns off but
-        # --force), and test-macos skips a compiler major version without budgets with 77, shown as skipped
+        # --force), and skip a target or compiler major version without budgets with 77, which their summary shows as
+        # skipped (with 0, a suite run with qore_ci_suite shows a skip as passed)
         docker = ROOT / "examples" / "test" / "docker_test"
-        for script, skippable in (("test-macos.sh", True), ("build-perf.sh", False)):
+        for script, skippable in (("test-macos.sh", True), ("build-perf.sh", True)):
             text = re.sub(r"\\\n\s*", " ", (docker / script).read_text())
             calls = [line for line in text.splitlines() if "check-stack-usage.py" in line
                 and not line.lstrip().startswith("#")]
@@ -1341,7 +1342,10 @@ class NoCodeOrSymbolTest(unittest.TestCase):
         frames = frames_of("/src/a.cpp:1:1:int f(int)\t100\tstatic\n", a) + \
             frames_of("/src/b.cpp:2:1:int f(double)\t200\tstatic\n", b)
         other = csu.Symbol("g(int)", ".text", 0, 16, None)
+        own = csu.Symbol("f(int)", ".text", 0, 16, None)
         for tables, expected in (({a: [other], b: None}, None), ({a: None, b: [other]}, None),
+                # the function's symbol in a.o only (not the last object file), both tables read: no NO-SYMBOL
+                ({a: [own], b: [other]}, None), ({a: [other, own], b: []}, None), ({a: [other], b: [own]}, None),
                 ({a: None, b: None}, None), ({a: [other], b: [other]}, "NO-SYMBOL"), ({a: [], b: []}, "NO-SYMBOL")):
             with unittest.mock.patch.object(csu, "object_symbols", side_effect=lambda path, cache: tables[path]), \
                     unittest.mock.patch.object(csu, "disassemble", return_value=[("ret", "", None)]):
@@ -1776,6 +1780,22 @@ stack-usage-frame: 112 ReturnStatement::execImpl
             self.assertEqual(1, rc, out + err)
             self.assertIn("MISSING", out)
             self.assertNotIn("SKIPPED", out)
+
+    def test_empty_or_missing_compiler_is_an_input_error(self):
+        # an empty or missing compiler or compiler version would match no budget file of the compiler and skip an
+        # otherwise calibrated build as UNCALIBRATED-COMPILER: an input error instead, also with --budgets
+        for key in ("compiler", "compiler-version"):
+            for value in ("", None):
+                with build_dir(GCC_SU) as d:
+                    config = Path(d) / "stack-usage-config.txt"
+                    config.write_text("".join(("%s=%s\n" % (key, value) if value is not None else "")
+                        if line.startswith(key + "=") else line + "\n" for line in config.read_text().splitlines()))
+                    for argv in (["--skip-exit-code", "77", str(d)],
+                            ["--budgets", str(csu.DEFAULT_BUDGETS), "--skip-exit-code", "77", str(d)]):
+                        rc, out, err = run(argv)
+                        self.assertEqual(2, rc, "%s=%r %s: %s" % (key, value, argv, out + err))
+                        self.assertIn("stack usage: ERROR: %s has no %s" % (config, key), err)
+                        self.assertNotIn("SKIPPED", out)
 
     def test_corrupt_budget_file_is_an_input_error(self):
         # a budget file that cannot be parsed or read may be the one of the build's target, whose build would
