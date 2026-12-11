@@ -133,12 +133,6 @@ module PineconeRestClient {
 
     @subsection PineconeRestClientv1_0 PineconeRestClient v1.0
     - initial release
-    - the vector store takes the TLS client options of \c options.restclient_options of its configuration for its REST
-      clients (the CA certificates, the trust store, the pinned certificate, the client certificate and key, and an
-      explicit verification opt-out), which were dropped; the server is still verified unless they opt out ; the
-      data-plane client takes the trust options and the client certificate, and the pin and the verification opt-outs
-      only for the control plane's origin
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 %requires json

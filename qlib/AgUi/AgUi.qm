@@ -122,10 +122,6 @@ printf("state: %y\n", st.state);
 
     @subsection agui_1_0 AgUi 1.0
     - initial release
-    - @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" takes every TLS client option of its options for its connection manager
-      (the CA certificates, the trust store, the pinned certificate, the client certificate and key and the
-      verification options), where it took a selection that dropped the pin, the CA certificates, the trust store and
-      the client certificate (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! The %AgUi namespace contains all public definitions in the %AgUi module

@@ -173,11 +173,6 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
 
     @subsection bedrockdataprovider_v1_0 BedrockDataProvider v1.0
     - initial release
-    - the control-plane requests of a runtime client whose connection manager does not verify its server
-      (\c accept_all_certs or a \c ssl_verify_mode without \c SSL_VERIFY_PEER) or presents a client certificate use a
-      copy of the manager without the opt-out and the client certificate, which apply only to the runtime's origin,
-      with which the control-plane server is verified
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Contains all public definitions in the BedrockDataProvider module

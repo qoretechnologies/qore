@@ -224,19 +224,6 @@ resp = rc.restGet("/api/data");
 
     @subsection restclientio_v1_0 Version 1.0
     - initial release
-    - a verification opt-out, a pinned certificate and a client certificate of the client apply only to the origin
-      of the original request of a redirect chain: the server of a redirect target of another origin is verified with
-      the trust options of the client, in every request API
-      (@ref restclientio_redirects; <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - the blocking OAuth2 token request to a token endpoint of another origin is made as the non-blocking one, with
-      a client whose TLS options are those that @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
-      gives that origin, or, through a connection manager that is bound to TLS credentials, with a copy of the manager
-      with those options and the credentials: the client secret is never sent to a server that is not verified
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()" gives the copy for another origin
-      of a client whose connection manager has an opt-out, a pin or a client certificate a copy of the manager that
-      verifies its server; the ping of a REST connection whose \c ping_path is the URL of another origin is made
-      with it (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! The copy for another origin that copyForOtherOrigin() is making on the thread, through the virtual copyWithUrl()

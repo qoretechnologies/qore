@@ -230,9 +230,6 @@ auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "
 
     @subsection connectdataprovider_v1_0 ConnectDataProvider Module Version 1.0
     - initial release
-    - the data providers and the \c connect connection verify the server's TLS certificate by default: their
-      \c accept_all_certs option defaults to @ref False "False", and @ref True "True" is the explicit opt-out
-      (<a href="https://github.com/qoretechnologies/qore/issues/9131">issue 9131</a>)
 */
 
 #! Main ConnectDataProvider namespace

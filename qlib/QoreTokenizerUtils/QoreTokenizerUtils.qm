@@ -106,8 +106,4 @@ foreach hash<auto> chunk in (chunks) {
 
     @subsection qoretokenizerutils_1_0 QoreTokenizerUtils Module Version 1.0
     - initial release
-    - the HTTP modes of @ref QoreTokenizerUtils::EmbeddingModel "EmbeddingModel" and
-      @ref QoreTokenizerUtils::CrossEncoderReranker "CrossEncoderReranker" take every TLS client option of
-      \c tls_options, also the client certificate and key, which were dropped
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */

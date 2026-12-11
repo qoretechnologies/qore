@@ -1382,10 +1382,6 @@ cio.getChildProvider("track-event").doRequest({
 
     @subsection customeriodataproviderv1_0 CustomerIoDataProvider v1.0
     - initial release
-    - the clients of the Track API (v1 and v2) take the TLS options of the App API client for the Track API URL: its
-      trust options, with which the Track API server is verified; a pin or a verification opt-out of the App API
-      client applies only to the App API's origin (see @ref customeriodataprovider_tls)
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
 
 #! Contains all public definitions in the CustomerIoDataProvider module
