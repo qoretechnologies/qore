@@ -569,6 +569,28 @@ DLLLOCAL bool qore_has_thread_stack_error(const ExceptionSink& xsink);
 /** See qore_has_thread_stack_error() */
 DLLLOCAL const QoreException* qore_find_thread_stack_error(const ExceptionSink& xsink);
 
+//! Clears the thread-local failed-module load cache across all threads via generation bump (qore#8988)
+DLLLOCAL void qore_clear_module_load_fail_cache();
+
+//! Marks that user code ran and raised a failure during the active module load so the failure is not cached (qore#8988)
+DLLLOCAL void qore_module_load_mark_user_code_ran();
+
+#ifdef DEBUG
+//! Debug-only: resets per-module load attempt counters (qore#8988)
+DLLLOCAL void qore_dbg_reset_module_load_attempts();
+
+//! Debug-only: returns the number of loadModuleInternBody() attempts for \a name since the last reset (qore#8988)
+DLLLOCAL int64 qore_dbg_get_module_load_attempts(const char* name);
+#endif
+
+//! RAII scope enabling thread-local memoization of failed module loads during a parse or module-load tree (qore#8988)
+struct QoreModuleLoadFailCacheScope {
+    DLLLOCAL QoreModuleLoadFailCacheScope();
+    DLLLOCAL ~QoreModuleLoadFailCacheScope();
+    QoreModuleLoadFailCacheScope(const QoreModuleLoadFailCacheScope&) = delete;
+    QoreModuleLoadFailCacheScope& operator=(const QoreModuleLoadFailCacheScope&) = delete;
+};
+
 //! Parse-initializes a node that is not a level of nesting of its own
 /** For a node that parse initialization replaces with another node in the same place, and for a node that the
     expression containing it evaluates itself rather than through AbstractQoreNode::eval(), such as the method call

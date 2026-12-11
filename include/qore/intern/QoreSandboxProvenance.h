@@ -23,6 +23,8 @@ public:
     //! Returns a referenced intersection, flattening and deduplicating its borrowed arguments.
     DLLLOCAL static QoreSandboxManager* combine(const std::vector<QoreSandboxManager*>& managers);
     DLLLOCAL static bool same(const QoreSandboxManager* a, const QoreSandboxManager* b);
+    //! Returns the unique monotonic ID of \a manager (0 for nullptr), never reused after destruction (qore#8988)
+    DLLLOCAL static uint64_t getManagerId(const QoreSandboxManager* manager);
     //! Returns the members of a composition, or nullptr if the manager is null or not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager* manager);
     //! Returns the members of a composition, or nullptr if the manager is not a composition
