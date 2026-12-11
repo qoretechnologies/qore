@@ -102,6 +102,19 @@ string sub callbackUntyped(SalProvider p, SalHolder h) {
 string sub callbackStatic(SalProvider p, SalHolder h) {
     return run(string sub () { return p.callbackWith(\\SalHolder::getSecretOf(), h); });
 }
+#! library code calls a method call reference that the borrower created, and the method first calls a call reference
+#! of the borrower to a builtin method: the frame of the builtin is marked as well, and when it returns, the mark of
+#! the method's frame is back (qore#9135)
+string sub callbackRefAfterBuiltin(SalProvider p, SalHolder h) {
+    Queue q();
+    return run(string sub () { return p.callbackWith(\\h.getSecretAfter(), \\q.size()); });
+}
+#! library code calls the method itself, which calls a call reference of the borrower to a builtin method first: the
+#! mark of the builtin's frame does not stay on the thread (qore#9135)
+string sub providerAfterBuiltin(SalProvider p, SalHolder h) {
+    Queue q();
+    return run(string sub () { return p.useAfter(h, \\q.size()); });
+}
 string sub callbackCallFunctionArgs(SalProvider p, SalHolder h) {
     return run(string sub () { return p.callbackByCallFunctionArgs(\\h.getSecretFor(), (1,)); });
 }
@@ -228,6 +241,8 @@ sub run_cases() {
         }
         report(pfx + "callback-untyped", p.callFunction("callbackUntyped", provider, holder));
         report(pfx + "callback-static", p.callFunction("callbackStatic", provider, holder));
+        report(pfx + "callback-ref-after-builtin", p.callFunction("callbackRefAfterBuiltin", provider, holder));
+        report(pfx + "provider-after-builtin", p.callFunction("providerAfterBuiltin", provider, holder));
         report(pfx + "callback-call-function-args", p.callFunction("callbackCallFunctionArgs", provider, holder));
         report(pfx + "callback-async", p.callFunction("callbackAsync", provider, holder));
         report(pfx + "launder-call-async", p.callFunction("launderCallAsync", provider, holder));
