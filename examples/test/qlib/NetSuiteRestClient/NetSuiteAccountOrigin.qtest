@@ -315,9 +315,23 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
             });
             assertEq(True, rc.get("v1/vendor").body.ok, v.what);
             assertEq("tok", updated.token, v.what);
-            foreach string opt in ("account_id", "url", "oauth2_auth_url", "oauth2_token_url") {
+            foreach string opt in ("account_id", "url", "oauth2_auth_url", "oauth2_token_url", "oauth2_logout_url") {
                 assertFalse(updated.hasKey(opt), sprintf("%s: %s is not given", v.what, opt));
             }
+        }
+        # the OAuth2 URLs of the account of the origin of the client are given: the logout URL as such, not as the
+        # token URL (qore#9244)
+        {
+            *hash<auto> updated;
+            TestNetSuiteRestClient rc = makeClient({}, login.url, {
+                "ssl_ca_file": login.pki.ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            });
+            assertEq(True, rc.get("v1/vendor").body.ok, "OAuth2 URLs");
+            assertEq(NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultTokenUrl, "acct"),
+                updated.oauth2_token_url, "OAuth2 URLs: token");
+            assertEq(NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultLogoutUrl, "acct"),
+                updated.oauth2_logout_url, "OAuth2 URLs: logout");
         }
         # an account of the origin of the client is given
         foreach hash<auto> v in (variants()) {

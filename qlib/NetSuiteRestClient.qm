@@ -105,6 +105,9 @@ printf("%Y\n", ans.body);
       (@ref NetSuiteRestClient::NetSuiteRestClientBase::checkAccountId() "checkAccountId()") before it is put into a
       host name, and an invalid one is refused before any request is made with it (\c NETSUITE-ACCOUNT-ID-ERROR)
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the OAuth2 logout URL of the account of the login response is given as the \c oauth2_logout_url option to
+      update instead of replacing the token URL again, which left the logout URL unset
+      (<a href="https://github.com/qoretechnologies/qore/issues/9244">issue 9244</a>)
     - added the @ref NetSuiteRestClient::NetSuiteRestClientIo "NetSuiteRestClientIo" class, which makes the
       module's requests with the async I/O of the @ref restclientiointro "RestClientIo" module;
       @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()" of a
@@ -384,12 +387,12 @@ NetSuiteRestClient rest(opts);
             string new_oauth2_logout_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultLogoutUrl,
                 account_id);
             if (oauth2_logout_url != new_oauth2_logout_url) {
-                new_opts.oauth2_token_url = oauth2_token_url = new_oauth2_token_url;
+                new_opts.oauth2_logout_url = oauth2_logout_url = new_oauth2_logout_url;
             }
 
             string new_url = getAccountUrl(account_id);
             if (other_origin) {
-                remove new_opts{"oauth2_auth_url", "oauth2_token_url"};
+                remove new_opts{"oauth2_auth_url", "oauth2_token_url", "oauth2_logout_url"};
             } else if (new_url != getURL()) {
                 new_opts.url = new_url;
                 # use netsuite:// as scheme
