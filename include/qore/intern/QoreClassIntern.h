@@ -5102,6 +5102,22 @@ public:
     // the module that defined this class, if any
     std::string from_module;
 
+    //! the restriction classes (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the runtime of the class's
+    //! uncontrolled-API builtins enforces (qore#7832)
+    /** The default of the module whose init function (or QoreModuleEnforcementScope) created the class, 0 otherwise
+        and for a class created with QoreBuiltinClass(QoreProgram*, ...); all classes for the classes of the static
+        system namespace (setNotModuleDecl()), which run no foreign code; QoreClass::setEnforcedDomains() sets it.
+        Copied with the class
+    */
+    int64 enforced_dom = 0;
+
+    //! true if the class was created with the uncontrolled-API functional domain: a builtin class of the domain, whose
+    //! own runtime enforces enforced_dom (qore#7832)
+    /** A class that has the domain only from its parent classes (a class written in %Qore that inherits a Java class)
+        is refused what its parents are refused (see getUncontrolledApiImpliedDomain()).  Copied with the class
+    */
+    bool own_uncontrolled = false;
+
     // class language
     std::string lang = "Qore";
 
@@ -5915,7 +5931,8 @@ public:
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         // under the lock under which the readers look up the Program that owns the namespace, which they cache (see
         // getNamespaceOwnerSlow()): the namespace is not destroyed until it is released
-        std::lock_guard<std::mutex> al(dataLock());
+        qore_decl_ns_clear_lock(dataLock(), name.c_str());
+        std::lock_guard<std::mutex> al(dataLock(), std::adopt_lock);
         if (decl_ns.load(std::memory_order_relaxed) == n) {
             // set first, as the readers test (hasNamespace() || !ns_deleted) and (!hasNamespace() && ns_deleted)
             // (qore#8155)
@@ -9259,7 +9276,29 @@ public:
     */
     DLLLOCAL static void setNotModuleDecl(QoreClass& qc) {
         qc.priv->not_module_decl = true;
+        // the uncontrolled APIs of the library (the trust APIs of SandboxManager) run no foreign code (qore#7832)
+        qc.priv->enforced_dom = QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
     }
+
+    //! returns the restriction classes that code restricted from them is refused the class for, in addition to its
+    //! functional domain (qore#7832)
+    /** 0 if the class does not have the uncontrolled-API domain; else the classes of
+        QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of the class does not enforce, if it was created with
+        the domain, with those of its parent classes that have the domain; a class that has the domain from none of
+        them is refused all classes that it does not enforce (fail closed).  Not a hot path: called only for a class of
+        the domain, where PO_NO_UNCONTROLLED_APIS is checked
+    */
+    DLLLOCAL int64 getUncontrolledApiImpliedDomain() const;
+
+    //! returns the restriction classes that code restricted from them is refused a builtin method variant of the
+    //! uncontrolled-API domain of this class for (qore#7832)
+    DLLLOCAL int64 getUncontrolledApiMethodImpliedDomain() const {
+        return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced_dom;
+    }
+
+    //! marks a builtin method variant that the code of another module than the class's adds to the class: it is
+    //! judged by its own stamp, at most the class's (qore#7832)
+    DLLLOCAL void stampForeignBuiltinMethod(MethodVariantBase* variant) const;
 
     DLLLOCAL static bool isPublic(const QoreClass& qc) {
         return qc.priv->pub;
@@ -9421,10 +9460,6 @@ protected:
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return decl_ns.load(std::memory_order_acquire);
-    }
 
     //! The base classes (the special method list of the class holds a reference to each) and the source of an imported
     //! class

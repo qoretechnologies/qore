@@ -983,8 +983,19 @@ authenticate();
     at each open, so a host that changes it later is honored in both directions.  Code may choose a target if no
     sandbox governs it, or every sandbox that governs it allows raw datasources, and it is not restricted from the
     database domain (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE", also for the code that library code acts for); a
-    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) allows raw datasources too, as
-    uncontrolled APIs reach any database.
+    sandbox that allows uncontrolled APIs (see @ref sandbox_uncontrolled_api) and restricts neither files nor the
+    network allows raw datasources too, as uncontrolled APIs reach any database.  A sandbox that restricts files or the
+    network refuses the uncontrolled APIs that do not enforce that class (see
+    @ref uncontrolled-api-restriction-classes), so its raw datasource policy applies; where several sandboxes govern
+    the code, uncontrolled APIs allow raw datasources only if every one of them allows uncontrolled APIs and none
+    restricts files or the network.  Code that its parse options restrict from files, the network or external
+    processes (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK",
+    @ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS"), and library code that acts for such code, is refused
+    the uncontrolled APIs that do not enforce the class as well, so the raw datasource policy of its sandbox applies
+    to it; a datasource records these restrictions of the code that chose its target, and its open is refused
+    accordingly whoever opens it.  The confinement of a call
+    (@ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()") is not such a
+    restriction: the code inside it keeps the raw datasources of its sandbox.
 
     The value setters and the option setters of code that may not choose a target are refused at once with
     \c DATASOURCE-ACCESS-DENIED, so that the error does not wait for the next connection: an option is refused only
@@ -2229,9 +2240,18 @@ authenticate();
     do not cross from one owner to another: a report of such a case is a security issue only with a concrete scenario
     that names who owns the object, which restricted code borrows it, and why that code must not read it.
 
-    A lent object lends what its methods and members give, and a connection object gives its configuration: the code
-    that the host lends a connection to can read its URL, options and credentials, as it can use its clients (see
-    @ref sandbox_lent_connections).  Code that may not receive the host's secrets (sandboxed code, and code restricted
+    A lent object lends what its methods and members give, and a connection object generally gives its configuration
+    (see @ref sandbox_lent_connections), except where a method explicitly enforces connection ownership:
+    @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" (and its subclass
+    overrides) and @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+    "AbstractRestConnection::processOAuth2TokenResponse()" refuse sandboxed and tenant callers that do not own the
+    connection (\c PERMISSION-DENIED; trusted library code is allowed;
+    <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>; parse-option-restricted callers
+    without a sandbox are covered by
+    <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>, and direct access to
+    \c real_opts, \c getConnectionOptions(), \c getRealOptions(), and \c get(False) by
+    <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Code that may not receive the
+    host's secrets (sandboxed code, and code restricted
     from external information) gets connection objects from the lookup functions of the \c ConnectionProvider module
     only from modules that resolve names for the calling code (see @ref connectionprovider_caller_scoped "Connection
     Provider Modules and Restricted Callers"), and other connection objects only when trusted code lends or grants them
@@ -2260,8 +2280,8 @@ authenticate();
     must therefore create them in the host's context, or before restricted code can look them up.
 
     The \c ConnectionProvider module declares the functional domains of its own code (\c NETWORK, \c FILESYSTEM,
-    \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL and
-    \c THREAD_CLASS), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
+    \c EXTERNAL_INFO, \c THREAD_INFO, \c EMBEDDED_LOGIC, \c REFLECTION, \c PROCESS_CONTROL, \c THREAD_CONTROL,
+    \c THREAD_CLASS and \c MODULE), as \c Util does (\c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and
     \c REFLECTION; see @ref util_3_0), and checks the caller where its code would use one of them for it: the
     clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
     are given only to code that may use their domain itself, or that the host lent the connection, in whose methods
@@ -2271,6 +2291,19 @@ authenticate();
     code acting for such code lends nothing, even with a connection that the host lent it (\c PERMISSION-DENIED, see
     @ref ConnectionProvider::AbstractConnection::checkCallerClientDomains()
     "AbstractConnection::checkCallerClientDomains()").
+
+    The \c MODULE domain is declared (also by the \c DiscordRestClient and \c GoogleRestClient modules) because the
+    module code loads the data provider modules of the subtypes of a connection when a caller first asks for its
+    information or its subtypes, and code that the host lent the connection to may be restricted from loading modules
+    (\c PO_NO_MODULES): the module code loads them in its own context (qore#9178).  That code can therefore make the process load those modules, by names that are
+    constants of the module code (the data provider, file poller, FTP poller and file location modules of the
+    connections' subtypes), and reaches the code of those subtypes that a caller restricted from loading modules
+    could not reach before (the \c "path" option error of the \c "filepoller" subtype of a file connection, for
+    example; it does not name the connection's directory to code restricted from external information).  It chooses
+    no module name: the schemes of the connection provider modules are loaded only by the host (see
+    @ref ConnectionProvider::ConnectionSchemeCache "ConnectionSchemeCache"), and the provider modules that a
+    connection lookup loads for such code are the host's list (the \c QORE_CONNECTION_PROVIDERS environment variable
+    of the process).
 
     Library code that reads or writes a local path or file location that its caller gives checks the caller in the
     same way, before it uses the path or makes any other call for it: a path given in a request (the field of a data
@@ -2368,8 +2401,10 @@ authenticate();
     raises \c PERMISSION-DENIED if the code changed them, also for runtime options and data provider options that can
     change the target (any other than the options for logging, threads and timeouts), and creates the client from a
     private copy of the connection with its creator's members, so that a change that the code makes while the
-    client is created (from another thread) does not reach it.  Such code can still read the connection's options,
-    including any credentials in them: lending a connection object lends its configuration (see
+    client is created (from another thread) does not reach it.  Except for methods that explicitly enforce ownership
+    (such as @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
+    @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+    "AbstractRestConnection::processOAuth2TokenResponse()"), lending a connection object lends its configuration (see
     @ref sandbox_lent_ownership).
 
     Code restricted from the \c FILESYSTEM domain that is lent a connection whose options or URL can name files that
@@ -2605,7 +2640,18 @@ authenticate();
       of a file connection) gives the paths of its responses and of its errors (their texts, their arguments and the
       exceptions chained to them) relative to its root directory, and names the root directory in none of them, and a
       @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" shows its directory as the root directory
-      in its URL methods, its information and its ping results and does not name it in its errors (see
+      in its URL methods, its information and its ping results and does not name it in its errors, the errors of
+      its @ref ConnectionProvider::AbstractConnection::getDataProvider() "getDataProvider()" and the status of its
+      information (which shows code restricted from external information a status without the directory), and the
+      connections that read files (the certificate and key files of the HTTP, REST and DataStream connections) do not
+      name a file that the file system policy of the code that they were lent to refuses in the errors of
+      @ref ConnectionProvider::AbstractConnection::get() "get()",
+      @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()",
+      @ref ConnectionProvider::AbstractConnection::ping() "ping()" and the poll operations (the polling ping also
+      of a connection with ping options, and of a REST connection of any module, whose client the module creates), and
+      a refusal (also the \c ILLEGAL-FILESYSTEM-ACCESS of code restricted from the file system domain, with or without a
+      sandbox, and a file of the host that cannot be read, whose error is an error of denial that does not name it)
+      changes neither the status, whether the connection is up, nor the time of its last check (see
       @ref filedataprovider_root_lock)
 
     The host grants this information as it grants ambient data, with a policy barrier or a capability, and an object
@@ -2632,6 +2678,10 @@ authenticate();
       @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "getFileLocationRedirect()", which the
       file location handlers use to reach the file, and the @ref Qore::Dir "Dir" object of its
       @ref ConnectionProvider::AbstractConnection::get() "get()"
+    - the options of the connections that read files name them, whatever the calling code: the \c ssl_cert_path and
+      \c ssl_key_path options of an HTTP, REST or DataStream connection are in the \c opts of the information, of the
+      configuration hash and of the ping results, and the public members \c opts and \c orig_opts hold them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>)
 
     @since %Qore 3.0
 
@@ -3827,6 +3877,89 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or
     @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") and has no @ref Qore::SandboxManager "SandboxManager" is not
     sandboxed for this rule; such a Program cannot use the \c jni module's Java classes itself.
+
+    @subsection uncontrolled-api-restriction-classes Restriction Classes of Uncontrolled APIs
+
+    The runtimes that uncontrolled APIs give access to do not apply the parse options of the code that uses them:
+    JavaScript code of the \c v8 module, Python code of the \c python module and Java code of the \c jni module can
+    read and write files, open connections and start processes whatever the restrictions of the %Qore code that runs
+    it.  Code whose parse options restrict one of the restriction classes of
+    @ref Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS "UNCONTROLLED_API_RESTRICTION_DOMAINS" is therefore refused an
+    uncontrolled API exactly where and as @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" refuses it,
+    unless the module that provides the API declares that its runtime enforces that class itself:
+    |!Restriction class|!Parse option
+    |\c FILESYSTEM|@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"
+    |\c NETWORK|@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK"
+    |\c EXTERNAL_PROCESS|@ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS"
+
+    The rule has the semantics of @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" in every respect:
+    - a restricted %Program that names an uncontrolled class or function is refused when it is parsed (a parse
+      error, or \c ILLEGAL-CLASS-INSTANTIATION), and a call or object creation resolved at run time is refused with
+      \c INVALID-FUNCTION-ACCESS or \c CREATE-OBJECT-ERROR, in every execution mode, as is the builtin code that
+      serves a member access of an object of an uncontrolled class (the fields of the Java classes of the \c jni
+      module) with \c INVALID-FUNCTION-ACCESS; the description of the error names the class and the restriction that
+      refuses it (qore#7832)
+    - a compiled (AOT) module that uses uncontrolled APIs is refused to a loader restricted from any of the classes
+      with \c AOT-MODULE-RESTRICTED, as its source is refused; its image records only that the module uses the
+      domain, so it is refused also when it uses only APIs whose modules enforce the class
+    - an object of an uncontrolled class that unrestricted code created and gave to restricted code is a capability
+      of its creator, and the methods of the host's own classes that use uncontrolled APIs are the host's code: both
+      work for restricted code, as for code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS"
+    - a library module whose header declares the \c UNCONTROLLED_API domain (see @ref sandbox_module_init) is trusted
+      with what uncontrolled APIs reach: its own code uses them also where its own %Program has a restriction class
+      (for example one that a @ref module_parse_option_masks "module parse option mask" adds), while the restrictions
+      that its callers impose on it still refuse them, also when the module's header declares the domain of the class
+      (\c FILESYSTEM, \c NETWORK or \c EXTERNAL_PROCESS), which relieves only the module's own builtin calls of that
+      domain; a module that does not declare it is refused them for the classes of its own %Program
+    - a module command that runs foreign code (the commands of the \c jni and \c python modules) is refused to an
+      issuer restricted from a class that the module does not enforce, as to an issuer with
+      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS": the module sees \c PO_NO_UNCONTROLLED_APIS in
+      the restrictions of the command (also for a command that a compiled program replays, for which the
+      restrictions are computed again for the module that is loaded then)
+    - code with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" (also through
+      @ref Qore::PO_NO_EXTERNAL_ACCESS "PO_NO_EXTERNAL_ACCESS", @ref Qore::PO_NO_IO "PO_NO_IO" and
+      @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN") sees no change
+
+    Process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL") and thread control
+    (@ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL") are not restriction classes: code with only those
+    restrictions may use uncontrolled APIs, and their runtimes do not apply them (a known gap: they can exit the
+    process, change its current directory or signal other processes, and start threads).
+
+    @ref Qore::Option::HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES" is
+    @ref True in versions of %Qore that apply the restriction classes; code that must also run with earlier versions,
+    such as code that grants a restricted %Program a class that it needs for an uncontrolled API, tests it with
+    <tt>%%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES</tt>.
+
+    A module declares the classes that its runtime enforces with \c qore_module_declare_enforced_domains() in its
+    initialization, or for each class with \c QoreClass::setEnforcedDomains(); a runtime that enforces a class
+    records the restrictions of the code that creates its programs or objects with
+    \c QoreCallerRestrictionSnapshot and checks each of its foreign operations against them, and against the code
+    that calls it.  The classes that a module enforces are in the \c enforced_domains key of its hash (see
+    get_module_hash()); no module of %Qore 3.0 declares any.  The C++ API is described in the \c QoreSandboxManager.h
+    and \c ModuleManager.h headers.
+
+    A sandbox that allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
+    "SandboxManager::setUncontrolledApiPolicy()") but whose file-system or network policy restricts the code that it
+    governs (@ref Qore::SandboxManager::filesystemRestricts() "filesystemRestricts()",
+    @ref Qore::SandboxManager::networkRestricts() "networkRestricts()") refuses an uncontrolled API whose module does
+    not enforce that class, at run time, with \c INVALID-FUNCTION-ACCESS, and the module commands of such a module:
+    its policy would not apply to the foreign runtime (the \c v8, \c python and \c jni modules and the device methods
+    of the \c ml module enforce neither class).  A new sandbox restricts files and the network, so a host that trusts
+    code with uncontrolled APIs opens both (@ref Qore::SandboxManager::setFilesystemDefaultPolicy()
+    "setFilesystemDefaultPolicy(True)", @ref Qore::SandboxManager::setNetworkDefaultPolicy()
+    "setNetworkDefaultPolicy(True)").  The sandbox is resolved as for the refusal of uncontrolled
+    APIs (see @ref sandbox_uncontrolled_api): a system-policy capability of trusted code
+    (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") is not governed.
+    A module command sees \c PO_NO_UNCONTROLLED_APIS in its restrictions as above, also a command that a module
+    issues from a command that a sandbox restricts (\c QoreModuleCommandContext::getSandboxRestrictedClasses()); a
+    command that a compiled program records under such a sandbox records the classes that the sandbox restricts as
+    \c PO_NO_FILESYSTEM and \c PO_NO_NETWORK in its restrictions, so its replay is refused as well and the module
+    sees those classes as parse options then (and \c PO_NO_UNCONTROLLED_APIS, if the sandbox refuses uncontrolled
+    APIs), while a command that is issued in the sandbox sees only \c PO_NO_UNCONTROLLED_APIS (a compiled program
+    records only options; only unsandboxed code compiles a program, so no recorded command has them now).  A module
+    that runs a foreign runtime checks the sandbox of the code that calls it with
+    \c qore_sandbox_refuses_uncontrolled_api_classes() (feature macro \c QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES),
+    which refuses on a thread that %Qore does not know.
 
     @subsection sandbox_uncontrolled_api Uncontrolled APIs and Trusted Code That a Sandbox Governs
 

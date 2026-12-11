@@ -1,0 +1,417 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# HTTP field names are lowered and compared as ASCII, whatever the LC_CTYPE locale of the process, which an embedding
+# application or a native extension can set: in tr_TR.ISO-8859-9, the C library's tolower() lowers 'I' to 0xFD (a
+# dotless i), so that a trailer field such as "IF-MATCH" was not found by the trailer refusal and an HTTP/2 header such
+# as "CONNECTION" was not found by the filter of connection-specific fields and was sent with a byte that is not ASCII
+# (qore#9020).  The names are built from their bytes, so that each has the letter 'I' (0x49) that such a locale lowers
+# to another byte.
+#
+# The test sets the locale with dbg_set_ctype_locale(), so it needs a library with debugging, and a locale in which
+# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9 or tr_TR.UTF-8 (or az_AZ), in whose UTF-8 form tolower('I') is
+# 'I'.  It runs the checks of each test case in every such locale that it finds, once for each locale.  When an
+# ISO-8859-9 or a UTF-8 one is missing, it makes tr_TR.ISO-8859-9 and tr_TR.UTF-8 with localedef (from glibc's locale
+# sources, which the Ubuntu CI images have) in a temporary directory and points LOCPATH at it.  Without any it is
+# skipped (musl's tolower() does not depend on the locale, and macOS lowers 'I' to 'i' in its tr_TR locales), unless
+# QORE_TEST_REQUIRE_CTYPE_LOCALE is set, as the Ubuntu CI test jobs set it (examples/test/docker_test/test-ubuntu.sh,
+# which also installs both forms), which makes it fail instead, as does the lack of either form then.
+#
+# The HTTP/2 and HTTP/3 cases send requests and responses through an HttpServer with a TLS listener (HTTP/2) and an
+# HTTP/3 listener, so that the lowering of the regular header fields of a request and of a response is checked on
+# both protocols.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpFieldNamesCtypeLocaleTest
+
+#! returns ok if the request has the field "x-mixed-case" (and no other spelling of it), and a response with the fields
+#! "X-MIXED-CASE" and "CONNECTION", built from their bytes
+class MixedCaseHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        list<string> names = map $1, keys hdr, $1 =~ /^x-m/;
+        string rv = (hdr."x-mixed-case" == "request" && names == ("x-mixed-case",))
+            ? "ok"
+            : sprintf("names: %y", names);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                HttpFieldNamesCtypeLocaleTest::ascii((0x58, 0x2d, 0x4d, 0x49, 0x58, 0x45, 0x44, 0x2d, 0x43, 0x41, 0x53,
+                    0x45)): "response",
+                HttpFieldNamesCtypeLocaleTest::ascii((0x43, 0x4f, 0x4e, 0x4e, 0x45, 0x43, 0x54, 0x49, 0x4f, 0x4e)):
+                    "close",
+            },
+            "body": rv,
+        };
+    }
+}
+
+class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
+    public {
+        #! locales in which tolower('I') can be another byte than 'i', by their glibc and BSD names
+        #! (in glibc's UTF-8 forms, tolower('I') is 'I' and toupper('i') is 'i': ASCII case is not folded there either)
+        const Locales = ("tr_TR.ISO-8859-9", "tr_TR.iso88599", "tr_TR.ISO8859-9", "az_AZ.ISO-8859-9", "tr_TR.UTF-8",
+            "tr_TR.utf8", "az_AZ.UTF-8", "az_AZ.utf8");
+    }
+
+    private {
+        #! the locales that the checks run in (see findLocales()), and the one they run in now
+        list<string> locales = ();
+        string locale;
+        *string skip_reason;
+        *string fail_reason;
+        #! the directory of a locale made with localedef, if any
+        *TmpDir locale_dir;
+        #! the server of the HTTP/2 and HTTP/3 cases, started by the first of them
+        *HttpServer http_server;
+        int h2_port;
+        int h3_port;
+    }
+
+    constructor() : Test("HttpFieldNamesCtypeLocaleTest", "1.0") {
+        addTestCase("HTTP/1.1 trailer names are folded as ASCII",
+            sub () { eachLocale(\trailerTest()); });
+        addTestCase("HTTP/2 header names are lowered as ASCII",
+            sub () { eachLocale(\http2Test()); });
+        addTestCase("HTTP/2 request and response header names are lowered as ASCII",
+            sub () { eachLocale(\http2ServerTest()); });
+        addTestCase("HTTP/3 request and response header names are lowered as ASCII",
+            sub () { eachLocale(\http3ServerTest()); });
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            skip_reason = "the library has no debug builtins (dbg_set_ctype_locale())";
+            return;
+        }
+        locales = findLocales();
+        if (!hasForm(locales, "iso88599") || !hasForm(locales, "utf8")) {
+            # glibc reads LOCPATH when a locale is set, so a locale made here can be used in this process; as glibc
+            # then finds no installed locale, both forms are made
+            locale_dir = new TmpDir("qore-ctype-locale-");
+            foreach list<string> form in (("ISO-8859-9", "tr_TR.ISO-8859-9"), ("UTF-8", "tr_TR.UTF-8")) {
+                # the path is given in single quotes, with any single quote in it escaped for the shell
+                string path = replace(locale_dir.path + "/" + form[1], "'", "'\\''");
+                int status;
+                string out = backquote(sprintf("localedef -i tr_TR -f %s '%s' 2>&1", form[0], path), \status);
+                # an exit code of 1 means warnings, with the locale written: whether it is usable is checked by setting
+                # it
+                if (status && m_options.verbose) {
+                    printf("localedef %s: exit code %d: %s\n", form[1], status, trim(out));
+                }
+            }
+            setenv("LOCPATH", locale_dir.path);
+            list<string> made = findLocales();
+            # the set that covers more of the two forms is used; with the same forms, the installed one
+            if (formCount(made) > formCount(locales)) {
+                locales = made;
+            } else {
+                # the installed locales, if any, are found again
+                unsetenv("LOCPATH");
+            }
+        }
+        if (!locales) {
+            string reason = "no locale in which the C library lowers 'I' to another byte than 'i' is installed or can "
+                "be made with localedef (ex: glibc's tr_TR.ISO-8859-9 or tr_TR.UTF-8)";
+            if (ENV.QORE_TEST_REQUIRE_CTYPE_LOCALE) {
+                # the CI jobs require the locale, so that a pass means that the test ran
+                fail_reason = reason + ", and QORE_TEST_REQUIRE_CTYPE_LOCALE is set";
+            } else {
+                skip_reason = reason + " (QORE_TEST_REQUIRE_CTYPE_LOCALE=1 fails the test instead)";
+            }
+        } else if (ENV.QORE_TEST_REQUIRE_CTYPE_LOCALE && (!hasForm(locales, "iso88599") || !hasForm(locales, "utf8"))) {
+            # the CI jobs require both forms, so that a pass means that the checks ran in each
+            fail_reason = sprintf("QORE_TEST_REQUIRE_CTYPE_LOCALE is set, and the locales found (%s) are not both an "
+                "ISO-8859-9 and a UTF-8 locale", (foldl $1 + ", " + $2, locales));
+        }
+    }
+
+    #! returns the locales of Locales in which tolower('I') is not 'i', each once (names of one locale are given once)
+    private list<string> findLocales() {
+        list<string> rv = ();
+        hash<string, bool> seen = {};
+        foreach string name in (Locales) {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            *hash<auto> h = call_function("dbg_set_ctype_locale", name);
+            if (h && h.tolower_I != ord("i")) {
+                string key = normalizeLocale(name);
+                if (!seen{key}) {
+                    seen{key} = True;
+                    push rv, h.locale;
+                }
+            }
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+        return rv;
+    }
+
+    #! returns the name of a locale in one form for its spellings (ex: "tr_TR.UTF-8" and "tr_TR.utf8")
+    private static string normalizeLocale(string name) {
+        return replace(name.lwr(), "-", "");
+    }
+
+    #! returns True if one of the locales has the given character set ("iso88599" or "utf8")
+    private static bool hasForm(list<string> l, string charset) {
+        foreach string name in (l) {
+            if (normalizeLocale(name).find("." + charset) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! returns the number of the two forms (ISO-8859-9 and UTF-8) that the locales cover
+    private static int formCount(list<string> l) {
+        return (hasForm(l, "iso88599") ? 1 : 0) + (hasForm(l, "utf8") ? 1 : 0);
+    }
+
+    #! runs the checks of a test case in each locale found
+    private eachLocale(code c) {
+        checkRun();
+        foreach string l in (locales) {
+            locale = l;
+            if (m_options.verbose) {
+                printf("  in %s\n", l);
+            }
+            c();
+        }
+    }
+
+    #! fails or skips the test case if the test cannot run
+    private checkRun() {
+        if (fail_reason) {
+            fail(fail_reason);
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+    }
+
+    globalTearDown() {
+        delete http_server;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # each check resets the locale to "C" when it ends (on_exit); this also covers a case that a failure ends
+            # between setting the locale and that reset
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            call_function("dbg_set_ctype_locale", "C");
+        }
+    }
+
+    #! returns a string made of the given bytes (ASCII)
+    static string ascii(list<int> bytes) {
+        return foldl $1 + $2, (map chr($1), bytes);
+    }
+
+    trailerTest() {
+        checkRun();
+        # "IF-MATCH", "AUTHORIZATION" and "PROXY-AUTHORIZATION" (I = 0x49), and a variant with '_'
+        list<string> names = (
+            ascii((0x49, 0x46, 0x2d, 0x4d, 0x41, 0x54, 0x43, 0x48)),
+            ascii((0x41, 0x55, 0x54, 0x48, 0x4f, 0x52, 0x49, 0x5a, 0x41, 0x54, 0x49, 0x4f, 0x4e)),
+            ascii((0x50, 0x52, 0x4f, 0x58, 0x59, 0x2d, 0x41, 0x55, 0x54, 0x48, 0x4f, 0x52, 0x49, 0x5a, 0x41, 0x54, 0x49,
+                0x4f, 0x4e)),
+            ascii((0x49, 0x66, 0x5f, 0x4e, 0x6f, 0x6e, 0x65, 0x2d, 0x4d, 0x61, 0x74, 0x63, 0x68)),
+        );
+        list<string> fields = ("if-match", "authorization", "proxy-authorization", "if-none-match");
+        assertEq("IF-MATCH", names[0]);
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connectINET("127.0.0.1", listener.getPort());
+        Socket server = listener.accept();
+        on_exit {
+            client.close();
+            server.close();
+            listener.close();
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_ctype_locale", "C");
+        # the trailers are refused before anything is sent, so no request is needed
+        for (int i = 0; i < names.size(); ++i) {
+            assertThrows("SOCKET-SEND-ERROR", sprintf("^HTTP trailer field '%s' \\(or a variant of its name\\) "
+                "cannot be sent in a trailer section", fields[i]), \client.sendHTTPChunkedBodyTrailer(),
+                ({names[i]: "zqv"},), names[i]);
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+        assertFalse(server.isDataAvailable(0), "no refused trailer was sent");
+    }
+
+    http2Test() {
+        checkRun();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Socket client();
+        client.connect("127.0.0.1:" + port, 5s);
+        Socket server = listener.accept(5s);
+        on_exit {
+            try { server.close(); } catch () {}
+            try { client.close(); } catch () {}
+            try { listener.close(); } catch () {}
+        }
+
+        AbstractPollOperation srv_op = server.startPollReadHttp2Request();
+        AbstractPollOperation cli_op = client.startPollHttp2ClientMultiplex();
+        cli_op.continuePoll();
+        srv_op.continuePoll();
+        int sid = client.submitHttp2Request({
+            ":method": "CONNECT",
+            ":path": "/",
+            ":scheme": "http",
+            ":authority": "127.0.0.1:" + port,
+            ":protocol": "websocket",
+        }, NOTHING, True);
+        assertTrue(sid > 0);
+        pump(cli_op, srv_op, \srv_op.goalReached());
+        assertTrue(srv_op.goalReached(), "the server received the CONNECT request");
+
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", locale);
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        on_exit call_function("dbg_set_ctype_locale", "C");
+        # "CONNECTION" and "X-MIXED-CASE" (I = 0x49): the first is a connection-specific field, which is not sent over
+        # HTTP/2, and the second is sent in lower case
+        string connection = ascii((0x43, 0x4f, 0x4e, 0x4e, 0x45, 0x43, 0x54, 0x49, 0x4f, 0x4e));
+        string mixed = ascii((0x58, 0x2d, 0x4d, 0x49, 0x58, 0x45, 0x44, 0x2d, 0x43, 0x41, 0x53, 0x45));
+        server.submitHttp2ConnectResponse(sid, 200, {connection: "close", mixed: "ok"});
+        AbstractPollOperation flush_op = server.startPollHttp2Flush();
+        *hash<auto> resp;
+        for (int step = 0; step < 64 && !resp; ++step) {
+            *hash<SocketPollInfo> finfo = flush_op.goalReached() ? NOTHING : flush_op.continuePoll();
+            *hash<SocketPollInfo> cinfo = cli_op.continuePoll();
+            resp = cli_op.getOutput();
+            if (resp) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (finfo) {
+                push polls, finfo;
+            }
+            if (cinfo) {
+                push polls, cinfo;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+        # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+        call_function("dbg_set_ctype_locale", "C");
+        assertTrue(exists resp, "the client received the CONNECT response");
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.headers."x-mixed-case", "the name is lowered as ASCII");
+        assertEq(("x-mixed-case",), (map $1, keys resp.headers, $1 =~ /^x-m/), "no other spelling of the name");
+        assertNothing(resp.headers.connection, "the connection-specific field is not sent");
+        assertEq((), (map $1, keys resp.headers, $1 =~ /^connect/), "no other spelling of Connection is sent");
+    }
+
+    #! starts the server of the HTTP/2 and HTTP/3 cases, in the C locale
+    private startServer() {
+        if (http_server) {
+            return;
+        }
+        Logger logger("ctype-locale-test", LoggerLevel::getLevelInfo());
+        http_server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        http_server.setHandler("mixed", "/mixed", NOTHING, new MixedCaseHandler(), NOTHING, False);
+        h2_port = http_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        # a library without HTTP/3 has no HTTP/3 listener; its case skips
+        if (Option::HAVE_HTTP3) {
+            h3_port = http_server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "enable_h3": True,
+            }).port;
+        }
+        http_server.waitForAsyncIo();
+    }
+
+    #! sends a request with the field "X-MIXED-CASE" over the protocol in the locale, and checks the names of the
+    #! request that the server got and of the response
+    private serverTest(string protocol) {
+        checkRun();
+        startServer();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 30s,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+        string url = "https://127.0.0.1:" + (protocol == "h3" ? h3_port : h2_port);
+        # the connection is made in the C locale; the request and the response in the locale
+        assertEq(200, mgr.request(url, "GET", "/mixed").status_code, protocol + ": connection");
+        hash<auto> resp;
+        {
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            call_function("dbg_set_ctype_locale", locale);
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            on_exit call_function("dbg_set_ctype_locale", "C");
+            resp = mgr.request(url, "GET", "/mixed", {ascii((0x58, 0x2d, 0x4d, 0x49, 0x58, 0x45, 0x44, 0x2d, 0x43, 0x41,
+                0x53, 0x45)): "request"});
+        }
+        assertEq(200, resp.status_code, protocol);
+        string body = resp.body.typeCode() == NT_BINARY ? resp.body.toString() : resp.body;
+        assertEq("ok", body, protocol + ": the request field name is lowered as ASCII");
+        assertEq("response", resp.headers."x-mixed-case", protocol + ": the response field name is lowered as ASCII");
+        assertEq(("x-mixed-case",), (map $1, keys resp.headers, $1 =~ /^x-m/), protocol
+            + ": no other spelling of the name");
+        assertEq((), (map $1, keys resp.headers, $1 =~ /^connect/), protocol
+            + ": the connection-specific field is not sent in any spelling");
+    }
+
+    http2ServerTest() {
+        serverTest("h2");
+    }
+
+    http3ServerTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        serverTest("h3");
+    }
+
+    #! pumps both operations until the condition is true
+    private pump(AbstractPollOperation a, AbstractPollOperation b, code done) {
+        for (int step = 0; step < 64 && !done(); ++step) {
+            *hash<SocketPollInfo> ai = a.continuePoll();
+            *hash<SocketPollInfo> bi = b.continuePoll();
+            if (done()) {
+                break;
+            }
+            list<hash<SocketPollInfo>> polls = ();
+            if (ai) {
+                push polls, ai;
+            }
+            if (bi) {
+                push polls, bi;
+            }
+            if (polls) {
+                Socket::poll(polls, 5s);
+            }
+        }
+    }
+}

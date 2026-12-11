@@ -44,6 +44,7 @@
 #include "qore/intern/QC_HttpFastRoutes.h"
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/QoreSSLCertificate.h"
 #include "qore/QoreSSLPrivateKey.h"
 
@@ -362,7 +363,7 @@ static int socket_check_head_response(bool head, const QoreHashNode* headers, co
     if (headers) {
         ConstHashIterator hi(headers);
         while (hi.next()) {
-            if (strcasecmp(hi.getKey(), "content-length")) {
+            if (qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
                 continue;
             }
             QoreStringValueHelper str(hi.get());
@@ -384,33 +385,17 @@ static int socket_check_head_response(bool head, const QoreHashNode* headers, co
     return 0;
 }
 
-// the names of the headers of an HTTP/1.1 response of the 3.0 poll operations (startPollSendHttp*Response*) are ASCII
-// HTTP tokens, as for requests and over HTTP/2 and HTTP/3 (q_check_http_field_name(): no character of a name is given):
-// a name such as "Host " or one with ':' would be written as given and read as another field; a pseudo-header field is
-// not sent over HTTP/1.1; the 2.x send methods give no headers here and are unchanged (sendHTTPResponseHeader() is
-// 3.0-only and is checked too)
-static int socket_check_http_response_names(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
-    if (!headers) {
-        return 0;
-    }
-    ConstHashIterator hi(headers);
-    while (hi.next()) {
-        const char* key = hi.getKey();
-        if (q_check_http_field_name(key, strlen(key), false, err, xsink)) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 static int socket_check_http_response(const QoreStringNode* status_description, const QoreStringNode* http_version,
         const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
     if (q_check_http_string(*status_description, "HTTP status message",
             "HTTP status messages", err, false, xsink)
         || q_check_http_string(*http_version, "HTTP version", "HTTP versions", err, false,
             xsink)
-        || q_check_http_header_values(headers, err, xsink)
-        || socket_check_http_response_names(headers, err, xsink)) {
+        // the names of the headers of an HTTP/1.1 response of the 3.0 operations (startPollSendHttp*Response* and
+        // sendHTTPResponseHeader()) are ASCII HTTP tokens, as for requests and over HTTP/2 and HTTP/3, checked in the
+        // pass over the values: a name such as "Host " or one with ':' would be written as given and read as another
+        // field, and a pseudo-header field is not sent over HTTP/1.1; the 2.x send methods give no headers here
+        || q_check_http_header_values(headers, err, xsink, QHNR_TOKEN)) {
         return -1;
     }
     return 0;
@@ -2550,16 +2535,28 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     The header fields given to the HTTP methods of this class are checked before anything is sent: a name or a string
     value cannot contain NUL, NEL or another control character than horizontal tab, in any encoding (a value is
     checked as text: in an encoding whose bytes are not those of its characters in UTF-8, such as EBCDIC, a CR or LF
-    is another byte); a value is not given in an error, and the error of a value names the field only if its name is
-    valid, while the error of a name with a control character gives it escaped.  Over HTTP/2 and HTTP/3 (the \c submitHttp2* and
-    \c submitQuic* methods), a name cannot have a separator, white space or \c ":" either (an HTTP token, but for
-    characters that are not ASCII, which are accepted), and a pseudo-header field can be given only for a request
-    (\c :authority, \c :method, \c :path, \c :protocol, \c :scheme); a string value is sent as UTF-8 text (a
-    string in another encoding is converted to UTF-8, and one that cannot be converted is refused, as over HTTP/1.1;
-    the bytes of a string in UTF-8 are sent as they are, also bytes that are not valid UTF-8, as obs-text).  Over
-    HTTP/1.1 a string value is written in its own encoding (the bytes of the string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1 client poll
-    operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex: sendHTTPMessage() and
-    sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
+    is another byte).  No value and no character of a name that is not allowed is given in an error: the error of a
+    name gives only its length and the offset of its first byte that is not allowed (or that it is empty), as a field
+    given as <tt>"name: value"</tt> would give its value, and the error of a value names the field only if its name is
+    an ASCII HTTP token.  A name must also be an ASCII HTTP token (RFC 9110 section 5.6.2: not empty, with only ASCII
+    letters, digits and <tt>!#$%&'*+-.^_`|~</tt>, so without white space, \c ":", another separator or a character that
+    is not ASCII), as a name such as <tt>"Host "</tt> or one with \c ":" would be read as another field, over HTTP/2
+    and HTTP/3 (the \c submitHttp2* and \c submitQuic* methods), for an HTTP/1.1 request sent by the HTTP/1.1 client
+    poll operation (which @ref Qore::HTTPClient "HTTPClient" uses) and for an HTTP/1.1 response sent by the 3.0
+    operations startPollSendHttpResponse(), startPollSendHttpResponseAndReadHeader(),
+    startPollSendHttpResponseWithStream(), startPollSendHttpResponseWithStreamAndReadHeader(),
+    startPollSendHttpChunkedResponseAndReadHeader(), startPollSendHttpChunkedResponseWithStream() and
+    sendHTTPResponseHeader(), and by the HTTP/1.1 send methods of earlier versions (ex: sendHTTPMessage(),
+    sendHTTPMessageWithCallback(), sendHTTPResponse() and sendHTTPResponseWithCallback()) (since %Qore 3.0).  A
+    pseudo-header field can be given only for an HTTP/2 or HTTP/3 request (\c :authority, \c :method, \c :path,
+    \c :protocol, \c :scheme); one is refused by the HTTP/1.1 methods of this class (a request or a response), and is
+    not sent by the HTTP/1.1 client poll operation, which builds its own request line.  Over HTTP/2 and HTTP/3 a
+    string value is sent as UTF-8 text (a string in another encoding is converted to UTF-8, and one that cannot be
+    converted is refused, as over HTTP/1.1; the bytes of a string in UTF-8 are sent as they are, also bytes that are
+    not valid UTF-8, as obs-text).  Over HTTP/1.1 a string value is written in its own encoding (the bytes of the
+    string), as in earlier versions.  A date value is sent as its text over HTTP/2 and HTTP/3 and by the HTTP/1.1
+    client poll operation, but is not sent in a header field of the HTTP/1.1 methods of this class (ex:
+    sendHTTPMessage() and sendHTTPResponse()), as in earlier versions; give it as a string formatted for HTTP (ex: with
     @ref Qore::format_date() "format_date()" and an HTTP-date format) to send it.  A trailer section, over HTTP/1.1
     (ex: sendHTTPChunkedBodyTrailer() or a trailer callback) as over HTTP/2 and HTTP/3, cannot have a field whose
     name is not a token, or a field that frames or routes the message, is specific to the connection, or is
@@ -2977,7 +2974,7 @@ AbstractPollOperation<auto> Socket::startPollSend(binary data) [flags=NAMED_ARGS
     }
     @endcode
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSE-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @note This method properly handles the \c Content-Length header by calculating it from the body size, ignoring
     any \c Content-Length header passed in the \a headers argument.
@@ -3065,7 +3062,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponse(int status_code, s
       headers) and \c "info" (header info) keys
     - If \c getState() returns \c "timeout": the idle timeout expired; connection should be closed
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEANDREADHEADER-ERROR invalid status code or unsupported body type, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -3149,11 +3146,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
     - If \c getState() returns \c "stream-complete": \c getOutput() returns a hash with \c "hdr" and \c "info" keys
     - If \c getState() returns \c "timeout": the idle timeout expired
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe
-    InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL
-    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception; or
-    a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are
-    given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAMANDREADHEADER-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
     Content-Length (truncated stream), or if poll() on a pollable InputStream fd fails
 
@@ -3262,7 +3255,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
 
     @since %Qore 3.0
 
-    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAMANDREADHEADER-ERROR the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 */
 AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeader(int status_code,
         string status_description, string http_version, *hash<auto> headers,
@@ -3357,11 +3350,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
 
     @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
 
-    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe
-    InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL
-    or another control character than horizontal tab (since %Qore 3.0); header values are not shown in the exception; or
-    a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are
-    given)
+    @throw SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR invalid status code, a non-I/O-thread-safe InputStream, or a negative content length, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-STREAM-ERROR raised during polling if the InputStream provides fewer bytes than
     Content-Length (truncated stream), or if poll() on a pollable InputStream fd fails
 
@@ -3461,7 +3450,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStream(int stat
 
     @return an @ref Qore::AbstractPollOperation object; when goal is reached, getState() returns "stream-complete"
 
-    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-STARTPOLLSENDHTTPCHUNKEDRESPONSEWITHSTREAM-ERROR invalid status code or non-I/O-safe InputStream, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 3.0
 */
@@ -5562,7 +5551,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5609,7 +5598,7 @@ sock.sendHTTPMessage("POST", "/RPC2", "1.1", ("Content-Type" : "text/xml"), xml)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5646,7 +5635,7 @@ sock.sendHTTPMessageWithCallback(send_callback, "POST", "/RPC2", "1.1", ("Conten
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR Send failed, or the method, path, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding, or the method is not an HTTP token, or the path contains a space or a horizontal tab (since %Qore 3.0); the path and header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw SOCKET-SSL-ERROR there was an error sending SSL data
 
     @see Socket::sendHTTPResponse(), Socket::readHTTPHeader()
@@ -5686,7 +5675,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", ("Connection":"Keep-Alive"));
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 */
 nothing Socket::sendHTTPResponse(softint status_code, string status_description, string http_version,
         hash<auto> headers, string body, timeout timeout_ms = -1) {
@@ -5740,7 +5729,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", ("Connection":"Keep-Alive"));
     @throw ENCODING-CONVERSION-ERROR the given string could not be converted to the socket's character encoding
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.9.4
 */
@@ -5790,7 +5779,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection":"Keep-Alive"}, bin);
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 */
 nothing Socket::sendHTTPResponse(softint status_code, string status_description, string http_version,
         hash<auto> headers, *binary body, timeout timeout_ms = -1) {
@@ -5836,7 +5825,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection":"Keep-Alive"}, bin);
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.9.4
 */
@@ -5890,7 +5879,7 @@ sock.sendHTTPResponse(200, "OK", "1.1", {"Connection": "Keep-Alive", "Transfer-E
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed or the InputStream is not I/O-thread-safe, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed or the InputStream is not I/O-thread-safe, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP-CHUNK-ERROR the chunk size given is not greater than 0
     @throw HTTP-TRAILER-ERROR the trailer callback must return either @ref nothing or @ref hash_type "hash"; this
     exception is thrown is another type is returned
@@ -5950,7 +5939,7 @@ sock.sendHTTPResponseWithCallback(send_callback, 200, "OK", "1.1", {"Connection"
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.8.10
 */
@@ -6002,7 +5991,7 @@ sock.sendHTTPResponseWithCallback(send_callback, 200, "OK", "1.1", {"Connection"
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name (since %Qore 3.0), and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
 
     @since %Qore 0.9.4
 */
@@ -6059,7 +6048,7 @@ sock.close();
     @throw SOCKET-SENDHTTPRESPONSE-STATUS-ERROR raised if the status_code (first argument) is < 100 or > 599
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-TIMEOUT the data requested was not received in the timeout period
-    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is not an ASCII HTTP token (only its length and the offset of its first byte that is not allowed are given)
+    @throw SOCKET-SEND-ERROR send failed, or the status message, HTTP version or a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); header values are not shown in the exception; or a header name is empty, is not an ASCII HTTP token or is a pseudo-header field name, and no character of the name is given (only its length and, for a name that is not a token, the offset of its first byte that is not allowed); see @ref socket_http_fields
     @throw HTTP2-ERROR the socket has an HTTP/2 session; a response header without a message body is an HTTP/1 message
 
     @since %Qore 3.0
@@ -6931,6 +6920,58 @@ bool Socket::getHttpFieldsAtTopLevel() [guard=none; flags=CONSTANT] {
     return qore_socket_object_private(s).getSSLCipherVersionString(xsink);
 }
 
+//! Returns an exporter value of the TLS connection (RFC 5705, RFC 8446 section 7.5)
+/** @par Example:
+    @code{.py}
+# the tls-exporter channel binding of RFC 9266
+binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32);
+    @endcode
+
+    An exporter value is a secret that both ends of the TLS connection derive from it and from the label and
+    context given; no one else can derive it.  An application binds its own authentication to the connection with
+    it: for example, a signature or token that covers the value cannot be replayed over another connection
+    (<a href="https://www.rfc-editor.org/rfc/rfc9266">RFC 9266</a> \c "tls-exporter" channel binding: label
+    \c "EXPORTER-Channel-Binding", 32 bytes, no context).
+
+    Both ends of a connection get the same value for the same arguments, and different arguments give unrelated
+    values.
+
+    @param label the label of the value: an application defines its own; from 1 to 249 printable ASCII characters
+    (0x20 - 0x7e); the labels that TLS uses to derive its own keys (\c "client finished",
+    \c "server finished", \c "master secret", \c "extended master secret" and \c "key expansion"), labels
+    that begin with one of them and labels that are the beginning of one of them are refused, in any case
+    @param length the length of the value in bytes, from 1 to 1024
+    @param ctx an optional context of at most 65535 bytes that the value is also derived from; with TLS 1.3,
+    no context and an empty context give the same value (RFC 8446 section 7.5), with TLS 1.2 they give different
+    values (RFC 5705 section 4)
+
+    @return the exporter value, \a length bytes long
+
+    @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+    @throw TLS-EXPORTER-ERROR the socket has no TLS connection, its handshake is not complete, or it uses TLS 1.2
+    or earlier without the extended master secret (RFC 7627), with which its exporter values would not identify
+    the connection; or OpenSSL could not derive the value
+    @throw SOCKET-SERVER-OWNED-ERROR the object is the connection socket of a server (see setServerOwned()) and
+    the caller is restricted code; restricted code reads the value of its request's connection with the handler
+    socket that it is given (see
+    @ref HttpServer::Http1HandlerSocket::getTlsExporter() "Http1HandlerSocket::getTlsExporter()")
+
+    @note
+    - For an HTTP/3 (QUIC) connection, use @ref getQuicTlsExporter()
+    - An HTTP/2 connection carries many requests: its value identifies the connection, not a request
+
+    @see @ref getQuicTlsExporter()
+
+    @since %Qore 3.0
+*/
+binary Socket::getTlsExporter(string label, int length, *binary ctx) [flags=RET_VALUE_ONLY] {
+    QoreTlsExporterArgs exp_args;
+    if (exp_args.set("Socket::getTlsExporter", label, length, ctx, xsink)) {
+        return QoreValue();
+    }
+    return qore_socket_object_private(s).getTlsExporter(std::move(exp_args), xsink);
+}
+
 //! Returns @ref True if the connection is a secure TLS/SSL connection
 /** @par Example:
     @code{.py}
@@ -7283,6 +7324,11 @@ nothing Socket::setHttpFastExtraHeaders(*hash<auto> headers) [flags=NAMED_ARGS] 
     if (headers) {
         ConstHashIterator hi(headers);
         while (hi.next()) {
+            // the name is checked first, as the errors below name the header: no character of a name that is not
+            // allowed is given
+            if (q_check_http_field_name(hi.getKey(), strlen(hi.getKey()), false, "HTTP-FAST-ROUTE-ERROR", xsink)) {
+                return QoreValue();
+            }
             QoreValue v = hi.get();
             if (v.getType() != NT_STRING) {
                 fast_route_error(xsink, "header \"%s\" must be a string, got type '%s'", hi.getKey(),
@@ -10313,6 +10359,51 @@ bool Socket::isQuicGoawayReceived(int session_id) [guard=none; flags=NAMED_ARGS]
         return QoreValue();
     }
     return s->getQuicSSLCipherVersion(session_id, xsink);
+}
+
+//! Returns an exporter value of the TLS connection of a QUIC session (RFC 5705, RFC 8446 section 7.5, RFC 9001)
+/** @par Example:
+    @code{.py}
+# the tls-exporter channel binding of RFC 9266
+binary cb = sock.getQuicTlsExporter(session_id, "EXPORTER-Channel-Binding", 32);
+    @endcode
+
+    The value of a QUIC session, as @ref getTlsExporter() gives it for a TLS connection; QUIC uses TLS 1.3, with
+    which no context and an empty context give the same value.
+
+    @param session_id the QUIC session ID
+    @param label the label of the value, as for @ref getTlsExporter()
+    @param length the length of the value in bytes, from 1 to 1024
+    @param ctx an optional context of at most 65535 bytes
+
+    @return the exporter value, \a length bytes long
+
+    @throw QUIC-ERROR if the session_id is invalid (<= 0)
+    @throw QUIC-SESSION-ERROR if no QUIC session with the given ID is active
+    @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+    @throw TLS-EXPORTER-ERROR the handshake of the session is not complete, or OpenSSL could not derive the value
+    @throw SOCKET-SERVER-OWNED-ERROR the object is a socket of a server (see setServerOwned()) and the caller is
+    restricted code;
+    restricted code reads the value of its request's session with the handler socket that it is given (see
+    @ref HttpServer::Http3HandlerSocket::getTlsExporter() "Http3HandlerSocket::getTlsExporter()")
+
+    @note A QUIC session carries many requests: its value identifies the session, not a request
+
+    @see @ref getTlsExporter()
+
+    @since %Qore 3.0
+*/
+binary Socket::getQuicTlsExporter(int session_id, string label, int length, *binary ctx) [flags=RET_VALUE_ONLY] {
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0",
+            static_cast<long long>(session_id));
+        return QoreValue();
+    }
+    QoreTlsExporterArgs exp_args;
+    if (exp_args.set("Socket::getQuicTlsExporter", label, length, ctx, xsink)) {
+        return QoreValue();
+    }
+    return qore_socket_object_private(s).getQuicTlsExporter(session_id, std::move(exp_args), xsink);
 }
 
 //! Creates a poll operation for sending an HTTP/3 streaming response via InputStream

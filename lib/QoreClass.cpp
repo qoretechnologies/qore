@@ -2494,6 +2494,10 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
     if (mod_name) {
         from_module = mod_name;
     }
+    // the restriction classes that the runtime of a builtin class enforces: the declaration of the module whose
+    // initialization creates the class, 0 otherwise (qore#7832)
+    enforced_dom = qore_module_take_ambient_enforced_domains();
+    own_uncontrolled = (dom & QDOM_UNCONTROLLED_API) != 0;
 
     // special handling for pseudo-classes
     if (name[0] == '<') {
@@ -2585,6 +2589,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         sandbox_serial_state(old.sandbox_serial_state),
         sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
+        enforced_dom(old.enforced_dom),
+        own_uncontrolled(old.own_uncontrolled),
         lang(old.lang) {
     // the parts of the copy made so far are released if the constructor fails, as the destructor does not run then,
     // and the source class is left as it was: the new_copy pointers that the copy sets in the source class and in the
@@ -3884,9 +3890,12 @@ int qore_class_private::initializeIntern() {
     int err = bound_err;
 
     QoreProgram* pgm = getProgram();
-    if (pgm && !sys && (qore_program_private::parseAddDomain(pgm, domain))) {
+    QoreParseOptions class_denied;
+    if (pgm && !sys && (class_denied = qore_program_private::parseAddDomain(pgm, domain,
+            getUncontrolledApiImpliedDomain()))) {
         parseException(*loc, "ILLEGAL-CLASS-DEFINITION", "class '%s' inherits functionality from base classes that "
-            "is restricted by current parse options", name.c_str());
+            "is restricted by current parse options%s", name.c_str(),
+            qore_uncontrolled_api_denial_note(class_denied.getLo() & ~domain).c_str());
         err = -1;
     }
 
@@ -5101,10 +5110,25 @@ void qore_class_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
     }
 }
 
+void qore_class_private::stampForeignBuiltinMethod(MethodVariantBase* variant) const {
+    // a method that the code of another module than the class's adds (in that module's context) is that module's
+    // code: it enforces what its own stamp says, at most what the class enforces (qore#7832)
+    const char* ctx = get_module_context_name();
+    if (!ctx || from_module == ctx) {
+        return;
+    }
+    if (BuiltinFunctionVariantBase* b = dynamic_cast<BuiltinFunctionVariantBase*>(variant)) {
+        // at most what the class enforces: intersected when the variant is checked, so that the class's value counts
+        // as set when the check is made (see qore_variant_uncontrolled_api_implied_domain())
+        b->own_enforced = true;
+    }
+}
+
 void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* variant) {
     assert(strcmp(mname, "constructor"));
     assert(strcmp(mname, "destructor"));
     assert(strcmp(mname, "copy"));
+    stampForeignBuiltinMethod(variant);
 
     if (!sys) {
         sys = committed = true;
@@ -5139,6 +5163,7 @@ void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* 
 void qore_class_private::addBuiltinStaticMethod(const char* mname, MethodVariantBase* variant) {
     assert(strcmp(mname, "constructor"));
     assert(strcmp(mname, "destructor"));
+    stampForeignBuiltinMethod(variant);
 
     if (!sys) {
         sys = committed = true;
@@ -5162,6 +5187,7 @@ void qore_class_private::addBuiltinStaticMethod(const char* mname, MethodVariant
 }
 
 void qore_class_private::addBuiltinConstructor(BuiltinConstructorVariantBase* variant) {
+    stampForeignBuiltinMethod(variant);
     if (!sys) {
         sys = committed = true;
     }
@@ -7780,6 +7806,47 @@ bool QoreClass::isSystem() const {
    return priv->sys;
 }
 
+int QoreClass::setEnforcedDomains(int64 domains) {
+    if (domains & ~static_cast<int64>(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        return -1;
+    }
+    // the state of the private data, which the copies of the class share: a class in a namespace can be in use
+    if (priv->hasNamespace()) {
+        return -1;
+    }
+    priv->enforced_dom = domains;
+    return 0;
+}
+
+int64 QoreClass::getEnforcedDomains() const {
+    return priv->enforced_dom;
+}
+
+int64 qore_class_private::getUncontrolledApiImpliedDomain() const {
+    if (!(domain & QDOM_UNCONTROLLED_API)) {
+        return 0;
+    }
+    int64 rv = 0;
+    bool found = own_uncontrolled;
+    if (own_uncontrolled) {
+        rv = QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced_dom;
+    }
+    if (scl) {
+        for (const BCNode* i : *scl) {
+            const QoreClass* sc = i->sclass;
+            if (sc && (sc->priv->domain & QDOM_UNCONTROLLED_API)) {
+                found = true;
+                rv |= sc->priv->getUncontrolledApiImpliedDomain();
+            }
+        }
+    }
+    // the domain from an unknown source (fail closed)
+    if (!found) {
+        rv = QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced_dom;
+    }
+    return rv;
+}
+
 bool QoreClass::isModulePublic() const {
     return priv->pub;
 }
@@ -8539,18 +8606,45 @@ int QoreClass::runtimeCheckInstantiateClass(ExceptionSink* xsink) const {
     return priv->runtimeCheckInstantiateClass(xsink);
 }
 
+//! checks the functional domain of \a qc against \a po, and the restriction classes of an uncontrolled API whose
+//! runtime does not enforce them (qore#7832) against \a class_po, the options of the code of \a code_pgm
+/** \a class_po is \a po before the relief of the domains that the module of \a code_pgm declares, if \a po has it: a
+    class that the module declares does not lift the class that its caller imposes (qore#7832)
+
+    @return 0 if the class may be instantiated, -1 if not (CREATE-OBJECT-ERROR raised)
+*/
+static int qore_runtime_check_class_domain(const qore_class_private& qc, const QoreParseOptions& po,
+        const QoreParseOptions& class_po, const QoreProgram* code_pgm, ExceptionSink* xsink) {
+    if (!qore_parse_options_allow_domain(po, qc.domain)) {
+        // the domains that the parse options deny, and the options that deny them (qore#152)
+        xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
+            "access to the '%s' class; functional domain: %s", qc.name.c_str(), qore_describe_source_domains(
+                qore_parse_options_denied_domains(po, qc.domain)).c_str());
+        return -1;
+    }
+    if (qc.domain & QDOM_UNCONTROLLED_API) {
+        int64 denied = class_po.getLo() & qc.getUncontrolledApiImpliedDomain();
+        // the code of a library module trusted with uncontrolled APIs is trusted with the classes of its own Program
+        // that its caller does not impose (see qore_uncontrolled_api_library_relief())
+        if (denied) {
+            denied &= ~qore_uncontrolled_api_library_relief(code_pgm);
+        }
+        if (denied) {
+            xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
+                "access to the '%s' class; functional domain: %s%s", qc.name.c_str(),
+                qore_describe_source_domains(denied).c_str(), qore_uncontrolled_api_denial_note(denied).c_str());
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int QoreClass::runtimeCheckDomain(const QoreProgram& pgm, ExceptionSink* xsink) const {
     assert(xsink);
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the
     // Program, and a domain the Program has to allow explicitly (e.g. DEBUGGER) must be set
-    if (!qore_parse_options_allow_domain(pgm.getParseOptions(), priv->domain)) {
-        // the domains that the parse options deny, and the options that deny them (qore#152)
-        xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-            "access to the '%s' class; functional domain: %s", getName(), qore_describe_source_domains(
-                qore_parse_options_denied_domains(pgm.getParseOptions(), priv->domain)).c_str());
-        return -1;
-    }
-    return 0;
+    const QoreParseOptions po = pgm.getParseOptions();
+    return qore_runtime_check_class_domain(*priv, po, po, &pgm, xsink);
 }
 
 int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, const QoreProgram* pgm,
@@ -8561,11 +8655,8 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
             // the code runs in the Program: its network and filesystem options are those of the code itself, which
             // the effective runtime parse options hold and are checked below - those of module code running for a
             // sandboxed caller are the module's own (see get_module_own_access_parse_options())
-            QoreParseOptions po = pgm->getParseOptions() & ~get_module_own_access_parse_options();
-            if (!qore_parse_options_allow_domain(po, qc.priv->domain)) {
-                xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-                    "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
-                        qore_parse_options_denied_domains(po, qc.priv->domain)).c_str());
+            const QoreParseOptions po = pgm->getParseOptions() & ~get_module_own_access_parse_options();
+            if (qore_runtime_check_class_domain(*qc.priv, po, po, pgm, xsink)) {
                 return -1;
             }
         } else if (qc.runtimeCheckDomain(*pgm, xsink)) {
@@ -8576,14 +8667,14 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
     // called from a restricted Program; see qore_set_user_call_runtime_po_override()), which only the effective
     // runtime parse options hold; the domains that the module declares are lifted from them for the module's own code,
     // as for the builtin code of the domain that the module's code calls, so that the class is decided as a \c new
-    // expression of the class in the same code is (qore#8643)
+    // expression of the class in the same code is (qore#8643); the restriction classes of an uncontrolled API are
+    // checked with the options before that relief: a class that the module declares does not lift the class that its
+    // caller imposes (qore#7832)
     if (pgm && pgm == ::getProgram()) {
         ThreadData* td = qore_get_thread_data();
-        QoreParseOptions po = qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), td, pgm);
-        if (!qore_parse_options_allow_domain(po, qc.priv->domain)) {
-            xsink->raiseException("CREATE-OBJECT-ERROR", "current Program sandboxing restrictions do not allow "
-                "access to the '%s' class; functional domain: %s", qc.getName(), qore_describe_source_domains(
-                    qore_parse_options_denied_domains(po, qc.priv->domain)).c_str());
+        const QoreParseOptions class_po = runtime_get_parse_options();
+        const QoreParseOptions po = qore_relieve_running_module_code_declared_domains(class_po, td, pgm);
+        if (qore_runtime_check_class_domain(*qc.priv, po, class_po, pgm, xsink)) {
             return -1;
         }
     }
@@ -10103,6 +10194,14 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
     }
 }
 
+DLLLOCAL void qore_decl_ns_clear_lock(std::mutex& m, const char* name) {
+    if (!m.try_lock()) {
+        // another thread holds the lock: reported before the wait (qore#8591)
+        qore_decl_path_test_hook(name, 19);
+        m.lock();
+    }
+}
+
 //! sets the test hook called by the readers of the path of a hashdecl or an enum after they have read its namespace
 //! and before they use it (qore#8592): 9 in TypedHashDecl::getNamespacePath(), 10 in QoreEnumDecl::getNamespacePath(),
 //! 11 when a new instance of a generic hashdecl added at run time reads the root of the generic's namespace,
@@ -10113,8 +10212,11 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
 //! (QoreNamespaceEntry::enterDeclNamespace()) and reads its root next, with the name of the declaration (qore#8591),
 //! 15 in QoreNamespaceEntry::enterDeclNamespace() after it has referenced the runtime namespace lock of the root of
 //! the namespace of a hashdecl or an enum of another Program and before it takes its read lock, 16 once it holds the
-//! read lock, with the name of the declaration, and 17 in HashDeclList::resolveExternalParentHashDecls() before it
-//! reads the namespace of the parent of a hashdecl, with the name of the hashdecl (qore#8591); debug builds only
+//! read lock, with the name of the declaration, 17 in HashDeclList::resolveExternalParentHashDecls() before it
+//! reads the namespace of the parent of a hashdecl and 18 once it has read it, before it reads its root, with the name
+//! of the hashdecl, and 19 when the root namespace of a Program that clears the namespace of a class, hashdecl or enum
+//! before it destroys its namespace tree finds the lock of the declaration held by another thread, before it waits
+//! for it (qore_decl_ns_clear_lock()), with the name of the declaration (qore#8591); debug builds only
 /** At points 9 to 11 and 13 the hook is called with no lock held: it can wait for another thread that destroys the
     namespace (at 13 the Program is retained if it was read by getProgramDepRef(), and not if by getProgram()).
     At point 14 the thread holds the read lock of the runtime namespace of the root namespace of the generic's
@@ -10129,7 +10231,11 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
     deletes the Program that owns the namespace.  At point 16 it holds the read lock of the runtime namespace of that
     Program, which keeps the deleting thread from destroying the namespace: the hook must not wait for that thread.
     At point 17 the thread holds the parse context and the runtime namespace write lock of the Program that it
-    imports into, and no lock of the Program of the parent: it can wait for a thread that deletes that Program
+    imports into, and no lock of the Program of the parent: it can wait for a thread that deletes that Program.
+    At point 18 it holds the lock of the namespace of the parent as well, which the root namespace of the Program of
+    the parent takes to clear it before the tree is destroyed: the hook can wait until that thread reaches point 19.
+    At point 19 the thread holds no lock of the declaration (it waits for it next); it destroys a Program, so the hook
+    must not wait for a thread that holds the lock.
 */
 extern "C" DLLLOCAL void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
     decl_path_hook.store(hook, std::memory_order_release);
@@ -10154,10 +10260,12 @@ DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& 
 }
 
 //! sets the test hook called by the root namespace of a Program before it is destroyed, when it waits for the readers
-//! of the namespaces of its classes in other threads (qore#8155): 9 if a reader holds the read lock of its runtime
-//! namespace, which it waits for (qore#8591), then 6 before it takes the write lock of its runtime namespace, 8 once it
-//! has it; debug builds only, looked up by test modules with dlsym()
-/** The hook is called with no lock held at 9 and 6, and with the write lock at 8: it must not take the read lock then
+//! of the namespaces of its classes in other threads (qore#8155): 10 before it clears the namespaces of the
+//! declarations of its tree (qore#8591), 9 if a reader holds the read lock of its runtime namespace, which it waits for
+//! (qore#8591), then 6 before it takes the write lock of its runtime namespace, 8 once it has it; debug builds only,
+//! looked up by test modules with dlsym()
+/** The hook is called with no lock held at 10, 9 and 6, and with the write lock at 8: it must not take the read lock
+    then
 */
 extern "C" DLLEXPORT void qore_dbg_set_root_ns_hook(void (*hook)(const QoreProgram*, int)) {
     root_ns_hook.store(hook, std::memory_order_release);
@@ -19022,7 +19130,7 @@ public:
         // Qore code must never be started on an async I/O thread answering a fast route (see
         // CodeEvaluationHelper::CodeEvaluationHelper())
         QORE_ASSERT_NOT_IN_FAST_ROUTE();
-        rc_take_call_reference_call(rc, nullptr);
+        rc_take_call_reference_call(rc, nullptr, &call_ref_foreign);
     }
 
     //! sets up the call of \a variant on \a self in \a pgm_ctx, the Program of the class; returns -1 with an exception
@@ -19089,10 +19197,18 @@ public:
         // the frame shows the caller's Program for a call that entered the class's Program
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, pgm_ctx ? old_pgm : nullptr);
         restore_stack = true;
+        // see CodeEvaluationHelper::initImpl() (qore#9172)
+        if (call_ref_foreign) [[unlikely]] {
+            old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
+            restore_foreign_call_ref_frame = true;
+        }
         return 0;
     }
 
     ~QoreDirectUserCall() {
+        if (restore_foreign_call_ref_frame) [[unlikely]] {
+            qore_leave_foreign_call_reference_frame(old_foreign_call_ref_frame);
+        }
         if (restore_stack) {
             update_runtime_stack_location(stack_loc);
         }
@@ -19177,6 +19293,10 @@ private:
     bool restore_return_type_info = false;
     //! see CodeEvaluationHelper::resume_module_own_access
     bool resume_module_own_access = false;
+    //! see CodeEvaluationHelper::call_ref_foreign (qore#9172)
+    bool call_ref_foreign = false;
+    bool restore_foreign_call_ref_frame = false;
+    const QoreStackLocation* old_foreign_call_ref_frame = nullptr;
 };
 
 //! Calls a user constructor without a CodeEvaluationHelper (qore#7336)
@@ -21287,6 +21407,9 @@ QoreClassHolder::~QoreClassHolder() {
 QoreBuiltinClass::QoreBuiltinClass(QoreProgram* pgm, const char* name, const char* path, int64 n_domain)
         : QoreClass(name, path, n_domain) {
     setSystem();
+    // a class that a module creates for a Program at run time enforces what the module sets for it with
+    // setEnforcedDomains(), never the default of a module initialization that happens to run on the thread (qore#7832)
+    priv->enforced_dom = 0;
     // its base classes are added by the module that creates it (qore#7614)
     priv->openBuiltinAncestry();
     priv->spgm = pgm;

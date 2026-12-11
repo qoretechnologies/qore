@@ -182,6 +182,24 @@ thread_local *int http_client_manager_deferred_log_depth;
 */
 thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred_logs;
 
+#! The reason recorded for a connection that the checkout scan of getConnection() evicts; module-private
+const CheckoutEvictionReason = "it was evicted at checkout (closed, failed, idle or too old)";
+
+#! The exceptions of a direct logger call on the path of a connection that is handed out that end the acquisition;
+#! module-private
+/** A cancellation of the thread, an interrupt of its %Program, or a limit of its sandbox, raised by the logger for a
+    message that the manager logs at once (not deferred: the delivery of deferred messages discards every exception of
+    the logger, see HttpClientDeferredLog) while it records, closes or logs around a connection whose stream it reserved
+    for its caller: the reservation is released and the error is raised, as the caller was told to stop; any other
+    exception of the logger there is reported, and the connection is handed out (qore#9128)
+*/
+const HttpClientHandOutStopErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+};
+
 #! A logger call deferred until the current thread leaves its deferred-log sections; module-private
 hashdecl HttpClientDeferredLogCall {
     #! The object called: the masking logger of a connection manager
@@ -4492,8 +4510,11 @@ printf("%d connection(s) migrated\n", migrated);
                         pinned.getConnectionId(), key);
             }
             from_pool = True;
-            log(LoggerLevel::DEBUG, "using pinned persistent %s connection %d for %s",
-                pinned.getProtocol(), pinned.getConnectionId(), key);
+            # an error of the logger is handled as one after the acquisition of a connection that is handed out (see
+            # logHandOut(); qore#9128)
+            if (logger) {
+                logHandOut(pinned, "using pinned persistent %s connection %d for %s", key);
+            }
             return pinned;
         }
 
@@ -4511,6 +4532,7 @@ printf("%d connection(s) migrated\n", migrated);
                 *HttpClientConnection live_conn;
                 {
                     RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+                    # the unlock passes the messages logged under the lock on, and raises no exception of the logger
                     on_exit HttpClientDeferredLog::readUnlock(al);
                     if (shutdown) {
                         throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
@@ -4523,13 +4545,16 @@ printf("%d connection(s) migrated\n", migrated);
                 # acquires a write lock — doing it under the read lock would deadlock)
                 if (dead_conns) {
                     # a connection that another request reserved since it was found idle for too long is kept: it
-                    # is not closed under that request (#6194)
-                    evictConnections(key, dead_conns, True);
+                    # is not closed under that request (#6194); with a connection found, an error of the eviction is
+                    # handled as one after the acquisition of a connection that is handed out (qore#9128)
+                    evictFirstScanDeadConnections(key, dead_conns, live_conn);
                 }
                 if (live_conn) {
                     from_pool = True;
-                    log(LoggerLevel::DEBUG, "reusing %s connection %d to %s",
-                        live_conn.getProtocol(), live_conn.getConnectionId(), key);
+                    # the pooled path makes no try frame of its own: see logHandOut() (qore#9128)
+                    if (logger) {
+                        logHandOut(live_conn, "reusing %s connection %d to %s", key);
+                    }
                     return live_conn;
                 }
             }
@@ -4605,8 +4630,18 @@ printf("%d connection(s) migrated\n", migrated);
             # Resolve protocol and check capacity under the write lock, then release
             # it before creating the connection.
             string protocol;
-            list<HttpClientConnection> checkout_evictions;
+            list<HttpClientConnection> checkout_evictions = ();
             {
+                # the connections that the checkout scan takes out of the pool belong to nobody from then on: they are
+                # recorded and closed when this block is left, on every path (also when the scan returns a reusable
+                # connection or the connection reserved at the limit, or with an error), after the pool's lock is
+                # released, as these statements run in reverse order: the unlock (which raises no exception of the
+                # logger) first (qore#9128).  With an error of the block, the error comes first.  A connection that
+                # the scan returns is handed out unless the cleanup raises a cancellation, an interrupt or a sandbox
+                # limit (see finishCheckoutEvictions()), which releases its stream reservation first
+                *HttpClientConnection handed_out;
+                on_error closeEvictedConnections((remove checkout_evictions) ?? (), CheckoutEvictionReason);
+                on_success finishCheckoutEvictions(\checkout_evictions, handed_out);
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 if (shutdown) {
@@ -4645,6 +4680,7 @@ printf("%d connection(s) migrated\n", migrated);
                     }
                     if (reusable) {
                         from_pool = True;
+                        handed_out = reusable;
                         return reusable;
                     }
                 }
@@ -4655,14 +4691,8 @@ printf("%d connection(s) migrated\n", migrated);
                 if (atConnectionLimitLocked(key)) {
                     HttpClientConnection best = reserveAtLimitLocked(key);
                     from_pool = True;
+                    handed_out = best;
                     return best;
-                }
-            }
-            foreach HttpClientConnection conn in (checkout_evictions) {
-                recordClose(conn, "it was evicted at checkout (closed, failed, idle or too old)");
-                try {
-                    conn.close();
-                } catch () {
                 }
             }
 
@@ -7215,6 +7245,171 @@ printf("%d connection(s) migrated\n", migrated);
             key));
     }
 
+    #! Internal: records and closes the connections that the checkout scan of getConnection() evicted, when it succeeds
+    /** Called without pool_lock when the scan's block is left without an error (qore#9128); the connections are taken
+        from \a conns, so that the block's error handler, which runs if this raises, does not close them again.  When the
+        scan returns a connection (with a stream reserved for the caller), an error of the cleanup (of the logger: the
+        connections are closed and recorded in any case, see @ref closeEvictedConnections()) does not fail the call
+        unless it is a cancellation, an interrupt or a sandbox limit (see @ref HttpClientHandOutStopErrors), which
+        releases the reservation and is raised as it is; any other error is reported (see
+        @ref reportHandOutCleanupError()), and the connection is handed out.  When the scan returns nothing (a
+        connection is created next), an error of the cleanup is raised, as before.
+
+        @param conns the connections that the scan evicted, which nothing else owns; emptied
+        @param handed_out the connection that the scan returns, with a stream reserved for the caller, if any
+
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT the logger raised it for
+        a message of the cleanup; the reservation on \a handed_out was released
+    */
+    private finishCheckoutEvictions(reference<list<HttpClientConnection>> conns, *HttpClientConnection handed_out) {
+        list<HttpClientConnection> evicted = (remove conns) ?? ();
+        if (!handed_out) {
+            closeEvictedConnections(evicted, CheckoutEvictionReason);
+            return;
+        }
+        try {
+            closeEvictedConnections(evicted, CheckoutEvictionReason);
+        } catch (hash<ExceptionInfo> ex) {
+            # a stop error releases the reservation and is raised as it is (see HttpClientHandOutStopErrors)
+            if (HttpClientHandOutStopErrors{ex.err}) {
+                releaseUnhandedReservation(handed_out);
+                rethrow;
+            }
+            reportHandOutCleanupError(handed_out, ex, "the log of a connection evicted at checkout");
+        }
+    }
+
+    #! Internal: evicts the dead connections that getConnection()'s first scan found (qore#9128)
+    /** Called only when the scan found dead connections, so that the pooled path makes no try frame.  Without a
+        connection found, an error of the eviction is raised; with one, a stop error (see
+        @ref HttpClientHandOutStopErrors) releases the reservation and is raised as it is, and any other error is
+        reported (see @ref reportHandOutCleanupError())
+
+        @param key the pool key
+        @param dead_conns the dead connections that the scan found
+        @param live_conn the connection that the scan found, with a stream reserved for the caller, if any
+
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT the logger raised it; the
+        reservation on \a live_conn was released
+    */
+    private evictFirstScanDeadConnections(string key, list<HttpClientConnection> dead_conns,
+            *HttpClientConnection live_conn) {
+        try {
+            evictConnections(key, dead_conns, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!live_conn) {
+                rethrow;
+            }
+            # a stop error releases the reservation and is raised as it is (see HttpClientHandOutStopErrors)
+            if (HttpClientHandOutStopErrors{ex.err}) {
+                releaseUnhandedReservation(live_conn);
+                rethrow;
+            }
+            reportHandOutCleanupError(live_conn, ex, "the eviction of a dead connection");
+        }
+    }
+
+    #! Internal: logs a connection that getConnection() hands out with a stream reserved for its caller (qore#9128)
+    /** Called only with a logger, which is asked first whether it logs at \c DEBUG, so that nothing is formatted or
+        passed on when it does not (and the pooled path makes no try frame of its own); an error of the logger, a
+        direct call (not deferred), is handled as in @ref evictFirstScanDeadConnections(): a stop error releases the
+        reservation and is raised as it is, and any other error is reported
+
+        @param conn the connection that is handed out
+        @param fmt the format of the message, with the connection's protocol, its ID and the pool key as its arguments
+        @param key the pool key
+
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT the logger raised it; the
+        reservation on \a conn was released
+    */
+    private logHandOut(HttpClientConnection conn, string fmt, string key) {
+        try {
+            if (logger.isEnabledFor(LoggerLevel::DEBUG)) {
+                log(LoggerLevel::DEBUG, fmt, conn.getProtocol(), conn.getConnectionId(), key);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a stop error releases the reservation and is raised as it is (see HttpClientHandOutStopErrors)
+            if (HttpClientHandOutStopErrors{ex.err}) {
+                releaseUnhandedReservation(conn);
+                rethrow;
+            }
+            reportHandOutCleanupError(conn, ex, "the log of its acquisition");
+        }
+    }
+
+    #! Internal: reports an error after the acquisition of a connection that is handed out (qore#9128)
+    /** Called for an error that is not a stop error (see @ref HttpClientHandOutStopErrors; the callers raise those
+        themselves, as they are, after they released the reservation): it does not fail the acquisition; it is reported
+        to the manager's logger at \c ERROR, and the connection is handed out.  A stop error that the logger raises for
+        the report releases the stream reserved on the connection and is raised as it is; any other error of the report
+        is ignored.
+
+        @param conn the connection that is handed out, with a stream reserved for the caller
+        @param ex the error
+        @param what what failed, for the report
+
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT or SANDBOX-MEMORY-LIMIT the logger raised one for
+        the report; the reservation was released
+    */
+    private reportHandOutCleanupError(HttpClientConnection conn, hash<ExceptionInfo> ex, string what) {
+        try {
+            log(LoggerLevel::ERROR, "%s failed; connection %d is used: %s: %s", what, conn.getConnectionId(), ex.err,
+                ex.desc);
+        } catch (hash<ExceptionInfo> lex) {
+            if (HttpClientHandOutStopErrors{lex.err}) {
+                releaseUnhandedReservation(conn);
+                rethrow;
+            }
+        }
+    }
+
+    #! Internal: releases the stream reserved on a connection that is not handed out, as its acquisition failed
+    /** Called where an acquisition of getConnection() raises a stop error after it reserved a stream (qore#9128); an
+        error of the release is ignored, as the acquisition's error is raised
+    */
+    private static releaseUnhandedReservation(*HttpClientConnection conn) {
+        if (conn) {
+            try {
+                conn.releaseStreamReservation();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
+    #! Internal: records and closes connections that were taken out of the pool, every one of them
+    /** Called without pool_lock by the code that took the connections out of the pool: the checkout scan of
+        getConnection() when its block is left, on every path, and the evictions (@ref evictConnections(),
+        @ref evictDeadConnections()) (qore#9128).  Every connection is recorded and closed first, with the cancellation
+        of the thread deferred over the whole loop (a loop statement is a cancellation point of its own, so a
+        cancellation deferred only in each iteration would end the loop before the next one); the record calls no
+        logger.  Then each close is logged: an error of the logger ends the logging and is raised as it is, with every
+        connection closed and recorded.
+
+        @param conns the connections, which nothing else owns
+        @param reason why they are closed (see @ref recordClose())
+        @param log_dead @ref True to log each one as a dead connection that is evicted
+    */
+    private closeEvictedConnections(list<HttpClientConnection> conns, string reason, bool log_dead = False) {
+        list<hash<auto>> entries = ();
+        defer_thread_cancel(sub () {
+            foreach HttpClientConnection conn in (conns) {
+                # an unexpected error of the record leaves no connection open: the connection is closed, without the
+                # log of its close
+                try {
+                    push entries, recordClose(conn, reason, False);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                try { conn.close(); } catch () {}
+            }
+        });
+        foreach hash<auto> entry in (entries) {
+            if (log_dead) {
+                log(LoggerLevel::DEBUG, "evicting dead %s connection %d", entry.protocol, entry.connection_id);
+            }
+            logRecordedClose(entry);
+        }
+    }
+
     #! Internal: records the close of a connection that is not in the pool and closes it, with cancellation deferred
     /** The record takes a lock, a cancellation point: with the cancellation of the thread deferred
         (defer_thread_cancel()), a pending cancellation cannot leave the connection open with nobody to close it,
@@ -8261,8 +8456,12 @@ printf("%d connection(s) migrated\n", migrated);
 
         @param conn the connection that is closed
         @param reason why it is closed
+        @param log_it @ref False not to log the close here; the caller logs the entry returned (see
+        @ref logRecordedClose(); qore#9128)
+
+        @return the entry of the close
     */
-    private recordClose(HttpClientConnection conn, string reason) {
+    private hash<auto> recordClose(HttpClientConnection conn, string reason, bool log_it = True) {
         conn.setCloseReason(reason);
         hash<auto> entry = {
             "connection_id": conn.getConnectionId(),
@@ -8271,20 +8470,36 @@ printf("%d connection(s) migrated\n", migrated);
             "active_streams": conn.getActiveStreamCount(),
             "closed": now_us(),
         };
-        log(LoggerLevel::DEBUG, "closing %s connection %d with %d active stream(s): %s", entry.protocol,
-            entry.connection_id, entry.active_streams, entry.reason);
-        Mutex al = HttpClientDeferredLog::lock(recent_closes_lock);
-        on_exit HttpClientDeferredLog::unlock(al);
-        # a connection is recorded once
-        foreach hash<auto> e in (recent_closes) {
-            if (e.connection_id == entry.connection_id) {
-                return;
+        # the close is recorded before it is logged, so that a logger that raises an error does not leave it out of
+        # the record (qore#9128)
+        {
+            Mutex al = HttpClientDeferredLog::lock(recent_closes_lock);
+            on_exit HttpClientDeferredLog::unlock(al);
+            # a connection is recorded once
+            bool recorded = False;
+            foreach hash<auto> e in (recent_closes) {
+                if (e.connection_id == entry.connection_id) {
+                    recorded = True;
+                    break;
+                }
+            }
+            if (!recorded) {
+                push recent_closes, entry;
+                if (recent_closes.size() > RecentCloseMax) {
+                    splice recent_closes, 0, 1;
+                }
             }
         }
-        push recent_closes, entry;
-        if (recent_closes.size() > RecentCloseMax) {
-            splice recent_closes, 0, 1;
+        if (log_it) {
+            logRecordedClose(entry);
         }
+        return entry;
+    }
+
+    #! Internal: logs the close of a connection that recordClose() recorded
+    private logRecordedClose(hash<auto> entry) {
+        log(LoggerLevel::DEBUG, "closing %s connection %d with %d active stream(s): %s", entry.protocol,
+            entry.connection_id, entry.active_streams, entry.reason);
     }
 
     #! Internal: closes the stale connection of a request that timed out on it, before the request is sent again
@@ -8363,12 +8578,7 @@ printf("%d connection(s) migrated\n", migrated);
                 }
             }
         }
-        foreach HttpClientConnection conn in (conns) {
-            log(LoggerLevel::DEBUG, "evicting dead %s connection %d",
-                conn.getProtocol(), conn.getConnectionId());
-            recordClose(conn, "it was evicted as dead (closed or failed)");
-            try { conn.close(); } catch () {}
-        }
+        closeEvictedConnections(conns, "it was evicted as dead (closed or failed)", True);
     }
 
     #! Internal: evicts dead connections for the given URL
@@ -8419,12 +8629,7 @@ printf("%d connection(s) migrated\n", migrated);
                 remove pool{key};
             }
         }
-        foreach HttpClientConnection conn in (to_close) {
-            log(LoggerLevel::DEBUG, "evicting dead %s connection %d",
-                conn.getProtocol(), conn.getConnectionId());
-            recordClose(conn, "it was evicted as dead (closed or failed)");
-            try { conn.close(); } catch () {}
-        }
+        closeEvictedConnections(to_close, "it was evicted as dead (closed or failed)", True);
     }
 
     #! Internal: caches the protocol for a host:port key, evicting oldest entries if full

@@ -126,8 +126,9 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             has never been checked (then @ref status is \c "not checked" and @ref last_check is @ref nothing, so a
             reader can tell a connection that was never checked from one that is down).
 
-            It is set to @ref True "True" by a successful ping (@ref handlePingSuccess(), called by @ref ping() and by
-            connection monitoring), by a successful connection made with @ref get() with \a connect
+            It is set to @ref True "True" by a successful ping (@ref handlePingSuccessIntern(), called by @ref ping()
+            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or the
+            connection's owner), by a successful connection made with @ref get() with \a connect
             @ref True "True", and by the first connection that an async HTTP or REST client acquired with
             @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
             \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
@@ -447,6 +448,13 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             It is never handed to the connection's class
         */
         transient *HttpClientIo::HttpClientCreatorProof creator_proof;
+
+        #! The program id of the code that created the connection, for owner checks (qore#9213)
+        /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
+            @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections);
+            this member tracks ownership for all @ref AbstractConnection subclasses.
+        */
+        transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
         #! The members that the connection's clients are created from, as the code that created it set them (qore#7327)
         /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
@@ -916,8 +924,8 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @return a @ref PingInfo hash
 
-        A successful ping marks the connection up (@ref handlePingSuccess()), and a failed ping marks it down
-        (@ref handlePingFailed()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
+        A successful ping marks the connection up (@ref handlePingSuccessIntern()), and a failed ping marks it down
+        (@ref handlePingFailedIntern()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
 
         An automatic ping (@ref PF_AUTOMATIC_PING) of a connection whose automatic pings are disabled (the
         \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
@@ -966,16 +974,34 @@ class MyDataProvider inherits AbstractDataProvider {
         }
 
         date start = now_us();
-        last_check = start;
 
         try {
-            return pingIntern(rv);
+            hash<PingInfo> result = pingIntern(rv);
+            setLastCheckFrom(start);
+            return result;
         } catch (hash<ExceptionInfo> ex) {
             # the start of the ping, not last_check, which a connection made by the ping sets as well
             date delta = now_us() - start;
+            # a refusal of the calling code's file system policy is no fault of the connection: it does not mark the
+            # connection down or change its status, which every user of the connection sees, and the error does not
+            # name the host's file (qore#9177)
+            # (last_check is not written for it, as by get(): the refusal is not a check of the connection)
+            if (*hash<ExceptionInfo> refusal = getCallerFileRefusal(ex)
+                    ?? (isCallerPolicyRefusal(ex) ? ex : NOTHING)) {
+                if (ping_flags & PF_THROW_EXCEPTION) {
+                    throw refusal.err, refusal.desc, refusal.arg;
+                }
+                return rv += {
+                    "ok": False,
+                    "time": delta,
+                    "info": sprintf("%s: %s", refusal.err, refusal.desc),
+                    "ex": check_exception_serializable(refusal),
+                };
+            }
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
-            handlePingFailed(delta, ex);
+            setLastCheckFrom(start);
+            handlePingFailedIntern(delta, ex);
             if (ping_flags & PF_THROW_EXCEPTION) {
                 rethrow;
             }
@@ -1010,12 +1036,19 @@ class MyDataProvider inherits AbstractDataProvider {
         startCustomizationImpl();
     }
 
+    #! Sets the time of the last check to the start of a ping, unless a connection made by the ping set a later one
+    private:internal setLastCheckFrom(date start) {
+        if (!last_check || last_check < start) {
+            last_check = start;
+        }
+    }
+
     #! performs the ping by executing get(); returns a @ref PingInfo hash
     private hash<PingInfo> pingIntern(hash<PingInfo> rv) {
         date start = now_us();
         pingImpl();
         date delta = now_us() - start;
-        handlePingSuccess(delta);
+        handlePingSuccessIntern(delta);
         return rv += {
             "ok": True,
             "time": delta,
@@ -1052,6 +1085,7 @@ class MyDataProvider inherits AbstractDataProvider {
             AutoLock al(state_lock);
             state = self{"status", "up"};
         }
+        state.status = getShownStatus(state.status);
         hash<ConnectionInfo> h = cast<hash<ConnectionInfo>>(state + self{
             "name", "display_name", "short_desc", "desc", "url", "monitor", "last_check", "updated",
             "loopback", "enabled", "locked", "supports_customization", "customization_status",
@@ -1081,6 +1115,21 @@ class MyDataProvider inherits AbstractDataProvider {
             h.opts = h.opts{sort(keys h.opts)};
         }
         return h;
+    }
+
+    #! Returns the status that the information of the connection shows to the calling code
+    /** Used for the \c status of getInfo() and so of getInfoAsData() and getExtendedInfo(); the base implementation
+        returns \a status; a connection whose errors name a host resource that code restricted from external
+        information must not learn reimplements it (see @ref FilesystemConnection)
+
+        @param status the status of the connection (the \c status member)
+
+        @return the status to show
+
+        @since ConnectionProvider 3.2
+    */
+    private string getShownStatus(string status) {
+        return status;
     }
 
     #! Returns the safe URL that the connection shows, made when it is shown
@@ -2150,13 +2199,25 @@ class MyDataProvider inherits AbstractDataProvider {
         # a private copy with its creator's target (see getLentTargetSource(); qore#7327)
         AbstractConnection src = getLentTargetSource(rtopts);
         if (!connect) {
-            object o = src.getImpl(False, rtopts);
+            object o;
+            try {
+                o = src.getImpl(False, rtopts);
+            } catch (hash<ExceptionInfo> ex) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             postProcess(o);
             return o;
         }
 
-        on_exit
-            last_check = now_us();
+        # a refusal of the calling code's own policy checked nothing of the connection: the time of its last check
+        # does not change (qore#9177)
+        bool refused;
+        on_exit {
+            if (!refused) {
+                last_check = now_us();
+            }
+        }
 
         # issue #4852: a connection that cannot be made does not mark the connection down; only a failed ping does
 
@@ -2167,8 +2228,103 @@ class MyDataProvider inherits AbstractDataProvider {
             handleConnected();
             return o;
         } catch (hash<ExceptionInfo> ex) {
+            # a refusal of the calling code's own policy is no fault of the connection: it writes no status
+            # (the error of a file of the host that the borrower is not told the path of is such a refusal as well)
+            if (refused = (getCallerFileRefusal(ex) || isCallerPolicyRefusal(ex))) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             setErrorStatus(ex);
             rethrow;
+        }
+    }
+
+    #! Raises an error without a host path if the file system policy of the sandboxed calling code refused a file
+    /** The files and the directory that a connection uses are the host's: the error of a refusal by the sandbox's file
+        system policy of the code that the connection was lent to names the path, which the connection's other
+        accessors withhold from that code (\c getUrl(), \c getInfo(), \c getConfigHash()), so the caller is given an
+        error that does not name it (qore#9177).  The connection's state is not changed: the connection is not at
+        fault.
+
+        @param ex the exception that creating the client raised
+
+        @throw FILESYSTEM-ACCESS-DENIED \a ex is a \c FILESYSTEM-ACCESS-DENIED error or a failure to read a file and the calling code is sandboxed; the
+        error does not name the path
+    */
+    private checkCallerFileRefusal(hash<ExceptionInfo> ex) {
+        if (*hash<ExceptionInfo> refusal = getCallerFileRefusal(ex)) {
+            throw refusal.err, refusal.desc, refusal.arg;
+        }
+    }
+
+    #! Returns @ref True if the error is a refusal by the policy of the sandbox that governs the calling code
+    /** Such a refusal is the calling code's own: the connection is not at fault for it, so it must not mark the
+        connection down, change its status, or change the time of its last check, which every other user of the
+        connection sees (qore#9177).  It is a refusal if the calling code is restricted and the error is one that a
+        sandbox raises, or an error that a client factory made of a refusal of the file system policy (see
+        getCallerFileRefusal())
+
+        @param ex the exception that creating or using the client raised
+
+        @since ConnectionProvider 3.2
+    */
+    private bool isCallerPolicyRefusal(hash<ExceptionInfo> ex) {
+        if (ex.arg === CallerFileRefusalArg) {
+            return True;
+        }
+        # raised by the code that a connection was lent to being restricted from the file system domain, with or
+        # without a sandbox, for the connection's files: never the connection's fault
+        if (ex.err == "ILLEGAL-FILESYSTEM-ACCESS") {
+            return True;
+        }
+        return CallerPolicyRefusals{ex.err} && SandboxManager::isRestricted();
+    }
+
+    #! Returns the error without a host path that a refusal of the calling code's file system policy becomes
+    /** The code that creates a client of the connection (the \c getImpl() methods of the connection classes) calls
+        checkCallerFileRefusal() where it creates the client, so that every way to a client (get(), getAsync(),
+        getPollImpl(), the ping and the polling ping of the connection) gives the same error, and none of them keeps
+        the refusal, which names the path, in the connection's status
+
+        @param ex the exception that creating or using the client raised
+
+        @return the \c FILESYSTEM-ACCESS-DENIED error without a path that \a ex is, or becomes for the calling code, if it is a refusal of the file
+        system policy of sandboxed calling code, which the connection is not at fault for; @ref nothing otherwise
+
+        @since ConnectionProvider 3.2
+    */
+    private *hash<ExceptionInfo> getCallerFileRefusal(hash<ExceptionInfo> ex) {
+        return AbstractConnection::getCallerFileRefusalOf(ex, name);
+    }
+
+    #! Returns the error without a host path that a refusal of the calling code's file system policy becomes
+    /** The same as getCallerFileRefusal() for the code that reads a file of a connection's options without a
+        connection object (@ref HttpConnection::getAsyncConnectionManager(), which every polling operation of the HTTP
+        family uses), so that the refusal is converted where the file is read (qore#9177)
+
+        @param ex the exception that reading the file raised
+        @param conn_name the name of the connection, if it is known, for the error
+
+        @since ConnectionProvider 3.2
+    */
+    private static *hash<ExceptionInfo> getCallerFileRefusalOf(hash<ExceptionInfo> ex, *string conn_name) {
+        # already the error that the refusal becomes (a client factory converted it)
+        if (ex.arg === CallerFileRefusalArg) {
+            return ex;
+        }
+        # a refusal of the policy, or a file of the host that cannot be read (a missing file names its path as well:
+        # the borrower is not told whether and where the host's file is) for sandboxed calling code
+        if ((ex.err == "FILESYSTEM-ACCESS-DENIED" && SandboxManager::isRestricted())
+                || (CallerFileReadErrors{ex.err} && SandboxManager::isLentToRestricted(DOM_FILESYSTEM))) {
+            try {
+                # the code of a denial, so that the sandbox's denials are recognised as such
+                # (DataProvider::DpqlSandboxDenialErrorCodes, HttpClientIo::http_is_sandbox_denial())
+                throw "FILESYSTEM-ACCESS-DENIED", sprintf("%sthe file system policy of the calling code refuses a "
+                    "file or directory that the connection uses",
+                    conn_name ? sprintf("connection %y: ", conn_name) : ""), CallerFileRefusalArg;
+            } catch (hash<ExceptionInfo> e) {
+                return e;
+            }
         }
     }
 
@@ -2225,7 +2381,13 @@ class MyDataProvider inherits AbstractDataProvider {
         # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
         AbstractConnection src = getLentTargetSource(rtopts);
         if (!connect) {
-            object o = src.getAsyncImpl(False, rtopts);
+            object o;
+            try {
+                o = src.getAsyncImpl(False, rtopts);
+            } catch (hash<ExceptionInfo> ex) {
+                checkCallerFileRefusal(ex);
+                rethrow;
+            }
             postProcess(o);
             watchFirstConnection(o);
             return o;
@@ -2240,6 +2402,16 @@ class MyDataProvider inherits AbstractDataProvider {
             watchFirstConnection(o);
             return o;
         } catch (hash<ExceptionInfo> ex) {
+            # a refusal of the calling code's own policy checked nothing of the connection (qore#9177); neither
+            # did the request of code that the connection was lent to for an operation that the connection does not
+            # support, which says nothing of whether it is up
+            checkCallerFileRefusal(ex);
+            if (isCallerPolicyRefusal(ex)) {
+                rethrow;
+            }
+            if (ex.err == "CONNECTION-ASYNC-UNSUPPORTED" && isRestrictedBorrower()) {
+                rethrow;
+            }
             last_check = now_us();
             setErrorStatus(ex);
             rethrow;
@@ -2430,7 +2602,12 @@ class MyDataProvider inherits AbstractDataProvider {
             checkLentClientTarget();
         }
         # the client is created from a private copy with the creator's target for restricted code (qore#7327)
-        return getLentTargetSource().getImpl(False);
+        try {
+            return getLentTargetSource().getImpl(False);
+        } catch (hash<ExceptionInfo> ex) {
+            checkCallerFileRefusal(ex);
+            rethrow;
+        }
     }
 
     #! Returns @ref True if the connection supports the async request API
@@ -2471,9 +2648,23 @@ class MyDataProvider inherits AbstractDataProvider {
     /** Marks the connection up: sets @ref up to @ref True "True" and @ref status to \c "OK"
 
         @param delta the duration of the ping
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingSuccess(date delta) {
-        setState(True, "OK", False);
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingSuccessIntern(delta);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2481,9 +2672,23 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
         @param ex the exception that the ping raised
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex1) {
+                if (ex1.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingFailedIntern(delta, ex);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2491,8 +2696,45 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
         @param err the error string
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingFailed(date delta, string err) {
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingFailedIntern(delta, err);
+    }
+
+    #! Internal ping-success state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingSuccess()
+        so pings initiated by restricted or tenant borrowers update connection state without bypassing the owner check
+        on public @ref handlePingSuccess().
+    */
+    private:hierarchy handlePingSuccessIntern(date delta) {
+        setState(True, "OK", False);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
+    private:hierarchy handlePingFailedIntern(date delta, hash<ExceptionInfo> ex) {
+        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
+    private:hierarchy handlePingFailedIntern(date delta, string err) {
         setState(False, err, True);
     }
 
@@ -3015,6 +3257,29 @@ class MyDataProvider inherits AbstractDataProvider {
     const LentRuntimeOptions = ("log", "dbglog", "logger", "yield", "start_thread", "reconnect", "connect_timeout",
         "timeout", "async_io");
 
+    #! The \c arg of the \c FILESYSTEM-ACCESS-DENIED error that a refusal of the calling code's file system policy becomes
+    /** It marks an error that the connection is not at fault for: it changes no state of the connection (see
+        getCallerFileRefusal())
+    */
+    const CallerFileRefusalArg = "caller-file-refusal";
+
+    #! The errors of reading a file of the host that sandboxed calling code is not told the path of
+    const CallerFileReadErrors = {
+        "FILE-OPEN-ERROR": True,
+        "FILE-OPEN2-ERROR": True,
+        "FILE-READ-ERROR": True,
+    };
+
+    #! The errors that a sandbox raises when its policy refuses the calling code something
+    const CallerPolicyRefusals = {
+        "FILESYSTEM-ACCESS-DENIED": True,
+        "NETWORK-ACCESS-DENIED": True,
+        "PERMISSION-DENIED": True,
+        "PROCESS-ACCESS-DENIED": True,
+        "SANDBOX-ACCESS-DENIED": True,
+        "INVALID-FUNCTION-ACCESS": True,
+    };
+
     #! The connection options that name files that the module code of a connection reads
     /** Code restricted from the \c FILESYSTEM domain that is lent a connection whose scheme declares any of them uses
         it only with the files that its creator gave (see getLentTargetSource())
@@ -3150,6 +3415,22 @@ class MyDataProvider inherits AbstractDataProvider {
             up = True;
             status = "OK";
         }
+    }
+
+    #! Checks non-sandboxed parse-option-restricted callers; returns @ref True when the public caller must also run
+    #! @ref Qore::SandboxManager::checkSecretAccess() directly in its own frame (qore#9213)
+    private:internal bool checkPingStateOwner() {
+        if (!SandboxManager::isRestricted()
+            && (!SandboxManager::callerMayReceiveHostSecrets()
+                || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE))) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (!exists creator_program_id || !exists caller || caller != creator_program_id) {
+                throw "PERMISSION-DENIED", "restricted code cannot change the state of a connection that it does "
+                    "not own";
+            }
+            return False;
+        }
+        return True;
     }
 
     #! Sets the state of the connection atomically
@@ -3631,6 +3912,7 @@ scheme://user:pass@hostname:port/path
         creator_may_load_classes = AbstractConnection::getCreatorMayLoadClasses();
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
             {"proxy": members.opts.proxy});
+        creator_program_id = SandboxManager::getCallerProgramId();
         checkCreation(members.name);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
@@ -3645,7 +3927,8 @@ scheme://user:pass@hostname:port/path
 
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
-        "creator_proof", "creator_target", "creator_may_load_classes", "creator_lent_restrictions");
+        "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
+        "creator_lent_restrictions");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);

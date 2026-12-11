@@ -610,11 +610,30 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // Keep domain errors ahead of the Program-access error for a builtin that the caller already cannot use.
     bool caller_refused = false;
     int64 dom = variant ? variant->getDomain() : external.getDomain();
-    if (!caller.allowsDomain(dom, pgm, &caller_refused)) {
+    // a fixed variant of an uncontrolled API is refused for the restriction classes that its runtime does not enforce,
+    // as in a call (the evaluation does not check it again; a variant resolved at run time is checked when it is
+    // resolved, qore#7832): by the caller's options, and by the target Program as the builtins check the code of a
+    // Program (a library module's Program trusted with uncontrolled APIs does not refuse its own classes)
+    const int64 implied = variant ? qore_variant_uncontrolled_api_refused_classes(*variant) : 0;
+    bool allowed = caller.allowsDomain(dom, pgm, &caller_refused);
+    if (allowed && implied) {
+        if (!caller.allowsDomain(implied, nullptr)) {
+            allowed = false;
+            caller_refused = true;
+        } else if (pgm && qore_program_refuses_uncontrolled_apis(pgm,
+                QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+            allowed = false;
+            caller_refused = false;
+        }
+    }
+    dom |= implied;
+    if (!allowed) {
+        const int64 denied = qore_reflection_denied_domains(caller, dom, pgm);
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to function '%s(%s)'; "
-            "functional domain: %s", caller_refused ? "parse options" : "the parse options of the Program it was "
+            "functional domain: %s%s", caller_refused ? "parse options" : "the parse options of the Program it was "
             "found in", external.getName(), variant ? variant->getSignatureText() : "...",
-            qore_describe_source_domains(qore_reflection_denied_domains(caller, dom, pgm)).c_str());
+            qore_describe_source_domains(denied).c_str(),
+            qore_uncontrolled_api_denial_note(variant ? denied & ~variant->getDomain() : 0).c_str());
         return QoreValue();
     }
     // Builtins can enter user code or construct Programs as well (for example create_object()), so every call
@@ -1250,20 +1269,26 @@ bool QoreReflectionCaller::appliesModuleExports(const QoreProgram* target) const
     return !(pgm_id && qore_program_private::programCreatedBy(*target, pgm_id));
 }
 
-bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const {
-    if (!ns || !appliesModuleExports(target)) {
-        return true;
-    }
-    // as when the module is imported (qore_ns_private::copyMergeCommittedNamespace()): a namespace that the module
-    // declares without "public" is not exported, nor is anything in it; a namespace that the module imported was
-    // exported by the module that declares it
-    for (const QoreNamespace* i = ns; i; i = i->getParent()) {
+//! Returns true if a module exports the namespace \a ns and the namespaces that contain it
+/** As when the module is imported (qore_ns_private::copyMergeCommittedNamespace()): a namespace that the module
+    declares without "public" is not exported, nor is anything in it; a namespace that the module imported was
+    exported by the module that declares it.  The caller keeps the namespace tree from being destroyed.
+*/
+static bool qore_reflection_ns_exported(const QoreNamespace& ns) {
+    for (const QoreNamespace* i = &ns; i; i = i->getParent()) {
         const qore_ns_private* p = qore_ns_private::get(*i);
         if (!p->root && !p->builtin && !p->pub && !p->imported) {
             return false;
         }
     }
     return true;
+}
+
+bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const {
+    if (!ns || !appliesModuleExports(target)) {
+        return true;
+    }
+    return qore_reflection_ns_exported(*ns);
 }
 
 bool QoreReflectionCaller::canSeeDeclaration(const QoreProgram* target, const QoreNamespace* ns,
@@ -1287,10 +1312,35 @@ bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClas
     if (!cls || cls->isSystem()) {
         return true;
     }
+    const qore_class_private* priv = qore_class_private::get(*cls);
     // an imported class shares its declaration with the original: the Program and namespace that declare it, and
-    // its public flag
-    const QoreProgram* spgm = cls->getSourceProgram();
-    return canSeeDeclaration(spgm ? spgm : target, cls->getNamespace(), cls->isModulePublic());
+    // its public flag; the source Program, which another thread can delete, is read under the lock of the class,
+    // under which it is cleared before it can be freed (as in qore_class_code_restricts_lent_domain()): its options
+    // and creators are read without a lock, so the boundary of a source Program that is being deleted is decided as
+    // for a live one (qore#8591); a released source Program, or none, leaves it to the target
+    bool applies;
+    {
+        std::lock_guard<std::mutex> al(priv->dataLock());
+        const QoreProgram* src = priv->spgm.load(std::memory_order_acquire);
+        applies = appliesModuleExports(src ? src : target);
+    }
+    if (!applies) {
+        return true;
+    }
+    if (!cls->isModulePublic()) {
+        return false;
+    }
+    // the namespace that declares the class is walked while the Program that owns it cannot destroy it, as for the
+    // other reflection lookups of the namespace of a declaration (qore_program_find_decl_namespace(), qore#8591)
+    QoreNamespaceEntry ns_entry;
+    if (const qore_ns_private* n = priv->enterNamespace(ns_entry)) {
+        return qore_reflection_ns_exported(*n->ns);
+    }
+    // a public class whose namespace has been cleared has none to hide it (a destroyed root namespace has cleared
+    // the namespaces of its classes first); a namespace that the calling thread cannot enter hides the class (fails
+    // closed): only a thread unknown to Qore cannot, on which no QoreReflectionCaller can be made (its constructor
+    // reads the thread's data), so the line is a defense in depth
+    return !priv->hasNamespace();
 }
 
 int QoreReflectionCaller::checkModuleExport(bool visible, const char* kind, const char* name,

@@ -1249,14 +1249,18 @@ method that calls it, so a helper makes it see the method as the caller, which i
 It raises `PERMISSION-DENIED` unless the caller of the method is the owner, is not restricted and not a tenant (a
 governing sandbox with an isolation domain), or is the code of a library module (a module from a trusted module
 directory; a module that restricted code loaded by its own path is not).  The caller is read from the call stack,
-never from a file name: a call through `call_object_method()`, a call reference, or a closure of the borrower is
-the borrower's code and is refused.  It is not lifted by a policy barrier or a capability.  It fails closed: a
-thread entry, or a frame that records no library Program, is refused.
+never from a file name: a call through `call_object_method()`, `call_function()`, `call_function_args()` or
+`with_call_context()`, or of a call reference or closure of the borrower, is the borrower's code and is refused.  The
+runtime also refuses library code that calls a call reference that the code of a library module did not create (a
+callback that its caller gave it, also one that builtin code such as `getCallReference()` made for its caller): the
+frame of such a call is marked, and the method in it has no library caller (qore#9172).  It is not lifted by a policy
+barrier or a capability.  It fails closed: a method that is the first frame of its thread (what `call_async()`, a
+thread pool or the async I/O controller runs) has no caller, and a frame that records no library Program is refused.
 
-The check cannot tell that library code forwards a call that the borrower chose: the rule of qore#7601 applies, a
-module must not call a callable that its caller supplied, with arguments that its caller supplied, in a way that
-reaches a protected value, and it must not return a closure or call reference of its own that reaches a protected
-value (it is library code when the borrower calls it).  Do-not examples:
+The check cannot tell that library code forwards a call that the borrower chose through code of its own: the rule of
+qore#7601 applies, a module must not call a method that its caller named, with arguments that its caller supplied, in
+a way that reaches a protected value, and it must not return a closure or call reference of its own that reaches a
+protected value (it is library code when the borrower calls it).  Do-not examples:
 
 ```
 # a public method of a library class: the borrower names the method, and the module calls it as library code

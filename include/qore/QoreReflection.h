@@ -384,7 +384,8 @@ public:
         variant: against the options of the Program that the call runs in (the Program that defines a user variant,
         otherwise \a pgm), and the domains declared on a user variant against those of the code making the call, which
         is \a pgm if the call enters it first (a function that another Program defines, called in a \a pgm that is not
-        the current Program), otherwise the calling code.
+        the current Program), otherwise the calling code.  The check of a builtin variant of an uncontrolled API
+        includes the restriction classes that its runtime does not enforce (qore#7832), as that of a call does.
 
         @note Do not use this function with class methods
     */
@@ -1122,7 +1123,10 @@ public:
     //! Returns true if the caller may see a class
     /** The class is checked against the Program that declares it (a class imported into another Program keeps
         its declaring Program and namespace), or against \a target if it has none; builtin classes are always
-        visible.  See canSeeDeclaration().
+        visible.  See canSeeDeclaration().  The Program that declares the class is read under the lock of the class,
+        and its namespace is walked while that Program cannot destroy it, as another thread can delete them: a
+        Program that is being deleted decides as it did while alive.  A public class whose namespace has been cleared
+        is visible; one whose namespace the calling thread cannot enter is not.
 
         @param target the Program of the reflection handle
         @param cls the class; nullptr is always visible

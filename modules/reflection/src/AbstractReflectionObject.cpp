@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 #include "AbstractReflectionObject.h"
 #include "QC_Class.h"
 
@@ -67,13 +68,72 @@ int reflection_check_structural_access(const QoreReflectionCaller& caller, const
     return caller.checkProgramAccess(pgm, what, QoreReflectionCaller::Access::Structural, xsink);
 }
 
+//! returns the restriction classes that the uncontrolled-API runtime of \a cls does not enforce (qore#7832)
+static int64 reflection_class_implied_domain(const QoreClass* cls) {
+    return (cls->getDomain() & QDOM_UNCONTROLLED_API) ? qore_class_uncontrolled_api_refused_classes(*cls) : 0;
+}
+
+//! returns the restriction classes that the uncontrolled-API runtime of \a variant does not enforce (qore#7832)
+static int64 reflection_variant_implied_domain(const QoreExternalVariant& variant) {
+    return qore_variant_uncontrolled_api_refused_classes(variant);
+}
+
+//! returns true if the caller and the target Program allow the functional domain \a dom and the restriction classes
+//! \a implied of an uncontrolled API whose runtime does not enforce them (qore#7832)
+/** The caller is checked for the classes by its options; the target Program as the builtins check the code of a
+    Program (qore_program_refuses_uncontrolled_apis()): a library module's Program that its header trusts with
+    uncontrolled APIs does not refuse them for the classes that it has
+*/
+static bool reflection_allows(const QoreReflectionCaller& caller, int64 dom, int64 implied, const QoreProgram* target,
+        bool* caller_refused) {
+    if (!caller.allowsDomain(dom, target, caller_refused)) {
+        return false;
+    }
+    if (!implied) {
+        return true;
+    }
+    if (!caller.allowsDomain(implied, nullptr)) {
+        if (caller_refused) {
+            *caller_refused = true;
+        }
+        return false;
+    }
+    if (target
+            && qore_program_refuses_uncontrolled_apis(target, QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+        if (caller_refused) {
+            *caller_refused = false;
+        }
+        return false;
+    }
+    return true;
+}
+
+//! returns the restriction classes of \a implied that refuse an uncontrolled API whose runtime does not enforce
+//! them (qore#7832): those that the caller restricts and, if the target Program refuses the API, those it restricts
+static int64 reflection_denied_implied(const QoreReflectionCaller& caller, int64 implied, const QoreProgram* target) {
+    int64 denied = 0;
+    for (int i = 0; i < 64; ++i) {
+        int64 bit = static_cast<int64>(1ULL << i);
+        if ((implied & bit) && !caller.allowsDomain(bit, nullptr)) {
+            denied |= bit;
+        }
+    }
+    if (target
+            && qore_program_refuses_uncontrolled_apis(target, QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+        denied |= target->getParseOptions().getLo() & implied;
+    }
+    return denied;
+}
+
 int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreClass* cls, const QoreProgram* target,
         bool create, ExceptionSink* xsink) {
     bool caller_refused = false;
-    if (caller.allowsDomain(cls->getDomain(), target, &caller_refused)) {
+    // an uncontrolled API is refused for the restriction classes that its runtime does not enforce (qore#7832)
+    if (reflection_allows(caller, cls->getDomain(), reflection_class_implied_domain(cls), target, &caller_refused)) {
         return caller.checkClassCallAccess(cls, target, xsink);
     }
-    // the domains of the class that are refused, each checked as the class's domain was
+    // the domains of the class that are refused, each checked as the class's domain was, and the restriction classes
+    // of an uncontrolled API whose runtime does not enforce them (qore#7832)
     int64 denied = 0;
     int64 dom = cls->getDomain();
     for (int64 bit = 1; bit && bit <= dom; bit <<= 1) {
@@ -81,6 +141,9 @@ int reflection_check_class_call(const QoreReflectionCaller& caller, const QoreCl
         if ((dom & bit) && !caller.allowsDomain(bit, target, &refused_by_caller)) {
             denied |= bit;
         }
+    }
+    if (!denied) {
+        denied = reflection_denied_implied(caller, reflection_class_implied_domain(cls), target);
     }
     // the message of create_object() when the calling code's restrictions refuse the class, with the refused domains
     // and the options that refuse them (qore#152)
@@ -187,7 +250,7 @@ int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const Q
 int reflection_check_class_value_access(const QoreReflectionCaller& caller, const QoreClass* cls,
         const QoreProgram* target, ExceptionSink* xsink) {
     bool caller_refused = false;
-    if (caller.allowsDomain(cls->getDomain(), target, &caller_refused)) {
+    if (reflection_allows(caller, cls->getDomain(), reflection_class_implied_domain(cls), target, &caller_refused)) {
         return 0;
     }
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s sandboxing restrictions do not allow access to the members "
@@ -271,6 +334,11 @@ int reflection_check_variant_call(const QoreReflectionCaller& caller, const Qore
     if (*xsink) {
         return -1;
     }
+    // an uncontrolled API is refused for the restriction classes that its runtime does not enforce (qore#7832)
+    const int64 implied = reflection_variant_implied_domain(*variant);
+    if (allowed && implied) {
+        allowed = reflection_allows(caller, 0, implied, target, &caller_refused);
+    }
     if (allowed) {
         return caller.checkClassCallAccess(vcls, target, xsink);
     }
@@ -278,6 +346,9 @@ int reflection_check_variant_call(const QoreReflectionCaller& caller, const Qore
         : reflection_denied_domains(caller, variant->getDomain(), target);
     if (*xsink) {
         return -1;
+    }
+    if (!denied) {
+        denied = reflection_denied_implied(caller, implied, target);
     }
     // the message of a call resolved at run time when the calling code's restrictions refuse the variant
     xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to %s '%s%s%s(%s)'; functional domain: "

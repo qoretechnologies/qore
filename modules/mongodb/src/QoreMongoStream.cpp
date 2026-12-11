@@ -712,7 +712,7 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
     if (!mech) {
         return nullptr;
     }
-    if (!strcasecmp(mech, "MONGODB-AWS")) {
+    if (!qore_ascii_strcasecmp(mech, "MONGODB-AWS")) {
         // with no access key and secret in the URI, libmongoc fetches the credentials over HTTP from the endpoints
         // that the environment names, or from the container and instance metadata endpoints
         if (!mongoc_uri_get_username(uri) || !mongoc_uri_get_password(uri)) {
@@ -721,7 +721,7 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
         }
         return nullptr;
     }
-    if (!strcasecmp(mech, "MONGODB-OIDC")) {
+    if (!qore_ascii_strcasecmp(mech, "MONGODB-OIDC")) {
         // an ENVIRONMENT makes libmongoc fetch tokens from the token endpoints of the cloud environment itself
         bson_t props;
         if (mongoc_uri_get_mechanism_properties(uri, &props)) {
@@ -740,7 +740,7 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
 
 const char* qore_mongo_gssapi_reason(const mongoc_uri_t* uri, QoreSandboxManager* sm, ExceptionSink* xsink) {
     const char* mech = mongoc_uri_get_auth_mechanism(uri);
-    if (!sm || !mech || strcasecmp(mech, "GSSAPI")) {
+    if (!sm || !mech || qore_ascii_strcasecmp(mech, "GSSAPI")) {
         return nullptr;
     }
     // unrestricted: the default policy allows, and there are no host, port or range rules (as for the krb5 module)

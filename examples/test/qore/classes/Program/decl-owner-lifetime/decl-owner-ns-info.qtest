@@ -83,6 +83,9 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         addTestCase("a hashdecl import held before it reads the namespace of a parent of another Program while that "
             "Program is deleted", \heldExternalParentTest());
         addTestCase("the namespace info of declarations whose namespace is merged at parse time", \parseMergeTest());
+        addTestCase("the export boundary of a class of a module Program checked in the namespace of the class while "
+            "the Program is deleted", \heldClassExportTest());
+        addTestCase("the export boundary of a class whose source Program is being deleted", \deletingClassExportTest());
         set_return_value(main());
     }
 
@@ -140,12 +143,15 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             throw "TEST-ERROR", "the reader did not reach the hold point";
         }
         delete p;
-        if (!mode) {
-            # a reader that entered the Program was released by the teardown's wait for the threads in it
+        if (!mode || mode == 3) {
+            # a reader that entered the Program was released by the teardown's wait for the threads in it; in mode 3,
+            # a reader still held at point 18 is released only now, after the namespace tree has been destroyed
             call_function("dbg_release_decl_ns_loaded");
         }
         done.waitForZero();
-        rv.released_by = call_function("dbg_decl_ns_loaded_info").released_by;
+        hash<auto> info = call_function("dbg_decl_ns_loaded_info");
+        rv.released_by = info.released_by;
+        rv.window_released_by = info.window_released_by;
         return rv;
     }
 
@@ -679,13 +685,20 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     #! a hashdecl imported into a Program A whose parent is a hashdecl of another Program X keeps the parent; a later
     #! import into the same namespace of A reads the namespace of the parent to find out whether it is in A's tree;
     #! held before it reads it while X is deleted, it reads it under the lock that the root namespace of X takes to
-    #! clear it, and finds none (qore#8591)
+    #! clear it; a parent that is not in A's tree (one of X's, whether its namespace has been cleared or not) is looked
+    #! up again by its path in A, where A has declared a hashdecl of that path meanwhile (qore#8591)
     /** Mode 1: the reader is released when the root namespace of X has cleared the namespaces of its declarations;
-        mode 0: after the teardown, once the namespace tree of X has been destroyed
+        mode 0: after the teardown, once the namespace tree of X has been destroyed.  Mode 3: the reader is released
+        before the root namespace of X clears the namespaces of its declarations, which waits until the reader has
+        read the namespace of the parent; the reader is then held with the lock of that namespace, which the root
+        namespace takes to clear it: it is released when the root namespace finds the lock held ("blocked"), and reads
+        the root of the namespace before it is destroyed.  If the reader read the namespace without the lock, the root
+        namespace would not wait for it, and it would be released only after the namespace tree had been destroyed
+        ("test").
     */
     heldExternalParentTest() {
         skipIfNoDebugging();
-        foreach int mode in (0, 1) {
+        foreach int mode in (0, 1, 3) {
             string label = sprintf("mode %d", mode);
             Program a(PO_NEW_STYLE);
             Program x(PO_NEW_STYLE);
@@ -695,6 +708,11 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
                 "sub export(Program a) { a.importHashDecl(\"DbgXP::DbgXChild\"); }", "x");
             # A's copy of DbgXChild keeps the parent of X, which A does not have
             x.callFunction("export", a);
+            # A declares a hashdecl of the path of the parent, which the copy does not use until a later import looks
+            # its parent up again
+            a.parse("namespace DbgXP { public hashdecl DbgXParent { int z = 9; } }", "a");
+            assertEq(("a",), (map $1.getName(), TypedHash::forName(a, "DbgXP::DbgXChild").getParentTypedHash()
+                .getMembers()), label + " before");
             # the Program whose hashdecl is imported into the namespace of the copy in A
             Program y(PO_NEW_STYLE);
             y.parse("public namespace DbgXP { public hashdecl DbgXH2 { int c = 3; } } "
@@ -704,9 +722,138 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             hash<auto> rv = runHeld(\x, o, mode, sub () { y.callFunction("export", a); }, 17, "DbgXChild");
             assertNothing(rv.ex, label);
             assertEq(mode ? "purge" : "test", rv.released_by, label);
+            # mode 3: the root namespace of X waited for the lock that the reader held
+            assertEq(mode == 3 ? "blocked" : "", rv.window_released_by, label);
             assertEq("DbgXP::DbgXH2", TypedHash::forName(a, "DbgXP::DbgXH2").getPathName(), label);
             # A's copy is intact
             assertEq(("b",), (map $1.getName(), TypedHash::forName(a, "DbgXP::DbgXChild").getMembers()), label);
+            # the parent of the copy has been looked up again by its path in A
+            assertEq(("z",), (map $1.getName(), TypedHash::forName(a, "DbgXP::DbgXChild").getParentTypedHash()
+                .getMembers()), label);
         }
+    }
+
+    #! returns a restricted Program, to whose code the export boundary of a user module applies, with a function
+    #! see(object o) that returns whether its code may see the class of \a o (QoreReflectionCaller::canSeeClass(), with
+    #! no target Program; qore#8565)
+    private static Program getRestrictedProgram() {
+        # its own restrictions apply (not only those of its parent); a restriction of the filesystem, not of process
+        # control, which would refuse the debug function
+        Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+        q.parse("bool sub see(object o) { return call_function(\"dbg_reflection_can_see_class\", o); }", "restricted");
+        return q;
+    }
+
+    #! the export boundary of a class of a module Program S for a restricted caller is checked in the namespace of the
+    #! class after the namespace is entered (QoreReflectionCaller::canSeeClass()): the reader holds the read lock of the
+    #! runtime namespace of S while it walks the namespace, and the deletion of S waits for it (qore#8565, qore#8591)
+    /** The class is public, in a namespace that S does not export.  The reader is held at point 4 (it holds the read
+        lock) while the main thread deletes S, and released when the root namespace of S waits for the readers of the
+        namespaces of its classes ("thread-wait"), which it has cleared before: the reader finds the namespace of the
+        class cleared under the lock, and the class has no namespace to hide it then.  A reader that walked the
+        namespace without entering it would never reach point 4: the dry run counts the readers that reach it.
+    */
+    heldClassExportTest() {
+        skipIfNoDebugging();
+        Program s = call_function("dbg_new_module_program", "public namespace DbgCxN { namespace DbgCxH { "
+            "public class DbgCxC {} } } object sub make() { return new DbgCxN::DbgCxH::DbgCxC(); }", "s");
+        assertTrue(s.getParseOptionStringList().contains("PO_IN_MODULE"));
+        object o = s.callFunction("make");
+        Program q = getRestrictedProgram();
+        code reader = bool sub () { return q.callFunction("see", o); };
+        # the dry run: the namespace that hides the class is entered once
+        {
+            call_function("dbg_hold_decl_ns_loaded", o, 4, 0, NOTHING, MAXINT);
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            assertFalse(reader(), "restricted caller");
+            assertEq(1, call_function("dbg_decl_ns_loaded_info").reached, "the readers that entered the namespace");
+            # no reader was held
+            assertFalse(call_function("dbg_release_decl_ns_loaded"));
+            # the export boundary does not apply to an unrestricted caller
+            assertTrue(call_function("dbg_reflection_can_see_class", o), "unrestricted caller");
+        }
+
+        call_function("dbg_hold_decl_ns_loaded", o, 4, 0);
+        # releases the reader if a check below fails
+        on_exit call_function("dbg_release_decl_ns_loaded");
+        hash<auto> rv;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.value = reader();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+        }();
+        assertTrue(call_function("dbg_wait_decl_ns_loaded_held", Timeout));
+        # the reader holds the read lock of the runtime namespace of S in the namespace of the class
+        assertTrue(call_function("dbg_runtime_ns_lock_held", s));
+        delete s;
+        done.waitForZero();
+        # the root namespace of S released the reader when it waited for it, and then waited for its lock
+        assertEq("thread-wait", call_function("dbg_decl_ns_loaded_info").released_by);
+        assertNothing(rv.ex);
+        # the namespace of the class was cleared when the reader read it again under the lock
+        assertTrue(rv.value);
+    }
+
+    #! the export boundary of a class whose source Program is being deleted (no reference can be taken to it while the
+    #! class still has it) is decided by that Program, as while it is alive: its options are read under the lock of
+    #! the class, under which the class releases it (QoreReflectionCaller::canSeeClass(), qore#8565)
+    deletingClassExportTest() {
+        skipIfNoDebugging();
+        # a module Program: its boundary applies to the restricted caller while it is alive and while it is deleted
+        checkDeletingClassExport(True);
+        # a Program that is no module has no boundary, also while it is deleted
+        checkDeletingClassExport(False);
+    }
+
+    #! checks the export boundary of a class that is not public, of a detached Program S (a module Program with
+    #! \a module), for a restricted caller with no target Program, while S is alive, while it is being deleted and once
+    #! it has released the class
+    /** S has no Program object, and the release of its last reference runs its teardown, which is held after its
+        cleanup callback, before it releases its classes: S is being deleted then, and the class still has it.  Once
+        S has released the class, the target (none) decides: the boundary does not apply.
+    */
+    private checkDeletingClassExport(bool module) {
+        string label = module ? "module" : "no module";
+        Program q = getRestrictedProgram();
+        object o = call_function("dbg_detached_program_create", "class DbgCdP {}", "DbgCdP", module);
+        # the reference of the library is released if a check below fails
+        on_exit call_function("dbg_detached_program_release");
+        assertEq("DbgCdP", o.className());
+        assertEq(!module, q.callFunction("see", o), label + ": alive");
+
+        call_function("dbg_hold_detached_program_teardown");
+        Counter released(1);
+        bool continued;
+        background sub () {
+            on_exit released.dec();
+            call_function("dbg_detached_program_release");
+        }();
+        {
+            # the teardown continues if a check below fails
+            on_exit {
+                if (!continued) {
+                    try {
+                        call_function("dbg_continue_program_teardown", Timeout);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # no teardown was held: the hold is disarmed
+                    }
+                }
+                released.waitForZero();
+            }
+            assertTrue(call_function("dbg_wait_program_teardown_held", Timeout), label);
+            # S is being deleted, and the class still has it: S decides as while it was alive
+            assertEq(!module, q.callFunction("see", o), label + ": being deleted");
+            # a caller that the boundary cannot apply to sees it
+            assertTrue(call_function("dbg_reflection_can_see_class", o), label + ": being deleted, unrestricted caller");
+            continued = True;
+            assertTrue(call_function("dbg_continue_program_teardown", Timeout), label);
+        }
+        assertTrue(call_function("dbg_detached_program_wait_torn_down", Timeout).torn_down, label);
+        # S has released the class: the target (none) decides
+        assertTrue(q.callFunction("see", o), label + ": released");
     }
 }

@@ -665,6 +665,63 @@ public:
     }
 };
 
+//! The redeclarations of public constants of other modules that a parse makes in an imported namespace (qore#9159)
+/** The constant of the namespace is kept in place of each, and each is compared with it once the constants are
+    initialized (qore_ns_private::parseCheckConstantRedeclarations()); the list holds a reference to each entry, which
+    it releases when it is cleared or destroyed
+*/
+class ConstantRedeclarationList {
+public:
+    DLLLOCAL ConstantRedeclarationList() = default;
+    ConstantRedeclarationList(const ConstantRedeclarationList&) = delete;
+    ConstantRedeclarationList& operator=(const ConstantRedeclarationList&) = delete;
+
+    DLLLOCAL ~ConstantRedeclarationList() {
+        // the redeclarations of a parse that was neither initialized nor rolled back; their values are parse
+        // expressions or plain values, which release no object
+        clear(nullptr);
+    }
+
+    //! Makes room for one more redeclaration, so that add() cannot fail
+    DLLLOCAL void reserveOne() {
+        if (entries.size() == entries.capacity()) {
+            entries.reserve(entries.empty() ? 4 : entries.size() * 2);
+        }
+    }
+
+    //! Takes the reference of the caller to the entry; reserveOne() must have been called first
+    DLLLOCAL void add(ConstantEntry* ce) {
+        assert(ce);
+        assert(entries.size() < entries.capacity());
+        entries.push_back(ce);
+    }
+
+    //! Releases the redeclarations
+    DLLLOCAL void clear(ExceptionSink* xsink) {
+        // the list is emptied first, so that it does not refer to an entry that is released
+        std::vector<ConstantEntry*> old;
+        old.swap(entries);
+        for (ConstantEntry* ce : old) {
+            ce->deref(xsink);
+        }
+    }
+
+    DLLLOCAL bool empty() const {
+        return entries.empty();
+    }
+
+    DLLLOCAL std::vector<ConstantEntry*>::const_iterator begin() const {
+        return entries.begin();
+    }
+
+    DLLLOCAL std::vector<ConstantEntry*>::const_iterator end() const {
+        return entries.end();
+    }
+
+private:
+    std::vector<ConstantEntry*> entries;
+};
+
 // we use a vector map as the number of constants is generally relatively small
 // and lookups are only performed during parsing
 #include <qore/vector_map>

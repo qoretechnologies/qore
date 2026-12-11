@@ -34,7 +34,7 @@ include/qore/DateTimeNode.h|DateTimeNode|DateTimeNode(qore_date_private* n_priv)
 include/qore/ExceptionSink.h|QoreStackLocation|QoreStackLocation() # constructor
 include/qore/HttpClientConnectionManager.h|HttpClientConnectionManagerBase|virtual HttpClientConnectionBase* createConnection( const std::string& key, const char* host, int port, bool ssl_required, ExceptionSink* xsink, bool wait_for_ready = true) # virtual
 include/qore/ModuleManager.h|ModuleManager|ModuleManager() # constructor
-include/qore/ModuleManager.h|QoreModuleCommandContext|QoreModuleCommandContext(Origin origin, const QoreProgram* issuer, const QoreProgram* target, const QoreParseOptions& po, bool sandboxed) # constructor
+include/qore/ModuleManager.h|QoreModuleCommandContext|QoreModuleCommandContext(Origin origin, const QoreProgram* issuer, const QoreProgram* target, const QoreParseOptions& po, bool sandboxed, int64 sandbox_classes) # constructor
 include/qore/ParseOptionMap.h|ParseOptionMap|ParseOptionMap& operator=(const ParseOptionMap&) # operator
 include/qore/ParseOptionMap.h|ParseOptionMap|ParseOptionMap() # constructor
 include/qore/ParseOptionMap.h|ParseOptionMap|ParseOptionMap(const ParseOptionMap&) # constructor
