@@ -233,7 +233,16 @@ resp = rc.restGet("/api/data");
       gives that origin, or, through a connection manager that is bound to TLS credentials, with a copy of the manager
       with those options and the credentials: the client secret is never sent to a server that is not verified
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()" gives the copy for another origin
+      of a client whose connection manager has an opt-out, a pin or a client certificate a copy of the manager that
+      verifies its server; the ping of a REST connection whose \c ping_path is the URL of another origin is made
+      with it (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 */
+
+#! The client whose copyForOtherOrigin() is making a copy on the thread, through the virtual copyWithUrl() of its class
+/** RestClientIo::copyWithUrl() makes the copy for another origin of this client only, and clears it (qore#9124)
+*/
+thread_local *object rest_io_other_origin_copy;
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
@@ -2041,6 +2050,58 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 remains caller-owned.
         */
         RestClient::AbstractRestClient copyWithUrl(string new_url) {
+            # a call of copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass (qore#9124)
+            bool other_origin = False;
+            if (rest_io_other_origin_copy && rest_io_other_origin_copy == self) {
+                remove rest_io_other_origin_copy;
+                other_origin = mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(url, new_url);
+            }
+            return copyWithUrlIntern(new_url, other_origin);
+        }
+
+        #! Returns a new RestClientIo pointed at a URL that may be on another origin than this client
+        /** For a URL on another origin than this client, the copy of a client whose connection manager has a
+            verification opt-out, a pinned certificate or a client certificate (see
+            @ref HttpClientIo::HttpClientConnectionManager::hasOriginBoundTlsOptions() "hasOriginBoundTlsOptions()"),
+            which apply only to the origin of this client, has a connection manager of its own, a copy of the manager
+            of this client for that origin
+            (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()"), with the
+            TLS options that @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that
+            origin: the trust options of this client, and verification, without the pin and the client certificate
+            (qore#9124); the copy closes the manager when it is destroyed.  Otherwise the copy is that of
+            @ref copyWithUrl(), which shares the manager of this client.
+
+            The copy is made by copyWithUrl(), so that the override of a subclass checks the URL and gives the copy
+            its state as for any other copy; an override must make the copy with the copyWithUrl() of this class
+
+            @param new_url the new target URL
+
+            @return a new @ref RestClientIo instance with the updated URL
+
+            @throw PERMISSION-DENIED the connection manager must be copied for the URL and the calling code cannot
+            copy it (see @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()")
+            @throw REST-COPY-ERROR an override of copyWithUrl() did not make the copy with the copyWithUrl() of this
+            class
+
+            @since %RestClientIo 1.0 (qore#9124)
+        */
+        RestClient::AbstractRestClient copyForOtherOrigin(string new_url) {
+            if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, new_url)) {
+                return copyWithUrl(new_url);
+            }
+            *object old = rest_io_other_origin_copy;
+            rest_io_other_origin_copy = self;
+            on_exit rest_io_other_origin_copy = old;
+            RestClient::AbstractRestClient rv = copyWithUrl(new_url);
+            if (rest_io_other_origin_copy == self) {
+                throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not make the copy for another origin with "
+                    "RestClientIo::copyWithUrl()", self.className());
+            }
+            return rv;
+        }
+
+        #! Returns a new RestClientIo pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
+        private:internal RestClient::AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
@@ -2054,6 +2115,22 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "url": new_url,
                 "skip_login": True,
             };
+            # the manager of a copy for another origin, with its owner, which closes it
+            *HttpClientIo::HttpClientConnectionManager other_mgr;
+            *RestClientIoConnectionManagerOwner other_mgr_owner;
+            if (other_origin) {
+                # the verification opt-out, the pin and the client certificate of this client apply only to its own
+                # origin: the copy for another origin has a copy of the manager with the TLS options of this client
+                # for that origin, which verifies its server and keeps TLS credentials bound to their origins
+                # (qore#9124)
+                hash<auto> tls_opts = RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, new_url);
+                other_mgr = mgr.copyForOtherOrigin(tls_opts);
+                other_mgr_owner = new RestClientIoConnectionManagerOwner(other_mgr);
+                opts -= RestClient::ServiceTlsOptions;
+                opts -= ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+                    "ssl_key_der", "ssl_key_password");
+                opts += tls_opts;
+            }
             # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
             if (sealed_creds) {
                 opts.oauth2_sealed_credentials = sealed_creds;
@@ -2086,9 +2163,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # Verify copySelf() returned a newly constructed copy owned by this caller before propagating owner state
             # (prevents a tenant copySelf() override from laundering a host client's owner/cookies/mask, qore#8630)
             copy.claimFreshCopy(min_copy_seq, copy_caller_pgm_id, self);
-            # An override may intentionally construct the copy with a different manager; only
-            # propagate this lifetime owner when the manager itself was actually shared.
-            if (copy.getConnectionManager() == mgr) {
+            if (other_mgr) {
+                # the copy for another origin uses the copy of the manager, which its owner closes (qore#9124)
+                copy.useOtherOriginManager(other_mgr, other_mgr_owner, mgr);
+            } else if (copy.getConnectionManager() == mgr) {
+                # An override may intentionally construct the copy with a different manager; only
+                # propagate this lifetime owner when the manager itself was actually shared.
                 copy.setConnectionManagerOwner(mgr_owner);
                 # the copy is the same client for another URL, and keeps its cookies
                 copy.setCookieJar(cookie_jar);
@@ -2100,6 +2180,27 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
             return copy;
+        }
+
+        #! Makes a copy for another origin use the copy of the manager of the original for that origin (qore#9124)
+        /** @param other_mgr the copy of the manager of the original for the origin of this client
+            @param other_mgr_owner the owner of \a other_mgr, which closes it when the last client that uses it is
+            destroyed
+            @param orig_mgr the manager of the original, which copySelf() gave this copy
+
+            @throw REST-COPY-ERROR copySelf() did not give this copy the manager of the original
+        */
+        private:internal nothing useOtherOriginManager(HttpClientIo::HttpClientConnectionManager other_mgr,
+                RestClientIoConnectionManagerOwner other_mgr_owner,
+                HttpClientIo::HttpClientConnectionManager orig_mgr) {
+            # an override of copySelf() that gave the copy another manager is not replaced: that manager's TLS options
+            # could not be checked here
+            if (mgr != orig_mgr) {
+                throw "REST-COPY-ERROR", "copySelf() must construct the copy for another origin with the connection "
+                    "manager of the original client";
+            }
+            mgr = other_mgr;
+            mgr_owner = other_mgr_owner;
         }
 
         #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
@@ -8928,7 +9029,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         if (ping_path =~ /^https?:\/\//i) {
             ping_url_parent = rcio;
             string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(ping_path));
-            rcio = cast<RestClientIo>(ping_url_parent.copyWithUrl(origin));
+            # the TLS options of the client that apply only to its own origin (an opt-out, a pin and a client
+            # certificate) are not given to the client of another origin, which verifies its server (qore#9124)
+            rcio = cast<RestClientIo>(ping_url_parent.copyForOtherOrigin(origin));
             target = <RestClient::RestRequestTarget>{"mode": RestClient::RestPathMode::OriginAbsolute,
                 "path": get_http_request_target(ping_path)};
         } else if (ping_path && ping_path[0] == "/" && !conn.pingInheritsConnectionPath()) {
@@ -9230,7 +9333,14 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         wait for the connection notifier.
     */
     private doStartOAuth2Refresh() {
-        hash<auto> refresh_info = rcio.startOAuth2PollRefreshToken();
+        # the token of a ping to another origin is requested with the connection's own client, whose TLS options
+        # apply to its origin, not with the copy for the other origin, whose manager verifies that server only
+        # (qore#9124); the copy, which makes the ping, stores the new token
+        RestClientIo token_src = rcio;
+        if (ping_url_parent && rcio.getConnectionManager() != ping_url_parent.getConnectionManager()) {
+            token_src = ping_url_parent;
+        }
+        hash<auto> refresh_info = token_src.startOAuth2PollRefreshToken();
         # sealed credentials make the request themselves (qoretechnologies/qore#7248)
         if (refresh_info.poll) {
             oauth2_sealed_poller = refresh_info.poll;

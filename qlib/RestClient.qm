@@ -303,6 +303,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin, so that the client
       secret is never sent to a server that is not verified
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - added @ref RestClient::AbstractRestClient::copyForOtherOrigin() "AbstractRestClient::copyForOtherOrigin()",
+      whose copy for another origin verifies its server without the opt-out, the pin and the client certificate of
+      the client; the ping of a REST connection whose \c ping_path is the URL of another origin is made with it, and
+      a token of the connection in its refresh window is refreshed on its own origin first
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -679,6 +684,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @section restclientv1_0 RestClient v1.0
     - initial release
 */
+
+#! The client whose copyForOtherOrigin() is making a copy on the thread, through the virtual copyWithUrl() of its class
+/** RestClient::copyWithUrl() makes the copy for another origin of this client only, and clears it (qore#9124)
+*/
+thread_local *object rest_other_origin_copy;
 
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
@@ -1811,6 +1821,27 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         @return a new @ref AbstractRestClient instance with the updated URL
     */
     abstract AbstractRestClient copyWithUrl(string new_url);
+
+    #! Returns a new client pointed at a URL that may be on another origin than this client, as copyWithUrl() does
+    /** For a URL on the origin of this client, the copy is that of copyWithUrl().  For a URL on another origin, the
+        TLS options of this client that apply only to its own origin (a verification opt-out, a pinned certificate
+        and a client certificate) are not given to the copy, which verifies its server with the trust options of this
+        client (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"), so that the token and
+        the credentials of this client are never sent to a server that is not verified; the pings of a REST
+        connection with a \c ping_path that is the URL of another origin are made with it (qore#9124)
+
+        The default implementation returns copyWithUrl(); the subclasses that have TLS options override it, as
+        @ref RestClient::RestClient "RestClient" and \c RestClientIo do
+
+        @param new_url the new target URL
+
+        @return a new @ref AbstractRestClient instance with the updated URL
+
+        @since %RestClient 2.7
+    */
+    AbstractRestClient copyForOtherOrigin(string new_url) {
+        return copyWithUrl(new_url);
+    }
 
     #! Sets the data serialization format
     abstract setSerialization(string data = "auto");
@@ -4278,6 +4309,51 @@ hash<auto> ans = rest.del("/orders/1");
             client via the \c token / \c token_type options so the child does not re-login.
     */
     AbstractRestClient copyWithUrl(string new_url) {
+        # a call of copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass (qore#9124)
+        bool other_origin = False;
+        if (rest_other_origin_copy && rest_other_origin_copy == self) {
+            remove rest_other_origin_copy;
+            other_origin = hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(getURL(), new_url);
+        }
+        return copyWithUrlIntern(new_url, other_origin);
+    }
+
+    #! Returns a new RestClient pointed at a URL that may be on another origin than this client
+    /** For a URL on another origin than this client, a copy of a client with a verification opt-out, a pinned
+        certificate or a client certificate (one that is not part of the TLS credentials of a connection, which are
+        bound to their origins) has the TLS options that
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that origin instead: the trust
+        options of this client, and verification, without the pin and the client certificate (qore#9124); otherwise
+        the copy is that of copyWithUrl()
+
+        The copy is made by copyWithUrl(), so that the override of a subclass checks the URL and gives the copy its
+        state as for any other copy; an override must make the copy with the copyWithUrl() of this class
+
+        @param new_url the new target URL
+
+        @return a new @ref AbstractRestClient instance with the updated URL
+
+        @throw REST-COPY-ERROR an override of copyWithUrl() did not make the copy with the copyWithUrl() of this class
+
+        @since %RestClient 2.7
+    */
+    AbstractRestClient copyForOtherOrigin(string new_url) {
+        if (!hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(getURL(), new_url)) {
+            return copyWithUrl(new_url);
+        }
+        *object old = rest_other_origin_copy;
+        rest_other_origin_copy = self;
+        on_exit rest_other_origin_copy = old;
+        AbstractRestClient rv = copyWithUrl(new_url);
+        if (rest_other_origin_copy == self) {
+            throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not make the copy for another origin with "
+                "RestClient::copyWithUrl()", self.className());
+        }
+        return rv;
+    }
+
+    #! Returns a new RestClient pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
+    private:internal AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
@@ -4287,6 +4363,15 @@ hash<auto> ans = rest.del("/orders/1");
         }
         # values of any type are added below, so the hash is not narrowed to the type of the saved options
         hash<auto!> opts = saved_opts + {"url": new_url};
+        if (other_origin) {
+            # the verification opt-out, the pin and the client certificate of this client apply only to its own
+            # origin: the copy for another origin has the TLS options of this client for that origin (qore#9124)
+            opts -= ServiceTlsOptions;
+            if (!connection_tls_credentials) {
+                opts -= ("ssl_cert_path", "ssl_cert_data", "ssl_key_path", "ssl_key_data", "ssl_key_password");
+            }
+            opts += rest_tls_options_for_url(saved_opts, getURL(), new_url);
+        }
         # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
         if (sealed_creds) {
             opts.oauth2_sealed_credentials = sealed_creds;
@@ -8823,7 +8908,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         hash<RestRequestTarget> target = <RestRequestTarget>{"path": ping_path};
         if (ping_path =~ /^https?:\/\//i) {
             string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(ping_path));
-            client = parent.copyWithUrl(origin);
+            # the TLS options of the client that apply only to its own origin (an opt-out, a pin and a client
+            # certificate) are not given to the client of another origin, which verifies its server (qore#9124); a
+            # token in its refresh window is refreshed first by the client of the connection, with its TLS options for
+            # its token endpoint, as the copy for another origin would refresh it with the options of that origin
+            if (!HttpRedirectFollower::isSameOrigin(real_url, origin)) {
+                refreshPingToken(parent);
+            }
+            client = parent.copyForOtherOrigin(origin);
             target = <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute,
                 "path": get_http_request_target(ping_path)};
         } else if (ping_path[0] == "/" && !pingInheritsConnectionPath()) {
@@ -8842,6 +8934,26 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             validatePingResponse(h.body);
         }
         authSuccess();
+    }
+
+    #! Refreshes the token of the client of the connection if it is in its refresh window (qore#9124)
+    /** The ping to another origin is made with a copy of the client for that origin, which takes the token of the
+        client; the token is refreshed here, with the TLS options of the client for its token endpoint, not by the
+        copy, whose TLS options are those of the other origin
+
+        @param client the client of the connection: a @ref RestClient::RestClient "RestClient" or a \c RestClientIo
+    */
+    private:internal refreshPingToken(AbstractRestClient client) {
+        object o = client;
+        bool refresh = False;
+        if (o.hasCallableMethod("tokenRequiresRefresh")) {
+            refresh = o.tokenRequiresRefresh();
+        } else if (o.hasCallableMethod("requiresRefresh")) {
+            refresh = o.requiresRefresh();
+        }
+        if (refresh && o.hasCallableMethod("getNewToken")) {
+            o.getNewToken();
+        }
     }
 
     #! Validates service-specific authentication information in a successful ping response
@@ -9132,6 +9244,12 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
 
         #! Restore this URL after token requests temporarily select the authentication endpoint
         string ping_url;
+
+        #! The origin of the ping URL if it is on another origin than the connection (qore#9124)
+        *string other_ping_origin;
+
+        #! The client of the ping request to another origin, a copy of the ping's client for that origin (qore#9124)
+        *RestClient other_origin_rc;
     }
 
     #! Creates the poller with the REST client and option hash
@@ -9153,6 +9271,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         method = real_opts.ping_method ?? "GET";
         path = real_opts.ping_path ?? "/";
         ping_url = path =~ /^https?:\/\//i ? path : conn.real_url;
+        if (ping_url != conn.real_url && !HttpRedirectFollower::isSameOrigin(conn.real_url, ping_url)) {
+            other_ping_origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(ping_url));
+        }
         body = method != "GET" ? real_opts.ping_body : NOTHING;
         headers += real_opts.ping_headers;
 
@@ -9377,6 +9498,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                         goal_reached = True;
                         state = SPS_COMPLETE;
                         delete poller;
+                        # the client of the ping to another origin is not needed any more (qore#9124)
+                        remove other_origin_rc;
                         break;
                     }
                 }
@@ -9433,28 +9556,47 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     }
 
     private doStartPing() {
-        checkUrl();
+        RestClient prc = rc;
+        if (other_ping_origin) {
+            # a ping URL on another origin than the connection is reached with a copy of the client for that origin,
+            # which has the current token of the client and verifies its server: a verification opt-out, a pin and a
+            # client certificate of the client apply only to its own origin (qore#9124); the client is copied on the
+            # URL of the connection, which a token request on the origin of the connection may have changed
+            setClientUrl(conn.real_url);
+            prc = other_origin_rc = cast<RestClient>(rc.copyForOtherOrigin(other_ping_origin));
+            prc.setValidator(rc.getValidator());
+            if (*LoggerInterface logger = rc.getLogger()) {
+                prc.setLogger(logger);
+            }
+        } else {
+            checkUrl();
+        }
         if (!ping_target) {
             ping_target = <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute,
-                "path": rc.getRequestTargetPath(<RestRequestTarget>{"path": path})};
+                "path": prc.getRequestTargetPath(<RestRequestTarget>{"path": path})};
         }
         auto request_body = body;
-        path = rc.prepareToSendTarget(method, ping_target, \request_body, \headers);
+        path = prc.prepareToSendTarget(method, ping_target, \request_body, \headers);
 
         string http_version = real_opts.http_version ?? "auto";
         rc.debug("RestConnecton ping: start ping: %s %y path: %y http_version: %y hdr: %y", method,
-            rc.maskDiagnosticUrl(rc.getSafeURL()), rc.maskDiagnosticPath(path), http_version,
+            prc.maskDiagnosticUrl(prc.getSafeURL()), rc.maskDiagnosticPath(path), http_version,
             rc.getSafeHeaders(headers));
         state = SPS_REST_PING;
-        poller = rc.startPollSendRecv(method, path, request_body, headers);
+        poller = prc.startPollSendRecv(method, path, request_body, headers);
     }
 
     private checkUrl() {
+        setClientUrl(ping_url);
+    }
+
+    #! Sets the URL of the client of the ping, which token requests can change, with its user name and password
+    private:internal setClientUrl(string target_url) {
         if (*string url = rc.getURL()) {
-            if (url != ping_url) {
+            if (url != target_url) {
                 *string username = rc.getUsername();
                 *string password = rc.getPassword();
-                rc.setURL(ping_url);
+                rc.setURL(target_url);
                 if (username.val()) {
                     rc.setUserPassword(username, password);
                 }
