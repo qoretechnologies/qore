@@ -786,6 +786,11 @@ public:
         code to use uncontrolled APIs, allows them.  When more than one sandbox governs the code, the uncontrolled
         APIs are allowed only if every one of them allows them.
 
+        A sandbox that allows them and whose filesystem or network policy restricts the code (filesystemRestricts(),
+        networkRestricts(); a new sandbox restricts both until its default policies allow access) still refuses the
+        uncontrolled APIs whose modules do not enforce that restriction class (see
+        qore_sandbox_refuses_uncontrolled_api_classes() and @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS).
+
         @since %Qore 3.0
     */
     DLLEXPORT void setUncontrolledApiPolicy(bool allow);
@@ -824,16 +829,20 @@ public:
 
         The policy is checked when a datasource connects: the connection is refused (\c DATASOURCE-ACCESS-DENIED) if
         any of the code that chose its target is governed by a sandbox that denies raw datasources
-        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs allows raw datasources effectively
-        (getRawDatasourcePolicy()), as uncontrolled APIs reach any database.
+        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs and restricts no restriction class
+        (neither files nor the network) allows raw datasources effectively (getRawDatasourcePolicy()), as uncontrolled
+        APIs reach any database; one that restricts a class refuses the uncontrolled APIs that do not enforce it
+        (qore#7832), so its setting applies, as it does for code that its parse options, or those of the code that it
+        acts for, restrict from a class.
 
         @since %Qore 3.0 (qore#8320)
     */
     DLLEXPORT void setRawDatasourcePolicy(bool allow);
 
     //! Returns the effective raw datasource policy; see setRawDatasourcePolicy()
-    /** @return true if the stored setting allows raw datasources or the manager allows uncontrolled APIs; for a
-        composition, true only if every member's effective policy is true (an empty composition denies)
+    /** @return true if the stored setting allows raw datasources (for a composition, every member's setting; an empty
+        composition denies), or if the manager allows uncontrolled APIs and restricts neither files nor the network
+        (for a composition, every member allows them and none restricts)
 
         @since %Qore 3.0 (qore#8320)
     */
@@ -1266,7 +1275,10 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
 
 //! Returns true if the code running on the current thread may choose the connection target of a datasource
 /** Every sandbox that governs the code, resolved as for qore_sandbox_allows_uncontrolled_apis(), must allow raw
-    datasources (QoreSandboxManager::getRawDatasourcePolicy()); fails closed as that function does
+    datasources (QoreSandboxManager::getRawDatasourcePolicySetting()), or the code must be able to use uncontrolled APIs
+    with no restriction class restricted, by a governing sandbox or by the parse options of the code or of the code
+    that it acts for (qore#7832; the confinements of calls are not one, see
+    QoreSandboxManager::getRawDatasourcePolicy()); fails closed as qore_sandbox_allows_uncontrolled_apis() does
 
     @since %Qore 3.0 (qore#8320)
 */
@@ -1723,6 +1735,122 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 */
 #define _QORE_HAS_SANDBOX_UNCONTROLLED_API_POLICY 1
 
+// ---- restriction classes of uncontrolled APIs (QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, qore#7832) ----
+//! The restriction classes that the runtime of an uncontrolled API may enforce itself (qore#7832)
+/** The builtins of the @ref QDOM_UNCONTROLLED_API functional domain (the JavaScript and TypeScript programs of the
+    \c v8 module, the Python objects of the \c python module, the Java classes of the \c jni module) run code that
+    %Qore's restrictions do not see.  Code that is restricted from one of these classes (by its parse options:
+    \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK, \c PO_NO_EXTERNAL_PROCESS) is refused such a builtin, exactly where and as
+    \c PO_NO_UNCONTROLLED_APIS refuses it, unless the module that provides the builtin declares that its runtime
+    enforces that class itself (qore_module_declare_enforced_domains(), QoreClass::setEnforcedDomains()).
+
+    Process control (\c PO_NO_PROCESS_CONTROL) and thread control (\c PO_NO_THREAD_CONTROL) are not classes: code with
+    those restrictions may still use uncontrolled APIs, whose runtimes do not apply them (a known gap).
+
+    @since %Qore 3.0
+*/
+#define QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS (QDOM_FILESYSTEM | QDOM_NETWORK | QDOM_EXTERNAL_PROCESS)
+
+//! Returns the restrictions that refuse an uncontrolled API whose runtime enforces the given classes
+/** @param restrictions parse options or functional-domain restrictions (\c PO_* / \c QDOM_* bits, for example the
+    parse options of a Program, or QoreModuleCommandRestrictions::getParseOptions())
+    @param enforced the restriction classes that the runtime enforces (bits of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS; other bits are ignored)
+
+    @return the bits of \a restrictions that refuse the API: \c PO_NO_UNCONTROLLED_APIS, and the classes of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that are restricted and not in \a enforced; 0 if the API is allowed
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_uncontrolled_api_refused_options(int64 restrictions, int64 enforced);
+
+//! Returns true if the code of a Program is refused an uncontrolled API whose runtime enforces the given classes
+/** Decided by the parse options of the Program as for the builtins of the domain at parse time: a library module's
+    Program that its module header trusts with \c UNCONTROLLED_API is not refused for the classes (its module is
+    trusted with what the APIs reach).  A module uses it where it runs foreign code for a Program outside the checks
+    of the builtins, for example while it resolves a name in the Program's namespace (a class handler).
+
+    @param pgm the Program; nullptr is refused (fail closed)
+    @param enforced the restriction classes that the runtime enforces
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_program_refuses_uncontrolled_apis(const QoreProgram* pgm, int64 enforced);
+
+//! Returns the restriction classes that the code running on the current thread is restricted from
+/** The bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS in the effective run-time parse options of the running
+    code and in the restrictions of its calling code (the qore_caller_restricts_domain() rule).  It allocates nothing,
+    so a runtime can check it at each entry from %Qore code.  On a thread that %Qore does not know it returns every
+    class (fail closed).
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_caller_uncontrolled_api_restricted_classes();
+
+class QoreClass;
+class QoreExternalVariant;
+
+//! Returns the restriction classes that code restricted from them is refused a class for, in addition to its
+//! functional domain (QoreClass::getDomain())
+/** The classes of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of a class of the
+    @ref QDOM_UNCONTROLLED_API domain does not enforce, with those of its parent classes of the domain; 0 for a class
+    without the domain.  Code that checks the functional domain of a class itself (reflection) checks these bits as
+    well, as restricting domains.  The relief of library code is not applied: code that checks the domains itself for
+    another caller (reflection) refuses library code these classes as well (fail closed).
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls);
+
+//! Returns the restriction classes that code restricted from them is refused a function or method variant for, in
+//! addition to its functional domain (QoreExternalVariant::getDomain())
+/** The classes of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of a builtin variant of the
+    @ref QDOM_UNCONTROLLED_API domain does not enforce (for a method: its class's runtime); 0 for a user variant and
+    for a variant without the domain; without the relief of library code, as
+    qore_class_uncontrolled_api_refused_classes()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_variant_uncontrolled_api_refused_classes(const QoreExternalVariant& variant);
+
+//! Returns true if the sandboxes that govern the calling code refuse an uncontrolled API whose runtime enforces the
+//! given restriction classes
+/** True if a governing sandbox refuses uncontrolled APIs (see qore_sandbox_allows_uncontrolled_apis()), or allows them
+    but restricts a class that \a enforced does not have: its file-system policy restricts
+    (QoreSandboxManager::filesystemRestricts(): \c FILESYSTEM) or its network policy does
+    (QoreSandboxManager::networkRestricts(): \c NETWORK); a sandbox has no process policy.  The sandboxes are
+    resolved as qore_sandbox_allows_uncontrolled_apis() resolves them for \a purpose.  Fails closed: true on a
+    thread that %Qore does not know.
+
+    A module uses it where it runs foreign code for its caller outside the checks of the builtins (the builtins of
+    the \c UNCONTROLLED_API domain and the module commands are checked by %Qore), with the classes that its runtime
+    enforces (qore_module_get_enforced_domains()).
+
+    @param enforced the restriction classes that the runtime enforces (bits of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+    @param purpose how the governing sandboxes are resolved: QoreSandboxManagerHelper::Policy for the check of an
+    operation (a policy barrier or system-policy capability of trusted code lifts the policy), as the builtins use
+
+    @return true if an uncontrolled API whose runtime enforces \a enforced is refused to the calling code
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_sandbox_refuses_uncontrolled_api_classes(int64 enforced,
+        QoreSandboxManagerHelper::Purpose purpose);
+
+//! defined if qore_sandbox_refuses_uncontrolled_api_classes() and
+//! QoreModuleCommandContext::getSandboxRestrictedClasses() are available
+#define QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES 1
+
+//! defined if @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, qore_uncontrolled_api_refused_options(),
+//! qore_program_refuses_uncontrolled_apis(), qore_caller_uncontrolled_api_restricted_classes(),
+//! qore_class_uncontrolled_api_refused_classes(), qore_variant_uncontrolled_api_refused_classes(),
+//! QoreCallerRestrictionSnapshot, qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(),
+//! QoreModuleEnforcementScope, QoreModuleCommandRestrictions::getCallerRestrictions(int64),
+//! QoreClass::setEnforcedDomains() and QoreClass::getEnforcedDomains() are available
+#define QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT 1
+// ---- end of restriction classes of uncontrolled APIs ----
+
 //! defined if the raw datasource policy of sandboxes is available (qore#8320)
 /** QoreSandboxManager::setRawDatasourcePolicy(), QoreSandboxManager::getRawDatasourcePolicy(),
     QoreSandboxManager::getRawDatasourcePolicySetting() and qore_sandbox_allows_raw_datasources()
@@ -2113,6 +2241,124 @@ private:
     // non-copyable
     QoreSandboxCaptureHelper(const QoreSandboxCaptureHelper&) = delete;
     QoreSandboxCaptureHelper& operator=(const QoreSandboxCaptureHelper&) = delete;
+};
+
+class QoreModuleCommandContext;
+class qore_caller_restriction_snapshot_private;
+
+//! The restriction classes and the sandbox of the code that creates something, for a runtime that enforces them later
+/** The runtime of an uncontrolled API that enforces a restriction class itself (see
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) takes a snapshot when %Qore code creates its program, interpreter
+    or object, and checks each foreign operation of a class against it; it also checks the code that enters it, with
+    qore_caller_uncontrolled_api_restricted_classes() and QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy).
+    The stricter answer wins.  Objects of a runtime that the creator gives to other code are capabilities of the
+    creator: the snapshot keeps the creator's authority.
+
+    The snapshot references the governing sandbox managers, not the Programs: it stays valid after the creating Program
+    is deleted, and a manager's later reconfiguration applies to it.  It is immutable: it can be copied and used from
+    any thread at the same time.
+
+    It never throws: if it cannot be taken for lack of memory, or on a thread that %Qore does not know, it restricts
+    every class and isSandboxed() is true (fail closed).
+
+    @since %Qore 3.0
+*/
+class DLLEXPORT QoreCallerRestrictionSnapshot {
+public:
+    //! Takes a snapshot of the code that calls the running builtin
+    DLLEXPORT QoreCallerRestrictionSnapshot();
+
+    //! Takes a snapshot of the code that issued a module command
+    /** A module command handler runs with the target Program current (QoreModuleCommandContext::getTargetProgram());
+        the restriction classes are those of the code that issued the command (QoreModuleCommandContext's
+        restrictions), and isSandboxed() is also true if the issuer is sandboxed
+    */
+    DLLEXPORT explicit QoreCallerRestrictionSnapshot(const QoreModuleCommandContext& ctx);
+
+    //! Makes a snapshot that shares the state of another
+    DLLEXPORT QoreCallerRestrictionSnapshot(const QoreCallerRestrictionSnapshot& old);
+
+    //! Releases the snapshot
+    DLLEXPORT ~QoreCallerRestrictionSnapshot();
+
+    //! Returns the classes (@ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS bits) that the parse options of the code
+    //! that took the snapshot restrict (the basis of the checks of the builtins of the domain; the code of a library
+    //! module trusted with uncontrolled APIs is relieved of the file-system and network classes of its own Program)
+    DLLEXPORT int64 getCodeRestrictedDomains() const;
+
+    //! Returns the classes that the calling code is restricted from (the qore_caller_restricts_domain() rule)
+    DLLEXPORT int64 getCallerRestrictedDomains() const;
+
+    //! Returns the classes that the calling code is restricted from as qore_caller_lent_to_restricts_domain() sees it
+    DLLEXPORT int64 getLentToRestrictedDomains() const;
+
+    //! Returns the union of getCodeRestrictedDomains(), getCallerRestrictedDomains() and
+    //! getLentToRestrictedDomains(): the fail-closed default
+    DLLEXPORT int64 getRestrictedClasses() const;
+
+    //! Returns true if getRestrictedClasses() has any of the bits of \a domains
+    DLLEXPORT bool restricts(int64 domains) const;
+
+    //! Returns true if a sandbox governed the code that took the snapshot (also a command issuer that is sandboxed)
+    DLLEXPORT bool isSandboxed() const;
+
+    //! Returns the captured policy manager, referenced, or nullptr; see QoreSandboxCapture::getPolicyManagerRef()
+    /** nullptr also if the snapshot could not be taken or the manager cannot be resolved for lack of memory: check
+        isSandboxed() first, and refuse a sandboxed snapshot without a manager (the check*() methods do)
+    */
+    DLLEXPORT QoreSandboxManager* getPolicyManagerRef() const;
+
+    //! Returns the captured sandbox, for the call budgets and interrupts of work run on another thread
+    /** @return the capture, valid as long as the snapshot, or nullptr if the snapshot could not be taken for lack of
+        memory (the work must then be refused)
+    */
+    DLLEXPORT const QoreSandboxCapture* getSandboxCapture() const;
+
+    //! Checks a file-system access against the snapshot: the restriction class, then the captured policy manager
+    /** A snapshot of a sandboxed command issuer whose sandbox was not captured refuses every access (fail closed).
+
+        @return true if the access is allowed; false if it is refused (\c FILESYSTEM-ACCESS-DENIED raised; a refusal
+        by the restriction class names \c PO_NO_FILESYSTEM)
+
+        @note must be called on a thread that %Qore knows
+    */
+    DLLEXPORT bool checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) const;
+
+    //! Checks a network connection against the snapshot: the restriction class, then the captured policy manager
+    /** @return true if the connection is allowed; false if it is refused (\c NETWORK-ACCESS-DENIED raised)
+
+        @note must be called on a thread that %Qore knows
+    */
+    DLLEXPORT bool checkNetworkAccess(const char* hostname, const struct sockaddr* addr, socklen_t len, int proto,
+            ExceptionSink* xsink) const;
+
+    //! Checks a network bind against the snapshot: the restriction class, then the captured policy manager
+    /** @return true if the bind is allowed; false if it is refused (\c NETWORK-ACCESS-DENIED raised)
+
+        @note must be called on a thread that %Qore knows
+    */
+    DLLEXPORT bool checkNetworkBind(const struct sockaddr* addr, socklen_t len, int proto, ExceptionSink* xsink) const;
+
+    //! Checks an operation that starts an external process against the snapshot
+    /** @param domain \c QDOM_EXTERNAL_PROCESS; other bits are refused (fail closed)
+        @param what what the runtime tried to do, for the exception
+        @param xsink raises \c INVALID-FUNCTION-ACCESS if it is refused
+
+        @return 0 if it is allowed, -1 if it is refused
+    */
+    DLLEXPORT int checkProcess(int64 domain, const char* what, ExceptionSink* xsink) const;
+
+    //! As checkProcess(), without an exception sink, for threads that %Qore does not know
+    /** @param reason set to the reason of a refusal if not nullptr
+
+        @return true if it is allowed
+    */
+    DLLEXPORT bool allowsProcess(int64 domain, std::string* reason) const;
+
+private:
+    qore_caller_restriction_snapshot_private* priv;
+
+    QoreCallerRestrictionSnapshot& operator=(const QoreCallerRestrictionSnapshot&) = delete;
 };
 
 //! Polling interval for blocking I/O operations in milliseconds

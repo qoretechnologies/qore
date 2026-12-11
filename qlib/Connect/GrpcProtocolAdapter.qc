@@ -97,6 +97,12 @@ public namespace Connect {
     - <b>gRPC-Web</b>: trailers are base64-encoded and appended to response body
 */
 public class GrpcProtocolAdapter {
+    private:internal {
+        #! the access of this class's trusted code to the server's values of a request of a handler of restricted
+        #! code, claimed when the module is initialized (qore#9161); no other code can read it
+        static *HttpServer::HttpServerValueAccess server_values = GrpcProtocolAdapter::claimServerValues();
+    }
+
     #! Handle a gRPC request and produce a gRPC-format response
     /** Translates between gRPC wire conventions and the internal handler
         dispatch.
@@ -110,6 +116,9 @@ public class GrpcProtocolAdapter {
         @param filter_options the options of the request filter of the handler that dispatches the request, such as
         its \c platform_headers (see @ref HttpServer::AbstractStreamRequest::filterRequest()): the metadata of a
         method of restricted code is filtered with them; none by default (qore#8946)
+        @param handler the handler that serves the request: the code of the server's I/O of the request (\c io_wake)
+        is read with @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess", as the context of a handler of
+        restricted code has none of the server's code (qore#9161); without it, from \a cx
 
         @return an HttpResponseInfo hash
 
@@ -119,7 +128,7 @@ public class GrpcProtocolAdapter {
     */
     static hash<HttpResponseInfo> handleGrpcRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
-            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options) {
+            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options, *ConnectHandler handler) {
         # Parse gRPC timeout header
         *date deadline;
         if (http_get_field(hdr, "grpc-timeout").val()) {
@@ -166,8 +175,10 @@ public class GrpcProtocolAdapter {
         # the pending frames promptly; without it, frames sit in nghttp2's
         # outbound buffer until the next controller tick.  Replaces the old
         # sync submit/send/trailer + startPollHttp2Flush + Socket::poll loop.
+        # the code of the server's I/O is read with the access of this class's trusted code: the context of a handler
+        # of restricted code has none of it (qore#9161)
         int stream_id = cx."header-info".stream_id ?? 0;
-        *code<nothing()> io_wake = cx."header-info".io_wake;
+        *code<nothing()> io_wake = GrpcProtocolAdapter::getServerInfo(handler, cx).io_wake;
 
         if (grpc_status == 0) {
             binary encoded = codec.serialize(response);
@@ -260,6 +271,21 @@ public class GrpcProtocolAdapter {
             "body": response_body + trailer_frame,
             "hdr": {"Content-Type": "application/grpc-web+proto"},
         };
+    }
+
+    #! returns the access to the server's values of the requests of handlers of restricted code; none if it cannot be
+    #! claimed (fails closed: the request of such a handler then gets no code of the server's I/O)
+    private:internal static *HttpServer::HttpServerValueAccess claimServerValues() {
+        try {
+            return HttpServer::HttpServerValueAccess::claim();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! returns the server's header information of the request of the handler, with the code of its I/O; the context's
+    #! own without a handler or the access (qore#9161)
+    private:internal static hash<auto> getServerInfo(*ConnectHandler handler, hash<auto> cx) {
+        return ((handler && server_values) ? server_values.getContext(handler, cx) : cx)."header-info" ?? {};
     }
 
     #! Returns a status message encoded for the \c grpc-message trailer

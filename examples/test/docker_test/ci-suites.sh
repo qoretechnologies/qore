@@ -13,11 +13,20 @@
 #                                   status; it always returns 0, also under set -e
 #   qore_ci_suites_summary          prints the summary of the suites run so far; returns 1 if any failed, else 0
 #
+#   qore_ci_suite_skippable NAME COMMAND...
+#                                   runs a suite as qore_ci_suite does, for which the exit status 77 (the skip status of
+#                                   automake's test harness) means that it was skipped: the summary shows it as skipped,
+#                                   not as passed or failed, and it does not fail the job (ex: tools/check-stack-usage.py
+#                                   --skip-exit-code 77 for a build that its budgets are not calibrated for).  Skipping
+#                                   is opt-in: for any other suite, 77 is a failure (run_tests.sh exits with the number
+#                                   of failed tests, which can be 77).
+#
 # The failing tests of a suite are taken from its output: the FAIL: and ERROR: lines of Python's unittest, and the
 # lists that run_tests.sh prints at its end ("Failed tests:", "Harness errors: ...").
 
 qore_ci_suites_dir=
 qore_ci_suite_count=0
+qore_ci_suite_skip_ok=
 
 #! qore_ci_suite NAME COMMAND...: runs a suite to its end and records its status for qore_ci_suites_summary
 qore_ci_suite() {
@@ -38,12 +47,26 @@ qore_ci_suite() {
         # the status could not be written: the suite did not end normally
         qore_ci_suite_rc=255
     fi
+    # 77 is a skip only for a suite run with qore_ci_suite_skippable
+    if [ "${qore_ci_suite_rc}" = 77 ] && [ -n "${qore_ci_suite_skip_ok}" ]; then
+        qore_ci_suite_rc=skipped
+    fi
+    qore_ci_suite_skip_ok=
     printf '%s\t%s\n' "${qore_ci_suite_rc}" "${qore_ci_suite_name}" >> "${qore_ci_suites_dir}/results"
-    if [ "${qore_ci_suite_rc}" != 0 ]; then
+    if [ "${qore_ci_suite_rc}" = skipped ]; then
+        echo "=== suite ${qore_ci_suite_count}: ${qore_ci_suite_name} SKIPPED (exit code 77): see its output ==="
+    elif [ "${qore_ci_suite_rc}" != 0 ]; then
         echo "=== suite ${qore_ci_suite_count}: ${qore_ci_suite_name} FAILED (exit code ${qore_ci_suite_rc}); the job" \
             "runs its other suites and fails at its end ==="
     fi
     return 0
+}
+
+#! qore_ci_suite_skippable NAME COMMAND...: runs a suite as qore_ci_suite does, for which the exit status 77 means
+#! that it was skipped
+qore_ci_suite_skippable() {
+    qore_ci_suite_skip_ok=1
+    qore_ci_suite "$@"
 }
 
 #! prints the failing tests of a suite from its log
@@ -67,18 +90,22 @@ qore_ci_suites_summary() {
         return 0
     fi
     qore_ci_suites_failed=0
+    qore_ci_suites_skipped=0
     qore_ci_suite_n=0
     while IFS="$(printf '\t')" read -r qore_ci_suite_rc qore_ci_suite_name; do
         qore_ci_suite_n=$((qore_ci_suite_n + 1))
         if [ "${qore_ci_suite_rc}" = 0 ]; then
             echo "passed: ${qore_ci_suite_name}"
+        elif [ "${qore_ci_suite_rc}" = skipped ]; then
+            qore_ci_suites_skipped=$((qore_ci_suites_skipped + 1))
+            echo "skipped: ${qore_ci_suite_name} (see its output)"
         else
             qore_ci_suites_failed=$((qore_ci_suites_failed + 1))
             echo "FAILED: ${qore_ci_suite_name} (exit code ${qore_ci_suite_rc})"
             qore_ci_suite_failing_tests "${qore_ci_suites_dir}/${qore_ci_suite_n}.log"
         fi
     done < "${qore_ci_suites_dir}/results"
-    echo "${qore_ci_suite_n} suites, ${qore_ci_suites_failed} failed"
+    echo "${qore_ci_suite_n} suites, ${qore_ci_suites_failed} failed, ${qore_ci_suites_skipped} skipped"
     echo "========================================================================================"
     rm -rf "${qore_ci_suites_dir}"
     qore_ci_suites_dir=

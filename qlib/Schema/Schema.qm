@@ -633,7 +633,9 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @section schema_upgrade_sql Raw SQL Migrations
 
     For driver-specific operations not covered by data-driven actions, use the \c sql action.
-    This requires \c trusted or \c admin access level.
+    This requires \c trusted or \c admin access level from a caller without parse-option restrictions
+    (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or \c PO_NO_NETWORK); parse-option-restricted
+    callers are treated as \c untrusted.
 
     @code{.yaml}
     post_align:
@@ -663,7 +665,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @section schema_upgrade_scripts Script-Based Migrations
 
     For complex migrations requiring procedural logic, use the \c script action to run a
-    Qore script file. This requires \c trusted or \c admin access level.
+    Qore script file. This requires \c trusted or \c admin access level from a caller without parse-option restrictions
+    (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, \c PO_NO_NETWORK, or \c PO_NO_EMBEDDED_LOGIC);
+    parse-option-restricted callers are treated as \c untrusted.  Relative \c file paths are resolved against
+    the process current working directory, not the schema file's directory.
 
     @code{.yaml}
     post_align:
@@ -704,7 +709,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     |!Level|!Constant|!Allowed
     |\c untrusted|@ref Schema::AL_UNTRUSTED "AL_UNTRUSTED"|Data-driven definitions and actions only (update, insert, delete, DDL operations); no SQL text
-    |\c trusted|@ref Schema::AL_TRUSTED "AL_TRUSTED"|Everything: also SQL text, raw SQL (\c sql) and scripts (\c script)
+    |\c trusted|@ref Schema::AL_TRUSTED "AL_TRUSTED"|Everything for unrestricted callers: also SQL text, raw SQL (\c sql) and scripts (\c script); callers restricted by \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or \c PO_NO_NETWORK are treated as \c untrusted, and \c PO_NO_EMBEDDED_LOGIC callers cannot run \c script steps
     |\c admin|@ref Schema::AL_ADMIN "AL_ADMIN"|The same as \c trusted
 
     Any other access level raises \c SCHEMA-ACCESS-ERROR.  A schema at the \c untrusted level is refused when it is
@@ -1026,6 +1031,11 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
 
     @section schema_v1_9_0 Schema Module v1.9.0
+    - fixed @ref Schema::MigrationExecutor "MigrationExecutor" script migrations to commit parsed code via
+      \c Program::parse(), and treated parse-option-restricted callers (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE,
+      \c PO_NO_EXTERNAL_PROCESS, \c PO_NO_NETWORK) as @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" across the Schema
+      module (and \c PO_NO_EMBEDDED_LOGIC callers for \c script steps;
+      <a href="https://github.com/qoretechnologies/qore/issues/9216">issue 9216</a>)
     - a data schema column written with the \c type shorthand can be a
       @ref sqlutil_identity_columns "portable identity column" with \c identity, \c identity_start,
       \c identity_increment and \c identity_generation; invalid combinations are reported at the key's path

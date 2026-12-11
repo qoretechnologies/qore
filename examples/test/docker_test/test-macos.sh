@@ -199,11 +199,14 @@ else
     echo "The macOS CI build needs GNU make 4 (gmake) or Ninja for grouped compiler output" >&2
     exit 1
 fi
+# QORE_STACK_USAGE_REPORT: libqore's frame sizes for the stack usage check below (-fstack-usage does not change the
+# code)
 cmake .. "${generator[@]}" \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-${cmake_module_dirs}}" \
     -DCMAKE_BUILD_TYPE=release \
     -DQORE_QCC_TEST_HOOKS=ON \
     -DSINGLE_COMPILATION_UNIT=1 \
+    -DQORE_STACK_USAGE_REPORT=ON \
     -DCMAKE_INSTALL_PREFIX="${INSTALL_PREFIX}" \
     -DCMAKE_PREFIX_PATH="${CMAKE_PREFIX_PATH}" \
     ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"} \
@@ -244,8 +247,17 @@ qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE
         test_install_prefix.InstallPrefixTest.test_startup_alloc_failure_fails_closed \
         test_package_redirects.PackageRedirectsTest.test_unwritable_parent_fails_before_discovery \
         test_qmod_cache.LockFileCreationRaceTest \
-        test_qmod_cache.OpenOrCreateTest.test_link_is_not_followed
+        test_qmod_cache.OpenOrCreateTest.test_link_is_not_followed \
+        test_check_stack_usage.MachOObjectCodeTest \
+        test_check_stack_usage.ObjectFormatTest
 
+# the frames of the per-call path of interpreted code against the budgets of Apple clang (issue #5852, #8725): each
+# byte more is a byte more at each level of a recursion.  A build whose compiler major version has no budget file is
+# SKIPPED, and the job's log then has the frames of this compiler ("stack-usage-frame: " lines), which
+# "tools/check-stack-usage.py --make-budgets <log>" turns into its budget file; a skipped check exits with 77, which the
+# summary of the job shows as skipped (see ci-suites.sh: skipping is opt-in, with qore_ci_suite_skippable)
+qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budgets-arm64-apple-darwin-*.txt)" \
+    python3 -I "${QORE_SRC_DIR}/tools/check-stack-usage.py" --skip-exit-code 77 "${BUILD_DIR}"
 # The Mach-O loader checks exercise the qore and qcc just built (#7029).
 # The stack diagnostics exercise Darwin's sample/lldb and attach restrictions.
 # The export check reads the Mach-O export list with Darwin's nm -gU (qore#8546).
