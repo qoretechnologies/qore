@@ -440,6 +440,7 @@ public class ConfluenceRestClient inherits RestClient::RestClient, ConfluenceRes
                 new_opts += site;
                 # so that this client reaches the site immediately, not only the next one made from the
                 # options this returns
+                # login-url: configured origin - the site URL is a path of the gateway, the client's own URL
                 setURL(ConfluenceRestClientBase::getUrlForSite(site.cloud_id));
             }
         } catch (hash<ExceptionInfo> ex) {

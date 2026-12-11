@@ -39,6 +39,19 @@ only the first assignment of a variable decides; a list of keys in a variable (`
 not seen as a slice; a single key of the caller's options is seen only as ``x.url`` or ``x.<name>_url`` (not
 ``x{"url"}`` nor a local variable that holds it), and ``self.url`` counts as one.
 
+A second rule covers the URLs that a login or token response gives a client (ex: the instance URL of Salesforce, the
+account of NetSuite, the environment of CDS): such a URL is another origin, which a client reaches without the TLS
+settings that apply only to its configured origin (a verification opt-out, a pin, a client certificate; qore#9124), so
+a login-response hook (``LOGIN_HOOKS``) of a qlib class, and the methods of its class that it calls (at most
+``LOGIN_HOOK_DEPTH`` deep), do not point a client at a URL with ``setURL()`` or ``copyWithUrl()``, which take the URL
+for one that the user gave, but with ``setServerGivenURL()``, ``setDerivedURL()`` or ``copyForOtherOrigin()`` of
+RestClient (or a method of the module built on them).  The modules that implement that mechanism
+(``LOGIN_URL_IMPL``) restore the URL that the user gave in their hooks and are not checked.  A call that sets a URL of
+the configured origin (ex: a fixed path on the host of the client's URL) declares, on a line of its own just above the
+call (at most 3 lines),
+
+    # login-url: configured origin - <why>
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -70,6 +83,24 @@ MARKER = re.compile(r"^\s*# tls-options: none - \S(?:.*\S)?$")
 ANY_MARKER = re.compile(r"^\s*#+\s*tls[-_ ]?options\s*:", re.IGNORECASE)
 #: how many lines above a site its exemption may be
 MARKER_RANGE = 5
+
+#: the hooks of the login and token responses of a client, of a connection and of a polling operation
+LOGIN_HOOKS = ("setOAuth2LoginInfo", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo", "loginIntern",
+    "processOAuth2TokenResponseImpl", "processOAuth2TokenResponse")
+#: how deep the methods of the class that a hook calls are followed
+LOGIN_HOOK_DEPTH = 2
+#: the modules that implement the URLs of other origins: their hooks restore the URL that the user gave
+LOGIN_URL_IMPL = ("RestClient.qm", "RestClientIo.qm")
+#: a call that points a client at a URL as at one that the user gave
+USER_URL_CALL = re.compile(r"(?<![\w:])(?:(?:self|[a-z_]\w*)\s*\.\s*)?(?P<call>setURL|copyWithUrl)\s*\(")
+#: a call of a method of the same object by its name
+SELF_CALL = re.compile(r"(?<![\w:.])(?:self\s*\.\s*)?(?P<name>[a-zA-Z_]\w*)\s*\(")
+#: an exemption of a call that sets a URL of the configured origin in a login-response hook
+LOGIN_URL_MARKER = re.compile(r"^\s*# login-url: configured origin - \S(?:.*\S)?$")
+#: any line that looks like such an exemption, which must then be one
+ANY_LOGIN_URL_MARKER = re.compile(r"^\s*#+\s*login[-_ ]?url\s*:", re.IGNORECASE)
+#: how many lines above a call its exemption may be
+LOGIN_URL_MARKER_RANGE = 3
 
 #: a class declaration with its parents
 INHERITS = re.compile(r"\bclass\s+(\w+)\s+inherits\s+([^{]+)\{")
@@ -468,6 +499,69 @@ def check_sources(sources, raw_sources):
     return failing, errors
 
 
+def class_functions(text, start, body):
+    """Returns the functions of a class body: a list of (name, body start offset, body end offset)"""
+    rv = []
+    lines = body.split("\n")
+    offset = start + 1
+    for i, line in enumerate(lines):
+        h = header_at(lines, i)
+        if h:
+            brace = offset + line.rstrip().rfind("{")
+            fbody = balanced(text, brace)
+            if fbody is not None:
+                rv.append((h[1].group("name"), brace + 1, brace + 1 + len(fbody)))
+        offset += len(line) + 1
+    return rv
+
+
+def check_login_urls(sources, raw_sources):
+    """Returns a list of the calls of setURL() and copyWithUrl() in the login-response hooks of the classes of the
+    sources (and the methods of their classes that the hooks call), and a list of errors of malformed exemptions"""
+    failing = []
+    errors = []
+    for path, text in sorted(sources.items()):
+        if Path(path).name in LOGIN_URL_IMPL:
+            continue
+        raw_lines = raw_sources[path].split("\n")
+        for number, line in enumerate(raw_lines, 1):
+            if ANY_LOGIN_URL_MARKER.match(line) and not LOGIN_URL_MARKER.match(line):
+                errors.append("%s:%d: malformed exemption; expecting '# login-url: configured origin - <why>'"
+                    % (path, number))
+        for m in CLASS_HEADER.finditer(text):
+            cls = re.search(r"\bclass\s+(\w+)", m.group(0)).group(1)
+            start = m.end() - 1
+            while text[start] != "{":
+                start -= 1
+            body = balanced(text, start)
+            if body is None:
+                continue
+            funcs = class_functions(text, start, body)
+            names = {name for name, _, _ in funcs}
+            hooks = {name for name in names if name in LOGIN_HOOKS}
+            todo = set(hooks)
+            for _ in range(LOGIN_HOOK_DEPTH):
+                found = set()
+                for name, b, e in funcs:
+                    if name in todo:
+                        found.update(c.group("name") for c in SELF_CALL.finditer(text, b, e)
+                            if c.group("name") in names)
+                todo = found - hooks
+                hooks |= found
+            for name, b, e in funcs:
+                if name not in hooks or name in ("setURL", "copyWithUrl"):
+                    continue
+                for c in USER_URL_CALL.finditer(text, b, e):
+                    index = text.count("\n", 0, c.start())
+                    if any(LOGIN_URL_MARKER.match(raw_lines[i])
+                            for i in range(max(0, index - LOGIN_URL_MARKER_RANGE), index + 1)):
+                        continue
+                    where = "%s:%d: %s() in a login-response hook" % (path, index + 1, c.group("call"))
+                    if where not in failing:
+                        failing.append(where)
+    return failing, errors
+
+
 def read_known(path=KNOWN):
     """Returns the entries of the known list: file:function, one line per site (a function with two sites has two
     lines), # comments and group headers ignored"""
@@ -494,6 +588,12 @@ def evaluate(sources, raw, known):
     The known list has one entry per site: a function with more failing sites than entries has a new site, and one
     with fewer has a fixed one, whose entry is removed (the list only shrinks)."""
     failing, errors = check_sources(sources, raw)
+    login_failing, login_errors = check_login_urls(sources, raw)
+    errors += login_errors
+    for where in login_failing:
+        errors.append("%s: a URL of a login or token response is another origin; use setServerGivenURL(), "
+            "setDerivedURL() or copyForOtherOrigin(), or declare '# login-url: configured origin - <why>' for a URL "
+            "of the configured origin (qore#9124)" % where)
     failing_count = collections.Counter(key for key, _ in failing)
     known_count = collections.Counter(known)
     for key in sorted(known_count):
@@ -923,6 +1023,82 @@ class C {
         errors = self.run_check(code.replace('{"url": opts.url}', "opts"), ("qlib/T.qm:m",))
         self.assertEqual(1, len(errors), errors)
         self.assertIn("no longer fails", errors[0])
+
+    def test_login_url_rule(self):
+        # a URL of a login response set with setURL() in a hook, or in a method of the class that a hook calls
+        code = '''
+class C inherits RestClient {
+    private setOAuth2LoginInfo(hash<auto> h) {
+        RestClient::setOAuth2LoginInfo(h);
+        instance_url = h.instance_url;
+        setApi();
+    }
+
+    private setApi() {
+        setURL(instance_url);
+    }
+
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+        self.setURL(h.url);
+    }
+}
+'''
+        errors = self.run_check(code)
+        self.assertEqual(2, len(errors), errors)
+        self.assertTrue(all("login-response hook" in e for e in errors), errors)
+        # setServerGivenURL() passes
+        self.assertEqual([], self.run_check(code.replace("setURL(", "setServerGivenURL(")))
+        # copyWithUrl() of a hook, and setURL() of another object (a polling operation's client)
+        code2 = '''
+class P inherits RestPingPollOperation {
+    private gotOAuth2LoginInfo(hash<auto> h) {
+        rc.gotOAuth2LoginInfo(h, True);
+        rc.setURL(h.instance_url);
+    }
+}
+
+class D inherits RestClientIo {
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+        api = copyWithUrl(h.instance_url);
+    }
+}
+'''
+        errors = self.run_check(code2)
+        self.assertEqual(2, len(errors), errors)
+        # a method that no hook calls is not checked
+        code3 = '''
+class C inherits RestClient {
+    setBase(string url) {
+        setURL(url);
+    }
+
+    private loginIntern(*reference<hash> info) {
+        on_success setURL(getURL() + "/x");
+        return RestClient::loginIntern(\\info);
+    }
+}
+'''
+        errors = self.run_check(code3)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("qlib/T.qm:8:", errors[0])
+        # an exemption of a URL of the configured origin, which must be well-formed
+        exempt = code3.replace("        on_success", "        # login-url: configured origin - a path of the "
+            "client's own URL\n        on_success")
+        self.assertEqual([], self.run_check(exempt))
+        errors = self.run_check(exempt.replace("configured origin - a path", "a path"))
+        self.assertEqual(2, len(errors), errors)
+        self.assertIn("malformed exemption", "\n".join(errors))
+
+    def test_login_url_rule_qlib_mutant(self):
+        # the polling ping operation of Salesforce pointed its client at the instance with setURL() (qore#9124)
+        sources, raw = qlib_sources()
+        path = "qlib/SalesforceRestClient.qm"
+        self.assertIn("src.useInstanceUrl();", raw[path])
+        raw[path] = raw[path].replace("src.useInstanceUrl();", "src.setURL(h.instance_url);")
+        sources[path] = strip_comments(raw[path])
+        errors = evaluate(sources, raw, read_known())
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("SalesforceRestClient.qm", errors[0])
 
     def test_comments_ignored(self):
         code = '''
