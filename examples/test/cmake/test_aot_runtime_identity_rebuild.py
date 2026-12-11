@@ -20,9 +20,10 @@ records the identity in the generated header) and for qcc (it writes that identi
 waiting, a source that the test changes is made the newest file of the test by a whole second: make 3.81 compares
 modification times in whole seconds.
 
-Every modification time that the test sets or compares is relative to the modification times of the files of the
-test: an edited source is made the newest file by a second (touch()), never stamped with the clock and compared with
-other files.  The clock still stamps the files that the builds write and a probe file written before each build.  A
+Every modification time that the test sets is relative to the modification times of the files of the test: an edited
+source is made the newest file by a second (touch()) instead of taking the time of the clock.  The clock still stamps
+the files that the builds write and a probe file written before each build, and with Ninja, settle() moves a touched
+source back to the time of that probe, as Ninja compares it with the times of its log, which the clock wrote.  A
 clock that steps back (macOS CI virtual machines: qore#8240) leaves the files that were written before the step in the
 future of the clock that GNU Make reads, which warns "Clock skew detected"; before each build the test moves every
 file back so that none is newer than the probe, and with the Makefile generator at least a second older than it by
@@ -56,8 +57,9 @@ def shift(root, ns):
 
 # the libqore stand-in: compiles the identity of the generated header in, as lib/qore_aot_runtime_identity.cpp does;
 # when the file "edit-during-build" exists, the fingerprinted codegen.cpp is changed while it "compiles", after the
-# fingerprint was checked by this build, and made the newest file of the test by a second, as the test's touch() does
-# (not stamped with the clock: make 3.81 would not see it newer than the fingerprint written in the same second)
+# fingerprint was checked by this build, and made the newest file of the test by a second, as the test's touch() does,
+# so that its time does not depend on the clock (which build compiles the modules again does not depend on it: the
+# fingerprint rule compares the content of the fingerprinted sources)
 FAKE_LIBQORE = AGE + r'''import re
 import sys
 header, output, root = map(Path, sys.argv[1:])
@@ -356,14 +358,15 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
             probe.unlink()
             return now
         for generator in ("Unix Makefiles", "Ninja"):
-            # a file in the future of the clock, and older ones in other seconds
+            # a file far in the future of the clock, and older ones in other seconds
             reference = written_now()
-            for name, offset in (("a", 300_000_000), ("b", -1_300_000_000), ("c", -2_700_000_000)):
+            for name, offset in (("a", 30_300_000_000), ("b", -1_300_000_000), ("c", -2_700_000_000)):
                 path = self.source / name
                 path.write_text("")
                 os.utime(path, ns=(reference + offset, reference + offset))
             before = times()
             self.generator = generator
+            earlier = written_now()
             self.settle()
             now = written_now()
             after = times()
@@ -371,15 +374,30 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
             self.assertEqual(1, len(moves), generator)
             move = moves.pop()
             newest = max(after.values())
+            self.assertGreater(move, 0, generator)
             if generator == "Ninja":
-                # no file is newer than a file written then, and the newest one is not moved further
+                # the newest file is moved to the time of the file that settle() wrote, between the two written here:
+                # no further
+                self.assertLessEqual(earlier, newest, generator)
                 self.assertLessEqual(newest, now, generator)
-                self.assertGreater(newest, now - 1_000_000_000, generator)
             else:
                 self.assertEqual(0, move % 1_000_000_000, generator)
                 self.assertLessEqual(newest, now - 1_000_000_000, generator)
                 seconds = {name: t // 1_000_000_000 - before[name] // 1_000_000_000 for name, t in after.items()}
                 self.assertEqual({name: -move // 1_000_000_000 for name in after}, seconds, generator)
+
+    def test_touch(self):
+        # touch() makes a file newer than every other file of the test by exactly a second, which puts it in a later
+        # whole second than any of them (make 3.81), whatever their fractions of a second
+        # the newest file, in the last millisecond of a second after every other file's
+        latest = max(p.lstat().st_mtime_ns for p in [self.root, *self.root.rglob("*")])
+        newest = (latest // 1_000_000_000 + 1) * 1_000_000_000 + 999_000_000
+        os.utime(self.source / "runtime.cpp", ns=(newest, newest))
+        path = self.source / "codegen.cpp"
+        self.touch(path)
+        self.assertEqual(newest + 1_000_000_000, path.lstat().st_mtime_ns)
+        others = [p.lstat().st_mtime_ns for p in [self.root, *self.root.rglob("*")] if p != path]
+        self.assertGreater(path.lstat().st_mtime_ns // 1_000_000_000, max(others) // 1_000_000_000)
 
     def test_clock_steps_back_before_edits(self):
         # every source edit comes after the clock stepped back by 7 seconds since the files were written (every file
@@ -390,7 +408,18 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         if not (shutil.which("make") or shutil.which("gmake")):
             self.skipTest("make is required")
         self.edit_step = 7
+        # each edit moves every file 7 seconds forward first: a file that no edit changes shows the step
+        edit, steps = self.edit, []
+
+        def stepped_edit(name, text):
+            reference = self.source / "CMakeLists.txt"
+            before = reference.lstat().st_mtime_ns
+            edit(name, text)
+            steps.append(reference.lstat().st_mtime_ns - before)
+        self.edit = stepped_edit
         self.run_generator("Unix Makefiles")
+        self.assertTrue(steps)
+        self.assertEqual({7_000_000_000}, set(steps))
 
 
 if __name__ == "__main__":
