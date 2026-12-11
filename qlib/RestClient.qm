@@ -273,9 +273,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
       credential request and the cache key parts that they give, for clients that cache tokens
-    - the \c RESTCLIENT-ERROR for an unknown \c content_encoding, send encoding or data serialization option or
-      incomplete custom token options, the \c OAUTH2-ERROR for missing OAuth2 grant options or an unknown grant type,
-      the \c OAUTH2-SEALED-ERROR of @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials", the
+    - the \c RESTCLIENT-ERROR for an unknown \c content_encoding, send encoding, data serialization or
+      \c oauth2_pkce option or incomplete custom token options, the \c OAUTH2-ERROR for missing OAuth2 grant
+      options or an unknown grant type, the \c OAUTH2-SEALED-ERROR of
+      @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials", the
       \c NEGOTIATE-AUTH-ERROR for an unknown \c negotiate_delegation_mode and the errors of an unknown custom token
       auth method or location describe a string or an option name that is not valid in its encoding instead of giving
       its invalid bytes (UTF-8) or raising \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
@@ -3082,9 +3083,11 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             } else if (opts.oauth2_pkce === False || (opts.oauth2_pkce == "0")) {
                 oauth2_pkce = "none";
             } else {
-                if (!PkceValueSet{opts.oauth2_pkce}) {
-                    throw "RESTCLIENT-ERROR", sprintf("Invalid 'oauth2_pkce' option value %y; valid values: %y",
-                        opts.oauth2_pkce, keys PkceValueSet);
+                # a value that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
+                        || !PkceValueSet{opts.oauth2_pkce}) {
+                    throw "RESTCLIENT-ERROR", sprintf("Invalid 'oauth2_pkce' option value %s; valid values: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce), keys PkceValueSet);
                 }
                 oauth2_pkce = opts.oauth2_pkce;
             }

@@ -80,6 +80,10 @@ class RestClientOptionInvalidEncodingTest inherits QUnit::Test {
                 new RestClient::RestClient({"url": "http://127.0.0.1:1", "negotiate_auth": True,
                     "negotiate_delegation_mode": str}, True);
             }), "^invalid negotiate_delegation_mode " + Desc + "; valid values: ");
+            # the lookup of the value raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+            checkException("RESTCLIENT-ERROR", "oauth2_pkce " + e, getError(sub () {
+                new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": str}, True);
+            }), "^Invalid 'oauth2_pkce' option value " + Desc + "; valid values: ");
             checkException("RESTCLIENT-ERROR", "custom token options " + e, getError(sub () {
                 new RestClient::RestClient({"url": "http://127.0.0.1:1", "custom_token_location": str}, True);
             }), "^Custom token options are not all set; all of must be set; have options: a hash that holds " + Desc
@@ -97,6 +101,11 @@ class RestClientOptionInvalidEncodingTest inherits QUnit::Test {
         }), "^OAuth2 grant type \"zz\" is unknown; known grant types: ");
         assertEq(("oauth2_client_id", "oauth2_client_secret", "oauth2_token_url"),
             RestClient::RestClient::getMissingOAuth2GrantOptions("client_credentials", {}));
+        checkException("RESTCLIENT-ERROR", "oauth2_pkce valid", getError(sub () {
+            new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": "zz"}, True);
+        }), "^Invalid 'oauth2_pkce' option value \"zz\"; valid values: ");
+        assertEq("RestClient", new RestClient::RestClient({"url": "http://127.0.0.1:1", "oauth2_pkce": "plain"},
+            True).className());
         checkException("OAUTH2-SEALED-ERROR", "sealed grant type valid", getError(sub () {
             new SealedOAuth2Credentials({"client_id": "i", "client_secret": "s",
                 "token_url": "https://127.0.0.1:1/token", "grant_types": ("zz",)});
