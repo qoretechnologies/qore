@@ -122,7 +122,7 @@ static void columnar_shape_set_temporal(ColumnarShape& shape, QoreColumnarTypeKi
 
 static std::string columnar_lower_type(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) -> char { return static_cast<char>(qore_tolower(c)); });
+        [](unsigned char c) -> char { return static_cast<char>(qore_ascii_tolower(c)); });
 
     size_t begin = 0;
     while (begin < value.size() && qore_isspace(value[begin])) {

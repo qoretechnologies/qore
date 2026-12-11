@@ -56888,6 +56888,49 @@ static QoreValue f_dbg_set_ctype_locale(const QoreListNode* params, RuntimeConfi
     return rv.release();
 }
 
+//! sends an HTTP/1.1 message with the C++ API of QoreSocket (the writers that no Qore method reaches) on a new
+//! connection to 127.0.0.1:port and returns the return code of the call; an exception of the call is raised in the
+//! caller (qore#9138)
+/** @param op \c "message", \c "message-no-xsink", \c "message-callback", \c "response" or
+    \c "response-no-xsink" (the forms without an exception sink return -1 for a refused message)
+*/
+static QoreValue f_dbg_qoresocket_send_http(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 port = HARD_QORE_VALUE_INT(params, 0);
+    QoreStringValueHelper op(get_hard_value_param(params, 1));
+    const QoreHashNode* headers = get_param_value(params, 2).get<const QoreHashNode>();
+    const ResolvedCallReferenceNode* cb = get_param_value(params, 3).get<const ResolvedCallReferenceNode>();
+    if (port <= 0 || port > 65535) {
+        xsink->raiseException("DEBUG-ERROR", "invalid port %lld", port);
+        return QoreValue();
+    }
+    QoreSocket sock;
+    if (sock.connectINET("127.0.0.1", static_cast<int>(port), 30000, xsink)) {
+        return QoreValue();
+    }
+    int rc_val;
+    if (!strcmp(op->c_str(), "message")) {
+        rc_val = sock.sendHTTPMessage(xsink, nullptr, "GET", "/", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else if (!strcmp(op->c_str(), "message-no-xsink")) {
+        rc_val = sock.sendHTTPMessage("GET", "/", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else if (!strcmp(op->c_str(), "message-callback")) {
+        if (!cb) {
+            xsink->raiseException("DEBUG-ERROR", "\"message-callback\" needs a send callback");
+            return QoreValue();
+        }
+        rc_val = sock.sendHTTPMessageWithCallback(xsink, nullptr, "POST", "/", "1.1", headers, *cb,
+            QORE_SOURCE_SOCKET, 30000);
+    } else if (!strcmp(op->c_str(), "response")) {
+        rc_val = sock.sendHTTPResponse(xsink, 200, "OK", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else if (!strcmp(op->c_str(), "response-no-xsink")) {
+        rc_val = sock.sendHTTPResponse(200, "OK", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "unknown operation \"%s\"", op->c_str());
+        return QoreValue();
+    }
+    sock.close();
+    return static_cast<int64>(rc_val);
+}
+
 // defined in thread.cpp
 DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t& gap);
 DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
@@ -57224,6 +57267,11 @@ void init_debug_functions(QoreNamespace& qns) {
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
     qns.addBuiltinVariant("dbg_set_ctype_locale", f_dbg_set_ctype_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
+    // it makes a connection: in the NETWORK domain too, as the other socket hooks
+    qns.addBuiltinVariant("dbg_qoresocket_send_http", f_dbg_qoresocket_send_http, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "op", hashTypeInfo, QORE_PARAM_NO_ARG, "headers", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG,
+        "send_callback");
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_call_pseudo_method", f_dbg_call_pseudo_method, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

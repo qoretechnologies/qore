@@ -398,7 +398,7 @@ public:
 class eqstrcase {
 public:
     DLLLOCAL bool operator()(const char* s1, const char* s2) const {
-        return !strcasecmp(s1, s2);
+        return !qore_ascii_strcasecmp(s1, s2);
     }
 };
 

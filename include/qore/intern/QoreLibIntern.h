@@ -2866,7 +2866,9 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! how q_check_http_header_values() checks a header field name, besides its control and NEL characters
 enum q_http_name_rule_e : unsigned char {
-    //! no other check (the 2.x HTTP/1.1 send methods of Socket)
+    //! no other check: for callers that check names themselves or give no headers (the request checks of the HTTP/1.1
+    //! client poll operation, which checks each name as a token when it writes the request and drops a pseudo-header
+    //! field, and the request-line checks of the HTTP/2, HTTP/3 and HTTPClient methods, which give no headers)
     QHNR_TEXT = 0,
     //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that an HTTP/1.1 message cannot
     //! have (the HTTP/1.1 writers of Socket, which write every field as given; see q_check_http_field_name())

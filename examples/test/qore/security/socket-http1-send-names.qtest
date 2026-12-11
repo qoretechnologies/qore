@@ -6,7 +6,8 @@
 # the HTTP/1.1 send methods of Socket that write a message with header fields (sendHTTPMessage(),
 # sendHTTPMessageWithCallback(), sendHTTPResponse() and sendHTTPResponseWithCallback(), in every variant) refuse a field
 # name that is empty, not an ASCII HTTP token or a pseudo-header field name, as the other HTTP writers do, before
-# anything is sent, and the error gives no character of the name (qore#9138)
+# anything is sent, and the error gives no character of the name (qore#9138); so do the writers of the C++ API of
+# QoreSocket, which a debug builtin calls
 
 %modern
 
@@ -34,6 +35,11 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
             "sendHTTPResponseWithCallback info",
         );
 
+        #! the operations of the C++ API of QoreSocket that dbg_qoresocket_send_http() calls:
+        #! QoreSocket::sendHTTPMessage() with and without an exception sink, QoreSocket::sendHTTPMessageWithCallback(),
+        #! and QoreSocket::sendHTTPResponse() with and without an exception sink
+        const CppOperations = ("message", "message-no-xsink", "message-callback", "response", "response-no-xsink");
+
         #! refused names and the text of their error
         const Refused = (
             ("X SECRET", "^an HTTP header field name is not an HTTP token \\(8 bytes, first byte that is not allowed "
@@ -52,18 +58,33 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
             (":path", "^an HTTP header field name \\(5 bytes\\) is a pseudo-header field, which an HTTP/1.1 message "
                 "cannot have$"),
         );
+
+        #! the characters that are not in an HTTP token besides letters, digits and the other token characters: every
+        #! delimiter of RFC 9110 section 5.6.2 and horizontal tab (and DEL, added in refusedRows()); each is refused
+        #! in a name ("X" + char + "SECRET") as a name that is not a token
+        const NotToken = ("\"", "(", ")", ",", "/", ":", ";", "<", "=", ">", "?", "@", "[", "\\", "]", "{", "}",
+            "\t");
     }
 
     constructor() : Test("SocketHttp1SendNamesTest", "1.0") {
         foreach string op in (Operations) {
             addTestCase("names refused by " + op, getCase(op));
         }
+        foreach string op in (CppOperations) {
+            addTestCase("names refused by the C++ API of QoreSocket: " + op, getCppCase(op));
+        }
+        addTestCase("the debug builtin of the C++ API cases is in the NETWORK domain", \cppApiNoNetworkTest());
         set_return_value(main());
     }
 
     #! returns the test case of one operation (a closure of its own argument)
     private code getCase(string op) {
         return sub () { testOperation(op); };
+    }
+
+    #! returns the test case of one operation of the C++ API (a closure of its own argument)
+    private code getCppCase(string op) {
+        return sub () { cppApiTest(op); };
     }
 
     #! sends a message with the given headers with the operation
@@ -101,6 +122,105 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
         return rv;
     }
 
+    #! returns the refused names with the text of their error: Refused, a name with each character of NotToken, and
+    #! one with DEL, which the check of control characters refuses first
+    private static list<auto> refusedRows() {
+        list<auto> rows = Refused;
+        foreach string c in (NotToken) {
+            push rows, ("X" + c + "SECRET", "^an HTTP header field name is not an HTTP token \\(8 bytes, first byte "
+                "that is not allowed at offset 1\\)$");
+        }
+        push rows, ("X" + chr(0x7f) + "SECRET", "^an HTTP header field name contains a control character or a NEL "
+            "character \\(8 bytes, first byte that is not allowed at offset 1\\)$");
+        return rows;
+    }
+
+    #! the writers of the C++ API of QoreSocket (QoreSocket::sendHTTPMessage(), sendHTTPMessageWithCallback() and
+    #! sendHTTPResponse()), which no Qore method reaches, called through a debug builtin on a connection of their own:
+    #! they refuse the same names before anything is sent; the forms without an exception sink return -1
+    cppApiTest(string op) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug builtins (dbg_qoresocket_send_http())");
+        }
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getPort();
+        code cb = *data sub () { return; };
+        bool no_xsink = op =~ /-no-xsink$/;
+        int n = 0;
+        foreach list<auto> row in (refusedRows()) {
+            string label = sprintf("C++ %s: row %d, name of %d bytes", op, n++, row[0].size());
+            *hash<ExceptionInfo> ex;
+            int rc;
+            try {
+                # debug-builtin-guard: cppApiTest() skips without library debugging
+                rc = call_function("dbg_qoresocket_send_http", port, op, {"X-Ok": "1", row[0]: "v"}, cb);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            if (no_xsink) {
+                assertNothing(ex, label + ": no exception from a form without an exception sink");
+                assertEq(-1, rc, label);
+            } else {
+                assertEq("SOCKET-SEND-ERROR", ex.err, label);
+                assertRegex(row[1], ex.desc ?? "", label);
+                if (ex) {
+                    assertEq(-1, get_exception_string(ex).find("SECRET"), label + ": no character of the name");
+                }
+            }
+            # the connection was made and closed without anything sent
+            Socket s = listener.accept();
+            on_exit s.close();
+            assertEq(0, s.recvBinary(-1, 30s).size(), label + ": nothing was sent");
+        }
+        # a message with token names is sent
+        string all = "X-!#$%&'*+-.^_`|~09az";
+        # debug-builtin-guard: cppApiTest() skips without library debugging
+        assertEq(0, call_function("dbg_qoresocket_send_http", port, op, {"X-Ok": "1", all: "2"}, cb),
+            "C++ " + op + ": token names");
+        Socket s = listener.accept();
+        on_exit s.close();
+        hash<auto> msg = s.readHTTPHeader(30s);
+        assertEq("1", msg."x-ok", "C++ " + op);
+        assertEq("2", msg{all.lwr()}, "C++ " + op);
+    }
+
+    #! dbg_qoresocket_send_http() makes a connection, so it is in the NETWORK functional domain: a Program restricted
+    #! with PO_NO_NETWORK cannot call it, and nothing is sent; the same Program without the restriction can
+    cppApiNoNetworkTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug builtins (dbg_qoresocket_send_http())");
+        }
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getPort();
+        # debug-builtin-guard: cppApiNoNetworkTest() skips without library debugging
+        string src = "int sub send(int port) { return call_function(\"dbg_qoresocket_send_http\", port, \"message\", "
+            "{\"X-Ok\": \"1\"}); }";
+        Program restricted(PO_NEW_STYLE | PO_NO_NETWORK);
+        restricted.parse(src, "no-network");
+        *hash<ExceptionInfo> ex;
+        try {
+            restricted.callFunction("send", port);
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq("INVALID-FUNCTION-ACCESS", ex.err, "refused under PO_NO_NETWORK");
+        assertRegex("NETWORK", ex.desc ?? "", "refused for the NETWORK domain");
+        assertFalse(listener.isDataAvailable(0), "no connection was made under PO_NO_NETWORK");
+        # the control: the same code without the restriction sends the message
+        Program allowed(PO_NEW_STYLE);
+        allowed.parse(src, "network");
+        assertEq(0, allowed.callFunction("send", port), "sent without PO_NO_NETWORK");
+        Socket s = listener.accept();
+        on_exit s.close();
+        assertEq("1", s.readHTTPHeader(30s)."x-ok", "the message without PO_NO_NETWORK");
+    }
+
     testOperation(string op) {
         Socket listener();
         listener.bindINET("127.0.0.1", 0, True, AF_INET);
@@ -115,10 +235,12 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
         }
         bool request = op =~ /^sendHTTPMessage/;
         Socket peer = request ? server : client;
-        foreach list<auto> row in (Refused) {
+        int n = 0;
+        foreach list<auto> row in (refusedRows()) {
+            int r = n++;
             # the name is checked whatever the type of its value
             foreach auto v in ("v", 1, True, (1, "a"), <0102>) {
-                string label = sprintf("%s: name of %d bytes, %s value", op, row[0].size(), v.type());
+                string label = sprintf("%s: row %d, name of %d bytes, %s value", op, r, row[0].size(), v.type());
                 try {
                     send(op, client, server, {"X-Ok": "1", row[0]: v});
                     fail(label + ": not refused");
