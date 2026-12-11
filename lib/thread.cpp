@@ -12386,6 +12386,12 @@ bool qore_builtin_caller_is_library_code() {
     if (!own || !qore_program_is_library_module(own->getProgram())) {
         return false;
     }
+    // nor a call that library code made for a call reference that other code created (a reference to a builtin method,
+    // such as \ds.exec(), that the borrower gave it): the frame records the Program of the library code that runs the
+    // reference, but the code that created the reference made the call (qore#9135, qore#9172)
+    if (own == td->foreign_call_ref_frame) {
+        return false;
+    }
     // not code that restricted code created and that runs here, nor a class that restricted code declared
     // (qore#7202): such code is restricted wherever its code runs
     return !qore_foreign_calling_code_program() && !qore_calling_class_is_restricted();

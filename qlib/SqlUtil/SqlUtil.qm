@@ -557,7 +557,10 @@ db.searchRecords(NOTHING, {"sql": "select count(1) as cnt from orders"});
     table, the creation, alignment and dropping of a table from its description, and the record operations of the data
     providers, mappers and bulk operations, whose SQL the library writes itself.  A statement that the library prepared
     (\c getStatement*(), \c getRowIterator*()) still runs, and the connection that \c getDatasource() gives still
-    runs the library's operations, but neither takes SQL text from such code.
+    runs the library's operations, but neither takes SQL text from such code.  A call reference of such code to a
+    method of a connection is its own call also when the library calls it: the core refuses the SQL that an
+    \c sql_callback of <tt>\\ds.exec()</tt> runs, so such code lets the library run the SQL that it writes (with
+    \c create(), \c align() or \c drop() of a table, for example) rather than taking it from a \c get*Sql() method.
 
     @code{.py}
 SandboxManager sm();

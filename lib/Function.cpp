@@ -2492,13 +2492,15 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         stack_loc = update_get_runtime_stack_builtin_location(this, stmt, pgm, old_runtime_loc, frame_pgm);
     } else {
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, frame_pgm);
-        // the frame of a call that library code made for a call reference that other code created (qore#9172)
-        if (call_ref_foreign) [[unlikely]] {
-            old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
-            restore_foreign_call_ref_frame = true;
-        }
     }
     restore_stack = true;
+    // the frame of a call that library code made for a call reference that other code created (qore#9172), of Qore
+    // code or of a builtin: the frame of a builtin method that the reference names (a reference to Datasource::exec())
+    // records the Program of the library code that runs the reference, which did not make the call (qore#9135)
+    if (call_ref_foreign) [[unlikely]] {
+        old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
+        restore_foreign_call_ref_frame = true;
+    }
 }
 
 void CodeEvaluationHelper::init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,

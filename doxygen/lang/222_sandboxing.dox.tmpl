@@ -1115,8 +1115,10 @@ authenticate();
     - library code that runs code of such code (a closure, a call reference or a method of its subclass) does not
       make the SQL text that the code gives its own: the core refuses it as the code's own, and the methods of the
       library that take SQL text refuse a caller that is such code or that such a callback reached.  A call reference
-      that such code creates to a method of a connection (\c \\ds.exec()) and that library code calls directly is
-      not refused yet (<a href="https://github.com/qoretechnologies/qore/issues/9172">issue 9172</a>)
+      that such code creates to a method of a connection (\c \\ds.exec(), \c \\stmt.prepare()) is the code's own
+      call also when library code calls it, as a @ref Mapper::Mapper "Mapper" \c "code" field or the
+      \c sql_callback option of SqlUtil do: the core refuses the SQL text that it runs (to run the SQL that the
+      library writes for such code, use the methods of the library that run it themselves)
 
     A trusted module of its own that runs SQL for code that a sandbox governs follows the same rules: a method that
     takes SQL text from its caller and runs it calls @ref SqlUtil::sqlutil_check_caller_sql_text()
