@@ -1,0 +1,587 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SqlUtilTableErrorsInvalidEncodingTest
+
+#! a datasource of PostgreSQL that is never connected
+class TableErrorsDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return 160000; }
+    *string getHostName() {}
+    string getDriverName() { return "pgsql"; }
+    auto select(string sql, ...) {}
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! a SQLite table whose bulk update closure binds arrays, as on the drivers that bind arrays
+class ArrayBindTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+
+    bool hasArrayBind() {
+        return True;
+    }
+}
+
+#! a table that requires a unique orderby with offset and limit, as the base class does
+class UniqueOrderByTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+
+    bool requireUniqueOrderByWithOffsetLimit() {
+        return True;
+    }
+}
+
+#! The errors of the methods of a table for a string that is not valid in its encoding (qore#9006)
+/** The strings were written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; a name that a method looks up in a hash raised
+    ENCODING-CONVERSION-ERROR in UTF-16 there.  A UTF-16 string cannot be a key of a hash, so a name given as a key is
+    checked in UTF-8 only.  Each case also checks the message of a valid string ("zz"), which is written with "%y" as
+    before; "<...>" in an expected message stands for a list that the module writes (ex: the known operators)
+*/
+class SqlUtilTableErrorsInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+        const HashValue = "a hash that holds a string that is not valid in its encoding";
+        const ListValue = "a list that holds a string that is not valid in its encoding";
+
+        #! the valid string of each case
+        const Valid = "zz";
+
+        #! values that are not strings, given where a site takes any value
+        const NonStrings = (1, 1.5, True, 2026-01-01T00:00:00Z, <01>, {"a": 1}, (1, 2));
+
+        #! the description of a table without the database: its objects have known names
+        const Description = {
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "name": {"qore_type": "string", "size": 20},
+            },
+            "primary_key": {"name": "pk_dt", "columns": "id"},
+            "indexes": {"ix_dt": {"columns": "name"}},
+            "unique_constraints": {"uk_dt": {"columns": "name"}},
+            "foreign_constraints": {"fk_dt": {"columns": "id", "table": "t", "target_columns": "id"}},
+            "triggers": {"tr_dt": "create trigger tr_dt after insert on dt begin select 1; end"},
+        };
+    }
+
+    private {
+        *Datasource ds;
+        #! the table "t" with the columns "id", "name" and "d", and "u", whose "tid" references "t"
+        *SqlUtil::AbstractTable t;
+        *SqlUtil::AbstractTable u;
+    }
+
+    constructor() : QUnit::Test("SqlUtilTableErrorsInvalidEncoding", "1.0") {
+        addTestCase("the names of indexes, constraints and triggers", \objectNames());
+        addTestCase("inserts and updates", \insertsAndUpdates());
+        addTestCase("upserts", \upserts());
+        addTestCase("select options and joins", \selects());
+        addTestCase("expressions and column operators", \operators());
+        addTestCase("where operators", \whereOperators());
+        addTestCase("values and columns", \values());
+        addTestCase("default values", \defaultValues());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        ds = new Datasource("sqlite3:x@:memory:");
+        ds.exec("create table t (id integer not null primary key, name varchar(20), d date)");
+        ds.exec("create table u (id integer not null primary key, tid integer references t (id))");
+        ds.commit();
+        t = new Table(ds, "t").getTable();
+        u = new Table(ds, "u").getTable();
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    objectNames() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        string d = mk().getDesc();
+        check("INDEX-ERROR", "renameIndex()", sub (string s) { mk().renameIndex(s, "x"); },
+            string sub (string v) { return d + ": has no index " + v + "; valid index: [\"ix_dt\"]"; }, Name);
+        check("INDEX-ERROR", "dropIndex()", sub (string s) { mk().dropIndex(s); },
+            string sub (string v) { return d + ": has no index " + v + "; valid indexes: [\"ix_dt\"]"; }, Name);
+        check("INDEX-ERROR", "getDropIndexSql()", sub (string s) { mk().getDropIndexSql(s); },
+            string sub (string v) { return d + ": has no index " + v + "; valid indexes: [\"ix_dt\"]"; }, Name);
+        check("FOREIGN-CONSTRAINT-ERROR", "dropForeignConstraint()", sub (string s) {
+                mk().dropForeignConstraint(s);
+            }, string sub (string v) { return d + ": has no foreign constraint " + v + "; valid foreign constraints: "
+                "[\"fk_dt\"]"; }, Name);
+        check("FOREIGN-CONSTRAINT-ERROR", "removeForeignConstraint()", sub (string s) {
+                mk().removeForeignConstraint(s);
+            }, string sub (string v) { return d + ": has no foreign constraint " + v + "; valid foreign constraints: "
+                "[\"fk_dt\"]"; }, Name);
+        check("CONSTRAINT-ERROR", "renameConstraint()", sub (string s) {
+                list<auto> l;
+                mk().renameConstraint(s, "x", \l);
+            }, string sub (string v) { return d + ": has no constraint " + v + "; valid constraints: <...>"; },
+            Name);
+        check("CONSTRAINT-ERROR", "dropConstraint()", sub (string s) { mk().dropConstraint(s); },
+            string sub (string v) { return d + ": has no constraint " + v + "; valid constraints: <...>"; }, Name);
+        check("CONSTRAINT-ERROR", "getDropConstraintSql()", sub (string s) { mk().getDropConstraintSql(s); },
+            string sub (string v) { return d + ": has no constraint " + v + "; valid constraints: <...>"; }, Name);
+        check("TRIGGER-ERROR", "dropTrigger()", sub (string s) { mk().dropTrigger(s); },
+            string sub (string v) { return d + ": has no trigger " + v + "; valid triggers: [\"tr_dt\"]"; }, Name);
+        check("TRIGGER-ERROR", "getDropTriggerSql()", sub (string s) { mk().getDropTriggerSql(s); },
+            string sub (string v) { return d + ": has no trigger " + v + "; valid triggers: [\"tr_dt\"]"; }, Name);
+    }
+
+    insertsAndUpdates() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        string d = tt.getDesc();
+        # the operator of a single row (a UTF-16 one raised ENCODING-CONVERSION-ERROR in the lookup)
+        check("INSERT-OPERATOR-ERROR", "insert operator", sub (string s) { tt.insert({"id": {"_iop": s}}); },
+            string sub (string v) { return d + ": unknown insert operator " + v + ": expecting one of: <...>"; },
+            Name);
+        check("COLUMN-ERROR", "insert-select column", sub (string s) {
+                tt.getInsertFromSelectSql(((s,),), u);
+            }, string sub (string v) { return d + ": insert-select target column " + v + " has type \"list\"; "
+                "expected string"; }, ListValue, auto sub (string s) { return (s,); });
+        # the keys of a row given to a bulk update closure that binds arrays
+        ArrayBindTable abt(ds, "t");
+        code bulk_update = abt.getBulkUpdateClosure({"name": "a"}, {"id": 1});
+        string abd = abt.getDesc();
+        check("UPDATE-ERROR", "bulk update closure keys", sub (string s) { bulk_update({s: "a"}, {"id": 1}); },
+            string sub (string v) { return abd + ": the set columns passed to the bulk update closure (" + v + ") do "
+                "not match the columns of the example row passed to AbstractTable::getBulkUpdateClosure() "
+                "([\"name\"])"; }, "[" + Name + "]", auto sub (string s) { return (s,); }, True);
+        # update operators
+        check("UPDATE-ERROR", "column operator in an update", sub (string s) {
+                tt.getUpdateSql({"name": {"cop": s}});
+            }, string sub (string v) { return d + ": column \"name\": column operators (" + v + " given) are not "
+                "supported in the set clause of an update; use an update operator (see the uop_*() functions, ex: "
+                "uop_plus(5) for <col> = <col> + 5), a field reference or an expression instead"; }, Value);
+        check("UPDATE-ERROR", "where operator in an update", sub (string s) {
+                tt.getUpdateSql({"name": <OperatorInfo>{"op": s}});
+            }, string sub (string v) { return d + ": column \"name\": where operators (" + v + " given) are not "
+                "supported in the set clause of an update; use an update operator (see the uop_*() functions)"; },
+            Value);
+        check("UPDATE-ERROR", "update operator", sub (string s) {
+                tt.getUpdateSql({"name": <UpdateOperatorInfo>{"uop": s}});
+            }, string sub (string v) { return d + ": unknown update operator " + v + " in "
+                + (v == "\"zz\"" ? "{uop: \"zz\"}" : HashValue)
+                + ": expecting one of: <...>"; }, Name);
+        check("COLUMN-ERROR", "update operator column", sub (string s) {
+                tt.getUpdateSql({"name": <UpdateOperatorInfo>{"uop": "coalesce", "arg": ("name", (s,))}});
+            }, string sub (string v) { return d + ": expecting a string column designator or a update operator "
+                "hash; got " + v + " in position 1/2 instead"; }, ListValue, auto sub (string s) { return (s,); });
+    }
+
+    upserts() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        string d = tt.getDesc();
+        # the "keys" value of the row (written as before)
+        code upsert = tt.getUpsertClosureWithValidation({"id": 1, "name": "a"});
+        check("UPSERT-ERROR", "row of a validating upsert closure", sub (string s) { upsert({"id": 1, "keys": s}); },
+            string sub (string v) { return d + ": the keys in the row passed to the upsert closure (" + v + ") do "
+                "not match the keys passed to AbstractTable::getUpsertClosureWithValidation() ([\"id\", "
+                "\"name\"])"; }, Value);
+        # the rows of "delete_others"
+        check("UPSERT-ERROR", "delete_others list length", sub (string s) {
+                upsertDeleteOthers({"name": ("a", s), "id": (1, 2, 3)});
+            }, string sub (string v) { return d + ": the 'delete_others' option needs a value of each column of the "
+                "primary key ([\"id\"]) for each row of a row of list values; the list of column \"id\" has 3 "
+                "elements, the first value 2, in: " + v; }, HashValue,
+            auto sub (string s) { return {"name": ("a", s), "id": (1, 2, 3)}; });
+        check("UPSERT-ERROR", "delete_others key without a value", sub (string s) { upsertDeleteOthers({"name": s}); },
+            string sub (string v) { return d + ": the 'delete_others' option needs a value of each column of the "
+                "primary key ([\"id\"]) in each input row; column \"id\" has no value in: " + v; }, HashValue,
+            auto sub (string s) { return {"name": s}; });
+        check("UPSERT-ERROR", "delete_others key operator", sub (string s) {
+                upsertDeleteOthers({"id": {"x": 1}, "name": s});
+            }, string sub (string v) { return d + ": the 'delete_others' option needs a plain value of each column "
+                "of the primary key ([\"id\"]) in each input row; the value of column \"id\" is an operator, a list "
+                "or an object in: " + v; }, HashValue, auto sub (string s) { return {"id": {"x": 1}, "name": s}; });
+    }
+
+    selects() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        AbstractTable ut = u;
+        string d = tt.getDesc();
+        # an orderby string in UTF-16 raises the select option's error first
+        check("SELECT-ERROR", "offset without limit", sub (string s) {
+                tt.getSelectSql({"offset": 1, "orderby": s});
+            }, string sub (string v) { return d + ": select 'offset' supplied (1) without limit (" + v + ")"; },
+            HashValue, auto sub (string s) { return {"offset": 1, "orderby": (s,)}; }, True);
+        # the alias of the main table and of the joins are keys of a hash
+        check("SELECT-ERROR", "main table alias", sub (string s) {
+                tt.getSelectSql({"alias": s, "join": join_inner(ut, s)});
+            }, string sub (string v) { return "alias " + v + " provided for the main table is also "
+                "used in a join clause; known aliases in joins: " + (v == "\"zz\"" ? "{zz: \"u\"}" : HashValue); },
+            Name, NOTHING, True);
+        check("SELECT-ERROR", "main table alias: the joins", sub (string s) {
+                tt.getSelectSql({"alias": "a", "join": join_inner(ut, "a") + join_inner(tt, s)});
+            }, string sub (string v) { return "alias \"a\" provided for the main table is also used in "
+                "a join clause; known aliases in joins: " + (v == "\"zz\"" ? "{a: \"u\", zz: \"t\"}" : HashValue); },
+            HashValue, NOTHING, True);
+        check("SELECT-ERROR", "column list element", sub (string s) { tt.getSelectSql({"columns": ((s,),)}); },
+            string sub (string v) { return d + ": don't know how to parse argument type \"list\" (value: " + v
+                + ") in column list, expecting \"string\" or \"hash\""; }, ListValue,
+            auto sub (string s) { return (s,); });
+        # the table or alias that a join joins with (a UTF-16 one raised ENCODING-CONVERSION-ERROR in the lookup)
+        check("SELECT-ERROR", "join table alias", sub (string s) {
+                tt.getSelectSql({"join": join_inner(s, ut, "u")});
+            }, string sub (string v) { return d + ": can't join with unknown table/alias " + v + "; known "
+                "tables/aliases: [\"t\", \"u\"]"; }, Name);
+        check("SELECT-ERROR", "join table alias: the aliases", sub (string s) {
+                tt.getSelectSql({"join": join_inner("x", ut, "a") + join_inner(tt, s)});
+            }, string sub (string v) { return d + ": can't join with unknown table/alias \"x\"; known "
+                "tables/aliases: [\"t\", \"a\", " + v + "]"; }, Name, NOTHING, True);
+        # the columns of a join (a UTF-16 column of the joined table raised ENCODING-CONVERSION-ERROR in the lookup)
+        check("SELECT-ERROR", "join column of the table", sub (string s) {
+                tt.getSelectSql({"join": join_inner(ut, "u", {s: "id"})});
+            }, string sub (string v) { return d + ": cannot join on unknown column \"t\"." + v + "; known columns: "
+                "[\"id\", \"name\", \"d\"]"; }, Name, NOTHING, True);
+        check("SELECT-ERROR", "join column of the joined table", sub (string s) {
+                tt.getSelectSql({"join": join_inner(ut, "u", {"id": s})});
+            }, string sub (string v) { return d + ": cannot join on unknown column \"u\"." + v + "; known columns: "
+                "[\"id\", \"tid\"]"; }, Name);
+        check("COLUMN-ERROR", "unknown alias of a column", sub (string s) {
+                tt.getSelectSql({"columns": ("q.name",), "join": join_inner(ut, s)});
+            }, string sub (string v) { return d + ": query references unknown alias \"q\" in \"q.name\"; known "
+                "aliases in this query: [" + v + "]"; }, Name, NOTHING, True);
+        # having
+        check("SELECT-ERROR", "having column", sub (string s) {
+                tt.getSelectSql({"groupby": "name", "having": {s: 1}});
+            }, string sub (string v) { return d + ": expecting a list<auto> argument to the \"having\" condition for "
+                "column " + v + "; got type \"integer\" instead (value: 1)"; }, Name, NOTHING, True);
+        check("SELECT-ERROR", "having value", sub (string s) {
+                tt.getSelectSql({"groupby": "name", "having": {"name": s}});
+            }, string sub (string v) { return d + ": expecting a list<auto> argument to the \"having\" condition for "
+                "column \"name\"; got type \"string\" instead (value: " + v + ")"; }, Value);
+        check("SELECT-ERROR", "having operator column", sub (string s) {
+                tt.getSelectSql({"groupby": "name", "having": {s: (1,)}});
+            }, string sub (string v) { return d + ": expecting a string argument to the \"having\" condition in the "
+                "first position giving the column operator code for column " + v + "; got type \"integer\" instead "
+                "(value: 1)"; }, Name, NOTHING, True);
+        check("SELECT-ERROR", "having operator", sub (string s) {
+                tt.getSelectSql({"groupby": "name", "having": {"name": ((s,),)}});
+            }, string sub (string v) { return d + ": expecting a string argument to the \"having\" condition in the "
+                "first position giving the column operator code for column \"name\"; got type \"list\" instead "
+                "(value: " + v + ")"; }, ListValue, auto sub (string s) { return (s,); });
+        check("ORDERBY-ERROR", "orderby hash keys", sub (string s) { tt.getSelectSql({"orderby": ({s: 1},)}); },
+            string sub (string v) { return d + ": orderby hash missing required \"column\" key; got keys: [" + v
+                + "]"; }, Name, NOTHING, True);
+        # the orderby of a table that requires a unique orderby with offset and limit (a column operator keeps its
+        # values)
+        AbstractTable uot = new UniqueOrderByTable(ds, "t");
+        check("SELECT-ERROR", "orderby with offset and limit", sub (string s) {
+                uot.getSelectSql({"orderby": ({"column": cop_value(s)},), "offset": 1, "limit": 1});
+            }, string sub (string v) { return d + ": 'orderby " + v + "' with 'offset 1', 'limit 1' does not match "
+                "any unique constraint; pass 'orderby_no_unique: True' in the select options to accept potentially "
+                "non-deterministic pagination"; }, ListValue,
+            auto sub (string s) { return (cop_value(s),); });
+        # the keys of a column hash without "cop"
+        check("SELECT-ERROR", "column hash keys", sub (string s) { tt.getSelectSql({"columns": ({s: 1},)}); },
+            string sub (string v) { return d + ": missing column operator in \"columns\" hash element 1/1; the "
+                "\"columns\" select option must be assigned to a list of strings giving the column names or a list "
+                "of column operator hashes as returned from column operator functions; this element is missing hash "
+                "key \"cop\" giving the column operator; keys provided: [" + v + "]"; }, Name, NOTHING, True);
+        # the where clause of an update or a delete has no aliases
+        foreach string alias in ("q", Valid) {
+            string col = alias + ".name";
+            string msg = d + ": query references unknown alias " + sprintf("%y", alias) + " in " + sprintf("%y", col)
+                + "; known aliases in this query: null";
+            hash<ExceptionInfo> ex = getError(sub () { tt.getUpdateSql({"name": "x"}, {col: 1}); });
+            assertEq("COLUMN-ERROR", ex.err, "update where alias " + alias);
+            assertEq(msg, ex.desc, "update where alias " + alias);
+            ex = getError(sub () { tt.del({col: 1}); });
+            assertEq("COLUMN-ERROR", ex.err, "delete where alias " + alias);
+            assertEq(msg, ex.desc, "delete where alias " + alias);
+        }
+        check("SELECT-ERROR", "lock_wait", sub (string s) {
+                tt.getSelectSql({"forupdate": True, "lock_wait": s});
+            }, string sub (string v) { return d + ": invalid \"lock_wait\" select option " + v + "; expecting "
+                "\"nowait\", \"skip_locked\" or a number of seconds to wait for a lock (an integer greater than or "
+                "equal to 0)"; }, Value);
+    }
+
+    operators() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        string d = tt.getDesc();
+        # expressions (a UTF-16 expression raised ENCODING-CONVERSION-ERROR in the lookup)
+        check("EXPRESSION-ERROR", "expression without exp", sub (string s) {
+                tt.getSelectSql({"where": <DataProviderExpression>{"exp": "=", "args": (
+                    <DataProviderFieldReference>{"field": "name"},
+                    <DataProviderExpression>{"exp": "", "args": (s,)})}});
+            }, string sub (string v) { return "expression " + v + " is invalid; missing the \"exp\" key"; },
+            HashValue, auto sub (string s) { return <DataProviderExpression>{"exp": "", "args": (s,)}; });
+        check("EXPRESSION-ERROR", "unknown expression", sub (string s) {
+                tt.getSelectSql({"columns": (<DataProviderExpression>{"exp": s, "args": ()},)});
+            }, string sub (string v) { return "expression " + v + " does not have an implementation in module "
+                "\"Sqlite3Table\"; known expressions: <...>"; }, Name);
+        check("SQLUTIL-EXPRESSION-ERROR", "unknown where expression", sub (string s) {
+                tt.getSelectSql({"where": <DataProviderExpression>{"exp": s, "args": ()}});
+            }, string sub (string v) { return "expression references unknown expression " + v + "; supported "
+                "expressions: <...>"; }, Name);
+        # column operators (a UTF-16 operator raised ENCODING-CONVERSION-ERROR in the lookup)
+        check("SELECT-ERROR", "column operator column", sub (string s) {
+                tt.getSelectSql({"columns": (cop_upper(cop_value(1)) + {"column": (s,)},)});
+            }, string sub (string v) { return "<...>" + d + ": column operator hash " + v + " has an invalid "
+                "\"column\" key; expecting a string column specification or a column operator description hash"; },
+            ListValue, auto sub (string s) { return (s,); });
+        check("SELECT-ERROR", "column operator code", sub (string s) {
+                tt.getSelectSql({"columns": ({"cop": (s,)},)});
+            }, string sub (string v) { return "<...>" + d + ": invalid column operator code " + v + "; use column "
+                "operator functions to create valid column specifications with supported column operators"; },
+            ListValue, auto sub (string s) { return (s,); });
+        check("SELECT-ERROR", "unknown column operator", sub (string s) {
+                tt.getSelectSql({"columns": ({"cop": s},)});
+            }, string sub (string v) { return "<...>" + d + ": unknown column operator " + v + ": expecting one of: "
+                "<...>"; }, Name);
+        check("SELECT-ERROR", "column operator argument", sub (string s) {
+                tt.getSelectSql({"columns": (cop_minus("id", "id") + {"arg": (s,)},)});
+            }, string sub (string v) { return "<...>" + d + ": expecting a string column designation for column "
+                "operator \"minus\"; got type \"list\" instead (value: " + v + ")"; }, ListValue,
+            auto sub (string s) { return (s,); });
+        check("COLUMN-ERROR", "column operator arguments", sub (string s) {
+                tt.getSelectSql({"columns": (cop_coalesce("name", "name") + {"arg": {"args": ((s,),)}},)});
+            }, string sub (string v) { return "<...>" + d + ": expecting a string column designator or a column "
+                "operator hash; got " + v + " in position 0/1 instead"; }, ListValue,
+            auto sub (string s) { return (s,); });
+    }
+
+    whereOperators() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        string d = tt.getDesc();
+        check("WHERE-ERROR", "where operator without op", sub (string s) {
+                tt.getSelectSql({"where": {"name": {"x": s}}});
+            }, string sub (string v) { return d + ": argument to key \"name\" is a hash without an \"op\" key: "
+                + v; }, HashValue, auto sub (string s) { return {"x": s}; });
+        # a UTF-16 operator raised ENCODING-CONVERSION-ERROR in the lookup
+        check("WHERE-ERROR", "unknown where operator", sub (string s) {
+                tt.getSelectSql({"where": {"name": {"op": s, "arg": 1}}});
+            }, string sub (string v) { return d + ": operator hash for key \"name\" has unknown "
+                "operator " + v + ": expecting one of: <...> (operator hash: "
+                + (v == "\"zz\"" ? "{op: \"zz\", arg: 1}" : HashValue) + ")"; }, Name);
+        # an operator that is not a string is written with "%y", as before
+        checkNonStrings("WHERE-ERROR", "unknown where operator", sub (auto v) {
+                tt.getSelectSql({"where": {"name": {"op": v, "arg": 1}}});
+            }, string sub (auto v) { return d + ": operator hash for key \"name\" has unknown operator "
+                + sprintf("%y", v) + ": expecting one of: <...> (operator hash: " + sprintf("%y", {"op": v, "arg": 1})
+                + ")"; });
+        check("WHERE-ERROR", "argument of a column operator", sub (string s) {
+                tt.getSelectSql({"where": {"d": op_trunc_date("D", op_eq(now())) + {"arg": s}}});
+            }, string sub (string v) { return d + ": operator hash for key \"d\" expects a hash with \"cop_arg\" and "
+                "\"arg\" keys as its argument; got " + v + " instead"; }, Value);
+    }
+
+    values() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        string d = tt.getDesc();
+        check("VALUE-ERROR", "SQL value", sub (string s) { tt.getSqlValue((s,)); },
+            string sub (string v) { return d + ": class Sqlite3Table cannot convert type \"list\" to "
+                "an SQL string (value: " + v + ")"; }, ListValue, auto sub (string s) { return (s,); });
+        # the column of getColumnDataField() and getColumnDataType(): a valid unknown column raises the KEY-ERROR of
+        # the columns, a column that is not valid in its encoding the documented COLUMN-ERROR (a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup)
+        foreach string str in (invalidStrings()) {
+            checkError("COLUMN-ERROR", "getColumnDataField() " + str.encoding(), \tt.getColumnDataField(), str,
+                "column " + Name + " is unknown; valid columns: [\"id\", \"name\", \"d\"]");
+            checkError("COLUMN-ERROR", "getColumnDataType() " + str.encoding(), \tt.getColumnDataType(), str,
+                "column " + Name + " is unknown; valid columns: [\"id\", \"name\", \"d\"]");
+        }
+        checkError("KEY-ERROR", "getColumnDataField() valid", \tt.getColumnDataField(), Valid,
+            "cannot access unknown column \"zz\"; expecting one of: [\"id\", \"name\", \"d\"]");
+        checkError("KEY-ERROR", "getColumnDataType() valid", \tt.getColumnDataType(), Valid,
+            "cannot access unknown column \"zz\"; expecting one of: [\"id\", \"name\", \"d\"]");
+    }
+
+    #! the default values of the columns of a description (checked without a database)
+    defaultValues() {
+        string d = new PgsqlTable(new TableErrorsDatasource(), "x").getDesc();
+        foreach hash<auto> i in ({"integer": "integer", "float": "float", "number": "number", "bool": "bool",
+                "date": "date"}.pairIterator()) {
+            string type = i.key;
+            # the integer column's error gives the name of the table instead of its description
+            string prefix = type == "integer" ? "x" : d;
+            check("COLUMN-ERROR", "default value of a " + type + " column", sub (string s) {
+                    PgsqlTable x(new TableErrorsDatasource(), "x");
+                    x.setupTable({"columns": {"c": {"qore_type": type, "default_value": s}}});
+                }, string sub (string v) { return prefix + " column \"c\": default_value " + (type == "date"
+                    ? "value for " : "") + "has type \"string\", expecting \"" + type + "\" (value: " + v + ")"; },
+                Value);
+        }
+        check("COLUMN-ERROR", "default value of a string column", sub (string s) {
+                PgsqlTable x(new TableErrorsDatasource(), "x");
+                x.setupTable({"columns": {"c": {"qore_type": "string", "size": 2, "default_value": (s,)}}});
+            }, string sub (string v) { return d + " column \"c\": default_value has type \"list\", expecting "
+                "\"string\" (value: " + v + ")"; }, ListValue, auto sub (string s) { return (s,); });
+    }
+
+    #! upserts a row with the "delete_others" option
+    private upsertDeleteOthers(hash<auto> row) {
+        t.upsertFromIterator(new ListIterator((row,)), AbstractTable::UpsertAuto, {"delete_others": True});
+    }
+
+    #! returns a table of the description without the database
+    private Sqlite3Table mk() {
+        Sqlite3Table dt(ds, "dt");
+        dt.setupTable(Description);
+        return dt;
+    }
+
+    #! checks the error of each invalid string, and of a valid one
+    /** @param err the error code
+        @param label the label of the check
+        @param run the code that raises the error for the string that it is given
+        @param msg returns the expected message for the text of the string in it (\c "\"zz\"" for the valid string)
+        @param text the text of an invalid string in the message
+        @param value returns the value written in the message for the string, if not the string itself
+        @param utf8_only the string is a key of a hash, so it cannot be a UTF-16 string that is not valid
+    */
+    private check(string err, string label, code run, code msg, string text, *code value, *bool utf8_only) {
+        foreach string str in (invalidStrings()) {
+            if (utf8_only && str.encoding() != "UTF-8") {
+                continue;
+            }
+            checkError(err, label + " " + str.encoding(), run, str, msg(text));
+        }
+        # a valid string is written with "%y", as before
+        checkError(err, label + " valid", run, Valid, msg(sprintf("%y", value ? value(Valid) : Valid)));
+    }
+
+    #! checks the error of each value that is not a string, written with "%y" as before (labels end in "valid")
+    private checkNonStrings(string err, string label, code run, code msg) {
+        foreach auto v in (NonStrings) {
+            checkError(err, label + " " + v.type() + " valid", run, v, msg(v));
+        }
+    }
+
+    #! returns the exception that the code raises
+    private hash<ExceptionInfo> getError(code run) {
+        try {
+            run();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no error";
+    }
+
+    #! checks the error of the code for the value; "<...>" in the expected message stands for any text
+    private checkError(string err, string label, code run, auto str, string expected) {
+        *hash<ExceptionInfo> ex;
+        try {
+            run(str);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertEq(expected, matchText(expected, ex.desc), label);
+        }
+    }
+
+    #! returns the expected message if the message matches it, with "<...>" standing for any text, else the message
+    private string matchText(string expected, string desc) {
+        # a terminator keeps a "<...>" at the end of the expected message in the parts
+        expected += "|";
+        desc += "|";
+        list<string> parts = expected.split("<...>");
+        if (parts.size() == 1) {
+            return desc.substr(0, -1);
+        }
+        int pos = 0;
+        foreach string part in (parts) {
+            if ($# == 0) {
+                if (desc.substr(0, part.size()) != part) {
+                    return desc.substr(0, -1);
+                }
+                pos = part.size();
+                continue;
+            }
+            if ($# == parts.size() - 1) {
+                if (desc.size() - part.size() < pos || desc.substr(desc.size() - part.size()) != part) {
+                    return desc.substr(0, -1);
+                }
+                continue;
+            }
+            int i = desc.find(part, pos);
+            if (i < 0) {
+                return desc.substr(0, -1);
+            }
+            pos = i + part.size();
+        }
+        return expected.substr(0, -1);
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

@@ -320,6 +320,10 @@ module SqlUtil {
       a partition key column, partition column, list partition value or new partition name in UTF-16 no longer raises
       \c ENCODING-CONVERSION-ERROR, but the error of the description or of the partition
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of a table's methods describe a name, an operator, an option or a value that is not valid in its
+      encoding instead of giving its invalid bytes, and such a name, operator or expression in UTF-16 raises the
+      method's error instead of \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another

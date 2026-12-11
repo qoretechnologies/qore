@@ -3174,8 +3174,11 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
 
         code rename;
 
-        if (!indexes || !indexes.hasKey(old_name))
-            throw "INDEX-ERROR", sprintf("%s: has no index %y; valid index: %y", getDesc(), old_name, indexes.keys());
+        # a name that is not valid in its encoding is the name of no index: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (!indexes || DataProvider::AbstractDataProvider::isEncodingInvalid(old_name) || !indexes.hasKey(old_name))
+            throw "INDEX-ERROR", sprintf("%s: has no index %s; valid index: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(old_name), indexes.keys());
 
         ix = indexes{old_name};
         rename = sub () { indexes.renameKey(old_name, new_name); };
@@ -3218,8 +3221,11 @@ table.dropIndex("uk_mytable_name");
         l.lock();
         on_exit l.unlock();
         getIndexesUnlocked();
-        if (!indexes.hasKey(iname))
-            throw "INDEX-ERROR", sprintf("%s: has no index %y; valid indexes: %y", getDesc(), iname, indexes.keys());
+        # a name that is not valid in its encoding is the name of no index: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !indexes.hasKey(iname))
+            throw "INDEX-ERROR", sprintf("%s: has no index %s; valid indexes: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(iname), indexes.keys());
 
         # drop index from table if the table already exists in the DB
         execSql(sql = indexes{iname}.getDropSql(getSqlName()));
@@ -3255,8 +3261,11 @@ string sql = table.getDropIndexSql("uk_mytable_name");
         on_exit l.unlock();
 
         getIndexesUnlocked();
-        if (!indexes.hasKey(iname))
-            throw "INDEX-ERROR", sprintf("%s: has no index %y; valid indexes: %y", getDesc(), iname, indexes.keys());
+        # a name that is not valid in its encoding is the name of no index: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !indexes.hasKey(iname))
+            throw "INDEX-ERROR", sprintf("%s: has no index %s; valid indexes: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(iname), indexes.keys());
 
         on_success if (opt.sql_callback_executed)
             indexes.take(iname);
@@ -3510,8 +3519,11 @@ table.dropForeignConstraint("uk_mytable_name");
         l.lock();
         on_exit l.unlock();
         getForeignConstraintsUnlocked();
-        if (!foreignConstraints.hasKey(cname))
-            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %y; valid foreign constraints: %y", getDesc(), cname, foreignConstraints.keys());
+        # a name that is not valid in its encoding is the name of no foreign constraint: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname) || !foreignConstraints.hasKey(cname))
+            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %s; valid foreign constraints: "
+                "%y", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname), foreignConstraints.keys());
 
         # drop foreign constraint from table if the table already exists in the DB
         execSql(sql = foreignConstraints{cname}.getDropSql(getSqlName()));
@@ -3540,8 +3552,11 @@ table.removeForeignConstraint("uk_mytable_name");
         l.lock();
         on_exit l.unlock();
         getForeignConstraintsUnlocked();
-        if (!foreignConstraints.hasKey(cname))
-            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %y; valid foreign constraints: %y", getDesc(), cname, foreignConstraints.keys());
+        # a name that is not valid in its encoding is the name of no foreign constraint: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname) || !foreignConstraints.hasKey(cname))
+            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %s; valid foreign constraints: "
+                "%y", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname), foreignConstraints.keys());
 
         # remove from foreign constraint structure and return removed foreign constraint
         return foreignConstraints.take(cname);
@@ -3668,7 +3683,10 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
 
         code rename;
 
-        if (constraints && constraints.hasKey(old_name)) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(old_name)) {
+            # a name that is not valid in its encoding is the name of no constraint: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        } else if (constraints && constraints.hasKey(old_name)) {
             c = constraints{old_name};
             rename = sub () { constraints.renameKey(old_name, new_name); };
         } else {
@@ -3696,7 +3714,8 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
                 cl += primaryKey.getName();
             if (foreignConstraints)
                 cl += foreignConstraints.keys();
-            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %y; valid constraints: %y", getDesc(), old_name, cl);
+            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %s; valid constraints: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(old_name), cl);
         }
 
         # rename foreign constraint in table if the table already exists in the DB; a constraint that the database
@@ -3800,7 +3819,10 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
 
         AbstractConstraint c;
 
-        if (constraints && constraints.hasKey(cname)) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname)) {
+            # a name that is not valid in its encoding is the name of no constraint: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        } else if (constraints && constraints.hasKey(cname)) {
             c = constraints{cname};
             rmv = sub () {
                 constraints.take(cname);
@@ -3837,7 +3859,8 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
                 cl += primaryKey.getName();
             if (foreignConstraints)
                 cl += foreignConstraints.keys();
-            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %y; valid constraints: %y", getDesc(), cname, cl);
+            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %s; valid constraints: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(cname), cl);
         }
 
         return c;
@@ -4005,8 +4028,11 @@ table.dropTrigger("trig_mytable");
         l.lock();
         on_exit l.unlock();
         getTriggersUnlocked();
-        if (!triggers.hasKey(tname))
-            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %y; valid triggers: %y", getDesc(), tname, triggers.keys());
+        # a name that is not valid in its encoding is the name of no trigger: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(tname) || !triggers.hasKey(tname))
+            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %s; valid triggers: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(tname), triggers.keys());
 
         # drop trigger from table if the table already exists in the DB
         softlist<string> statements = triggers{tname}.getDropSql(getSqlName());
@@ -4045,8 +4071,11 @@ string sql = table.getDropTriggerSql("trig_mytable");
         on_exit l.unlock();
 
         getTriggersUnlocked();
-        if (!triggers.hasKey(tname))
-            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %y; valid triggers: %y", getDesc(), tname, triggers.keys());
+        # a name that is not valid in its encoding is the name of no trigger: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(tname) || !triggers.hasKey(tname))
+            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %s; valid triggers: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(tname), triggers.keys());
 
         # remove from trigger structure if sql is executed
         on_success if (opt.sql_callback_executed)
@@ -4608,9 +4637,12 @@ table.insert(row);
                 string iop = v."_iop";
                 if (!exists im)
                     im = getInsertOperatorMap();
-                *hash cmd = im{iop};
+                # an operator that is not valid in its encoding is no operator: a UTF-16 one raised
+                # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                *hash cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(iop) ? NOTHING : im{iop};
                 if (!cmd)
-                    throw "INSERT-OPERATOR-ERROR", sprintf("%s: unknown insert operator %y: expecting one of: %y", getDesc(), iop, im.keys());
+                    throw "INSERT-OPERATOR-ERROR", sprintf("%s: unknown insert operator %s: expecting one of: %y",
+                        getDesc(), DataProvider::AbstractDataProvider::getErrorName(iop), im.keys());
                 v = v.arg;
                 if (cmd.arg) {
                     string at = v.type();
@@ -4905,8 +4937,8 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
         hash<string, bool> seen;
         foreach auto column in (cols) {
             if (column.typeCode() != NT_STRING) {
-                throw "COLUMN-ERROR", sprintf("%s: insert-select target column %y has type %y; expected string",
-                    getDesc(), column, column.type());
+                throw "COLUMN-ERROR", sprintf("%s: insert-select target column %s has type %y; expected string",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorValue(column), column.type());
             }
             # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string, and is
             # described without its bytes (qore#9006)
@@ -5481,9 +5513,9 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
                 return;
             }
         }
-        throw "UPDATE-ERROR", sprintf("%s: the %s columns passed to the bulk update closure (%y) do not match the "
+        throw "UPDATE-ERROR", sprintf("%s: the %s columns passed to the bulk update closure (%s) do not match the "
             "columns of the example row passed to AbstractTable::getBulkUpdateClosure() (%y)", getDesc(), desc,
-            keys data, expected);
+            DataProvider::AbstractDataProvider::getErrorNames(keys data), expected);
     }
 
     #! Returns a bulk update closure executing one statement per row
@@ -5541,9 +5573,9 @@ map upsert($1), row_list;
 
         return int sub (hash<auto> row) {
             if (!row.compareKeys(example_row)) {
-                throw "UPSERT-ERROR", sprintf("%s: the keys in the row passed to the upsert closure (%y) do not "
+                throw "UPSERT-ERROR", sprintf("%s: the keys in the row passed to the upsert closure (%s) do not "
                     "match the keys passed to AbstractTable::getUpsertClosureWithValidation() (%y)", getDesc(),
-                    row.keys, keys example_row);
+                    DataProvider::AbstractDataProvider::getErrorValue(row.keys), keys example_row);
             }
             return upsert(row);
         };
@@ -5761,8 +5793,8 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
             if (row{col}.typeCode() == NT_LIST && row{col}.size() != size) {
                 throw "UPSERT-ERROR", sprintf("%s: the 'delete_others' option needs a value of each column of the "
                     "primary key (%y) for each row of a row of list values; the list of column %y has %d element%s, "
-                    "the first value %d, in: %y", getDesc(), pkl, col, row{col}.size(),
-                    row{col}.size() == 1 ? "" : "s", size, row);
+                    "the first value %d, in: %s", getDesc(), pkl, col, row{col}.size(),
+                    row{col}.size() == 1 ? "" : "s", size, DataProvider::AbstractDataProvider::getErrorValue(row));
             }
         }
         list<hash<auto>> rv = ();
@@ -5788,14 +5820,15 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
                 case NT_NOTHING:
                 case NT_NULL:
                     throw "UPSERT-ERROR", sprintf("%s: the 'delete_others' option needs a value of each column "
-                        "of the primary key (%y) in each input row; column %y has no value in: %y", getDesc(),
-                        pkl, col, input_row ?? row);
+                        "of the primary key (%y) in each input row; column %y has no value in: %s", getDesc(),
+                        pkl, col, DataProvider::AbstractDataProvider::getErrorValue(input_row ?? row));
                 case NT_HASH:
                 case NT_LIST:
                 case NT_OBJECT:
                     throw "UPSERT-ERROR", sprintf("%s: the 'delete_others' option needs a plain value of each "
                         "column of the primary key (%y) in each input row; the value of column %y is an "
-                        "operator, a list or an object in: %y", getDesc(), pkl, col, input_row ?? row);
+                        "operator, a list or an object in: %s", getDesc(), pkl, col,
+                        DataProvider::AbstractDataProvider::getErrorValue(input_row ?? row));
             }
         }
     }
@@ -7011,8 +7044,9 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             if (!info.query_hash.limit) {
-                throw "SELECT-ERROR", sprintf("%s: select 'offset' supplied (%d) without limit (%y)", getDesc(),
-                    info.query_hash.offset, info.query_hash{"offset", "limit", "orderby"});
+                throw "SELECT-ERROR", sprintf("%s: select 'offset' supplied (%d) without limit (%s)", getDesc(),
+                    info.query_hash.offset,
+                    DataProvider::AbstractDataProvider::getErrorValue(info.query_hash{"offset", "limit", "orderby"}));
             }
         }
         # do not overwrite args; could be used in a subquery
@@ -7032,9 +7066,11 @@ string sql = table.getSelectSql(sh, \args);
         # issue #1909: add an alias for the main table if present
         if (info.query_hash.alias) {
             if (info.join_map{info.query_hash.alias}) {
-                throw "SELECT-ERROR", sprintf("alias %y provided for the main table is also used in a join clause; "
-                    "known aliases in joins: %y", info.query_hash.alias,
-                    (map {$1.key: $1.value.getName()}, info.join_map.pairIterator()));
+                throw "SELECT-ERROR", sprintf("alias %s provided for the main table is also used in a join clause; "
+                    "known aliases in joins: %s",
+                    DataProvider::AbstractDataProvider::getErrorName(info.query_hash.alias),
+                    DataProvider::AbstractDataProvider::getErrorValue(
+                        (map {$1.key: $1.value.getName()}, info.join_map.pairIterator())));
             }
             info.join_map{info.query_hash.alias} = self;
         }
@@ -7074,8 +7110,8 @@ string sql = table.getSelectSql(sh, \args);
                                     "%d/%d; the \"columns\" select option must be assigned to a list of strings giving "
                                     "the column names or a list of column operator hashes as returned from column "
                                     "operator functions; this element is missing hash key \"cop\" giving the column "
-                                    "operator; keys provided: %y", getDesc(), $# + 1, info.query_hash.columns.lsize(),
-                                    cv.keys());
+                                    "operator; keys provided: %s", getDesc(), $# + 1, info.query_hash.columns.lsize(),
+                                    DataProvider::AbstractDataProvider::getErrorNames(cv.keys()));
                             try {
                                 string expr;
                                 string val = doColumnOperatorIntern(\info, cv, \expr);
@@ -7099,8 +7135,9 @@ string sql = table.getSelectSql(sh, \args);
                     }
 
                     default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %y) in "
-                            "column list, expecting \"string\" or \"hash\"", getDesc(), cv.type(), cv);
+                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %s) in "
+                            "column list, expecting \"string\" or \"hash\"", getDesc(), cv.type(),
+                            DataProvider::AbstractDataProvider::getErrorValue(cv));
                 }
             }
             cstr = foldl $1 + ", " + $2, ce.iterator();
@@ -7138,9 +7175,12 @@ string sql = table.getSelectSql(sh, \args);
 
             AbstractTable jt;
             if (jh.ta) {
-                if (!info.join_map{jh.ta})
-                    throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %y; known tables/aliases: "
-                        "%y", getDesc(), jh.ta, (getName(),) + keys info.join_map);
+                # a table or alias that is not valid in its encoding is not known: a UTF-16 one raised
+                # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(jh.ta) || !info.join_map{jh.ta})
+                    throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %s; known tables/aliases: "
+                        "%s", getDesc(), DataProvider::AbstractDataProvider::getErrorName(jh.ta),
+                        DataProvider::AbstractDataProvider::getErrorNames((getName(),) + keys info.join_map));
                 jt = info.join_map{jh.ta};
             } else {
                 jt = self;
@@ -7179,8 +7219,9 @@ string sql = table.getSelectSql(sh, \args);
                     string key = i.getKey();
                     auto value = i.getValue();
                     if (!jt.columns.hasKey(key))
-                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%y; known columns: %y",
-                            getDesc(), jt.getMessageName(), key, jt.columns.keys());
+                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
+                            getDesc(), jt.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(key),
+                            jt.columns.keys());
                     # issue #738: a column operator applied to columns of the joined table
                     if (value.typeCode() == NT_HASH) {
                         jel += sprintf("%s.%s = %s", jtn, jt.getColumnSqlName(key),
@@ -7192,9 +7233,12 @@ string sql = table.getSelectSql(sh, \args);
                             "be a column name of %y or a column operator hash; got type %y instead", getDesc(),
                             jt.getMessageName(), key, t.getMessageName(), value.type());
                     }
-                    if (!t.describe().hasKey(value))
-                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%y; known columns: %y",
-                            getDesc(), t.getMessageName(), value, t.columns.keys());
+                    # a column that is not valid in its encoding is not known: a UTF-16 one raised
+                    # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(value) || !t.describe().hasKey(value))
+                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
+                            getDesc(), t.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(value),
+                            t.columns.keys());
                     jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(key), an, t.getColumnSqlName(value));
                 }
             } else {
@@ -7270,12 +7314,15 @@ string sql = table.getSelectSql(sh, \args);
                 auto value = i.getValue();
                 if (value.typeCode() != NT_LIST) {
                     throw "SELECT-ERROR", sprintf("%s: expecting a list<auto> argument to the \"having\" condition "
-                        "for column %y; got type %y instead (value: %y)", getDesc(), key, value.type(), value);
+                        "for column %s; got type %y instead (value: %s)", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorName(key),
+                        value.type(), DataProvider::AbstractDataProvider::getErrorValue(value));
                 }
                 if (value[0].typeCode() != NT_STRING) {
                     throw "SELECT-ERROR", sprintf("%s: expecting a string argument to the \"having\" condition in "
-                        "the first position giving the column operator code for column %y; got type %y instead "
-                        "(value: %y)", getDesc(), key, value[0].type(), value[0]);
+                        "the first position giving the column operator code for column %s; got type %y instead "
+                        "(value: %s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(key),
+                        value[0].type(), DataProvider::AbstractDataProvider::getErrorValue(value[0]));
                 }
                 *hash<auto> psch_copy = info.pseudo_column_map;
                 string hstr = doColumnOperatorIntern(\info, value[0], NOTHING, getColumnExpressionIntern(\info, key),
@@ -7306,7 +7353,7 @@ string sql = table.getSelectSql(sh, \args);
                     # orderby qualifier hash: {"column": ..., "desc": ..., "nulls": ...}
                     if (!k.hasKey("column")) {
                         throw "ORDERBY-ERROR", sprintf("%s: orderby hash missing required \"column\" "
-                            "key; got keys: %y", getDesc(), keys k);
+                            "key; got keys: %s", getDesc(), DataProvider::AbstractDataProvider::getErrorNames(keys k));
                     }
                     if (k.desc) {
                         if (k.column.typeCode() == NT_STRING) {
@@ -7346,11 +7393,11 @@ string sql = table.getSelectSql(sh, \args);
                     # rail.  Bypass via the per-query 'orderby_no_unique'
                     # option, or by overriding requireUniqueOrderByWithOffsetLimit()
                     # in a DB-specific table subclass.
-                    throw "SELECT-ERROR", sprintf("%s: 'orderby %y' with 'offset %d', 'limit %d' does not match "
+                    throw "SELECT-ERROR", sprintf("%s: 'orderby %s' with 'offset %d', 'limit %d' does not match "
                         "any unique constraint; pass 'orderby_no_unique: True' in the select options to "
                         "accept potentially non-deterministic pagination",
-                        getDesc(), info.query_hash.orderby, info.query_hash.offset,
-                        info.query_hash.limit);
+                        getDesc(), DataProvider::AbstractDataProvider::getErrorValue(info.query_hash.orderby),
+                        info.query_hash.offset, info.query_hash.limit);
                 }
 
                 doSelectOrderByWithOffsetSqlInternImpl(\info, \sql, coll);
@@ -8342,12 +8389,18 @@ string sql = table.getSelectSql(sh, \args);
         }
         if (arg instanceof hash<DataProviderExpression>) {
             if (!arg.exp) {
-                throw "EXPRESSION-ERROR", sprintf("expression %y is invalid; missing the \"exp\" key", arg);
+                throw "EXPRESSION-ERROR", sprintf("expression %s is invalid; missing the \"exp\" key",
+                    DataProvider::AbstractDataProvider::getErrorValue(arg));
             }
-            *hash<auto> exp = info.expression_map{arg.exp} ?? info.expression_map{OperatorAliasMap{arg.exp}};
+            # an expression that is not valid in its encoding is not known: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+            *hash<auto> exp = DataProvider::AbstractDataProvider::isEncodingInvalid(arg.exp)
+                ? NOTHING
+                : info.expression_map{arg.exp} ?? info.expression_map{OperatorAliasMap{arg.exp}};
             if (!exp) {
-                throw "EXPRESSION-ERROR", sprintf("expression %y does not have an implementation in module %y; known "
-                    "expressions: %y", arg.exp, self.className(), keys info.expression_map);
+                throw "EXPRESSION-ERROR", sprintf("expression %s does not have an implementation in module %y; known "
+                    "expressions: %y", DataProvider::AbstractDataProvider::getErrorName(arg.exp), self.className(),
+                    keys info.expression_map);
             }
             on_error rethrow $1.err, sprintf("%s (while processing expression %y)", $1.desc, arg.exp);
             AbstractDataProvider::verifyExpression(role, exp.exp, LC_All, expected_type,
@@ -8487,9 +8540,9 @@ string sql = table.getSelectSql(sh, \args);
                 break;
         }
         if (!rv) {
-            throw "SELECT-ERROR", sprintf("%s: invalid \"lock_wait\" select option %y; expecting \"nowait\", "
+            throw "SELECT-ERROR", sprintf("%s: invalid \"lock_wait\" select option %s; expecting \"nowait\", "
                 "\"skip_locked\" or a number of seconds to wait for a lock (an integer greater than or equal to 0)",
-                getDesc(), v);
+                getDesc(), DataProvider::AbstractDataProvider::getErrorValue(v));
         }
         if ((!qh.forupdate && !qh.forshare) || qh.superquery) {
             throw "SELECT-ERROR", sprintf("%s: the \"lock_wait\" select option (%y) needs a locking select: the "
@@ -8567,8 +8620,9 @@ string sql = table.getSelectSql(sh, \args);
             case NT_STRING:
                 return getColumnNameIntern(info, cvc);
         }
-        throw "SELECT-ERROR", sprintf("%s: column operator hash %y has an invalid \"column\" key; expecting a string "
-            "column specification or a column operator description hash", getDesc(), cvc);
+        throw "SELECT-ERROR", sprintf("%s: column operator hash %s has an invalid \"column\" key; expecting a string "
+            "column specification or a column operator description hash", getDesc(),
+            DataProvider::AbstractDataProvider::getErrorValue(cvc));
     }
 
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc) {
@@ -8617,14 +8671,19 @@ string sql = table.getSelectSql(sh, \args);
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, auto cop, auto arg, *string cve,
             auto column, *reference<string> expr) {
         if (cop.typeCode() != NT_STRING) {
-            throw "SELECT-ERROR", sprintf("%s: invalid column operator code %y; use column operator functions to "
-                "create valid column specifications with supported column operators", getDesc(), cop);
+            throw "SELECT-ERROR", sprintf("%s: invalid column operator code %s; use column operator functions to "
+                "create valid column specifications with supported column operators", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(cop));
         }
 
-        *hash<auto> cmd = info.column_operator_map{cop};
+        # an operator that is not valid in its encoding is no operator: a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        # in the lookup (qore#9006)
+        *hash<auto> cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(cop)
+            ? NOTHING
+            : info.column_operator_map{cop};
         if (!cmd) {
-            throw "SELECT-ERROR", sprintf("%s: unknown column operator %y: expecting one of: %y", getDesc(), cop,
-                keys info.column_operator_map);
+            throw "SELECT-ERROR", sprintf("%s: unknown column operator %s: expecting one of: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(cop), keys info.column_operator_map);
         }
 
         if (cmd.arg) {
@@ -8651,7 +8710,8 @@ string sql = table.getSelectSql(sh, \args);
                 } else {
                     if (arg.typeCode() != NT_STRING) {
                         throw "SELECT-ERROR", sprintf("%s: expecting a string column designation for column "
-                            "operator %y; got type %y instead (value: %y)", getDesc(), cop, arg.type(), arg);
+                            "operator %y; got type %y instead (value: %s)", getDesc(), cop, arg.type(),
+                            DataProvider::AbstractDataProvider::getErrorValue(arg));
                     }
                     arg = getColumnNameIntern(info, arg);
                 }
@@ -8669,7 +8729,9 @@ string sql = table.getSelectSql(sh, \args);
                     #       but also we have to validate non-NOTHING args to real columns.
                     case NT_NOTHING: if (cmd.columnargs_ignore_nothings) continue;
                     default: throw "COLUMN-ERROR", sprintf("%s: expecting a string column designator or a column "
-                        "operator hash; got %y in position %d/%d instead", getDesc(), narg, $#, arg.args.lsize());
+                        "operator hash; got %s in position %d/%d instead", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorValue(narg), $#,
+                        arg.args.lsize());
                 }
             }
         }
@@ -8740,7 +8802,10 @@ string sql = table.getSelectSql(sh, \args);
         if (table_prefix) {
             if (!info.join_map{table_prefix}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown alias %y in %y; known aliases in this "
-                    "query: %y", getDesc(), table_prefix, column_name, keys info.join_map);
+                    "query: %s", getDesc(), table_prefix, column_name,
+                    exists info.join_map
+                        ? DataProvider::AbstractDataProvider::getErrorNames(keys info.join_map)
+                        : "null");
             }
             # remove table alias from column name
             splice column_name, 0, table_prefix.length() + 1;
@@ -8843,11 +8908,15 @@ string sql = table.getSelectSql(sh, \args);
 
     private *string getExpressionIntern(reference<hash<QueryInfo>> info, int role,
             hash<DataProviderExpression> cond, AbstractDataProviderType expected_type) {
-        *hash<auto> exp = info.expression_map{cond.exp}
-            ?? info.expression_map{OperatorAliasMap{cond.exp}};
+        # an expression that is not valid in its encoding is not known: a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        # in the lookup (qore#9006)
+        *hash<auto> exp = DataProvider::AbstractDataProvider::isEncodingInvalid(cond.exp)
+            ? NOTHING
+            : info.expression_map{cond.exp} ?? info.expression_map{OperatorAliasMap{cond.exp}};
         if (!exp) {
-            throw "SQLUTIL-EXPRESSION-ERROR", sprintf("expression references unknown expression %y; supported "
-                "expressions: %y", cond.exp, keys info.expression_map);
+            throw "SQLUTIL-EXPRESSION-ERROR", sprintf("expression references unknown expression %s; supported "
+                "expressions: %y", DataProvider::AbstractDataProvider::getErrorName(cond.exp),
+                keys info.expression_map);
         }
 
         AbstractDataProvider::verifyExpression(role, exp.exp, LC_All, expected_type, cond);
@@ -9021,14 +9090,20 @@ string sql = table.getSelectSql(sh, \args);
             }
 
             if (!we.op) {
-                throw "WHERE-ERROR", sprintf("%s: argument to key %y is a hash without an \"op\" key: %y", getDesc(),
-                    cn, we);
+                throw "WHERE-ERROR", sprintf("%s: argument to key %y is a hash without an \"op\" key: %s", getDesc(),
+                    cn, DataProvider::AbstractDataProvider::getErrorValue(we));
             }
 
-            *hash<auto> cmd = info.where_operator_map{we.op};
+            # an operator that is not valid in its encoding is no operator: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+            *hash<auto> cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(we.op)
+                ? NOTHING
+                : info.where_operator_map{we.op};
             if (!cmd) {
-                throw "WHERE-ERROR", sprintf("%s: operator hash for key %y has unknown operator %y: expecting one "
-                    "of: %y (operator hash: %y)", getDesc(), cn, we.op, keys info.where_operator_map, we);
+                throw "WHERE-ERROR", sprintf("%s: operator hash for key %y has unknown operator %s: expecting one "
+                    "of: %y (operator hash: %s)", getDesc(), cn,
+                    getErrorNameValue(we.op), keys info.where_operator_map,
+                    DataProvider::AbstractDataProvider::getErrorValue(we));
             }
 
             # issue #2363: an operator that applies a column operator to the column, such as op_trunc_date(), whose
@@ -9037,7 +9112,8 @@ string sql = table.getSelectSql(sh, \args);
             if (cmd.column_cop) {
                 if (we.arg.typeCode() != NT_HASH || !we.arg.hasKey("arg")) {
                     throw "WHERE-ERROR", sprintf("%s: operator hash for key %y expects a hash with \"cop_arg\" and "
-                        "\"arg\" keys as its argument; got %y instead", getDesc(), cn, we.arg);
+                        "\"arg\" keys as its argument; got %s instead", getDesc(), cn,
+                        DataProvider::AbstractDataProvider::getErrorValue(we.arg));
                 }
                 string ccn = doColumnOperatorIntern(\info, cmd.column_cop, we.arg.cop_arg, cn, column_name);
                 return doWhereExpressionIntern(\info, ccn, we.arg.arg, NOTHING, cprefix);
@@ -10098,14 +10174,14 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                 exp += getExpressionIntern(\qinfo, ER_Field, value, getColumnDataType(key));
             } else if (value.typeCode() == NT_HASH && value.hasKey("cop")) {
                 # issue #2962: a column operator gave INVALID-MEMBER for the missing "uop" key
-                throw "UPDATE-ERROR", sprintf("%s: column %y: column operators (%y given) are not supported in the "
+                throw "UPDATE-ERROR", sprintf("%s: column %y: column operators (%s given) are not supported in the "
                     "set clause of an update; use an update operator (see the uop_*() functions, ex: "
                     "uop_plus(5) for <col> = <col> + 5), a field reference or an expression instead", getDesc(),
-                    key, value.cop);
+                    key, DataProvider::AbstractDataProvider::getErrorValue(value.cop));
             } else if (value instanceof hash<OperatorInfo>) {
-                throw "UPDATE-ERROR", sprintf("%s: column %y: where operators (%y given) are not supported in the set "
+                throw "UPDATE-ERROR", sprintf("%s: column %y: where operators (%s given) are not supported in the set "
                     "clause of an update; use an update operator (see the uop_*() functions)", getDesc(), key,
-                    value.op);
+                    DataProvider::AbstractDataProvider::getErrorValue(value.op));
             } else if (value.typeCode() == NT_HASH && value.hasKey("uop") && value.uop) {
                 exp += getUpdateExpression(getColumnSqlName(key), cast<hash<UpdateOperatorInfo>>(value));
             } else {
@@ -10150,10 +10226,13 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     private string getUpdateExpression(string col, hash<UpdateOperatorInfo> uh) {
         hash um = getUpdateOperatorMap();
 
-        *hash cmd = um{uh.uop};
+        # an operator that is not valid in its encoding is no operator: a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        # in the lookup (qore#9006)
+        *hash cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(uh.uop) ? NOTHING : um{uh.uop};
         if (!cmd)
-            throw "UPDATE-ERROR", sprintf("%s: unknown update operator %y in %y: expecting one of: %y", getDesc(),
-                uh.uop, uh, um.keys());
+            throw "UPDATE-ERROR", sprintf("%s: unknown update operator %s in %s: expecting one of: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(uh.uop),
+                DataProvider::AbstractDataProvider::getErrorValue(uh), um.keys());
 
         if (cmd.arg) {
             string at = uh.arg.type();
@@ -10190,7 +10269,9 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                         break;
                     }
                     default: throw "COLUMN-ERROR", sprintf("%s: expecting a string column designator or a update "
-                        "operator hash; got %y in position %d/%d instead", getDesc(), narg, $#, uh.arg.lsize());
+                        "operator hash; got %s in position %d/%d instead", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorValue(narg), $#,
+                        uh.arg.lsize());
                 }
             }
         }
@@ -10574,42 +10655,53 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         switch (type) {
             case Type::Int: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", name, cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)", name,
+                        cname, argname, val.type(), type, DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toInt();
                 break;
             }
             case Type::Float: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toFloat();
                 break;
             }
             case Type::Number: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = number(val);
                 break;
             }
             case Type::Boolean: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toBool();
                 break;
             }
             case Type::String: {
                 if (!val.strp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toString();
                 break;
             }
             default: {
                 if (val.type() != type)
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s value for has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s value for has type %y, expecting %y (value: "
+                        "%s)", getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 break;
             }
         }
@@ -10644,7 +10736,8 @@ string str = table.getSqlValue(date);
     string getSqlValue(auto v) {
         *string str = getSqlValueImpl(v);
         if (!exists str)
-            throw "VALUE-ERROR", sprintf("%s: class %s cannot convert type %y to an SQL string (value: %y)", getDesc(), self.className(), v.type(), v);
+            throw "VALUE-ERROR", sprintf("%s: class %s cannot convert type %y to an SQL string (value: %s)",
+                getDesc(), self.className(), v.type(), DataProvider::AbstractDataProvider::getErrorValue(v));
 
         return str;
     }
@@ -15116,9 +15209,14 @@ string sql = table.getAlignSqlString(table2);
     */
     AbstractDataField getColumnDataField(string column_name, *hash<auto> options, *string append_desc) {
         *Columns columns = describe();
-        *AbstractColumn column = columns{column_name};
+        # a column that is not valid in its encoding is unknown: a UTF-16 one raised ENCODING-CONVERSION-ERROR in the
+        # lookup (qore#9006)
+        *AbstractColumn column = DataProvider::AbstractDataProvider::isEncodingInvalid(column_name)
+            ? NOTHING
+            : columns{column_name};
         if (!column) {
-            throw "COLUMN-ERROR", sprintf("column %y is unknown; valid columns: %y", column_name, columns.keys());
+            throw "COLUMN-ERROR", sprintf("column %s is unknown; valid columns: %y",
+                DataProvider::AbstractDataProvider::getErrorName(column_name), columns.keys());
         }
         return getColumnDataField(column, options, append_desc);
     }
@@ -15161,9 +15259,14 @@ string sql = table.getAlignSqlString(table2);
     */
     AbstractDataProviderType getColumnDataType(string column_name, *hash<SqlUtilDataTypeOptionInfo> options) {
         *Columns columns = describe();
-        *AbstractColumn column = columns{column_name};
+        # a column that is not valid in its encoding is unknown: a UTF-16 one raised ENCODING-CONVERSION-ERROR in the
+        # lookup (qore#9006)
+        *AbstractColumn column = DataProvider::AbstractDataProvider::isEncodingInvalid(column_name)
+            ? NOTHING
+            : columns{column_name};
         if (!column) {
-            throw "COLUMN-ERROR", sprintf("column %y is unknown; valid columns: %y", column_name, columns.keys());
+            throw "COLUMN-ERROR", sprintf("column %s is unknown; valid columns: %y",
+                DataProvider::AbstractDataProvider::getErrorName(column_name), columns.keys());
         }
 
         return getDbType(column, options);
