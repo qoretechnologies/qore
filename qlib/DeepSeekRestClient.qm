@@ -360,7 +360,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
 
     #! Uses the canonical endpoint for automatic connections
     private static hash<auto> getConfig(hash<auto> config) {
-        return config + {"url": DefaultUrl};
+        return RestConnection::fixedEndpointConfig(config, DefaultUrl);
     }
 
     #! Returns the associated application

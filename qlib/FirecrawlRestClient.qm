@@ -278,8 +278,8 @@ public class FirecrawlRestConnection inherits RestClient::RestConnection {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        # Firecrawl has a single fixed API endpoint — always override
-        config.url = DefaultUrl;
+        # Firecrawl has a single fixed API endpoint: a URL for another host is refused
+        config = RestConnection::fixedEndpointConfig(config, DefaultUrl);
         return config;
     }
 

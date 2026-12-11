@@ -323,12 +323,12 @@ public class ElevenLabsRestConnection inherits RestClient::RestConnection {
     #! Returns config for the constructor - builds URL from region option
     private static hash<auto> getConfig(hash<auto> config) {
         string region = config.opts.region ?? "us";
-        return config + {
-            "url": sprintf("elevenlabs://%s",
-                region == "eu"
-                    ? ElevenLabsRestClientBase::EuUrl.substr(8)
-                    : ElevenLabsRestClientBase::DefaultUrl.substr(8)),
-        };
+        return RestConnection::fixedEndpointConfig(config, sprintf("elevenlabs://%s",
+            region == "eu"
+                ? ElevenLabsRestClientBase::EuUrl.substr(8)
+                : ElevenLabsRestClientBase::DefaultUrl.substr(8)),
+            ("elevenlabs://" + ElevenLabsRestClientBase::EuUrl.substr(8),
+             "elevenlabs://" + ElevenLabsRestClientBase::DefaultUrl.substr(8)));
     }
 
     #! Returns \c "elevenlabs"

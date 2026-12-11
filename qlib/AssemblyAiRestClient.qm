@@ -677,8 +677,10 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
         }
         opts.region = region;
         config.opts = opts;
-        config.url = region == "eu" ? "assemblyai://api.eu.assemblyai.com" : DefaultUrl;
-        return config;
+        # a URL for a host other than the endpoint of the region is refused
+        return RestConnection::fixedEndpointConfig(config,
+            region == "eu" ? "assemblyai://api.eu.assemblyai.com" : DefaultUrl,
+            ("assemblyai://api.eu.assemblyai.com", DefaultUrl));
     }
 
     #! Returns the application served by this connection

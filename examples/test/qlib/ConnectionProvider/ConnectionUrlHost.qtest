@@ -1,0 +1,415 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP connections of the connection clients to a local listener
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ConnectionProvider
+%requires RestClient
+
+%exec-class ConnectionUrlHostTest
+
+#! a connection to an AI provider honours the host and the port of its URL or refuses it; it never dials another host
+/** A connection created from a configuration hash (how a platform creates the connections that it stores) to the
+    fixed endpoint of a hosted API used to replace its URL with the public endpoint: a URL for a gateway, a proxy or a
+    test server was dropped in silence, and the connection reached the public API (data egress and billing).  Every
+    connection of a provider must either dial the host and the port of its URL, which the test proves with a local
+    listener, or raise \c CONNECTION-URL-ERROR when it is created.
+*/
+public class ConnectionUrlHostTest inherits QUnit::Test {
+    public {
+        #! the modules of the AI provider connections
+        const AiModules = (
+            "AnthropicRestClient", "AssemblyAiRestClient", "AzureOpenAiRestClient", "BedrockRestClient",
+            "BgeM3RestClient", "CohereRestClient", "DeepSeekRestClient", "DeepgramRestClient",
+            "ElevenLabsRestClient", "FirecrawlRestClient", "FireworksRestClient", "GeminiRestClient",
+            "GroqRestClient", "GrokRestClient", "HuggingFaceRestClient", "JinaRestClient", "MistralRestClient",
+            "OllamaRestClient", "OpenAiRestClient", "PerplexityRestClient", "SGLangRestClient",
+            "TogetherRestClient", "VertexAiRestClient", "VoyageRestClient",
+        );
+
+        #! the schemes of the AI provider connections of fixed endpoints, which refuse a URL for another host
+        const FixedEndpointSchemes = (
+            "assemblyai", "bedrock", "cohere", "deepgram", "deepseek", "elevenlabs", "firecrawlrest", "fireworks",
+            "groq", "jina", "mistral", "together",
+        );
+
+        #! the schemes of other services that still ignore the host of their URL, each with its endpoint: not AI
+        /** The list may only shrink: a scheme that honours its URL or refuses it fails the test until it is
+            removed here.  A new connection of a fixed endpoint must not be added.
+        */
+        const OtherServiceSchemes = (
+            "s3", "baselinkerrest", "bigcommerceres", "bcrests", "chargebee", "cin7core", "confluence",
+            "convertapi", "customerio", "deel", "dropbox", "easypostrest", "easypostrests", "gorgiasrest",
+            "instantly", "jotform", "lemlist", "linkedin", "linkedindma", "mailgun", "onedrive", "sharepoint",
+            "paddle", "pdfco", "segment", "sendcloudrest", "sendcloudrests", "shipstation", "smartsheetrest",
+            "systemeio", "tableaures", "tally", "unbouncerest", "unleashed", "woocommerce", "zohobooks",
+            "zohoinventory", "zohoinvoice",
+        );
+
+        #! options that a scheme needs besides its required options
+        const ExtraOptions = {
+            "azure-openai": {"api_key": "placeholder", "azure_deployment": "d"},
+        };
+
+        #! the address that the URLs of the test name; it is the test's own listener
+        const Host = "127.0.0.1";
+    }
+
+    private {
+        #! the schemes of the AI modules
+        list<string> ai_schemes = ();
+
+        #! all the schemes that name a service connection created by the test; scheme -> true
+        hash<string, bool> all_schemes = {};
+
+        #! the modules that could not be loaded; name -> error
+        hash<string, string> load_errors = {};
+    }
+
+    constructor() : Test("ConnectionUrlHost Test", "1.0") {
+        addTestCase("AI modules are found", \moduleTest());
+        addTestCase("AI connections honour the URL host or refuse it", \aiSchemesTest());
+        addTestCase("fixed endpoint connections refuse another host", \fixedEndpointTest());
+        addTestCase("fixed endpoint connections keep the platform's URLs", \platformUrlTest());
+        addTestCase("fixed endpoint connections of regions", \regionTest());
+        addTestCase("the refusal does not leak the URL's credentials", \credentialsTest());
+        addTestCase("no other connection starts to ignore the host", \otherServicesTest());
+        addTestCase("the helper's rules", \helperTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # modules that declare auto_url connections are created by platforms: they are checked too
+        string dir = get_script_dir() + "../../../../qlib";
+        Dir d();
+        if (!d.chdir(dir)) {
+            throw "TEST-ERROR", sprintf("cannot open module directory %y", dir);
+        }
+        list<string> mods = AiModules;
+        foreach string file in (sort(d.listFiles("\\.qm$"))) {
+            if (ReadOnlyFile::readTextFile(dir + "/" + file) =~ /"auto_url": True/) {
+                string mod = file.substr(0, -3);
+                if (!inlist(mod, mods)) {
+                    mods += mod;
+                }
+            }
+        }
+        foreach string mod in (mods) {
+            try {
+                load_module(mod);
+            } catch (hash<ExceptionInfo> ex) {
+                load_errors{mod} = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }
+        foreach string scheme in (ConnectionSchemeCache::listSchemes()) {
+            *hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getScheme(scheme);
+            if (!info || info.schemes.db || !info.cls) {
+                continue;
+            }
+            all_schemes{scheme} = True;
+            if (inlist(info.cls.getModuleName(), AiModules)) {
+                push ai_schemes, scheme;
+            }
+        }
+    }
+
+    moduleTest() {
+        assertEq({}, load_errors);
+        # every fixed endpoint scheme is an AI scheme that the test covers
+        foreach string scheme in (FixedEndpointSchemes) {
+            assertTrue(inlist(scheme, ai_schemes), scheme);
+        }
+        assertGt(AiModules.size() - 6, ai_schemes.size());
+        assertTrue(inlist("deepseek", ai_schemes));
+        assertTrue(inlist("mistral", ai_schemes));
+        assertTrue(inlist("openai", ai_schemes));
+    }
+
+    #! every AI scheme dials the listener named by its URL or refuses the URL when the connection is created
+    aiSchemesTest() {
+        int dialed = 0;
+        int refused = 0;
+        foreach string scheme in (ai_schemes) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            Socket listener();
+            listener.bind(Host + ":0");
+            listener.listen();
+            on_exit listener.close();
+            int port = listener.getSocketInfo().port;
+            string url = sprintf("%s://%s:%d", scheme, Host, port);
+            object conn;
+            try {
+                conn = createConnection(info, url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-URL-ERROR", ex.err, scheme + ": " + ex.desc);
+                assertRegex("host \"127\\.0\\.0\\.1\"", ex.desc, scheme);
+                assertRegex("port " + port.toString(), ex.desc, scheme);
+                ++refused;
+                continue;
+            }
+            hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
+            assertEq(Host, uh.host, scheme + ": the connection does not use the host of its URL");
+            assertEq(port, uh.port, scheme + ": the connection does not use the port of its URL");
+            assertTrue(dials(conn, listener), scheme + ": the connection does not dial the listener");
+            ++dialed;
+        }
+        # both outcomes occur: the providers of fixed endpoints refuse, the others dial
+        assertGt(8, dialed);
+        assertEq(FixedEndpointSchemes.size(), refused);
+    }
+
+    #! the schemes of fixed endpoints: any other host, any other port, an IP address, a host that contains the endpoint
+    fixedEndpointTest() {
+        foreach string scheme in (FixedEndpointSchemes) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            string endpoint = getEndpoint(info, scheme);
+            hash<auto> eh = parse_url(endpoint);
+            foreach string url in (
+                scheme + "://203.0.113.10",
+                scheme + "://203.0.113.10:443",
+                scheme + "://" + eh.host + ".example.org",
+                scheme + "://example." + eh.host,
+                scheme + "://" + eh.host + ":8443",
+                scheme + "://localhost:9",
+                "http://" + eh.host,
+            ) {
+                try {
+                    createConnection(info, url);
+                    assertTrue(False, sprintf("%s: %y was accepted", scheme, url));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("CONNECTION-URL-ERROR", ex.err, sprintf("%s %y: %s", scheme, url, ex.desc));
+                }
+            }
+        }
+    }
+
+    #! the URLs that a platform generates, and the endpoint itself, keep working and name the endpoint
+    platformUrlTest() {
+        foreach string scheme in (FixedEndpointSchemes) {
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            string endpoint = getEndpoint(info, scheme);
+            hash<auto> eh = parse_url(endpoint);
+            foreach string url in (
+                endpoint,
+                # the platform's placeholder for a class that has no default URL
+                scheme + "://x",
+                # the legacy placeholder of platforms: localhost without a port
+                scheme + "://localhost",
+                # the upper case host of a URL and the default port written out
+                scheme + "://" + eh.host.upr() + ":443",
+                # the connection's own scheme with the endpoint's host
+                regex_subst(endpoint, "^[a-z]+://", scheme + "://"),
+            ) {
+                object conn;
+                try {
+                    conn = createConnection(info, url);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertTrue(False, sprintf("%s %y: %s: %s", scheme, url, ex.err, ex.desc));
+                    continue;
+                }
+                hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
+                assertEq(eh.host, uh.host, sprintf("%s %y", scheme, url));
+            }
+        }
+    }
+
+    #! the endpoints of the regions
+    regionTest() {
+        # AssemblyAI: the EU host selects the EU endpoint when no region is given
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx("assemblyai");
+        object conn = createConnection(info, "assemblyai://api.eu.assemblyai.com");
+        assertEq("api.eu.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
+        conn = createConnection(info, "assemblyai://api.assemblyai.com", {"region": "us"});
+        assertEq("api.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
+        conn = createConnection(info, "assemblyai://x", {"region": "eu"});
+        assertEq("api.eu.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
+        # the region option wins over the host of a URL that a platform stored before the region was selected
+        conn = createConnection(info, "assemblyai://api.eu.assemblyai.com", {"region": "us"});
+        assertEq("api.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
+        conn = createConnection(info, "assemblyai://api.assemblyai.com", {"region": "eu"});
+        assertEq("api.eu.assemblyai.com", parse_url(getEffectiveUrl(conn, info, "assemblyai")).host);
+        assertThrows("CONNECTION-URL-ERROR", sub () {
+            createConnection(info, "assemblyai://203.0.113.10", {"region": "eu"});
+        });
+
+        # ElevenLabs
+        info = ConnectionSchemeCache::getSchemeEx("elevenlabs");
+        conn = createConnection(info, "elevenlabs://x", {"region": "eu"});
+        string eu_host = parse_url(getEffectiveUrl(conn, info, "elevenlabs")).host;
+        assertEq(Class::forName("ElevenLabsRestClientBase").getConstant("EuUrl").getValue().substr(8), eu_host);
+        conn = createConnection(info, "elevenlabs://" + eu_host, {"region": "us"});
+        assertEq(Class::forName("ElevenLabsRestClientBase").getConstant("DefaultUrl").getValue().substr(8),
+            parse_url(getEffectiveUrl(conn, info, "elevenlabs")).host);
+        conn = createConnection(info, "elevenlabs://api.elevenlabs.io", {"region": "eu"});
+        assertEq(eu_host, parse_url(getEffectiveUrl(conn, info, "elevenlabs")).host);
+        assertThrows("CONNECTION-URL-ERROR", sub () {
+            createConnection(info, "elevenlabs://" + eu_host + ":8443", {"region": "eu"});
+        });
+    }
+
+    #! the message names the host and the port of the URL, never its user info
+    credentialsTest() {
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx("deepseek");
+        try {
+            createConnection(info, "deepseek://user:s3cr3t-pass@203.0.113.10:8443/path?key=s3cr3t-key");
+            assertTrue(False, "the URL was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-URL-ERROR", ex.err);
+            assertRegex("203\\.0\\.113\\.10", ex.desc);
+            assertRegex("8443", ex.desc);
+            assertRegex("api\\.deepseek\\.com", ex.desc);
+            assertFalse(ex.desc =~ /s3cr3t/, ex.desc);
+            assertFalse(ex.desc =~ /user/, ex.desc);
+            assertFalse(ex.arg.toString() =~ /s3cr3t/);
+        }
+    }
+
+    #! the connections of other services that ignore the host are listed, and no new one is added to them
+    otherServicesTest() {
+        foreach string scheme in (OtherServiceSchemes) {
+            assertTrue(all_schemes{scheme}, scheme);
+        }
+        foreach string scheme in (keys all_schemes) {
+            if (inlist(scheme, ai_schemes)) {
+                continue;
+            }
+            hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            string url = sprintf("%s://%s:9", scheme, Host);
+            bool honours = False;
+            try {
+                object conn = createConnection(info, url);
+                hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
+                honours = uh.host == Host && uh.port == 9;
+            } catch (hash<ExceptionInfo> ex) {
+                # refusing is the other correct outcome
+                honours = True;
+            }
+            bool listed = inlist(scheme, OtherServiceSchemes);
+            if (listed) {
+                assertFalse(honours, scheme + " now honours its URL or refuses it: remove it from the list");
+            } else {
+                assertTrue(honours, scheme + " ignores the host of its URL: it must honour it or refuse it");
+            }
+        }
+    }
+
+    #! the helper of the connection classes
+    helperTest() {
+        string endpoint = "https://api.example.org";
+        hash<auto> rv = RestConnection::fixedEndpointConfig({"name": "c"}, endpoint);
+        assertEq(endpoint, rv.url);
+        assertEq("c", rv.name);
+        foreach string url in (
+            "", "svc://x", "svc://localhost", "svc://api.example.org", "https://API.EXAMPLE.ORG", "svc://api.example.org:443",
+            "https://api.example.org:443/v1?a=b", "https://user:pw@api.example.org",
+        ) {
+            assertEq(endpoint, RestConnection::fixedEndpointConfig({"name": "c", "url": url}, endpoint).url, url);
+        }
+        foreach string url in (
+            "svc://example.org", "svc://api.example.org:80", "http://api.example.org", "svc://api.example.org:8443",
+            "svc://localhost:443", "svc://127.0.0.1:443", "svc://x.api.example.org", "svc://api.example.org.x",
+        ) {
+            try {
+                RestConnection::fixedEndpointConfig({"name": "c", "url": url}, endpoint);
+                assertTrue(False, url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-URL-ERROR", ex.err, url);
+            }
+        }
+        # an http endpoint has the port 80 by default
+        assertEq("http://h.example.org", RestConnection::fixedEndpointConfig({"url": "svc://h.example.org:80"},
+            "http://h.example.org").url);
+        assertThrows("CONNECTION-URL-ERROR", sub () {
+            RestConnection::fixedEndpointConfig({"url": "svc://h.example.org:443"}, "http://h.example.org");
+        });
+        # a narrowed configuration hash is accepted
+        hash<string, string> narrow = {"name": "c", "url": "svc://x"};
+        assertEq(endpoint, RestConnection::fixedEndpointConfig(narrow, endpoint).url);
+        # an URL that cannot be parsed does not put itself in the message
+        try {
+            RestConnection::fixedEndpointConfig({"name": "c", "url": "http://u:p4ss@[::1"}, endpoint);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CONNECTION-URL-ERROR", ex.err);
+            assertFalse(ex.desc =~ /p4ss/, ex.desc);
+        }
+    }
+
+    #! returns the URL that a platform generates for the scheme's connection
+    private static string getEndpoint(hash<ConnectionSchemeInfo> info, string scheme) {
+        foreach string name in ("DefaultConnectionUrl", "DefaultUrl") {
+            *ClassConstant con = info.cls.tryGetConstant(name);
+            auto val = con ? con.getValue() : NOTHING;
+            if (val.typeCode() == NT_STRING && val.val()) {
+                return val;
+            }
+        }
+        throw "TEST-ERROR", sprintf("%s: the connection class has no default URL", scheme);
+    }
+
+    #! returns the URL that the connection uses
+    private static string getEffectiveUrl(object conn, hash<ConnectionSchemeInfo> info, string scheme) {
+        return conn.getConnectionOptions().url ?? AbstractConnection::getRealUrl(conn.getUrl(), info, scheme);
+    }
+
+    #! creates the connection from a configuration hash, as a platform does
+    private static object createConnection(hash<ConnectionSchemeInfo> info, string url, *hash<auto> extra_opts) {
+        return info.cls.newObject({
+            "name": "url-host-test",
+            "desc": "test",
+            "url": url,
+            "opts": getRequiredOptions(info) + ExtraOptions{info.schemes.firstKey()} + extra_opts,
+        }, {"monitor": False});
+    }
+
+    #! proves that the connection dials the listener: the listener accepts its connection
+    private bool dials(object conn, Socket listener) {
+        Counter done(1);
+        bool finished = False;
+        background sub () {
+            on_exit {
+                if (!finished) {
+                    finished = True;
+                    done.dec();
+                }
+            }
+            try {
+                # the client connects and fails when the listener closes the connection
+                conn.get(False).connect();
+            } catch () {
+            }
+        }();
+        # the connection arrives in the listener's backlog, whichever way the client fails afterwards
+        *Socket s = listener.accept(30s);
+        bool rv = exists s;
+        if (s) {
+            s.close();
+        }
+        on_exit assertEq(0, done.waitForZero(30s));
+        return rv;
+    }
+
+    #! returns valid placeholder values for the required options
+    private static hash<auto> getRequiredOptions(hash<ConnectionSchemeInfo> info) {
+        hash<auto> opts = {};
+        foreach string opt in ((info.required_options ?? "").split(",")) {
+            opt = opt.split("|")[0];
+            *hash<ConnectionOptionInfo> oi = info.options{opt};
+            if (oi.allowed_values) {
+                opts{opt} = oi.allowed_values[0].value;
+            } else if (exists oi.default_value) {
+                opts{opt} = oi.default_value;
+            } else if (oi.type == "int") {
+                opts{opt} = 1;
+            } else if (oi.type == "bool") {
+                opts{opt} = True;
+            } else {
+                opts{opt} = "placeholder";
+            }
+        }
+        return opts;
+    }
+}

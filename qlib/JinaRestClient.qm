@@ -315,7 +315,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config.url = DefaultUrl;
+        config = RestConnection::fixedEndpointConfig(config, DefaultUrl);
         config.opts = JinaRestConnection::fixPingOptions(config.opts ?? {});
         return config;
     }

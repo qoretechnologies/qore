@@ -263,6 +263,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
+    - added @ref RestClient::RestConnection::fixedEndpointConfig() "RestConnection::fixedEndpointConfig()", which the
+      connections to the fixed endpoint of a hosted service (the AI providers with a public API, such as DeepSeek,
+      Mistral, Groq, Fireworks, Together, Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl and Bedrock) use:
+      a configuration whose URL names another host or port than the endpoint raises \c CONNECTION-URL-ERROR in place
+      of connecting to the public endpoint in silence (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -8677,6 +8682,88 @@ public class RestConnection inherits AbstractRestConnection {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractRestConnection(config, attr) {
+    }
+
+    #! returns the configuration of a connection to the fixed endpoint of a service
+    /** A connection class whose service has one endpoint (a hosted API) sets the \c "url" of the configuration that
+        its configuration constructor passes on to this class to that endpoint, and calls this method to do it, so
+        that the connection never dials another host than the one that its URL names.
+
+        The URL of the configuration is accepted when it
+        - is not given or has no host,
+        - has the placeholder host \c "x" that a platform gives a connection whose class has no default URL, or the
+          legacy placeholder \c "localhost" without a port (a \c localhost URL with a port is a real target and is
+          refused), or
+        - has the host and the port of \c endpoint (the port of an \c https URL is \c 443 and that of an \c http
+          URL \c 80 when it has none; the scheme, the path and the user info do not matter, as a platform gives the
+          class's own default URL with the scheme of the connection)
+
+        @param config the configuration given to the configuration constructor
+        @param endpoint the URL of the endpoint that the connection uses, as the connection's \c "url" should be
+        (a service with an endpoint for each region, such as \c "https://api.eu.example.com" for the EU region, gives
+        the endpoint of the region that its options select)
+
+        @param alternates the URLs of the other endpoints of the service that the URL may name (a platform stores
+        the default endpoint and the option that selects a region later), which the connection does not use
+
+        @return the configuration with the \c "url" of \c endpoint
+
+        @throw CONNECTION-URL-ERROR the URL has another host or port than the endpoint, which the connection cannot
+        dial: it raises an error in place of using the public endpoint in silence; the message names the host and the
+        port, and never the user info or the password of the URL
+
+        @since %RestClient 2.7
+    */
+    static hash<auto> fixedEndpointConfig(hash<auto> config, string endpoint, *list<string> alternates) {
+        # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL would throw
+        hash<auto!> rv = config;
+        *string url = rv.url;
+        if (url.val()) {
+            hash<auto> uh;
+            try {
+                uh = parse_url(url);
+            } catch (hash<ExceptionInfo> ex) {
+                # the message of the exception of parse_url() can hold the URL, with a password
+                throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", rv.name);
+            }
+            if (uh.host.val() && uh.host != "x" && !(uh.host == "localhost" && !exists uh.port)) {
+                hash<auto> eh = parse_url(endpoint);
+                int port = uh.port ?? RestConnection::getUrlDefaultPort(uh.protocol, eh);
+                bool found;
+                list<string> urls = (endpoint,);
+                if (alternates) {
+                    urls += alternates;
+                }
+                foreach string accepted in (urls) {
+                    hash<auto> ah = parse_url(accepted);
+                    if (uh.host.lwr() == ah.host.lwr()
+                        && port == (ah.port ?? RestConnection::getUrlDefaultPort(ah.protocol, ah))) {
+                        found = True;
+                        break;
+                    }
+                }
+                if (!found) {
+                    throw "CONNECTION-URL-ERROR", sprintf("the connection %y can only use the endpoint %s:%d, "
+                        "but its URL has the host %y and the port %d; the host and the port of the URL are not used "
+                        "by this type of connection", rv.name, eh.host,
+                        eh.port ?? RestConnection::getUrlDefaultPort(eh.protocol, eh), uh.host, port);
+                }
+            }
+        }
+        rv.url = endpoint;
+        return rv;
+    }
+
+    #! returns the port that a URL has when it names none
+    private static int getUrlDefaultPort(*string protocol, hash<auto> endpoint) {
+        # a scheme of a connection type (ex: "deepseek") stands for the transport of the endpoint
+        if (protocol == "http") {
+            return 80;
+        }
+        if (protocol == "https") {
+            return 443;
+        }
+        return endpoint.protocol == "http" ? 80 : 443;
     }
 
     #! returns the underlying connection object

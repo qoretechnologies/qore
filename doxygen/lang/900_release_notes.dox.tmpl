@@ -3540,6 +3540,10 @@
         sensitive query parameters masked, and the redirect errors of the HTTP client that it passes on give the
         values of every query parameter masked (@ref RestClient::RestClient::maskDiagnosticPath()
         "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
+      - the connections to the fixed endpoint of a hosted AI service refuse a URL for another host or port with
+        \c CONNECTION-URL-ERROR in place of connecting to the public endpoint
+        (@ref RestClient::RestConnection::fixedEndpointConfig() "fixedEndpointConfig()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
