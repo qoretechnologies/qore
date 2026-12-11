@@ -20,6 +20,12 @@ records the identity in the generated header) and for qcc (it writes that identi
 waiting, a test moves every file of the test back in time before it changes a source, which leaves their order
 unchanged: make 3.81 compares modification times in whole seconds.
 
+The test never reads the wall clock: every modification time that it sets or compares is relative to the modification
+times of the files of the test.  A clock that steps back (macOS CI virtual machines: qore#8240) leaves the files that
+were written before the step in the future of the clock that GNU Make reads, which warns "Clock skew detected"; before
+each build the test moves every file back so that none is newer than a file written just then (see settle()), which
+keeps their order, and the build output is checked for any warning.
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -31,19 +37,20 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
 
-# moves the modification time of every file below a directory back by a number of seconds
+# moves the modification time of every file below a directory back by a number of nanoseconds (forward if negative),
+# relative to its own, or by a number of seconds
 AGE = r'''import os
 from pathlib import Path
-def age(root, seconds):
+def shift(root, ns):
     for path in [Path(root), *Path(root).rglob("*")]:
         info = path.lstat()
-        os.utime(path, ns=(info.st_atime_ns - seconds * 1_000_000_000, info.st_mtime_ns - seconds * 1_000_000_000),
-                 follow_symlinks=False)
+        os.utime(path, ns=(info.st_atime_ns - ns, info.st_mtime_ns - ns), follow_symlinks=False)
+def age(root, seconds):
+    shift(root, seconds * 1_000_000_000)
 '''
 
 # the libqore stand-in: compiles the identity of the generated header in, as lib/qore_aot_runtime_identity.cpp does;
@@ -78,14 +85,6 @@ depfile.write_text(f"{output}: {source}\n")
 
 MODULES = ("Alpha", "Beta", "Gamma")
 
-
-# After a configure, GNU Make can see CMake's freshly written makefiles a fraction of a second ahead of its clock
-# (macOS, qore#8240). Keep the fixture's dependency timestamps intact: the checks below use their relative order.
-MAKE_PREFIX = r"^g?make(?:\[\d+\])?: "
-MAKEFILE_IN_FUTURE = re.compile(MAKE_PREFIX + r"Warning: File [`'](?:Makefile|CMakeFiles/Makefile2)' has modification "
-                                r"time \d+(?:\.\d+)?(?:e[+-]?\d+)? s in the future$", re.MULTILINE)
-MAKE_CLOCK_SKEW = re.compile(MAKE_PREFIX + r"warning: +Clock skew detected\. +Your build may be incomplete\.$",
-                             re.MULTILINE)
 
 
 class AotRuntimeIdentityRebuildTest(unittest.TestCase):
@@ -155,13 +154,29 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         return generators
 
     def run_cmake(self, *args):
+        if args[0] == "--build":
+            self.settle()
         result = subprocess.run([CMAKE, *map(str, args)], capture_output=True, text=True, timeout=120)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        stderr = result.stderr
-        if args[0] == "--build" and MAKEFILE_IN_FUTURE.search(stderr):
-            stderr = MAKE_CLOCK_SKEW.sub("", MAKEFILE_IN_FUTURE.sub("", stderr))
-        self.assertNotRegex(result.stdout + stderr, r"(?i)\bwarning\b")
+        self.assertNotRegex(result.stdout + result.stderr, r"(?i)\bwarning\b")
         return result.stdout + result.stderr
+
+    def settle(self):
+        """Moves every file of the test back so that none is newer than a file written now, keeping their order
+
+        A file that is newer than one written now was written before the clock stepped back: GNU Make, which compares
+        it with the clock, would warn that it is in the future.  The file written now has the time of the clock that
+        stamps the files; nothing is moved if no file is newer.
+        """
+        probe = self.root / "settle-probe"
+        probe.write_bytes(b"")
+        try:
+            now = probe.lstat().st_mtime_ns
+            newest = max(path.lstat().st_mtime_ns for path in [self.root, *self.root.rglob("*")] if path != probe)
+        finally:
+            probe.unlink()
+        if newest > now:
+            self.shift(newest - now)
 
     def configure(self, generator):
         return self.run_cmake("-G", generator, "-S", self.source, "-B", self.build)
@@ -176,10 +191,22 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.run_cmake("--build", self.build, *args)
         return sorted(self.compiles()[before:])
 
-    def age(self, seconds):
+    def shift(self, ns):
         namespace = {}
         exec(AGE, namespace)
-        namespace["age"](self.root, seconds)
+        namespace["shift"](self.root, ns)
+
+    def age(self, seconds):
+        self.shift(seconds * 1_000_000_000)
+
+    def touch(self, path):
+        """Makes a file the newest of the test by a second, without changing its content"""
+        newest = max(other.lstat().st_mtime_ns for other in [self.root, *self.root.rglob("*")])
+        os.utime(path, ns=(newest + 1_000_000_000, newest + 1_000_000_000))
+
+    def mtime_ns(self, path):
+        """Returns the modification time of a file relative to the one of a source that the test never changes"""
+        return path.stat().st_mtime_ns - (self.source / "CMakeLists.txt").stat().st_mtime_ns
 
     def header_identity(self):
         header = (self.build / "include" / "qore_aot_runtime_identity.h").read_text()
@@ -208,14 +235,19 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual([], self.build_all())
         self.configure(generator)
         self.assertEqual([], self.build_all())
+        # the clock stepped back by 2 seconds since the files were written (qore#8240): they are in the future of the
+        # build's clock, which compiles nothing and gives no warning.  Only GNU Make compares the files with the clock;
+        # Ninja compares them with the times in its own log, which moving the files forward would contradict
+        if generator != "Ninja":
+            self.shift(-2 * 1_000_000_000)
+            self.assertEqual([], self.build_all())
         stamp = self.build / "qcc-format.stamp"
-        stamp_mtime = stamp.stat().st_mtime_ns
+        stamp_mtime = self.mtime_ns(stamp)
 
         # a fingerprinted source whose content does not change: the fingerprint is not rewritten
-        self.age(5)
-        os.utime(self.source / "codegen.cpp", None)
+        self.touch(self.source / "codegen.cpp")
         self.assertEqual([], self.build_all())
-        self.assertEqual(stamp_mtime - 5 * 1_000_000_000, stamp.stat().st_mtime_ns)
+        self.assertEqual(stamp_mtime, self.mtime_ns(stamp))
         # a source that is not fingerprinted: libqore is rebuilt, no module
         self.edit("runtime.cpp", "// runtime-only change\n")
         self.assertEqual([], self.build_all())
@@ -281,25 +313,6 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual(all_modules, self.build_all())
         self.assertNotEqual(previous, self.assert_current())
         self.assertEqual([], self.build_all())
-
-    def test_makefile_clock_skew_warnings(self):
-        skew = ("gmake: Warning: File 'Makefile' has modification time 0.029 s in the future\n"
-                "gmake[1]: Warning: File 'CMakeFiles/Makefile2' has modification time 0.0012 s in the future\n"
-                "gmake[1]: warning:  Clock skew detected.  Your build may be incomplete.\n")
-        result = subprocess.CompletedProcess([], 0, stdout="", stderr=skew)
-        with patch.object(subprocess, "run", return_value=result):
-            for diagnostic in (skew, skew.replace("gmake", "make").replace("File '", "File `")):
-                result.stderr = diagnostic
-                self.assertEqual(diagnostic, self.run_cmake("--build", self.build))
-            for warning in ("CMake Warning at CMakeLists.txt:1", "codegen.cpp:1: warning: unused variable",
-                            "gmake: Warning: File 'Alpha.qmod' has modification time 0.029 s in the future"):
-                with self.subTest(warning=warning):
-                    result.stderr = skew + warning + "\n"
-                    with self.assertRaises(AssertionError):
-                        self.run_cmake("--build", self.build)
-            result.stderr = skew
-            with self.assertRaises(AssertionError):
-                self.configure("Unix Makefiles")
 
     def test_identity_change_rebuilds_every_module(self):
         for generator in self.generators():
