@@ -633,7 +633,8 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         string user = "ReinjectedDeclarationTypedefUser";
         load_module(writeModule(user, valueUserSource(user, api_path, sprintf("{"
             "\"apis\": (cast<%s::Apis>((new %s::Api(),))).size(), "
-            "\"maybe\": (cast<%s::MaybeNames>((\"a\", \"b\"))).size(), "
+            # an or-nothing type is not a cast<> target: the typedef types a closure parameter
+            "\"maybe\": call_function(int sub (%s::MaybeNames n) { return n.size(); }, (\"a\", \"b\")), "
             "\"map\": (cast<%s::ApiMap>({\"a\": new %s::Api()})).size(), "
             "\"infos\": (cast<%s::Infos>((new hash<%s::Info>(),)))[0].value, "
             "}", api, api, api, api, api, api, api))));
