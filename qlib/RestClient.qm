@@ -6093,6 +6093,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (configured && same_client) {
             return;
         }
+        # the TLS credentials of a connection are bound to their origins: a token endpoint on an origin that they
+        # are not bound to is refused before any request, as the client itself and RestClientIo refuse it
+        # (HttpClientConnectionManager::checkTlsCredentialOrigin()), so that the client secret is never sent to an
+        # origin that the code that changed the token URL chose (qore#9124)
+        if (connection_tls_credentials && !configured) {
+            checkTokenCredentialOrigin(token_url);
+        }
         # the TLS options of this client for the origin of the token endpoint
         hash<auto> opts = (configured ? configuredOriginTlsOptions() : otherOriginTlsOptions(orig_url, token_url)) + {
             "url": token_url,
@@ -6717,6 +6724,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             rv{i.key} = i.value;
         }
         return rv;
+    }
+
+    #! Checks that a token endpoint of another origin is on an origin that the TLS credentials of the connection of this client are bound to
+    /** @param token_url the URL of the token endpoint
+
+        @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the token endpoint is on an origin that the TLS credentials of the
+        connection of this client are not bound to (qore#9124)
+    */
+    private:internal checkTokenCredentialOrigin(string token_url) {
+        hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(token_url);
+        if (connection_tls_origin && target.protocol == connection_tls_origin.protocol
+                && HttpRedirectFollower::getOriginKey(target)
+                    == HttpRedirectFollower::getOriginKey(connection_tls_origin)) {
+            return;
+        }
+        if (!getTokenOriginCredentials(token_url)) {
+            throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "TLS credentials are bound to the configured origins";
+        }
     }
 
     #! Returns the TLS credentials of the connection of this client for a token endpoint of another origin
