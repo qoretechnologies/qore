@@ -134,24 +134,31 @@ class CsvHelper {
         is not valid for the field type
     */
     private *string checkMask(hash<auto> h, string fld_errs, string key, string base_type) {
+        # the field name as an error writes it, and a mask that is not valid in its encoding is refused before it is
+        # parsed, which would raise (qore#9006)
+        string fname = DataProvider::AbstractDataProvider::getErrorName(key);
         if (exists h.format) {
-            throw errname, sprintf("%s: field %y has both the \"format\" and the \"mask\" attributes; only one of "
-                "the \"format\" and \"mask\" attributes can be given", fld_errs, key);
+            throw errname, sprintf("%s: field %s has both the \"format\" and the \"mask\" attributes; only one of "
+                "the \"format\" and \"mask\" attributes can be given", fld_errs, fname);
+        }
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(h.mask)) {
+            throw errname, sprintf("%s: the \"mask\" attribute of field %s: the mask is not valid in its encoding",
+                fld_errs, fname);
         }
         if (NumberFormatTypes{base_type}) {
             if (*string issue = ValueMask::maskIssueText(h.mask, "number")) {
-                throw errname, sprintf("%s: the \"mask\" attribute of field %y: %s", fld_errs, key, issue);
+                throw errname, sprintf("%s: the \"mask\" attribute of field %s: %s", fld_errs, fname, issue);
             }
             return;
         }
         if (base_type != "date") {
-            throw errname, sprintf("%s: field %y is type %y, but the \"mask\" attribute was also given, which is "
-                "only valid for \"date\", \"int\", \"float\", and \"number\" fields", fld_errs, key, h.type);
+            throw errname, sprintf("%s: field %s is type %y, but the \"mask\" attribute was also given, which is "
+                "only valid for \"date\", \"int\", \"float\", and \"number\" fields", fld_errs, fname, h.type);
         }
         # a date field's mask is a date mask or a time mask
         if (ValueMask::maskIssue(h.mask, "time")) {
             if (*string issue = ValueMask::maskIssueText(h.mask, "date")) {
-                throw errname, sprintf("%s: the \"mask\" attribute of field %y: %s", fld_errs, key, issue);
+                throw errname, sprintf("%s: the \"mask\" attribute of field %s: %s", fld_errs, fname, issue);
             }
             return "date";
         }
@@ -172,12 +179,16 @@ class CsvHelper {
         hash spec = hash();
         if (fields) {
             if (fields.typeCode() != NT_HASH)
-                throw errname, sprintf("%s: expecting a hash value; got %y (type %s) instead", fld_errs, fields, fields.type());
+                throw errname, sprintf("%s: expecting a hash value; got %s (type %s) instead", fld_errs,
+                    DataProvider::AbstractDataProvider::getErrorValue(fields), fields.type());
 
             hash checkIdx = hash();
             # iterate hash to process field descriptions
             foreach hash hi in (fields.pairIterator()) {
                 hash h;
+                # the field name as an error writes it: a name that is not valid in its encoding is described
+                # (qore#9006)
+                string fname = DataProvider::AbstractDataProvider::getErrorName(hi.key);
                 h.idx = $#;
                 h.header = hi.key;
                 switch (hi.value.typeCode()) {
@@ -188,7 +199,7 @@ class CsvHelper {
                     }
                     case NT_HASH: {
                         if (hi.value.empty())
-                            throw errname, sprintf("%s: empty hash passed as description for field %y", fld_errs, hi.key);
+                            throw errname, sprintf("%s: empty hash passed as description for field %s", fld_errs, fname);
                         foreach hash fh in (hi.value.pairIterator()) {
                             bool found = True;
                             switch (fh.key) {
@@ -201,12 +212,20 @@ class CsvHelper {
                                 case "format":
                                 case "mask": {
                                     if (fh.value.typeCode() != NT_STRING)
-                                        throw errname, sprintf("%s: field %y \"%s\" attributes expects a string value; got %y instead", fld_errs, hi.key, fh.key, fh.value.type());
+                                        throw errname, sprintf("%s: field %s \"%s\" attributes expects a string value; got %y instead", fld_errs, fname, fh.key, fh.value.type());
                                     h{fh.key} = fh.value;
                                     break;
                                 }
                                 case "timezone": {
-                                    h.timezone = new TimeZone(fh.value);
+                                    try {
+                                        h.timezone = new TimeZone(fh.value);
+                                    } catch (hash<ExceptionInfo> ex) {
+                                        # the value is described, not written: it can be a string that is not
+                                        # valid in its encoding (qore#9006)
+                                        throw errname, sprintf("%s: field %s \"timezone\" attribute: invalid time "
+                                            "zone %s: %s", fld_errs, fname,
+                                            DataProvider::AbstractDataProvider::getErrorValue(fh.value), ex.err);
+                                    }
                                     break;
                                 }
                                 case "quote": {
@@ -220,7 +239,7 @@ class CsvHelper {
                                 }
                                 case "code": {
                                     if (!fh.value.callp())
-                                        throw errname, sprintf("%s: field %y \"%s\" attributes expects a callable value to process the field value; got %y instead", fld_errs, hi.key, fh.key, fh.value.type());
+                                        throw errname, sprintf("%s: field %s \"%s\" attributes expects a callable value to process the field value; got %y instead", fld_errs, fname, fh.key, fh.value.type());
                                     h.code = fh.value;
                                     break;
                                 }
@@ -237,15 +256,16 @@ class CsvHelper {
                                         break;
                                     case "index":
                                         if (int(fh.value) != fh.value)
-                                            throw errname, sprintf("%s: field %y \"%s\" does not contain an integer value; %n vs. %n", fld_errs, hi.key, fh.key, int(fh.value), fh.value);
+                                            throw errname, sprintf("%s: field %s \"%s\" does not contain an integer value; %n vs. %s", fld_errs, fname, fh.key, int(fh.value),
+                                                DataProvider::AbstractDataProvider::getErrorValue(fh.value));
                                         h.idx = int(fh.value);
                                         if (h.idx < 0 || h.idx >= fields.size()) {
-                                            throw errname, sprintf("%s: field %y \"%s\" has value %d out off range 0..%d", fld_errs, hi.key, fh.key, h.idx, fields.size()-1);
+                                            throw errname, sprintf("%s: field %s \"%s\" has value %d out off range 0..%d", fld_errs, fname, fh.key, h.idx, fields.size()-1);
                                         }
                                         break;
                                     case "regex":
                                         if (fh.value.typeCode() != NT_STRING) {
-                                            throw errname, sprintf("%s: field %y \"%s\" attributes expects a string value; got %y instead", fld_errs, hi.key, fh.key, fh.value.type());
+                                            throw errname, sprintf("%s: field %s \"%s\" attributes expects a string value; got %y instead", fld_errs, fname, fh.key, fh.value.type());
                                         }
                                         h{fh.key} = fh.value;
                                         break;
@@ -257,7 +277,7 @@ class CsvHelper {
                                 throw errname, sprintf("%s: unknown field attribute value %s given for field %s "
                                     "(supported attribute values: %y)", fld_errs,
                                     DataProvider::AbstractDataProvider::getErrorName(fh.key),
-                                    DataProvider::AbstractDataProvider::getErrorName(hi.key), FieldAttrs);
+                                    fname, FieldAttrs);
 
                             }
                         }
@@ -266,8 +286,8 @@ class CsvHelper {
                         # the type without the optional "*" prefix
                         string base_type = h.type[0] == "*" ? h.type.substr(1) : h.type;
                         if (h.timezone && base_type != "date") {
-                            throw errname, sprintf("%s: field %y is type %y, but the \"timezone\" attribute was also "
-                                "given, which is only valid for \"date\" fields", fld_errs, hi.key, h.type);
+                            throw errname, sprintf("%s: field %s is type %y, but the \"timezone\" attribute was also "
+                                "given, which is only valid for \"date\" fields", fld_errs, fname, h.type);
                         }
                         # "mask" is a ValueMask mask for dates and numbers
                         if (exists h.mask) {
@@ -277,23 +297,28 @@ class CsvHelper {
                         if (exists h.format) {
                             if (NumberFormatTypes{base_type}) {
                                 checkNumberFormat(h.format, sprintf("%s: the \"format\" attribute of field %s",
-                                    fld_errs, DataProvider::AbstractDataProvider::getErrorName(hi.key)));
+                                    fld_errs, fname));
                             } else if (base_type != "date") {
-                                throw errname, sprintf("%s: field %y is type %y, but the \"format\" attribute was "
+                                throw errname, sprintf("%s: field %s is type %y, but the \"format\" attribute was "
                                     "also given, which is only valid for \"date\", \"int\", \"float\", and "
-                                    "\"number\" fields", fld_errs, hi.key, h.type);
+                                    "\"number\" fields", fld_errs, fname, h.type);
                             }
                         }
                         break;
                     }
                     default: {
-                        throw errname, sprintf("%s: invalid value passed as the field description for field %y; expecting \"string\" or \"hash\"; got %y instead", fld_errs, hi.key, hi.value.type());
+                        throw errname, sprintf("%s: invalid value passed as the field description for field %s; expecting \"string\" or \"hash\"; got %y instead", fld_errs, fname, hi.value.type());
                     }
                 }
                 if (exists checkIdx{h.idx}) {
-                    throw errname, sprintf("%s: field %y \"index\" causes index violation %d", fld_errs, hi.key, h.idx);
+                    throw errname, sprintf("%s: field %s \"index\" causes index violation %d", fld_errs, fname, h.idx);
                 }
                 if (tolwr) {
+                    # a header that is not valid in its encoding cannot be converted (qore#9006)
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(h.header)) {
+                        throw errname, sprintf("%s: the header of field %s is not valid in its encoding and cannot "
+                            "be converted to lower case for the \"tolwr\" option", fld_errs, fname);
+                    }
                     h.header = h.header.lwr();
                 }
 
@@ -311,7 +336,9 @@ class CsvHelper {
     private hash getSpec2(hash spec) {
         spec = spec ?? (CSV_TYPE_SINGLE: hash());
         foreach string i in (spec.keyIterator()) {
-            spec{i} = getSpec(spec{i}, sprintf("while processing the hash value for spec key \"%s\"", i), C_OPT2);
+            # a key that is not valid in its encoding is described (qore#9006)
+            spec{i} = getSpec(spec{i}, sprintf("while processing the hash value for spec key %s",
+                DataProvider::AbstractDataProvider::getErrorName(i)), C_OPT2);
         }
         return spec;
     }

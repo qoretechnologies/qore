@@ -233,10 +233,12 @@ module CsvUtil {
 
     @section csvutil_v1_13 Version 1.13
     - the errors of all writers and iterators (@ref CsvUtil::AbstractCsvWriter "AbstractCsvWriter" and
-      @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator") for an unknown option, an option value of the wrong
-      type, an invalid time zone or number format, or an invalid field type or attribute describe a name or a value
-      that is not valid in its encoding instead of giving its invalid bytes or raising \c INVALID-ENCODING or
-      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator") for their options and field descriptions describe an
+      option or field name, a time zone, a number format, a mask, a field type, a header or another value that is
+      not valid in its encoding instead of giving its invalid bytes or raising \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; an invalid time zone of a field description raises the error of the writer or
+      the iterator (\c TZINFO-ERROR before), as the \c "timezone" option of a writer does; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the constructors of @ref CsvUtil::CsvFileIterator "CsvFileIterator" and
       @ref CsvUtil::CsvFileWriter "CsvFileWriter" are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain:
       code restricted from the file system cannot create them
