@@ -6749,14 +6749,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return rv ?* NOTHING;
         }
         int family;
-        if (info.node =~ /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) {
-            foreach string octet in (info.node.split(".")) {
-                if (octet.toInt() > 255) {
-                    return;
-                }
-            }
+        if (HttpServer::isNumericIpv4(info.node)) {
             family = AF_INET;
-        } else if (info.node =~ /^[0-9a-fA-F:.]+$/ && info.node =~ /:/) {
+        } else if (HttpServer::isNumericIpv6(info.node)) {
             family = AF_INET6;
         } else {
             return;
@@ -6765,6 +6760,47 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return;
         }
         return (HttpServer::getNumericAddressInfo(info.node, family, service.toInt()),);
+    }
+
+    #! returns True if the string is an IPv4 address in dotted decimal form with four parts, as inet_pton() reads it
+    private:internal static bool isNumericIpv4(string addr) {
+        if (addr !~ /^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$/) {
+            return False;
+        }
+        foreach string octet in (addr.split(".")) {
+            if (octet.toInt() > 255) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! returns True if the string is an IPv6 address in text form (RFC 4291 section 2.2) without a zone
+    /** Eight groups of one to four hexadecimal digits separated by \c ":", the last two of which can be an IPv4
+        address in dotted decimal form, and of which one or more consecutive zero groups can be written \c "::" once;
+        as inet_pton() reads it
+    */
+    private:internal static bool isNumericIpv6(string addr) {
+        # an IPv4 address in the last 32 bits counts as two groups
+        if (addr =~ /\./) {
+            *string v4 = (addr =~ x/:([0-9.]+)$/)[0];
+            if (!v4 || !HttpServer::isNumericIpv4(v4)) {
+                return False;
+            }
+            addr = addr.substr(0, addr.size() - v4.size()) + "0:0";
+        }
+        string groups = "^([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?$";
+        int i = addr.find("::");
+        if (i < 0) {
+            return addr.regex(groups) && addr.split(":").size() == 8;
+        }
+        string head = addr.substr(0, i);
+        string tail = addr.substr(i + 2);
+        if (!head.regex(groups) || !tail.regex(groups)) {
+            return False;
+        }
+        # "::" stands for one zero group at least
+        return (head ? head.split(":").size() : 0) + (tail ? tail.split(":").size() : 0) <= 7;
     }
 
     #! returns a numeric address and port as the resolver gives them

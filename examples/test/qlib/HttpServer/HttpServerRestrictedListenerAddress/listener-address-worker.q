@@ -104,9 +104,18 @@ bool sub have_ipv6() {
     }
     if (have_ipv6()) {
         printf("restricted/ipv6=%s\n", add(p, {"node": "::1", "service": 0}));
+        printf("restricted/ipv6-full=%s\n", add(p, {"node": "0:0:0:0:0:0:0:1", "service": 0}));
+        printf("restricted/ipv6-mapped-ipv4=%s\n", add(p, {"node": "::ffff:127.0.0.1", "service": 0}));
     } else {
-        printf("restricted/ipv6=port\n");
+        printf("restricted/ipv6=port\nrestricted/ipv6-full=port\nrestricted/ipv6-mapped-ipv4=port\n");
     }
+    # text that is not an IPv6 address is a name, which needs the resolver
+    printf("restricted/ipv6-two-elisions=%s\n", add(p, {"node": "1::2::3", "service": 0}));
+    printf("restricted/ipv6-nine-groups=%s\n", add(p, {"node": "1:2:3:4:5:6:7:8:9", "service": 0}));
+    printf("restricted/ipv6-long-group=%s\n", add(p, {"node": "::12345", "service": 0}));
+    printf("restricted/ipv6-trailing-colon=%s\n", add(p, {"node": "1:2:3:4:5:6:7:", "service": 0}));
+    printf("restricted/ipv6-bad-ipv4=%s\n", add(p, {"node": "::ffff:127.0.0.256", "service": 0}));
+    printf("restricted/ipv6-dots-only=%s\n", add(p, {"node": ":.:", "service": 0}));
     # a numeric address of another family than the one requested needs the resolver
     printf("restricted/ipv6-as-ipv4=%s\n", add(p, {"node": "::1", "service": 0, "family": AF_INET}));
     printf("restricted/hostname=%s\n", add(p, {"node": "localhost", "service": 0}));
@@ -121,6 +130,7 @@ bool sub have_ipv6() {
     printf("restricted/all-addresses-service-name=%s\n", add(p, {"service": "http"}));
     printf("restricted/service-name=%s\n", add(p, {"node": "127.0.0.1", "service": "http"}));
     printf("restricted/bad-octet=%s\n", add(p, {"node": "127.0.0.256", "service": 0}));
+    printf("restricted/leading-zero-octet=%s\n", add(p, {"node": "127.0.0.01", "service": 0}));
     printf("restricted/bad-port=%s\n", add(p, {"node": "127.0.0.1", "service": 65536}));
     # a single listener is bound by its socket, which resolves the name as Socket::bind() does for code that may
     # use the network
