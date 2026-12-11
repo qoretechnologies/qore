@@ -2149,38 +2149,46 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
 
     //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld size: %ld\n", &old, this, po,
     //    nsmap.size());
-    nsmap_t::iterator last = nsmap.begin();
-    for (nsmap_t::const_iterator i = old.nsmap.begin(), e = old.nsmap.end(); i != e; ++i) {
-        // issue #3504: do not copy namespaces if API should not be imported
-        if ((!qore_ns_private::isPublic(*i->second) && !q_inherit_all_user_code)
-            || (skip_builtin && i->second->priv->builtin)
-            || (skip_user && !i->second->priv->builtin)) {
-            continue;
+    // the destructor does not run if the constructor throws: the namespaces already copied, which the map holds as
+    // raw pointers, are deleted here
+    try {
+        nsmap_t::iterator last = nsmap.begin();
+        for (nsmap_t::const_iterator i = old.nsmap.begin(), e = old.nsmap.end(); i != e; ++i) {
+            // issue #3504: do not copy namespaces if API should not be imported
+            if ((!qore_ns_private::isPublic(*i->second) && !q_inherit_all_user_code)
+                || (skip_builtin && i->second->priv->builtin)
+                || (skip_user && !i->second->priv->builtin)) {
+                continue;
+            }
+            std::unique_ptr<QoreNamespace> ns(i->second->copy(po));
+            ns->priv->parent = &parent;
+            assert(!ns->priv->root);
+            // do not assert() ns->priv->depth > 0 here; we may be in an unattached namespace tree
+
+            // Drop empty stubs that originated from a module: when a parent
+            // namespace tree is copied into a child Program under parse
+            // options that strip user content (e.g. PO_NO_INHERIT_USER_CLASSES),
+            // namespaces tagged with `from_module` can end up fully empty
+            // after the copy.  Such empty stubs would otherwise shadow the
+            // real module namespace later (e.g. during get_module_root_ns
+            // probing) and cause Java/Kotlin compiles to resolve `qoremod.<X>`
+            // to the empty stub instead of the loaded module.  PO_NO_INHERIT_*
+            // controls *parent* inheritance — it must not impact namespaces
+            // re-introduced by an explicit `%requires` in the child.
+            if (i->second->priv->getModuleName() && ns->priv->isEmpty()) {
+                continue;
+            }
+
+            // the map holds the namespace once it is inserted; one that cannot be inserted is deleted by the holder
+            last = nsmap.insert(last, nsmap_t::value_type(i->first, ns.get()));
+            ns.release();
+
+            //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld copied '%s'\n", &old, this,
+            //    po, i->second->getName());
         }
-        QoreNamespace* ns = i->second->copy(po);
-        ns->priv->parent = &parent;
-        assert(!ns->priv->root);
-        // do not assert() ns->priv->depth > 0 here; we may be in an unattached namespace tree
-
-        // Drop empty stubs that originated from a module: when a parent
-        // namespace tree is copied into a child Program under parse
-        // options that strip user content (e.g. PO_NO_INHERIT_USER_CLASSES),
-        // namespaces tagged with `from_module` can end up fully empty
-        // after the copy.  Such empty stubs would otherwise shadow the
-        // real module namespace later (e.g. during get_module_root_ns
-        // probing) and cause Java/Kotlin compiles to resolve `qoremod.<X>`
-        // to the empty stub instead of the loaded module.  PO_NO_INHERIT_*
-        // controls *parent* inheritance — it must not impact namespaces
-        // re-introduced by an explicit `%requires` in the child.
-        if (i->second->priv->getModuleName() && ns->priv->isEmpty()) {
-            delete ns;
-            continue;
-        }
-
-        last = nsmap.insert(last, nsmap_t::value_type(i->first, ns));
-
-        //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld copied '%s'\n", &old, this, po,
-        //    ns->getName());
+    } catch (...) {
+        deleteAll();
+        throw;
     }
 }
 
@@ -5404,6 +5412,52 @@ int qore_ns_private::parseCheckConstantRedeclarations() {
     return err;
 }
 
+int qore_ns_private::parseCheckTypedefRedeclarations() {
+    int err = 0;
+    for (const auto& i : pending_typedef_redecls) {
+        const char* tdname = i.first.c_str();
+        TypedefEntry* redecl = i.second.get();
+        assert(redecl);
+        typedef_map_t::iterator ti = typedefMap.find(i.first);
+        // the inherited typedef is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(ti != typedefMap.end());
+        if (ti == typedefMap.end()) {
+            continue;
+        }
+        int terr = 0;
+        const QoreTypeInfo* redecl_type = redecl->parseResolve(tdname, terr);
+        if (terr) {
+            // the error has been raised
+            err = -1;
+            continue;
+        }
+        const QoreTypeInfo* type = ti->second->parseResolve(tdname, terr);
+        if (terr) {
+            err = -1;
+            continue;
+        }
+        // the kept typedef can be a copy of the Program's parent, whose enums are copies of the parent's (EnumList's
+        // copy constructor), while the redeclaration names this Program's enum: copies of the same enum are the same
+        // type here
+        bool same;
+        {
+            QoreEnumCopyIdentityHelper enum_identity;
+            same = QoreTypeInfo::equal(type, redecl_type);
+        }
+        if (!same) {
+            std::string nspath;
+            getPath(nspath, true);
+            parse_error(redecl->loc ? *redecl->loc : get_runtime_location_safe(),
+                "typedef '%s' has already been defined in '%s' as '%s' and cannot be declared again as '%s'", tdname,
+                nspath.c_str(), QoreTypeInfo::getName(type), QoreTypeInfo::getName(redecl_type));
+            err = -1;
+        }
+    }
+    // the redeclarations are no longer needed
+    pending_typedef_redecls.clear();
+    return err;
+}
+
 int qore_ns_private::parseInitTypedefs() {
     int err = 0;
     size_t count = 0;
@@ -5425,6 +5479,11 @@ int qore_ns_private::parseInitTypedefs() {
         if (terr) {
             err = -1;
         }
+    }
+    // a redeclaration of an inherited typedef that the typedef is kept in place of must have its type, or the code
+    // of the parse would use another type than the one that it declares (qore#8975)
+    if (!pending_typedef_redecls.empty() && parseCheckTypedefRedeclarations() && !err) {
+        err = -1;
     }
     if (nsl.parseInitTypedefs() && !err) {
         err = -1;
@@ -5500,6 +5559,9 @@ void qore_ns_private::parseCommit() {
     // compared and released when the constants were initialized (qore#9159)
     assert(pending_const_redecls.empty());
     pending_const_redecls.clear(nullptr);
+    // compared and released when the typedefs were resolved (qore#8975)
+    assert(pending_typedef_redecls.empty());
+    pending_typedef_redecls.clear();
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5523,6 +5585,8 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
 
     // the redeclarations of constants of other modules that were not compared with them (qore#9159)
     pending_const_redecls.clear(xsink);
+    // the redeclarations of inherited typedefs that were not compared with them (qore#8975)
+    pending_typedef_redecls.clear();
 
     if (atomic_rollback) {
         // Atomic rollback: only remove items tracked in pending_*_names (items committed in prior transactions are
@@ -6806,15 +6870,27 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
                 getPath(nspath, true);
                 parse_error(*i->second->loc, "typedef '%s' has already been defined in '%s'", i->first.c_str(),
                     nspath.c_str());
-            } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT && !existing->redeclared_export) {
+                delete i->second;
+                i = pns->typedefMap.erase(i);
+                continue;
+            }
+            // the redeclaration is compared with the inherited typedef once its type is resolved in this namespace
+            // (parseCheckTypedefRedeclarations()); the record is made before the export is changed and the entry
+            // moved, so that nothing can fail afterwards
+            std::string redecl_name(i->first);
+            q_reserve_one(pending_typedef_redecls);
+            if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT && !existing->redeclared_export) {
                 // the Program declares the typedef, so it exports the inherited one as its own from now on; the
                 // record for the rollback is made before the setting is changed, so that the change is always
                 // recorded
                 pending_typedef_exports.push_back(i->first);
                 existing->redeclared_export = true;
             }
-            delete i->second;
+            std::unique_ptr<TypedefEntry> redecl_entry(i->second);
             i = pns->typedefMap.erase(i);
+            // resolved in this namespace, as the namespace that the parse declared it in is deleted with the parse
+            redecl_entry->parse_ns = this;
+            pending_typedef_redecls.emplace_back(std::move(redecl_name), std::move(redecl_entry));
             continue;
         }
         // check for conflict with class name

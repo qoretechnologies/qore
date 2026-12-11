@@ -229,8 +229,13 @@ struct TypedefEntry {
     }
 
     DLLLOCAL TypedefEntry(const TypedefEntry& old)
-            : loc(old.loc), parseTypeInfo(old.parseTypeInfo ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
-              typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported), from_module(old.from_module) {
+            : loc(old.loc), typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported),
+              from_module(old.from_module) {
+        // copied last, once every other member is made: the destructor does not run if the constructor throws, so
+        // an allocation made in the initializers would leak if a later initializer threw (ex: from_module)
+        if (old.parseTypeInfo) {
+            parseTypeInfo = new QoreParseTypeInfo(*old.parseTypeInfo);
+        }
     }
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
@@ -359,6 +364,10 @@ public:
     //! that the constants are kept in place of: compared with them once their values are initialized, as one with
     //! another value is an error (parseCheckConstantRedeclarations(); qore#9159)
     ConstantRedeclarationList pending_const_redecls;
+    //! the redeclarations of inherited typedefs that the pending parse makes and that the inherited typedefs are kept
+    //! in place of, with their names: compared with them once their types are resolved, as a redeclaration of
+    //! another type is an error (see parseInitTypedefs(); qore#8975)
+    std::vector<std::pair<std::string, std::unique_ptr<TypedefEntry>>> pending_typedef_redecls;
 
     // 0 = root namespace, ...
     unsigned depth = 0;
@@ -480,28 +489,41 @@ public:
         if (!old.from_modules.empty()) {
             from_modules = old.from_modules;
         }
-        // copy public typedefs if not disabled by parse options; all typedefs for a debugger
-        if (!(po & PO_NO_TYPEDEF)) {
-            for (const auto& i : old.typedefMap) {
-                if (i.second->pub || q_inherit_all_user_code) {
-                    std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
-                    // the Program that the namespace is copied into does not export the public typedefs that it
-                    // inherited, as it does not export the classes that it inherited (qore#9051)
-                    td->inherited = td->pub;
-                    TypedefEntry*& slot = typedefMap[i.first];
-                    assert(!slot);
-                    slot = td.release();
+        // the destructor does not run if the constructor throws: the members are destroyed, but the typedef entries
+        // and the retained namespaces that they hold as raw pointers are released here
+        try {
+            // copy public typedefs if not disabled by parse options; all typedefs for a debugger
+            if (!(po & PO_NO_TYPEDEF)) {
+                for (const auto& i : old.typedefMap) {
+                    if (i.second->pub || q_inherit_all_user_code) {
+                        std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
+                        // the Program that the namespace is copied into does not export the public typedefs that it
+                        // inherited, as it does not export the classes that it inherited (qore#9051)
+                        td->inherited = td->pub;
+                        // the map holds the entry once the slot is made; a slot that cannot be made leaves the entry
+                        // to the holder
+                        TypedefEntry*& slot = typedefMap[i.first];
+                        assert(!slot);
+                        slot = td.release();
+                    }
                 }
             }
-        }
-        // the namespaces kept by runtimeAssimilate(), whose types the declarations copied above can use, are copied
-        // with all of their declarations (they are not visible), so that the copy holds references to those types
-        // (qore#7530)
-        for (const QoreNamespace* rns : old.retained_ns) {
-            std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
-            copy->priv->parent = this;
-            retained_ns.push_back(copy.get());
-            copy.release();
+            // the namespaces kept by runtimeAssimilate(), whose types the declarations copied above can use, are
+            // copied with all of their declarations (they are not visible), so that the copy holds references to
+            // those types (qore#7530)
+            for (const QoreNamespace* rns : old.retained_ns) {
+                std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
+                copy->priv->parent = this;
+                retained_ns.push_back(copy.get());
+                copy.release();
+            }
+        } catch (...) {
+            for (auto& i : typedefMap) {
+                delete i.second;
+            }
+            typedefMap.clear();
+            deleteRetained();
+            throw;
         }
         assert(name.rfind("::") == std::string::npos);
         assert(path.rfind("::", 0) == 0);
@@ -974,6 +996,12 @@ public:
     DLLLOCAL void parseResolveAbstract();
     //! resolves the typedefs declared in this parse, each in the namespace that declares it
     DLLLOCAL int parseInitTypedefs();
+
+    //! Compares the redeclarations of inherited typedefs that the pending parse made with the typedefs kept in their
+    //! place, and raises a parse error for each of another type (qore#8975); releases the redeclarations
+    /** @return 0 if every redeclaration has the type of its typedef, -1 otherwise
+    */
+    DLLLOCAL int parseCheckTypedefRedeclarations();
     DLLLOCAL int parseInitConstants();
 
     //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace
