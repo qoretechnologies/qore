@@ -4478,11 +4478,6 @@ struct qore_no_named_positions {
     }
 };
 
-// true for a call with positional arguments, whose arguments are at their own positions
-static constexpr bool qore_named_position_filled(const qore_no_named_positions&, size_t) {
-    return true;
-}
-
 // true if an argument of a named call is bound to the parameter position
 static bool qore_named_position_filled(const std::vector<size_t>& source_to_param, size_t pi) {
     for (size_t p : source_to_param) {
