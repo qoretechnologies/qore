@@ -42,13 +42,14 @@ not seen as a slice; a single key of the caller's options is seen only as ``x.ur
 A second rule covers the URLs that a login or token response gives a client (ex: the instance URL of Salesforce, the
 account of NetSuite, the environment of CDS): such a URL is another origin, which a client reaches without the TLS
 settings that apply only to its configured origin (a verification opt-out, a pin, a client certificate; qore#9124), so
-a login-response hook (``LOGIN_HOOKS``) of a qlib class, and the methods of its class that it calls (at most
+a login-response hook (``LOGIN_HOOKS``) of a qlib class, a method that points a client at a URL that a login response
+gave outside the hooks (``LOGIN_VALUE_ROOTS``), and the methods of its class that they call (at most
 ``LOGIN_HOOK_DEPTH`` deep), do not point a client at a URL with ``setURL()`` or ``copyWithUrl()``, which take the URL
 for one that the user gave, but with ``setServerGivenURL()``, ``setDerivedURL()`` or ``copyForOtherOrigin()`` of
 RestClient (or a method of the module built on them).  The modules that implement that mechanism
 (``LOGIN_URL_IMPL``) restore the URL that the user gave in their hooks and are not checked.  A call that sets a URL of
-the configured origin (ex: a fixed path on the host of the client's URL) declares, on a line of its own just above the
-call (at most 3 lines),
+the configured origin (ex: a fixed path on the host of the client's URL) declares, on the line directly above the
+call,
 
     # login-url: configured origin - <why>
 
@@ -87,6 +88,9 @@ MARKER_RANGE = 5
 #: the hooks of the login and token responses of a client, of a connection and of a polling operation
 LOGIN_HOOKS = ("setOAuth2LoginInfo", "getUpdateOptionsAfterLogin", "gotOAuth2LoginInfo", "loginIntern",
     "processOAuth2TokenResponseImpl", "processOAuth2TokenResponse")
+#: the methods that point a client at a URL that a login response gave, outside the hooks: checked as the hooks are
+#: (the instance URL of Salesforce: the API client of SalesforceRestClientIo, and useInstanceUrl() of the polling ping)
+LOGIN_VALUE_ROOTS = ("getApiClient", "useInstanceUrl")
 #: how deep the methods of the class that a hook calls are followed
 LOGIN_HOOK_DEPTH = 2
 #: the modules that implement the URLs of other origins: their hooks restore the URL that the user gave
@@ -99,8 +103,8 @@ SELF_CALL = re.compile(r"(?<![\w:.])(?:self\s*\.\s*)?(?P<name>[a-zA-Z_]\w*)\s*\(
 LOGIN_URL_MARKER = re.compile(r"^\s*# login-url: configured origin - \S(?:.*\S)?$")
 #: any line that looks like such an exemption, which must then be one
 ANY_LOGIN_URL_MARKER = re.compile(r"^\s*#+\s*login[-_ ]?url\s*:", re.IGNORECASE)
-#: how many lines above a call its exemption may be
-LOGIN_URL_MARKER_RANGE = 3
+#: how many lines above a call its exemption may be: the line directly above it
+LOGIN_URL_MARKER_RANGE = 1
 
 #: a class declaration with its parents
 INHERITS = re.compile(r"\bclass\s+(\w+)\s+inherits\s+([^{]+)\{")
@@ -538,7 +542,7 @@ def check_login_urls(sources, raw_sources):
                 continue
             funcs = class_functions(text, start, body)
             names = {name for name, _, _ in funcs}
-            hooks = {name for name in names if name in LOGIN_HOOKS}
+            hooks = {name for name in names if name in LOGIN_HOOKS or name in LOGIN_VALUE_ROOTS}
             todo = set(hooks)
             for _ in range(LOGIN_HOOK_DEPTH):
                 found = set()
@@ -1088,6 +1092,31 @@ class C inherits RestClient {
         errors = self.run_check(exempt.replace("configured origin - a path", "a path"))
         self.assertEqual(2, len(errors), errors)
         self.assertIn("malformed exemption", "\n".join(errors))
+        # the exemption is on the line directly above the call
+        errors = self.run_check(exempt.replace("own URL\n        on_success", "own URL\n\n        on_success"))
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("qlib/T.qm:10:", errors[0])
+        # the methods that point a client at a URL of a login response outside the hooks are checked as the hooks are,
+        # with the methods that they call
+        code4 = '''
+class S inherits RestClientIo {
+    S getApiClient() {
+        return copyWithUrl(instance_url + "/v1");
+    }
+
+    useInstanceUrl() {
+        setInstance();
+    }
+
+    private setInstance() {
+        setURL(instance_url);
+    }
+}
+'''
+        errors = self.run_check(code4)
+        self.assertEqual(2, len(errors), errors)
+        self.assertEqual([], self.run_check(code4.replace("copyWithUrl(", "copyForOtherOrigin(")
+            .replace("setURL(", "setServerGivenURL(")))
 
     def test_login_url_rule_qlib_mutant(self):
         # the polling ping operation of Salesforce pointed its client at the instance with setURL() (qore#9124)
@@ -1099,6 +1128,27 @@ class C inherits RestClient {
         errors = evaluate(sources, raw, read_known())
         self.assertEqual(1, len(errors), errors)
         self.assertIn("SalesforceRestClient.qm", errors[0])
+
+    def test_login_value_roots_qlib_mutants(self):
+        # the API client of SalesforceRestClientIo and useInstanceUrl() of SalesforceRestClient point a client at the
+        # instance URL of the login response outside the hooks (qore#9124)
+        path = "qlib/SalesforceRestClient.qm"
+        for old, new in (
+                ("cast<SalesforceRestClientIo>(copyForOtherOrigin(base + ah.url))",
+                 "cast<SalesforceRestClientIo>(copyWithUrl(base + ah.url))"),
+                ("""                "performed first";
+        }
+        setServerGivenURL(instance_url);""", """                "performed first";
+        }
+        setURL(instance_url);"""),
+            ):
+            sources, raw = qlib_sources()
+            self.assertEqual(1, raw[path].count(old), old)
+            raw[path] = raw[path].replace(old, new)
+            sources[path] = strip_comments(raw[path])
+            errors = evaluate(sources, raw, read_known())
+            self.assertEqual(1, len(errors), errors)
+            self.assertIn("SalesforceRestClient.qm", errors[0])
 
     def test_comments_ignored(self):
         code = '''
