@@ -11,11 +11,11 @@
 # to another byte.
 #
 # The test sets the locale with dbg_set_ctype_locale(), so it needs a library with debugging, and a locale in which
-# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9.  When no such locale is installed, the test makes one itself with
-# localedef (from the locale sources of glibc, which the Ubuntu CI image has) in a temporary directory and points
-# LOCPATH at it.  Without either it is skipped (musl's tolower() does not depend on the locale, and macOS lowers 'I' to
-# 'i' in its tr_TR locales), unless QORE_TEST_REQUIRE_CTYPE_LOCALE is set, as the Ubuntu CI test jobs set it
-# (examples/test/docker_test/test-ubuntu.sh), which makes it fail instead.
+# tolower('I') is not 'i': glibc's tr_TR.ISO-8859-9 or tr_TR.UTF-8 (or az_AZ).  When no such locale is installed, the
+# test makes tr_TR.ISO-8859-9 itself with localedef (from the locale sources of glibc, which the Ubuntu CI image has)
+# in a temporary directory and points LOCPATH at it.  Without either it is skipped (musl's tolower() does not depend on
+# the locale, and macOS lowers 'I' to 'i' in its tr_TR locales), unless QORE_TEST_REQUIRE_CTYPE_LOCALE is set, as the
+# Ubuntu CI test jobs set it (examples/test/docker_test/test-ubuntu.sh), which makes it fail instead.
 #
 # The HTTP/2 and HTTP/3 cases send requests and responses through an HttpServer with a TLS listener (HTTP/2) and an
 # HTTP/3 listener, so that the lowering of the regular header fields of a request and of a response is checked on
@@ -58,7 +58,9 @@ class MixedCaseHandler inherits AbstractHttpRequestHandler {
 class HttpFieldNamesCtypeLocaleTest inherits QUnit::Test {
     public {
         #! locales in which tolower('I') can be another byte than 'i', by their glibc and BSD names
-        const Locales = ("tr_TR.ISO-8859-9", "tr_TR.iso88599", "tr_TR.ISO8859-9", "az_AZ.ISO-8859-9");
+        #! (in glibc's UTF-8 forms, tolower('I') is 'I' and toupper('i') is 'i': ASCII case is not folded there either)
+        const Locales = ("tr_TR.ISO-8859-9", "tr_TR.iso88599", "tr_TR.ISO8859-9", "az_AZ.ISO-8859-9", "tr_TR.UTF-8",
+            "tr_TR.utf8", "az_AZ.UTF-8", "az_AZ.utf8");
     }
 
     private {
