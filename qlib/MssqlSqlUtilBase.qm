@@ -290,6 +290,15 @@ hash<auto> desc = {
       giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
       \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors for a sequence, index, trigger, table or partition name, a partition bound, an index partition key
+      or a date truncation format describe a string that is not valid in its encoding instead of giving its invalid
+      bytes; such a date truncation format or partition key raises the error of an unknown one, and such a partition
+      bound the error of a bound that is not contiguous (a UTF-16 string raised \c ENCODING-CONVERSION-ERROR); also a
+      valid partition bound that cannot be converted to the encoding of an existing bound (a bound with a character
+      that ISO-8859-1 cannot hold, beside an ISO-8859-1 bound) is no longer compared with an error: it is not one of
+      the existing boundaries, so a split at it raises that \c PARTITION-ERROR instead of
+      \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection MssqlSqlUtilBasev10 MssqlSqlUtilBase v1.0
     - initial release
@@ -595,10 +604,14 @@ public class MssqlIndex inherits SqlUtil::AbstractIndex {
         }
 
         bool aligned = opt.mssql_partition_scheme && opt.mssql_partition_column
-            && (!unique || !opt.mssql_partition_key || columns.hasKey(opt.mssql_partition_key));
+            && (!unique || !opt.mssql_partition_key
+                || (!DataProvider::AbstractDataProvider::isEncodingInvalid(opt.mssql_partition_key)
+                && columns.hasKey(opt.mssql_partition_key)));
         if (unique && opt.mssql_partition_scheme && !aligned && method && method.lwr() == "clustered") {
-            throw "OPTION-ERROR", sprintf("unique clustered index %y on partitioned table %y must include "
-                "partition column %y", name, table_name, opt.mssql_partition_key);
+            # the index name is valid here: mssql_get_sql_identifier() above raises for one that is not
+            throw "OPTION-ERROR", sprintf("unique clustered index %y on partitioned table %s must include "
+                "partition column %s", name, DataProvider::AbstractDataProvider::getErrorName(table_name),
+                DataProvider::AbstractDataProvider::getErrorValue(opt.mssql_partition_key));
         }
         if (aligned) {
             sql += sprintf(" on %s (%s)", opt.mssql_partition_scheme, opt.mssql_partition_column);
@@ -1344,8 +1357,8 @@ public class MssqlSequence inherits SqlUtil::AbstractSequence {
     #! checks a cache value and returns it
     private static *int checkCache(string name, *softint cache) {
         if (cache < 0) {
-            throw "SEQUENCE-ERROR", sprintf("sequence %y: the cache value %d is negative; give 0 for no cache, or the "
-                "number of values cached", name, cache);
+            throw "SEQUENCE-ERROR", sprintf("sequence %s: the cache value %d is negative; give 0 for no cache, or the "
+                "number of values cached", DataProvider::AbstractDataProvider::getErrorName(name), cache);
         }
         return cache;
     }
@@ -1416,8 +1429,9 @@ public class MssqlTrigger inherits SqlUtil::AbstractTrigger {
     */
     softlist getCreateSql(string table_name, *hash opt) {
         if (unreadable) {
-            throw "TRIGGER-ERROR", sprintf("the definition of trigger %y of table %y cannot be read (an encrypted "
-                "trigger), so it cannot be created", name, table_name);
+            throw "TRIGGER-ERROR", sprintf("the definition of trigger %s of table %s cannot be read (an encrypted "
+                "trigger), so it cannot be created", DataProvider::AbstractDataProvider::getErrorName(name),
+                DataProvider::AbstractDataProvider::getErrorName(table_name));
         }
         return sprintf("create trigger %s %s", mssql_get_sql_identifier(name), src);
     }
@@ -2036,8 +2050,8 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     */
     private bool rebuildIndexImpl(string name, *hash options) {
         if (!options.table_name.val()) {
-            throw "REBUILD-INDEX-ERROR", sprintf("cannot rebuild index %y: SQL Server names an index by its table, "
-                "which the \"table_name\" option gives", name);
+            throw "REBUILD-INDEX-ERROR", sprintf("cannot rebuild index %s: SQL Server names an index by its table, "
+                "which the \"table_name\" option gives", DataProvider::AbstractDataProvider::getErrorName(name));
         }
         # the index and the table are identifiers; they cannot be bind values, as they were, nor could the table be
         # given, as no option was accepted
@@ -2704,8 +2718,9 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             COP_SEQ_CURRVAL: (
                 "nocolumn": True,
                 "code": string sub (*string cve, hash arg) {
-                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this "
-                        "database does not support this operation", arg.seq);
+                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                        "database does not support this operation",
+                        DataProvider::AbstractDataProvider::getErrorName(arg.seq));
                 }
             ),
             COP_LENGTH: (
@@ -2715,8 +2730,10 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             ),
             COP_TRUNC_DATE: (
                 "code": string sub(string arg1, auto arg) {
-                    if (!MssqlTruncDate.hasKey(arg)) {
-                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %n: allowed: %n", arg,
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(arg) || !MssqlTruncDate.hasKey(arg)) {
+                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %n",
+                            DataProvider::AbstractDataProvider::isEncodingInvalid(arg)
+                            ? DataProvider::AbstractDataProvider::getErrorValue(arg) : sprintf("%n", arg),
                             MssqlTruncDate.keys());
                     }
                     string cmd = MssqlTruncDate{arg};
@@ -2767,8 +2784,9 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             COP_SEQ_CURRVAL: (
                 "nocolumn": True,
                 "code": string sub (*string cve, string arg) {
-                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this "
-                        "database does not support this operation", arg);
+                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                        "database does not support this operation",
+                        DataProvider::AbstractDataProvider::getErrorName(arg));
                 }
             ),
         );
@@ -4304,7 +4322,8 @@ tc.constraint_name, c1.ordinal_position", schema, name);
     private hash<PartitionInfo> resolveMssqlPartitionInfoUnlocked(string partition_name) {
         *hash<PartitionInfo> info = getPartitionByNameUnlocked(partition_name);
         if (!info) {
-            throw "PARTITION-ERROR", sprintf("%s: partition %y does not exist", getDesc(), partition_name);
+            throw "PARTITION-ERROR", sprintf("%s: partition %s does not exist", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(partition_name));
         }
         return info;
     }
@@ -4435,9 +4454,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
 
         for (int i = 1; i < plist.size(); ++i) {
             if (plist[i].bound_from != prev_to) {
-                throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %y is not contiguous with the previous "
-                    "partition; expected lower bound %y, got %y", getDesc(), plist[i].name, prev_to,
-                    plist[i].bound_from);
+                throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %s is not contiguous with the previous "
+                    "partition; expected lower bound %s, got %s", getDesc(),
+                    exists plist[i].name ? DataProvider::AbstractDataProvider::getErrorName(plist[i].name) : "null",
+                    DataProvider::AbstractDataProvider::getErrorValue(prev_to),
+                    DataProvider::AbstractDataProvider::getErrorValue(plist[i].bound_from));
             }
             prev_to = plist[i].bound_to;
             boundaries += prev_to;
@@ -4447,10 +4468,10 @@ tc.constraint_name, c1.ordinal_position", schema, name);
 
     private bool mssqlPartitionBoundaryExistsUnlocked(auto value) {
         foreach hash<PartitionInfo> pi in (getPartitionsUnlocked().iterator()) {
-            if (exists pi.bound_from && pi.bound_from == value) {
+            if (exists pi.bound_from && DataProvider::AbstractDataProvider::isAllowedValue(value, pi.bound_from)) {
                 return True;
             }
-            if (exists pi.bound_to && pi.bound_to == value) {
+            if (exists pi.bound_to && DataProvider::AbstractDataProvider::isAllowedValue(value, pi.bound_to)) {
                 return True;
             }
         }
@@ -4467,8 +4488,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
             return spec.bound_from;
         }
 
-        throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %y must be contiguous with the existing "
-            "partition boundaries; got %y to %y", getDesc(), spec.name, spec.bound_from, spec.bound_to);
+        throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %s must be contiguous with the existing "
+            "partition boundaries; got %s to %s", getDesc(),
+            exists spec.name ? DataProvider::AbstractDataProvider::getErrorName(spec.name) : "null",
+            DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from),
+            DataProvider::AbstractDataProvider::getErrorValue(spec.bound_to));
     }
 
     private string getMssqlPartitionFunctionNameUnlocked() {
