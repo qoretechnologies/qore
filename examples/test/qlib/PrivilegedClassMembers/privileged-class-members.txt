@@ -171,7 +171,6 @@ RestClient::RestClient method getResponseHeaderValue(hash<auto> hdr, string name
 RestClient::RestClient method getSecretOwner()
 RestClient::RestClient method getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh)
 RestClient::RestClient method hasAuthorizationHeader(*hash<auto> hdr)
-RestClient::RestClient method hasOriginBoundTls(string url)
 RestClient::RestClient method isOtherOrigin(string url)
 RestClient::RestClient method loginIntern(*reference<hash<auto>> info)
 RestClient::RestClient method makeRestResponse(hash<auto> rv)
