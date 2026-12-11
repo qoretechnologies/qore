@@ -4149,6 +4149,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a \c qcc module whose \c init or \c del is a call reference to a static method ran the method outside the
+      context of its class, so a call reference that it took to a \c private or \c private:internal static method of
+      its class raised an exception; the method is now called as in the module from source
+      (<a href="https://github.com/qoretechnologies/qore/issues/9237">issue 9237</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
