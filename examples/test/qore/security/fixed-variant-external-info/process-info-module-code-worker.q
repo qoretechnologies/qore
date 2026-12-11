@@ -47,6 +47,18 @@ hash<string, string> sub run(bool grants) {
         \"declared-env\": auto sub () { return ProcessInfoDeclared::env_read(Name); },
         \"declared-env-write\": auto sub () { return ProcessInfoDeclared::env_write(); },
         \"worker-env\": auto sub () { return FixedVariantReader::read_env_var_worker(Name); },
+        # the Program's own code writes its own variables and reads back what it wrote
+        \"own-env\": auto sub () {
+            ENV.FIXED_VARIANT_OWN = \"own\";
+            on_exit remove ENV.FIXED_VARIANT_OWN;
+            return ENV.FIXED_VARIANT_OWN;
+        },
+        \"own-argv\": auto sub () {
+            *list<string> old = ARGV;
+            on_exit ARGV = old;
+            ARGV = (\"own\",);
+            return ARGV[0];
+        },
     };
     if (grants) {
         cases += {
@@ -83,6 +95,9 @@ const Refused = {
     "declared-env-write": "written",
     # module code that a thread that the caller did not start runs for it: a closure created for it
     "worker-env": "nothing",
+    # the variables of a Program restricted from external information hold what its own code assigned to them
+    "own-env": "own",
+    "own-argv": "own",
 };
 
 #! the results under a host grant that the module's code sets up for a restricted Program
@@ -108,6 +123,8 @@ const Allowed = {
     "declared-env": "read",
     "declared-env-write": "written",
     "worker-env": "read",
+    "own-env": "own",
+    "own-argv": "own",
     "grant-env": "read",
     "grant-caller-ref-env": "read",
     "grant-caller-closure-env": "read",

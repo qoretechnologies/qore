@@ -22,12 +22,13 @@
     must be one "ok" line per check.  The worker covers the domains that a library module declares for its own code,
     and host grants: a grant that the module's code sets up lends the restriction to the module's own code, but not to
     the call references and closures of the caller that it calls, nor to a Program entered inside it.  A caller
-    restricted without a sandbox does not restrict the module code that runs for it, also on the module's thread.
+    restricted without a sandbox does not restrict the module code that runs for it, also on the module's thread.  The
+    variables of a Program restricted from external information hold what its own code assigned to them.
 */
 class ProcessInfoModuleCodeTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker
-        const Checks = 62;
+        const Checks = 70;
     }
 
     private {
