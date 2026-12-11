@@ -326,6 +326,53 @@ static constinit thread_local bool module_load_last_other_thread_failed = false;
 static constinit thread_local bool module_load_last_policy_refused = false;
 static constinit thread_local bool module_load_user_code_ran = false;
 
+//! RAII saver/propagator for the four per-frame module-load thread-local flags (qore#8988 fu5 S5)
+struct ModuleLoadFlagsGuard {
+    bool prev_init_failed;
+    bool prev_other_thread_failed;
+    bool prev_policy_refused;
+    bool prev_user_code_ran;
+    bool committed = false;
+
+    ModuleLoadFlagsGuard() noexcept
+            : prev_init_failed(module_load_last_init_failed),
+              prev_other_thread_failed(module_load_last_other_thread_failed),
+              prev_policy_refused(module_load_last_policy_refused),
+              prev_user_code_ran(module_load_user_code_ran) {
+        module_load_last_init_failed = false;
+        module_load_last_other_thread_failed = false;
+        module_load_last_policy_refused = false;
+        module_load_user_code_ran = false;
+    }
+
+    void finish(bool failed, bool& this_init_failed, bool& this_other_thread_failed,
+            bool& this_policy_refused, bool& this_user_code_ran) noexcept {
+        this_init_failed = module_load_last_init_failed;
+        this_other_thread_failed = module_load_last_other_thread_failed;
+        this_policy_refused = module_load_last_policy_refused;
+        this_user_code_ran = module_load_user_code_ran;
+        module_load_last_init_failed = prev_init_failed;
+        // Propagate other-thread MLS_FAILED, policy/sandbox refusals, and user-code-raised failures to an
+        // enclosing load that failed as a consequence (qore#8988 fu2 B1', fu3 S2, fu4 B3, fu5 S5)
+        module_load_last_other_thread_failed = prev_other_thread_failed || (failed && this_other_thread_failed);
+        module_load_last_policy_refused = prev_policy_refused || (failed && this_policy_refused);
+        module_load_user_code_ran = prev_user_code_ran || (failed && this_user_code_ran);
+        committed = true;
+    }
+
+    ~ModuleLoadFlagsGuard() noexcept {
+        if (!committed) {
+            module_load_last_init_failed = prev_init_failed;
+            module_load_last_other_thread_failed = prev_other_thread_failed || module_load_last_other_thread_failed;
+            module_load_last_policy_refused = prev_policy_refused || module_load_last_policy_refused;
+            module_load_user_code_ran = prev_user_code_ran || module_load_user_code_ran;
+        }
+    }
+
+    ModuleLoadFlagsGuard(const ModuleLoadFlagsGuard&) = delete;
+    ModuleLoadFlagsGuard& operator=(const ModuleLoadFlagsGuard&) = delete;
+};
+
 struct ModuleLoadFailCacheHolder {
     uint64_t seen_gen = 0;
     std::map<ModuleLoadFailKey, ModuleLoadFailEntry> entries;
@@ -4418,6 +4465,11 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             fail_key.po_restrictions = get_inherited_module_parse_options(cpo,
                 PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS | PO_ENABLE_DEBUG)
                 | (cpo & (PO_NO_MODULES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO));
+            // Match get_masked_module_parse_options(): PO_ENABLE_DEBUG is inherited only when the target may
+            // control the process, and it affects whether @debug/@assert blocks are parsed (qore#8988 fu5 S1)
+            if ((cpo & PO_ENABLE_DEBUG) && !(cpo & PO_NO_PROCESS_CONTROL)) {
+                fail_key.po_restrictions |= PO_ENABLE_DEBUG;
+            }
             fail_key.target_sandboxed = qore_program_private::isSandboxed(ctx_pgm);
             QoreSandboxManager* own_sm = nullptr;
             QoreSandboxManager* creator_sm = nullptr;
@@ -4509,32 +4561,19 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         }
     }
 
-    bool prev_init_failed = module_load_last_init_failed;
-    module_load_last_init_failed = false;
-    bool prev_other_thread_failed = module_load_last_other_thread_failed;
-    module_load_last_other_thread_failed = false;
-    bool prev_policy_refused = module_load_last_policy_refused;
-    module_load_last_policy_refused = false;
-    bool prev_user_code_ran = module_load_user_code_ran;
-    module_load_user_code_ran = false;
+    ModuleLoadFlagsGuard flags_guard;
 
     bool local_not_found = false;
     bool* nf_ptr = not_found ? not_found : &local_not_found;
     QoreAbstractModule* rv = loadModuleInternBody(xsink, wsink, name, pgm, reexport, op, version, src, mpgm,
         load_opt, warning_mask, mod_desc_func, path_pgm, nf_ptr);
 
-    bool this_init_failed = module_load_last_init_failed;
-    module_load_last_init_failed = prev_init_failed;
-    bool this_other_thread_failed = module_load_last_other_thread_failed;
-    // Propagate other-thread MLS_FAILED to an enclosing load that failed as a consequence (qore#8988 fu2 B1')
-    module_load_last_other_thread_failed = prev_other_thread_failed || (!rv && xsink && this_other_thread_failed);
-    bool this_policy_refused = module_load_last_policy_refused;
-    // Propagate policy/sandbox refusals so neither the refusing load nor its enclosing load is cached (qore#8988 fu3 S2)
-    module_load_last_policy_refused = prev_policy_refused || (!rv && xsink && this_policy_refused);
-    bool this_user_code_ran = module_load_user_code_ran;
-    // Propagate user-code-raised failures (e.g. constant initializers running nested Program::parse() or rethrow)
-    // so transient user-code failures are never cached even when they surface as system exceptions (qore#8988 fu4 B3)
-    module_load_user_code_ran = prev_user_code_ran || (!rv && xsink && this_user_code_ran);
+    bool this_init_failed = false;
+    bool this_other_thread_failed = false;
+    bool this_policy_refused = false;
+    bool this_user_code_ran = false;
+    flags_guard.finish(!rv && xsink, this_init_failed, this_other_thread_failed, this_policy_refused,
+        this_user_code_ran);
 
     if (cache && !rv && xsink && !this_init_failed && !this_other_thread_failed && !this_policy_refused
             && !this_user_code_ran) {
@@ -6178,8 +6217,7 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     } else if (p) {
         // the options that replace the Program's own options of \a target are computed from its own options, not
         // from the scoped options of a parse of it in this thread (issue #6207)
-        const bool is_container = (p == target);
-        QoreParseOptions parent_po = is_container
+        QoreParseOptions parent_po = p == target
             ? qore_program_private::getSharedParseOptions(*p)
             : p->getParseOptions();
         // a dependency of an AOT module loaded as library code before the module's initialization inherits the

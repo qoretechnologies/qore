@@ -638,7 +638,6 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
         // Enrich exception with constant name for better debugging
         if (err) {
-            qore_module_load_mark_user_code_ran();
             ExceptionSink* xsink = qore_program_ops(getProgram()).getParseExceptionSink();
             // the exceptions that the initialization raised (ExceptionSink::appendLastDescription() changes the first
             // exception of the sink, which can be another one of the parse); none if the sink does not hold the last

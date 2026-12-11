@@ -60,6 +60,14 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \userCodeSystemExceptionNotCachedTest());
         addTestCase("S2 (fu4): policy refusal flag propagates to enclosing module load (MQ/M7)",
             \policyRefusalPropagationTest());
+        addTestCase("B1/B2 (fu5): deterministic constant parse errors in diamond DAG stay memoized (pdag)",
+            \constantParseErrorDiamondMemoizedTest());
+        addTestCase("B1/B2 (fu5): class static variable user-code failures are not cached (pu4 sv)",
+            \staticVarUserCodeFailureNotCachedTest());
+        addTestCase("S1/S2 (fu5): user-code failure flag propagates to enclosing module load (UCQ/NOUPROP)",
+            \nestedUserCodeFailurePropagationTest());
+        addTestCase("S1 (fu5): PO_ENABLE_DEBUG isolates parse failures in cache key (pdbg2)",
+            \debugParseOptionKeyIsolationTest());
         set_return_value(main());
     }
 
@@ -1142,5 +1150,197 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         Program main_p(PO_NEW_STYLE);
         main_p.parse(sprintf("%%requires %s/HoldMq8988.qm\nint sub ok() { return 1; }\n", dir), "mq-main");
         assertEq(1, main_p.callFunction("ok"), "MQ/M7: policy refusal propagated to enclosing OuterMq8988 load");
+    }
+
+    constantParseErrorDiamondMemoizedTest() {
+        # B1/B2 (fu5, kills parseInit mark regression): a depth-10 diamond DAG whose leaf has a deterministic
+        # constant parse/type error (no user code executed) must remain memoized to 1 leaf attempt, not 2^10 = 1024.
+        list<hash<auto>> cases = (
+            {
+                "tag": "constfn",
+                "leaf_body": "public const LC_CFN = no_such_function_pdag_8988();\n",
+                "expected_err": "PARSE-EXCEPTION",
+            },
+            {
+                "tag": "ctype",
+                "leaf_body": "public const int LC_CTYPE = \"str\";\n",
+                "expected_err": "PARSE-TYPE-ERROR",
+            },
+        );
+        int depth = 10;
+        foreach hash<auto> c in (cases) {
+            string dir = tmp.path + "/pdag_" + c.tag;
+            mkdir(dir);
+            string leaf_name = "PdagLeaf_" + c.tag;
+            writeFile(dir + "/" + leaf_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n%s",
+                leaf_name, c.leaf_body));
+            for (int i = depth - 1; i >= 0; --i) {
+                string next_mod = (i == depth - 1) ? leaf_name : sprintf("PdagM_%s_%d", c.tag, i + 1);
+                string a_name = sprintf("PdagA_%s_%d", c.tag, i);
+                string b_name = sprintf("PdagB_%s_%d", c.tag, i);
+                string m_name = sprintf("PdagM_%s_%d", c.tag, i);
+                writeFile(dir + "/" + a_name + ".qm", sprintf(
+                    "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                    "%%requires %s\n", a_name, next_mod));
+                writeFile(dir + "/" + b_name + ".qm", sprintf(
+                    "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                    "%%requires %s\n", b_name, next_mod));
+                writeFile(dir + "/" + m_name + ".qm", sprintf(
+                    "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                    "%%requires %s\n%%requires %s\n", m_name, a_name, b_name));
+            }
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_reset_module_load_attempts");
+            }
+            Program p(PO_NEW_STYLE);
+            string err = "";
+            try {
+                p.parse(sprintf("%%append-module-path %s\n%%requires PdagM_%s_0\n", dir, c.tag), "pdag-" + c.tag);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq(c.expected_err, err, sprintf("pdag (%s): expected %s", c.tag, c.expected_err));
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                int leaf_attempts = call_function("dbg_get_module_load_attempts", leaf_name);
+                assertEq(1, leaf_attempts, sprintf("pdag (%s): leaf must be attempted exactly once (memoized)", c.tag));
+            }
+        }
+    }
+
+    staticVarUserCodeFailureNotCachedTest() {
+        # B1/B2 (fu5, pu4 sv): a transient failure raised by user code in a class static variable initializer
+        # (plain nested Program::parse(), catch+rethrow, or user throw with allowlisted code) must never be cached.
+        string dir = tmp.path + "/pu4sv";
+        mkdir(dir);
+        foreach string mode in (("plain", "rethrow", "throw")) {
+            string mod_name = "U3Sv8988_" + mode;
+            string ready = dir + "/ready_" + mode;
+            string bad_body;
+            if (mode == "plain") {
+                bad_body = "Program bad(PO_NEW_STYLE); bad.parse(\"int x = (\", \"bad\");";
+            } else if (mode == "rethrow") {
+                bad_body = "try { Program bad(PO_NEW_STYLE); bad.parse(\"int x = (\", \"bad\"); } catch () { rethrow; }";
+            } else {
+                bad_body = "throw \"PARSE-EXCEPTION\", \"user static var throw\";";
+            }
+            writeFile(dir + "/" + mod_name + ".qm", sprintf(
+                "%%modern\n"
+                "module %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "int sub f_sv_%s() {\n"
+                "    if (!is_file(%y)) {\n"
+                "        File fh();\n"
+                "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+                "        fh.write(\"1\");\n"
+                "        fh.close();\n"
+                "        %s\n"
+                "    }\n"
+                "    return 9;\n"
+                "}\n"
+                "public class KU3Sv_%s {\n"
+                "    public {\n"
+                "        static int x = f_sv_%s();\n"
+                "    }\n"
+                "}\n"
+                "public int sub sv_val_%s() { return KU3Sv_%s::x; }\n",
+                mod_name, mode, ready, ready, bad_body, mode, mode, mode, mode));
+            Program mp(PO_NEW_STYLE);
+            mp.parse(sprintf(
+                "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                "%%requires %s/%s.qm\n"
+                "int sub g() { return sv_val_%s(); }\n"
+                "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                dir, mod_name, dir, mod_name, mode), "pu4sv-" + mode);
+            assertTrue(mp.callFunction("miss"), sprintf("pu4 sv (%s): first %%try-module caught initializer failure", mode));
+            assertEq(9, mp.callFunction("g"), sprintf("pu4 sv (%s): second %%requires re-ran module and succeeded", mode));
+        }
+    }
+
+    nestedUserCodeFailurePropagationTest() {
+        # S1/S2 (fu5, kills UCQ/NOUPROP): when Outer requires Inner and Inner fails due to user code in a
+        # constant or static var initializer, the user-code flag must propagate to Outer so Outer is not cached.
+        string dir = tmp.path + "/ucq";
+        mkdir(dir);
+        foreach string kind in (("const", "static")) {
+            string inner_name = "InnerUcq8988_" + kind;
+            string outer_name = "OuterUcq8988_" + kind;
+            string ready = dir + "/ready_" + kind;
+            string decl = (kind == "const")
+                ? sprintf("public const C_UCQ_%s = f_ucq_%s();\npublic int sub inner_ucq_%s() { return C_UCQ_%s; }\n",
+                    kind, kind, kind, kind)
+                : sprintf("public class KUcq_%s { public { static int x = f_ucq_%s(); } }\npublic int sub inner_ucq_%s() { return KUcq_%s::x; }\n",
+                    kind, kind, kind, kind);
+            writeFile(dir + "/" + inner_name + ".qm", sprintf(
+                "%%modern\n"
+                "module %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "int sub f_ucq_%s() {\n"
+                "    if (!is_file(%y)) {\n"
+                "        File fh();\n"
+                "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+                "        fh.write(\"1\");\n"
+                "        fh.close();\n"
+                "        Program bad(PO_NEW_STYLE);\n"
+                "        bad.parse(\"int x = (\", \"bad\");\n"
+                "    }\n"
+                "    return 7;\n"
+                "}\n%s",
+                inner_name, kind, ready, ready, decl));
+            writeFile(dir + "/" + outer_name + ".qm", sprintf(
+                "%%modern\n"
+                "module %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "%%requires %s/%s.qm\n"
+                "public int sub outer_ucq_%s() { return inner_ucq_%s(); }\n",
+                outer_name, dir, inner_name, kind, kind));
+            Program mp(PO_NEW_STYLE);
+            mp.parse(sprintf(
+                "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                "%%requires %s/%s.qm\n"
+                "int sub g() { return outer_ucq_%s(); }\n"
+                "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                dir, outer_name, dir, outer_name, kind), "ucq-" + kind);
+            assertTrue(mp.callFunction("miss"), sprintf("UCQ (%s): first %%try-module caught nested user-code failure", kind));
+            assertEq(7, mp.callFunction("g"), sprintf("UCQ (%s): second %%requires reloaded Outer and succeeded", kind));
+        }
+    }
+
+    debugParseOptionKeyIsolationTest() {
+        # S1 (fu5, pdbg2): PO_ENABLE_DEBUG changes whether @debug/@assert blocks are parsed, so a parse failure
+        # under PO_ENABLE_DEBUG must not be replayed to a non-debug target Program in the same load session.
+        if (!(get_parse_options() & PO_ENABLE_DEBUG)) {
+            testSkip("requires --enable-debug");
+        }
+        string dir = tmp.path + "/pdbg2";
+        mkdir(dir);
+        writeFile(dir + "/KDbg8988.qm",
+            "%modern\n"
+            "module KDbg8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub kdbg_ok() {\n"
+            "    @debug { no_such_function_pdbg_8988(); }\n"
+            "    return 5;\n"
+            "}\n");
+        writeFile(dir + "/HoldDbg8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldDbg8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        Program t1(PO_NEW_STYLE | PO_ENABLE_DEBUG);\n"
+            "        string e1 = '';\n"
+            "        try { t1.parse(\"%%requires %s/KDbg8988.qm\\n\", 't1'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "        if (e1 != 'PARSE-EXCEPTION') {\n"
+            "            throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION under PO_ENABLE_DEBUG, got %%s', e1);\n"
+            "        }\n"
+            "        Program t2(PO_NEW_STYLE);\n"
+            "        t2.disableParseOptions(PO_ENABLE_DEBUG);\n"
+            "        if (t2.getParseOptions() & PO_ENABLE_DEBUG) {\n"
+            "            throw 'SETUP-ERR', 'expected t2 to have PO_ENABLE_DEBUG disabled';\n"
+            "        }\n"
+            "        t2.parse(\"%%requires %s/KDbg8988.qm\\nint sub f() { return kdbg_ok(); }\\n\", 't2');\n"
+            "        if (t2.callFunction('f') != 5) {\n"
+            "            throw 'CHECK-ERR', 'expected non-debug t2 load of KDbg8988 to return 5';\n"
+            "        }\n"
+            "    };\n"
+            "}\n", dir, dir));
+        Program main_p(PO_NEW_STYLE | PO_ENABLE_DEBUG);
+        main_p.parse(sprintf("%%requires %s/HoldDbg8988.qm\nint sub ok() { return 1; }\n", dir), "pdbg2-main");
+        assertEq(1, main_p.callFunction("ok"), "pdbg2: PO_ENABLE_DEBUG failure did not poison non-debug target");
     }
 }
