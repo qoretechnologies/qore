@@ -332,6 +332,9 @@ string sub nested_bind(SandboxManager sm, string addr) {
     presets() {
         foreach SandboxManager sm in (SandboxManager::createLockdown(), SandboxManager::createWebSafe()) {
             assertFalse(sm.getNetworkBindDefaultPolicy());
+            # the presets set the policy themselves: it is reported as deny, not as unset
+            assertEq("deny", sm.getNetworkConfiguration().bind_policy);
+            assertEq("deny", sm.getConfiguration().network.bind_policy);
             Program p = governed(sm);
             foreach string addr in (("127.0.0.1", "0.0.0.0", "::1", "::")) {
                 assertEq("NETWORK-ACCESS-DENIED", p.callFunction("bind_inet", addr), addr);
@@ -463,6 +466,22 @@ string sub nested_bind(SandboxManager sm, string addr) {
         assertFalse(b.open ?? False, "no open, unconnected, bound socket after a failed connect: "
             + sprintf("%y", b));
         assertFalse(exists b.recv, "the code cannot receive on it: " + sprintf("%y", b));
+        # the same on the IPv6 loopback address, named explicitly (no name resolution is involved)
+        Socket srv6();
+        bool have_v6 = True;
+        try {
+            srv6.bindINET("::1", "0", False, AF_INET6, SOCK_DGRAM);
+        } catch (hash<ExceptionInfo> ex) {
+            have_v6 = False;
+            testSkip("no IPv6 loopback address: " + ex.err);
+        }
+        on_exit srv6.close();
+        if (have_v6) {
+            hash<auto> r6 = p.callFunction("quic_client", "::1", srv6.getSocketInfo().port, AF_INET6);
+            assertEq("OK", r6.err, "a QUIC client to ::1 of a sandbox that denies binds starts: " + r6.err);
+            assertTrue(r6.open, "the IPv6 socket is open and connected");
+            assertEq("::1", r6.local, "the kernel chose the IPv6 local address of the route");
+        }
         # the same through a manager that allows binds is a plain client too
         SandboxManager ab = connectAll();
         ab.setNetworkBindDefaultPolicy(True);

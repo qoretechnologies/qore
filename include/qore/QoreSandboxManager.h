@@ -326,6 +326,7 @@ private:
 */
 class QoreNetworkSecurityManager : public AbstractPrivateData {
     friend class qore_network_security_manager_ops;
+    friend class QoreSandboxManager;
 public:
     //! Creates a new network security manager with default deny policy
     DLLEXPORT QoreNetworkSecurityManager();
@@ -513,6 +514,12 @@ public:
         not restricted); an address outside all configured allowed IP ranges denies the bind; otherwise the default
         policy decides.  A wildcard address (\c 0.0.0.0 or <tt>::</tt>) binds all interfaces, so it is allowed by an
         allowed IP range only if the range contains the wildcard address itself (\c 0.0.0.0/0 or <tt>::/0</tt>).
+
+        The rules of a QoreSandboxManager (QoreSandboxManager::network()) apply the enforcement level of that manager:
+        at @ref QSEL_TENANT_ISOLATION a bind policy that was not set denies the bind, as
+        QoreSandboxManager::checkNetworkBind() does, whoever calls this method (a binary module that checks a listener
+        with it gets the answer that the sandbox's own checks give); rules of their own, not owned by a manager, follow
+        the rules of connections (see the overload that names the kind of bind).
     */
     DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len,
                              int proto, ExceptionSink* xsink);
@@ -1085,6 +1092,10 @@ public:
     /** @return the result of QoreNetworkSecurityManager::isRestricting(), or @ref true if the effective bind policy
         denies binds (see getNetworkBindDefaultPolicy()); the OR over the members for a composition of sandbox
         managers
+
+        @note this counts the bind policy, so a tenant sandbox that allows every connection but has not set it
+        restricts; a check that is about outgoing connections only (the destinations of a datasource connection, for
+        example) asks <tt>network().isRestricting()</tt> instead, which does not
 
         @since Qore 3.0
     */

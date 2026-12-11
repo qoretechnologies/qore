@@ -882,7 +882,10 @@ int qore_ds_private::getRestrictingManagers(QoreDsRestrictingManagers& managers,
         if (!sm) {
             continue;
         }
-        if (!sm->networkRestricts() && !sm->filesystemRestricts()) {
+        // outgoing connections only: a bind policy that denies binds (the default of a tenant sandbox) makes the manager
+        // restrict as networkRestricts() reports, but says nothing of the destinations of a connection, which no driver
+        // that cannot report them may be refused for (qore#9158)
+        if (!sm->network().isRestricting() && !sm->filesystemRestricts()) {
             sm->deref();
             continue;
         }

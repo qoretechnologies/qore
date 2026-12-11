@@ -1301,9 +1301,9 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
     bool isRestricting() const {
         readCheck();
         // allowed host patterns alone are not a restriction: with the default policy "allow" they restrict nothing,
-        // and with "deny" the default policy counts
-        return !default_allow || bind_policy == 2 || !allowed_ranges.empty() || !denied_ranges.empty()
-            || !allowed_ports.empty();
+        // and with "deny" the default policy counts; the bind policy is not part of it, as it says nothing about
+        // outgoing connections (QoreSandboxManager::networkRestricts() counts it; qore#9158)
+        return !default_allow || !allowed_ranges.empty() || !denied_ranges.empty() || !allowed_ports.empty();
     }
 };
 
@@ -1313,6 +1313,10 @@ struct qore_net_security_private {
     std::shared_ptr<const QoreSandboxMembers> composition;
     //! the current rules of the policy, which checks read without a lock; a change replaces them (qore#8727)
     QoreSandboxRulesSlot<QoreNetworkRules> rules;
+    //! the enforcement level of the sandbox manager that owns the rules, or null for rules of their own: the level
+    //! decides what a bind policy that was not set means, so a bind check that does not name the kind of bind asks it
+    //! (qore#9158); a member of the owner, so it lives as long as the rules do
+    const std::atomic<int>* owner_level = nullptr;
 
     //! returns the current rules for a read
     QoreSandboxRulesRead<QoreNetworkRules> read() {
@@ -1541,18 +1545,16 @@ struct qore_net_security_private {
         return false;
     }
 
-    //! Returns true if the address is a wildcard address (0.0.0.0, ::, or the IPv4-mapped 0.0.0.0): a bind to it binds
-    //! every interface
+    //! Returns true if the address is a wildcard address (0.0.0.0 or ::): a bind to it binds every interface
+    /** The address is the one that normalizeAddr() returned, which turns an IPv4-mapped address into an IPv4 one, so
+        ::ffff:0.0.0.0 arrives as 0.0.0.0
+    */
     static bool isWildcard(const struct sockaddr* addr) {
         if (addr->sa_family == AF_INET) {
             return !reinterpret_cast<const struct sockaddr_in*>(addr)->sin_addr.s_addr;
         }
         if (addr->sa_family == AF_INET6) {
-            const struct in6_addr& a = reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_addr;
-            if (IN6_IS_ADDR_UNSPECIFIED(&a)) {
-                return true;
-            }
-            return IN6_IS_ADDR_V4MAPPED(&a) && !a.s6_addr[12] && !a.s6_addr[13] && !a.s6_addr[14] && !a.s6_addr[15];
+            return IN6_IS_ADDR_UNSPECIFIED(&reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_addr);
         }
         return false;
     }
@@ -2219,7 +2221,12 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
 
 bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_t len,
                                             int proto, ExceptionSink* xsink) {
-    return checkBind(addr, len, proto, BK_LISTENER, xsink);
+    // the kind of bind is the owner's: a manager of the enforcement level QSEL_TENANT_ISOLATION denies a bind when no
+    // bind policy was set, whoever asks (a binary module calls this overload; qore#9158); rules without an owner
+    // follow the rules of connections
+    const std::atomic<int>* level = priv->owner_level;
+    return checkBind(addr, len, proto, level && level->load(std::memory_order_acquire) == QSEL_TENANT_ISOLATION
+        ? BK_LISTENER_TENANT : BK_LISTENER, xsink);
 }
 
 bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_t len,
@@ -2441,6 +2448,8 @@ QoreSandboxManager::QoreSandboxManager()
         mem_account->deref();
         throw;
     }
+    // the network rules ask the enforcement level of this manager (qore#9158)
+    net_mgr.priv->owner_level = &fs_mgr.priv->enforcement_level;
     // a sandbox can govern code from now on: the checks of the calling code no longer answer at once for trusted code
     // (qore#7374); set before the constructor returns, so before the manager can be published anywhere
     qore_note_sandbox_seen();
@@ -3517,10 +3526,10 @@ bool QoreSandboxManager::checkNetworkAccess(const char* hostname, const struct s
 
 bool QoreSandboxManager::checkNetworkBind(const struct sockaddr* addr, socklen_t len,
                                            int proto, ExceptionSink* xsink) {
-    // a bind policy that was not set denies at the enforcement level QSEL_TENANT_ISOLATION (qore#9158); a composition
-    // checks each member with its own level
-    return net_mgr.checkBind(addr, len, proto, getEnforcementLevel() == QSEL_TENANT_ISOLATION
-        ? QoreNetworkSecurityManager::BK_LISTENER_TENANT : QoreNetworkSecurityManager::BK_LISTENER, xsink);
+    // a bind policy that was not set denies at the enforcement level QSEL_TENANT_ISOLATION (qore#9158): the rules ask
+    // the level of this manager, as for any caller of QoreNetworkSecurityManager::checkBind(); a composition checks
+    // each member with its own level
+    return net_mgr.checkBind(addr, len, proto, xsink);
 }
 
 void QoreSandboxManager::setNetworkBindDefaultPolicy(bool allow) {
@@ -3536,10 +3545,14 @@ bool QoreSandboxManager::getNetworkBindDefaultPolicy() const {
         }
         return true;
     }
-    if (!net_mgr.isBindDefaultPolicySet() && getEnforcementLevel() == QSEL_TENANT_ISOLATION) {
-        return false;
+    // one read of the rules: a policy that another thread sets between two reads is not mistaken for one that is not
+    // set (whether it is set and its value come from the same rules)
+    auto rules = net_mgr.priv->read();
+    uint8_t policy = rules->bindPolicy();
+    if (policy) {
+        return policy == 1;
     }
-    return net_mgr.getBindDefaultPolicy();
+    return getEnforcementLevel() == QSEL_TENANT_ISOLATION ? false : rules->defaultAllow();
 }
 
 QoreSandboxManager* QoreSandboxManager::copy() const {

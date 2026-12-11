@@ -3676,6 +3676,13 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     denied, and the connection is checked as a connection to the server's address.  A socket that is left open after a
     failure of that connection is closed, so the governed code never gets an unconnected UDP socket from it.
 
+    A UDP client in a sandbox that denies binds (the default of a tenant sandbox) creates its socket with
+    @ref Qore::Socket::connectINET() "Socket::connectINET()" and <tt>SOCK_DGRAM</tt>, which connects the socket to the
+    server and is checked as a connection to it: <tt>bindINET()</tt> followed by <tt>sendTo()</tt> needs the bind
+    to be allowed, because the socket is bound to a local address first.  Allow binds with
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()" only for code that is
+    meant to receive datagrams on an address of its own.
+
     Of the rules of connections, a bind is decided like this: a system-assigned port (port \c 0) is
     not restricted by allowed ports, and denied IP ranges do not deny a bind to a loopback address (\c 127.0.0.0/8
     or <tt>::1</tt>, also as an IPv4-mapped address, but not in another form that embeds it): a socket bound there can
@@ -4484,7 +4491,7 @@ hash<auto> net_config = sm.getNetworkConfiguration();
     a %Program are not part of it):
 
     |!Method|!True if
-    |@ref Qore::SandboxManager::networkRestricts() "networkRestricts()"|the default network policy denies, or there are allowed or denied IP ranges (blockPrivateNetworks() adds denied ranges) or allowed ports; allowed host patterns alone do not count
+    |@ref Qore::SandboxManager::networkRestricts() "networkRestricts()"|the default network policy denies, the bind policy denies binds (a manager at the default enforcement level that has not set it denies them), or there are allowed or denied IP ranges (blockPrivateNetworks() adds denied ranges) or allowed ports; allowed host patterns alone do not count
     |@ref Qore::SandboxManager::filesystemRestricts() "filesystemRestricts()"|the default filesystem policy denies, or there are allowed or denied paths or a sandbox root
     |@ref Qore::SandboxManager::limitsRestrict() "limitsRestrict()"|the thread, wall time, CPU time, stack size or memory limit is greater than 0
     |@ref Qore::SandboxManager::restricts() "restricts()"|any of the above
@@ -4494,10 +4501,18 @@ hash<auto> net_config = sm.getNetworkConfiguration();
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+assert(sm.restricts());  # binds are still denied: the default enforcement level denies them
+sm.setNetworkBindDefaultPolicy(True);
 assert(!sm.restricts());
 sm.setMaxThreads(4);
 assert(sm.limitsRestrict() && !sm.networkRestricts());
     @endcode
+
+    A check that is about outgoing connections only, as the one that the datasource drivers get (the destinations of
+    their connections are checked only against a sandbox whose rules restrict connections), does not use
+    <tt>networkRestricts()</tt>, which counts the bind policy: in C++ it is
+    <tt>QoreSandboxManager::network().isRestricting()</tt>.  A tenant sandbox that allows all connections but has not set
+    the bind policy restricts, but it puts no destination check on the connections of a datasource.
 
     Binary modules use the C++ equivalents, QoreSandboxManager::restricts() and its relatives, instead of testing
     whether a manager is attached or reading <tt>network().getConfiguration()</tt>, which is empty for the combination
