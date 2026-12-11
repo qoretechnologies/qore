@@ -2614,6 +2614,13 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options();
     constructs its objects without changing the thread's state (QoreImplicitConstructorProgramHelper, qore#7513)
 */
 DLLLOCAL QoreProgram* runtime_get_program_with_current_options(const RuntimeConfig& rc);
+//! returns the Program that the thread runs code of, if it is also the call context of the thread (no call of
+//! another Program's code in progress), nullptr otherwise
+/** The code of a class of the Program runs in it then without entering it again: the member initializers of a class
+    (qore_class_private::memberInitInDeclaringPrograms()), which set the runtime options of their declarations
+    themselves
+*/
+DLLLOCAL QoreProgram* runtime_get_current_call_program();
 DLLLOCAL QoreParseOptions runtime_get_parse_options_stack(ExceptionSink* xsink, size_t n);
 
 //! Returns the functional domains that the code that calls into library code on the current thread is restricted from

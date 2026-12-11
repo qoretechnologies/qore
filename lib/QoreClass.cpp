@@ -4665,9 +4665,10 @@ int qore_class_private::enterProgramForMemberInit(QoreMemberInitProgramHolder& h
 }
 
 bool qore_class_private::memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t mic) const {
-    const RuntimeConfig& rc = rc_get_tls_ref();
+    // only the Program matters: an initializer runs with the runtime options of its declaration (see initMember())
+    const QoreProgram* current = runtime_get_current_call_program();
     if (mic == 1) {
-        return QoreImplicitConstructorProgramHelper::inProgram(*cls, rc);
+        return isSourceProgram(current);
     }
     const qore_class_private* last_cls = nullptr;
     for (auto& i : mig.list) {
@@ -4679,7 +4680,7 @@ bool qore_class_private::memberInitInDeclaringPrograms(const MemberInitGen& mig,
             continue;
         }
         last_cls = decl_cls;
-        if (!QoreImplicitConstructorProgramHelper::inProgram(*decl_cls->cls, rc)) {
+        if (!decl_cls->isSourceProgram(current)) {
             return false;
         }
     }

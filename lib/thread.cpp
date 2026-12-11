@@ -19412,6 +19412,12 @@ QoreAOTMethodDispatchReclaimer::Record* qore_acquire_aot_dispatch_thread_reader(
     return td->aot_dispatch_reader;
 }
 
+QoreProgram* runtime_get_current_call_program() {
+    ThreadData* td = thread_data.get();
+    QoreProgram* pgm = td->current_pgm;
+    return (!pgm || (td->call_program_context && td->call_program_context != pgm)) ? nullptr : pgm;
+}
+
 QoreProgram* runtime_get_program_with_current_options(const RuntimeConfig& rc) {
     ThreadData* td = thread_data.get();
     QoreProgram* pgm = td->current_pgm;
