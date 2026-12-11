@@ -163,6 +163,32 @@ class SuiteHelperTest(unittest.TestCase):
             self.assertIn("FAILED: two (exit code 77)", summary, shell)
             self.assertIn("2 suites, 1 failed, 1 skipped", summary, shell)
 
+    def test_suite_that_did_not_end_normally_fails_with_255(self):
+        # under set -e, with sh and bash: a suite whose group subshell is killed never writes its status file; reading
+        # the missing file must not end the script, the suite is FAILED with 255, the next suite runs, and the summary
+        # is printed and fails the job (also with dash, the sh of Debian and Ubuntu, where it is installed)
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-ci-suites-test-") as tmp:
+                # the parent of the suite's command is the group subshell of the pipe, which writes the status
+                script = (f'set -e; . "{SUITES}"; '
+                          "qore_ci_suite one sh -c 'echo one-started; kill -9 $PPID'; "
+                          "qore_ci_suite two sh -c 'echo two-ran'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": tmp})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("one-started", r.stdout, shell)
+                self.assertIn("suite 1: one FAILED (exit code 255)", r.stdout, shell)
+                self.assertIn("two-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                self.assertIn("CI suite summary", r.stdout, shell + ": " + r.stdout + r.stderr)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 255)", summary, shell)
+                self.assertIn("passed: two", summary, shell)
+                self.assertIn("2 suites, 1 failed, 0 skipped", summary, shell)
+                # the summary removed the suites' directory
+                self.assertEqual([], os.listdir(tmp), shell)
+
     def test_suite_output_is_shown(self):
         r = run_shell("sh", f'. "{SUITES}"; qore_ci_suite one sh -c "echo shown; echo err >&2; exit 3"; '
                             "qore_ci_suites_summary || echo summary-failed")
