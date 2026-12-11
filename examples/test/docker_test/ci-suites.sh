@@ -40,8 +40,9 @@ qore_ci_suite() {
     qore_ci_suite_status="${qore_ci_suites_dir}/${qore_ci_suite_count}.status"
     echo "=== suite ${qore_ci_suite_count}: ${qore_ci_suite_name} ==="
     # the group is a subshell of the pipe: set -e of the calling script would end it at a failed command, before its
-    # status is written, so it is turned off there
-    { set +e; "$@" 2>&1; echo $? > "${qore_ci_suite_status}"; } | tee "${qore_ci_suite_log}"
+    # status is written, so it is turned off there; the suite's status is the one it writes, and the status of the
+    # pipeline (tee's, without pipefail) must not end a script that runs with set -e
+    { set +e; "$@" 2>&1; echo $? > "${qore_ci_suite_status}"; } | tee "${qore_ci_suite_log}" || :
     # a missing status file must not end a script that runs with set -e, whose assignment would take cat's status
     qore_ci_suite_rc=$(cat "${qore_ci_suite_status}" 2>/dev/null) || qore_ci_suite_rc=
     if [ -z "${qore_ci_suite_rc}" ]; then
@@ -72,6 +73,10 @@ qore_ci_suite_skippable() {
 
 #! prints the failing tests of a suite from its log
 qore_ci_suite_failing_tests() {
+    if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+        echo "    (its output was not logged: see the output of the suite above)"
+        return 0
+    fi
     awk '
         /^(FAIL|ERROR): / { print "    " $0; found = 1; next }
         /^Failed tests:$/ || /^Harness errors: / { in_list = 1; print "    " $0; next }
