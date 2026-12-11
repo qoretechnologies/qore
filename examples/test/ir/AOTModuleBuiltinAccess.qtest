@@ -43,6 +43,12 @@
     <tt>--compile-module</tt>, in every execution mode, and expects the output of the source module with the AST
     interpreter, which is the reference.  The calling Program's SandboxManager still governs the module code's I/O,
     and user code in the restricted Program is still refused the builtins its own parse options forbid.
+
+    The module whose code reads external information declares the domain for its own code, which then reads it for
+    a sandboxed caller restricted from it; the member initializers of its classes are its code whoever creates the
+    object: the restricted Program's code directly, a subclass in that Program or in another module, a module that
+    does not declare the domain, or a deserialization (qore#9153).  The same shapes in a module that does not declare
+    the domain are refused.
 */
 class AOTModuleBuiltinAccessTest inherits QUnit::Test {
     private {
@@ -78,6 +84,27 @@ hashdef: RWLock
 hash_direct: RWLock
 static_init: RWLock
 ";
+
+        #! expected output of the member initializer routes and of the module that does not declare the domain, after
+        #! the file row
+        const ExpectedRouteOutput = "user_subclass: member
+module_subclass: member
+module_subclass_own: " + ExternalInfoRefused + "
+copy: member
+deserialized: member
+undeclared_member: " + ExternalInfoRefused + "
+undeclared_holder: " + ExternalInfoRefused + "
+undeclared_create: " + ExternalInfoRefused + "
+undeclared_create_other: " + ExternalInfoRefused + "
+undeclared_create_other_default_arg: " + ExternalInfoRefused + "
+undeclared_hostdef: " + ExternalInfoRefused + "
+undeclared_exprdef: " + ExternalInfoRefused + "
+";
+
+        #! the result of module code that reads external information for the sandboxed caller without declaring the
+        #! domain
+        const ExternalInfoRefused = "INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin function "
+            "'gethostname()'; functional domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO)";
 
         #! expected output of the user code that must still be refused: the code of the Program, and for a sandboxed
         #! Program the module code that it calls as well
@@ -182,6 +209,7 @@ sandboxed untyped: INVALID-FUNCTION-ACCESS: parse options do not allow access to
         sandboxed_file = writeFile(tmp.path + "/sandboxed.txt", "sandboxed\n");
 
         writeFile(src_dir + "/AOTBuiltinAccessMod.qm", accessModuleCode());
+        writeFile(src_dir + "/AOTBuiltinAccessUndeclared.qm", accessUndeclaredModuleCode());
         writeFile(src_dir + "/AOTBuiltinAccessUser.qm", accessUserModuleCode());
         writeFile(src_dir + "/AOTBuiltinCallMod.qm", callModuleCode());
 
@@ -208,6 +236,8 @@ module AOTBuiltinAccessMod {
     desc = \"AOT builtin access regression module\";
     author = \"Qore\";
     license = \"MIT\";
+    # its code reads external information
+    domains = \"EXTERNAL_INFO\";
 }
 
 public namespace AOTBuiltinAccessMod {
@@ -300,6 +330,25 @@ public string sub hashdef() {
 
 public string sub createHolder() {
     return cast<Holder>(create_object(\"AOTBuiltinAccessMod::Holder\")).check();
+}
+
+public Holder sub makeHolder() {
+    return new Holder();
+}
+
+# a transient member initializer runs again when the object is deserialized
+public class TransientHolder inherits Serializable {
+    public {
+        transient string host = gethostname();
+    }
+
+    string check() {
+        return host.empty() ? \"error\" : \"member\";
+    }
+}
+
+public binary sub serializedHolder() {
+    return Serializable::serialize(new TransientHolder());
 }
 
 public code sub mkclosure() {
@@ -550,6 +599,7 @@ foreach string f in (\"local\", \"local_default_arg\", \"member\", \"static\", \
     private string accessUserModuleCode() {
         return "%modern
 %requires AOTBuiltinAccessMod
+%requires AOTBuiltinAccessUndeclared
 
 module AOTBuiltinAccessUser {
     version = \"1.0\";
@@ -569,6 +619,25 @@ public string sub createOtherDefaultArg(hash<auto> opts = {}) {
     return cast<AOTBuiltinAccessMod::Holder>(create_object(\"AOTBuiltinAccessMod::Holder\")).check();
 }
 
+# a subclass of the other module's class: its initializers are the other module's code
+public class OtherHolder inherits AOTBuiltinAccessMod::Holder {
+}
+
+# a subclass with an initializer of its own, which is this module's code
+public class OtherHolderOwn inherits AOTBuiltinAccessMod::Holder {
+    public {
+        string own = gethostname();
+    }
+}
+
+public string sub createUndeclared() {
+    return cast<AOTBuiltinAccessUndeclared::Holder>(create_object(\"AOTBuiltinAccessUndeclared::Holder\")).check();
+}
+
+public string sub createUndeclaredDefaultArg(hash<auto> opts = {}) {
+    return cast<AOTBuiltinAccessUndeclared::Holder>(create_object(\"AOTBuiltinAccessUndeclared::Holder\")).check();
+}
+
 public string sub lazyExpr(hash<auto> opts = {}) {
     string a = (new RWLock()).className();
     list<auto> l = map (new WaitGroup()).className(), (1, 2);
@@ -580,14 +649,58 @@ public string sub lazyExpr(hash<auto> opts = {}) {
 ";
     }
 
+    #! a module whose code reads external information in the same shapes, without declaring the domain
+    private string accessUndeclaredModuleCode() {
+        return "%modern
+
+module AOTBuiltinAccessUndeclared {
+    version = \"1.0\";
+    desc = \"AOT builtin access regression module (no domains)\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AOTBuiltinAccessUndeclared {
+public class Holder {
+    public {
+        string host = gethostname();
+    }
+
+    string check() {
+        return host.empty() ? \"error\" : \"member\";
+    }
+}
+
+public string sub member() {
+    Holder h();
+    return h.check();
+}
+
+public string sub createHolder() {
+    return cast<Holder>(create_object(\"AOTBuiltinAccessUndeclared::Holder\")).check();
+}
+
+public string sub hostdef(string h = gethostname()) {
+    return h.empty() ? \"empty\" : \"host\";
+}
+
+public string sub exprdef(string h = gethostname() + \"-x\") {
+    return h.empty() ? \"empty\" : \"expr\";
+}
+}
+";
+    }
+
     #! user code in a PO_LOCKDOWN Program that calls the modules' APIs
     private string accessScript() {
         return sprintf("%%modern
 %%requires AOTBuiltinAccessMod
+%%requires AOTBuiltinAccessUndeclared
 %%requires AOTBuiltinAccessUser
 
 Program p(PO_NEW_STYLE);
 p.loadModule(\"AOTBuiltinAccessMod\");
+p.loadModule(\"AOTBuiltinAccessUndeclared\");
 p.loadModule(\"AOTBuiltinAccessUser\");
 p.setParseOptions(PO_LOCKDOWN);
 SandboxManager m();
@@ -611,12 +724,31 @@ string sub hashdef() { return AOTBuiltinAccessMod::hashdef(); }
 string sub hash_direct() { hash<AOTBuiltinAccessMod::LockInfo> h(); return h.lock.className(); }
 string sub static_init() { return AOTBuiltinAccessMod::StaticHolder::check(); }
 string sub file() { return AOTBuiltinAccessMod::readFile('%s'); }
+class UserHolder inherits AOTBuiltinAccessMod::Holder {}
+string sub user_subclass() { UserHolder h(); return h.check(); }
+string sub module_subclass() { AOTBuiltinAccessUser::OtherHolder h(); return h.check(); }
+string sub module_subclass_own() { AOTBuiltinAccessUser::OtherHolderOwn h(); return h.check(); }
+string sub copy() { AOTBuiltinAccessMod::Holder h = AOTBuiltinAccessMod::makeHolder(); return h.copy().check(); }
+string sub deserialized() {
+    return cast<AOTBuiltinAccessMod::TransientHolder>(Serializable::deserialize(
+        AOTBuiltinAccessMod::serializedHolder())).check();
+}
+string sub undeclared_member() { return AOTBuiltinAccessUndeclared::member(); }
+string sub undeclared_holder() { AOTBuiltinAccessUndeclared::Holder h(); return h.check(); }
+string sub undeclared_create() { return AOTBuiltinAccessUndeclared::createHolder(); }
+string sub undeclared_create_other() { return AOTBuiltinAccessUser::createUndeclared(); }
+string sub undeclared_create_other_default_arg() { return AOTBuiltinAccessUser::createUndeclaredDefaultArg(); }
+string sub undeclared_hostdef() { return AOTBuiltinAccessUndeclared::hostdef(); }
+string sub undeclared_exprdef() { return AOTBuiltinAccessUndeclared::exprdef(); }
 \", \"probe\");
 
 # each function runs twice so that tiered execution runs it on more than one tier
 foreach string f in (\"body\", \"member\", \"wrapped\", \"wrapped_direct\", \"holder\", \"create\", \"create_other\",
         \"create_other_default_arg\", \"closure\", \"lazy_expr\", \"defarg\", \"hostdef\", \"exprdef\", \"hashdef\",
-        \"hash_direct\", \"static_init\", \"file\") {
+        \"hash_direct\", \"static_init\", \"file\", \"user_subclass\", \"module_subclass\", \"module_subclass_own\",
+        \"copy\", \"deserialized\", \"undeclared_member\", \"undeclared_holder\", \"undeclared_create\",
+        \"undeclared_create_other\", \"undeclared_create_other_default_arg\", \"undeclared_hostdef\",
+        \"undeclared_exprdef\") {
     *string first;
     for (int i = 0; i < 2; ++i) {
         string result;
@@ -784,6 +916,8 @@ printf(\"%s\\n\", get_module_hash().FileLocationHandler.filename ?? \"not loaded
             return;
         }
         compileModule(src_dir + "/AOTBuiltinAccessMod.qm", qmod_dir + "/AOTBuiltinAccessMod.qmod", src_dir);
+        compileModule(src_dir + "/AOTBuiltinAccessUndeclared.qm", qmod_dir + "/AOTBuiltinAccessUndeclared.qmod",
+            src_dir);
         compileModule(src_dir + "/AOTBuiltinAccessUser.qm", qmod_dir + "/AOTBuiltinAccessUser.qmod",
             qmod_dir + ":" + src_dir);
         compileModule(src_dir + "/AOTBuiltinCallMod.qm", qmod_dir + "/AOTBuiltinCallMod.qmod", src_dir);
@@ -792,7 +926,7 @@ printf(\"%s\\n\", get_module_hash().FileLocationHandler.filename ?? \"not loaded
     testModuleCodeAccess() {
         compileAccessModules();
         string expected = ExpectedAccessOutput + sprintf("file: FILESYSTEM-ACCESS-DENIED: Access to '%s' denied: "
-            "read access not permitted by security policy\n", sandboxed_file);
+            "read access not permitted by security policy\n", sandboxed_file) + ExpectedRouteOutput;
         checkAllModes("access.q", accessScript(), expected);
     }
 

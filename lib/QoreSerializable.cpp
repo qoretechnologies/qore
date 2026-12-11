@@ -1311,6 +1311,12 @@ int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink
             return -1;
         }
     }
+    // the initializers are the code of the class: they run in its Program, as at construction (see
+    // initMembersInDeclaringPrograms()), also when the code of another Program deserializes the object
+    QoreMemberInitProgramHolder init_pgm;
+    if (has_code_init && enterProgramForMemberInit(init_pgm, xsink)) {
+        return -1;
+    }
 
     // mirror MemberInitParseOptionsHelper from initMember() in lib/QoreClass.cpp so transient
     // initializers run under the declaring code's parse options without changing the constructor path

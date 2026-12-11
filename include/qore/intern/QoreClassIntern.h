@@ -142,6 +142,17 @@ DLLLOCAL inline const qore_class_private* qore_given_class_ctx(const qore_class_
 // the source Program of a class taken for a frame; see CodeContextHelperBase
 struct QoreClassSourceProgramInfo;
 
+// enters the Program of a class for its constructors and member initializers (lib/QoreClass.cpp)
+class QoreImplicitConstructorProgramHelper;
+//! deletes a QoreImplicitConstructorProgramHelper, which leaves the Program (lib/QoreClass.cpp)
+struct QoreMemberInitProgramDeleter {
+    DLLLOCAL void operator()(QoreImplicitConstructorProgramHelper* h) const;
+};
+//! holds the entry of a class's Program for its member initializers; see
+//! qore_class_private::enterProgramForMemberInit()
+typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProgramDeleter>
+    QoreMemberInitProgramHolder;
+
 #ifdef DEBUG
 //! the parent class edges that the lookups of the parameterized base types of classes have visited (qore#6449)
 /** Read by the dbg_param_class_check_steps() debug hook, so that a test can require a bound on the steps of the
@@ -7697,6 +7708,24 @@ public:
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
+
+    //! returns true if the thread runs in the Program of every class that declares a member initialized with code in
+    //! \a mig, with the Program's options (the common case): the initializers then run as the code of the class's
+    //! methods would, without entering a Program (see initMembersInDeclaringPrograms())
+    /** @param mic the code state of the list (QCMI_CODE_MASK): 1 if only the class declares such members
+    */
+    DLLLOCAL bool memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t mic) const;
+
+    //! initializes the members of an object, the initializers of each class run in the class's Program as the code
+    //! of its methods runs, whoever creates the object; see initMembers()
+    DLLLOCAL int initMembersInDeclaringPrograms(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
+            const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
+
+    //! enters the class's Program with \a h for its member initializers, as initMembersInDeclaringPrograms() does,
+    //! unless the thread runs in it with its options already
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const;
 
     //! Keeps the source Programs of the classes that declare members initialized with code while they are evaluated
     /** See enterSourceProgramForInit()

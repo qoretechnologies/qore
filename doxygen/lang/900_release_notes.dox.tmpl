@@ -4144,6 +4144,10 @@
       @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences" in RestSchemaValidator 2.6;
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
+    - a @ref member_initialization "member initializer" ran as the code of the Program that created the object, or
+      deserialized it, instead of the class that declares it, so a module's class created by a sandboxed caller was
+      refused the functional domains that the module declares for its own code (issue #9153)
+
     - regular expression extraction returns empty captures, and global extraction continues after empty matches and
       matches with unset groups and no longer returns overlapping matches; every global match, count, split and
       iterator finds the same matches as PCRE2 and Perl (see @ref qore_3_0_0_compatibility;

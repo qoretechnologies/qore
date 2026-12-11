@@ -4397,6 +4397,11 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
         // created after the member initializers have run: initializers that are evaluated run with no call site, so
         // that only the calls that they make set one
         QoreHideCallSiteHelper hide_call_site(true);
+        // the initializers of a class are the code of the class: they run in its Program, as its methods do, also for
+        // an object that the code of another Program creates (an object of a module's class, or of a subclass of it)
+        if (!memberInitInDeclaringPrograms(mig, mic)) [[unlikely]] {
+            return initMembersInDeclaringPrograms(mig, o, need_scan, spgm_info, xsink);
+        }
         // the source Programs of the classes that declare the members must be kept while their initializers are
         // evaluated (the members of a parent class are code of the parent's source Program), unless the members are
         // declared by the class and its source Program needs nothing more: the thread is in it, or it has module
@@ -4645,6 +4650,77 @@ private:
     //! see CodeEvaluationHelper::resume_module_own_access
     bool resume_module_own_access = false;
 };
+
+void QoreMemberInitProgramDeleter::operator()(QoreImplicitConstructorProgramHelper* h) const {
+    delete h;
+}
+
+int qore_class_private::enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const {
+    RuntimeConfig& rc = rc_get_tls_ref();
+    if (QoreImplicitConstructorProgramHelper::inProgram(*cls, rc)) {
+        return 0;
+    }
+    h.reset(new QoreImplicitConstructorProgramHelper(*cls, rc, xsink));
+    return *xsink ? -1 : 0;
+}
+
+bool qore_class_private::memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t mic) const {
+    const RuntimeConfig& rc = rc_get_tls_ref();
+    if (mic == 1) {
+        return QoreImplicitConstructorProgramHelper::inProgram(*cls, rc);
+    }
+    const qore_class_private* last_cls = nullptr;
+    for (auto& i : mig.list) {
+        if (!i.info->initIsCode()) {
+            continue;
+        }
+        const qore_class_private* decl_cls = i.info->getClass();
+        if (decl_cls == last_cls) {
+            continue;
+        }
+        last_cls = decl_cls;
+        if (!QoreImplicitConstructorProgramHelper::inProgram(*decl_cls->cls, rc)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QORE_INTERN_NOINLINE int qore_class_private::initMembersInDeclaringPrograms(const MemberInitGen& mig, QoreObject& o,
+        bool& need_scan, const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const {
+    // the source Programs are kept while the initializers run, as on the other paths (see initMembers())
+    QoreDeclaringProgramHelper src_pgm_helper;
+    if (enterMemberInitSourcePrograms(mig, src_pgm_helper, spgm_info, xsink)) {
+        return -1;
+    }
+    RuntimeConfig& rc = rc_get_tls_ref();
+    // the Program of the class whose initializers run, entered as a call of the class's code from the code that
+    // creates the object (QoreImplicitConstructorProgramHelper, as for the constructors of its base classes): its
+    // Program context and runtime options, the restrictions of a sandboxed caller for module code, and the caller for
+    // what identifies it; an initializer that is no code evaluates nothing, and runs where the thread is
+    std::optional<QoreImplicitConstructorProgramHelper> icph;
+    const qore_class_private* entered_cls = nullptr;
+    for (auto& i : mig.list) {
+        if (i.info->initIsCode()) {
+            const qore_class_private* decl_cls = i.info->getClass();
+            if (decl_cls != entered_cls) {
+                // the Program of the previous class is left first, so that the next is entered from the code that
+                // creates the object
+                icph.reset();
+                entered_cls = decl_cls;
+                QoreImplicitConstructorProgramHelper::enter(icph, *decl_cls->cls, rc, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+            }
+        }
+        if (initMember(o, need_scan, i.name, *i.info, i.member_class_ctx, xsink)) {
+            assert(*xsink);
+            return -1;
+        }
+    }
+    return 0;
+}
 
 //! Runs the constructors of the base classes of a class without a constructor in the class's Program (qore#7513)
 /** The case of execBaseClassConstructorImpl() where the thread does not run in the class's Program with its options

@@ -1052,6 +1052,13 @@ while (i.next) {}  # parse exception: the call is i.next()
     that nothing else references is destroyed).  A declaration without an initialization expression leaves the value
     as it is.
 
+    A member initialization expression is the code of the class that declares the member, as its methods are: it
+    runs in that class's @ref Qore::Program "Program" whoever creates the object (the code of another
+    @ref Qore::Program "Program", a subclass declared there, or a deserialization that runs a
+    @ref transient "transient" member's initializer), with the restrictions that a call of the class's code
+    would have (for a module's class, those of a sandboxed caller, and the @ref sandboxing "functional domains" that
+    the module declares for its own code).
+
     @note The automatic <tt>argv</tt> local variable is instantiated as usual in all class methods where there are more arguments than variables declared in the method declaration.\n\n
 
     @section object_method_calls Object Method Calls
