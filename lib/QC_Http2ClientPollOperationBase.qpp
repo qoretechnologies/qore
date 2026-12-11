@@ -2109,7 +2109,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (user_headers) {
         ConstHashIterator hi(user_headers);
         while (hi.next()) {
-            if (!strcasecmp(hi.getKey(), "content-length")) {
+            if (!qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
                 has_content_length = true;
             }
             req_headers->setKeyValue(hi.getKey(), hi.get().refSelf(), xsink);
@@ -2133,7 +2133,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         if (user_headers) {
             ConstHashIterator hi(user_headers);
             while (hi.next()) {
-                if (!strcasecmp(hi.getKey(), "host") && !hi.get().isNothing()) {
+                if (!qore_ascii_strcasecmp(hi.getKey(), "host") && !hi.get().isNothing()) {
                     QoreStringValueHelper sv(hi.get());
                     if (!sv->empty()) {
                         req_headers->setKeyValue(":authority", new QoreStringNode(sv->c_str()), xsink);
@@ -2161,8 +2161,8 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     // where the caller pushes body data incrementally via pushSendData),
     // NOT response streaming (SSE/Channel delivery).  For one-shot bodies
     // (streaming == false) the full size is known upfront.
-    if (!streaming && (body_len > 0 || (strcasecmp(method, "GET")
-            && strcasecmp(method, "HEAD") && strcasecmp(method, "TRACE")))
+    if (!streaming && (body_len > 0 || (qore_ascii_strcasecmp(method, "GET")
+            && qore_ascii_strcasecmp(method, "HEAD") && qore_ascii_strcasecmp(method, "TRACE")))
             && !has_content_length) {
         QoreStringNode* cl = new QoreStringNode();
         cl->sprintf("%zu", body_len);

@@ -1161,7 +1161,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
             host.pop_back();
         }
         for (char& c : host) {
-            c = static_cast<char>(qore_tolower(c));
+            c = static_cast<char>(qore_ascii_tolower(c));
         }
         return host;
     }
@@ -2603,8 +2603,10 @@ bool QoreSandboxManager::trustsUncontrolledApis() const {
 }
 
 void QoreSandboxManager::setRawDatasourcePolicy(bool allow) {
-    // a raw datasource denial changes no restriction of the code: a manager that denies it effectively also denies
-    // uncontrolled APIs (getRawDatasourcePolicy()), which makes the code restricted already
+    // a raw datasource denial changes no restriction of the code: whether the code is restricted
+    // (trustsUncontrolledApis(), restricts()) never reads this setting, and a manager that denies raw datasources
+    // effectively (getRawDatasourcePolicy()) either denies uncontrolled APIs or restricts files or the network, so it
+    // is restricted already
     fs_mgr.priv->raw_datasource_allowed.store(allow, std::memory_order_release);
 }
 
@@ -2622,18 +2624,13 @@ bool QoreSandboxManager::getRawDatasourcePolicySetting() const {
 }
 
 bool QoreSandboxManager::getRawDatasourcePolicy() const {
-    // the effective policy: a manager that allows uncontrolled APIs allows raw datasources, as the uncontrolled APIs
-    // reach any database (JDBC, Python); a composition allows them only if every member does, and an empty one denies
-    if (const auto* members = QoreSandboxComposition::members(this)) {
-        for (const auto* member : *members) {
-            if (!member->getRawDatasourcePolicy()) {
-                return false;
-            }
-        }
-        return !members->empty();
-    }
-    return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire)
-        || fs_mgr.priv->uncontrolled_api_allowed.load(std::memory_order_acquire);
+    // the effective policy: the stored setting (of every member of a composition; an empty one denies), or the use of
+    // uncontrolled APIs, which reach any database (JDBC, Python), by the sandbox as a whole: it allows them only if it
+    // restricts no restriction class, as it refuses the uncontrolled APIs that do not enforce a class that it
+    // restricts (qore#7832); so an explicit denial holds wherever the governed code cannot use those APIs.  Both
+    // getters below judge a composition as a whole (every member allows uncontrolled APIs, no member restricts)
+    return getRawDatasourcePolicySetting()
+        || (getUncontrolledApiPolicy() && !filesystemRestricts() && !networkRestricts());
 }
 
 namespace {
@@ -4679,6 +4676,29 @@ bool qore_calling_code_sandbox_allows_uncontrolled_apis() {
     // as qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy), where a Program's own manager that
     // governs alone ends the walk also if it allows uncontrolled APIs: the restricted callers of the code do not count
     return qore_sandbox_policy_allows_uncontrolled_apis(false);
+}
+
+int64 qore_sandbox_uncontrolled_api_state(QoreSandboxManagerHelper::Purpose purpose) {
+    // resolved as qore_sandbox_allows_uncontrolled_apis() resolves the managers (with the restriction of the code,
+    // qore#8947), in one walk that also collects the restriction classes that they restrict (qore#7832)
+    assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
+    if (purpose != QoreSandboxManagerHelper::Policy) {
+        return qore_thread_sandbox_uncontrolled_api_state(false);
+    }
+    bool found = false;
+    int64 state = qore_thread_sandbox_uncontrolled_api_state(true, &found);
+#ifdef DEBUG
+    if (qore_sandbox_dbg_drop_policy) {
+        state = 0;
+        found = false;
+    }
+#endif
+    // fails closed as qore_sandbox_allows_uncontrolled_apis() does (issue #6942)
+    if (state >= 0 && !found && qore_sandbox_owner_rules_active() && qore_policy_governed_program()) {
+        printd(1, "qore_sandbox_uncontrolled_api_state() policy unresolved; refused\n");
+        return -1;
+    }
+    return state;
 }
 
 bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose) {
@@ -9341,3 +9361,366 @@ const char* qore_pinned_path_leaf(const QorePinnedPath* pin) {
 void qore_pinned_path_free(QorePinnedPath* pin) {
     delete pin;
 }
+
+// ---- restriction classes of uncontrolled APIs (qore#7832) ----
+bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm) {
+    return pgm && (qore_program_private::getModuleTrustedDomains(*pgm) & QDOM_UNCONTROLLED_API);
+}
+
+std::string qore_uncontrolled_api_class_desc(int64 classes) {
+    std::string rv;
+    struct QoreUncontrolledApiClassDesc {
+        int64 dom;
+        const char* desc;
+    };
+    static_assert(std::is_trivially_destructible_v<QoreUncontrolledApiClassDesc>,
+        "the table of the restriction classes is constant data without a destructor (qore#8450)");
+    static const QoreUncontrolledApiClassDesc class_list[] = {
+        {QDOM_FILESYSTEM, "FILESYSTEM (PO_NO_FILESYSTEM)"},
+        {QDOM_NETWORK, "NETWORK (PO_NO_NETWORK)"},
+        {QDOM_EXTERNAL_PROCESS, "EXTERNAL_PROCESS (PO_NO_EXTERNAL_PROCESS)"},
+    };
+    for (const auto& i : class_list) {
+        if (classes & i.dom) {
+            if (!rv.empty()) {
+                rv += ", ";
+            }
+            rv += i.desc;
+        }
+    }
+    return rv;
+}
+
+std::string qore_uncontrolled_api_denial_note(int64 implied_denied) {
+    implied_denied &= QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+    if (!implied_denied) {
+        return std::string();
+    }
+    return std::string("; it is an uncontrolled API whose module does not enforce the restriction of the calling "
+        "code: ") + qore_uncontrolled_api_class_desc(implied_denied) + " (qore#7832)";
+}
+
+bool qore_sandbox_refuses_uncontrolled_api_classes(int64 enforced, QoreSandboxManagerHelper::Purpose purpose) {
+    // a thread that Qore does not know: no sandbox can be resolved (fail closed)
+    if (!qore_get_thread_data()) {
+        return true;
+    }
+    const int64 state = qore_sandbox_uncontrolled_api_state(purpose);
+    return state < 0 || (state & ~enforced) != 0;
+}
+
+int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls) {
+    return qore_class_private::get(cls)->getUncontrolledApiImpliedDomain();
+}
+
+int64 qore_variant_uncontrolled_api_refused_classes(const QoreExternalVariant& variant) {
+    return qore_variant_uncontrolled_api_implied_domain(reinterpret_cast<const AbstractQoreFunctionVariant*>(
+        &variant));
+}
+
+int64 qore_uncontrolled_api_refused_options(int64 restrictions, int64 enforced) {
+    return (restrictions & PO_NO_UNCONTROLLED_APIS)
+        | (restrictions & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced);
+}
+
+bool qore_program_refuses_uncontrolled_apis(const QoreProgram* pgm, int64 enforced) {
+    if (!pgm) {
+        return true;
+    }
+    int64 po = pgm->getParseOptions64();
+    if (po & PO_NO_UNCONTROLLED_APIS) {
+        return true;
+    }
+    // a library module trusted with uncontrolled APIs is trusted with what they reach, as in the checks of the builtins
+    if (qore_program_trusts_uncontrolled_apis(pgm)) {
+        return false;
+    }
+    return (po & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced) != 0;
+}
+
+//! returns the restriction classes that qore_caller_restricts_domain() (or, with \a lent_to,
+//! qore_caller_lent_to_restricts_domain()) answers for
+static int64 qore_caller_restricted_classes(bool lent_to) {
+    int64 rv = 0;
+    for (int64 dom : {static_cast<int64>(QDOM_FILESYSTEM), static_cast<int64>(QDOM_NETWORK),
+            static_cast<int64>(QDOM_EXTERNAL_PROCESS)}) {
+        if ((QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & dom)
+                && (lent_to ? qore_caller_lent_to_restricts_domain(dom) : qore_caller_restricts_domain(dom))) {
+            rv |= dom;
+        }
+    }
+    return rv;
+}
+
+int64 qore_caller_uncontrolled_api_restricted_classes() {
+    // a thread that Qore does not know has no calling code that could be judged: every class (fail closed)
+    if (!qore_get_thread_data()) {
+        return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+    }
+    return (runtime_get_parse_options().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+        | qore_caller_restricted_classes(false);
+}
+
+class qore_caller_restriction_snapshot_private : public QoreReferenceCounter {
+public:
+    //! the sandbox of the code that took the snapshot
+    QoreSandboxCapture capture;
+    //! the restriction classes of the code's own options, of the calling code, and of the code it was lent to
+    int64 code = 0;
+    int64 caller = 0;
+    int64 lent_to = 0;
+    //! true if the snapshot is sandboxed in addition to the capture (the issuer of a module command)
+    bool sandboxed = false;
+
+    //! takes the restriction classes of the code running on the thread if \a of_thread, else none (the restrictions of
+    //! a command issuer are set by the caller)
+    DLLLOCAL qore_caller_restriction_snapshot_private(bool of_thread = true) {
+        if (!of_thread) {
+            return;
+        }
+        if (qore_get_thread_data()) {
+            code = runtime_get_parse_options().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+            // the code of a library module trusted with uncontrolled APIs is trusted with the classes that it takes
+            // from its own Program, as for the checks of the builtins (see qore_uncontrolled_api_implied_denied())
+            if (code) {
+                code &= ~qore_uncontrolled_api_library_relief(getProgram());
+            }
+            caller = qore_caller_restricted_classes(false);
+            lent_to = qore_caller_restricted_classes(true);
+        } else {
+            // a thread that Qore does not know has no calling code that could be judged (fail closed)
+            code = caller = lent_to = QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+            sandboxed = true;
+        }
+    }
+
+    DLLLOCAL void ref() const {
+        ROreference();
+    }
+
+    DLLLOCAL void deref() {
+        if (ROdereference()) {
+            delete this;
+        }
+    }
+
+    DLLLOCAL int64 getRestrictedClasses() const {
+        return code | caller | lent_to;
+    }
+
+private:
+    DLLLOCAL ~qore_caller_restriction_snapshot_private() = default;
+};
+
+QoreCallerRestrictionSnapshot::QoreCallerRestrictionSnapshot() : priv(nullptr) {
+    try {
+        priv = new qore_caller_restriction_snapshot_private;
+    } catch (std::bad_alloc&) {
+        // fail closed: every class is restricted
+        priv = nullptr;
+    }
+}
+
+QoreCallerRestrictionSnapshot::QoreCallerRestrictionSnapshot(const QoreModuleCommandContext& ctx) : priv(nullptr) {
+    try {
+        // the handler runs with the target Program current: the issuer's restrictions are those of the command, not
+        // those of the code running on the thread (which are the target's)
+        priv = new qore_caller_restriction_snapshot_private(false);
+        // a thread that Qore does not know: every class (fail closed), as for the snapshot of the calling code
+        const bool known = qore_get_thread_data() != nullptr;
+        int64 issuer = known ? (ctx.getParseOptions().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+            : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+        priv->code = issuer;
+        priv->caller = issuer;
+        priv->lent_to = issuer;
+        priv->sandboxed = !known || ctx.isSandboxed();
+    } catch (std::bad_alloc&) {
+        if (priv) {
+            priv->deref();
+        }
+        priv = nullptr;
+    }
+}
+
+QoreCallerRestrictionSnapshot::QoreCallerRestrictionSnapshot(const QoreCallerRestrictionSnapshot& old)
+        : priv(old.priv) {
+    if (priv) {
+        priv->ref();
+    }
+}
+
+QoreCallerRestrictionSnapshot::~QoreCallerRestrictionSnapshot() {
+    if (priv) {
+        priv->deref();
+    }
+}
+
+int64 QoreCallerRestrictionSnapshot::getCodeRestrictedDomains() const {
+    return priv ? priv->code : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
+int64 QoreCallerRestrictionSnapshot::getCallerRestrictedDomains() const {
+    return priv ? priv->caller : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
+int64 QoreCallerRestrictionSnapshot::getLentToRestrictedDomains() const {
+    return priv ? priv->lent_to : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
+int64 QoreCallerRestrictionSnapshot::getRestrictedClasses() const {
+    return priv ? priv->getRestrictedClasses() : QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
+bool QoreCallerRestrictionSnapshot::restricts(int64 domains) const {
+    return (getRestrictedClasses() & domains) != 0;
+}
+
+bool QoreCallerRestrictionSnapshot::isSandboxed() const {
+    return !priv || priv->sandboxed || priv->capture.isSandboxed();
+}
+
+QoreSandboxManager* QoreCallerRestrictionSnapshot::getPolicyManagerRef() const {
+    if (!priv) {
+        return nullptr;
+    }
+    try {
+        return priv->capture.getPolicyManagerRef();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+const QoreSandboxCapture* QoreCallerRestrictionSnapshot::getSandboxCapture() const {
+    return priv ? &priv->capture : nullptr;
+}
+
+//! raises the exception of a check of a snapshot that could not be taken; returns false
+static bool qore_snapshot_failed(const char* err, ExceptionSink* xsink) {
+    xsink->raiseException(err, "the restrictions of the code that created the object could not be recorded (out of "
+        "memory): access denied");
+    return false;
+}
+
+//! returns the policy manager that a check of the snapshot applies (referenced, or nullptr), or raises \a err and
+//! returns false if the check must be refused
+/** A snapshot of a sandboxed command issuer whose capture has no sandbox (the handler ran in the context of a target
+    Program that no sandbox governs) cannot apply the issuer's policy: refused (fail closed); so is a check for which
+    the policy manager cannot be resolved for lack of memory
+*/
+static bool qore_snapshot_policy(const qore_caller_restriction_snapshot_private& priv, const char* err,
+        QoreSandboxManager*& pm, ExceptionSink* xsink) {
+    pm = nullptr;
+    if (priv.sandboxed && !priv.capture.isSandboxed()) {
+        xsink->raiseException(err, "the code that created the object is sandboxed, and its sandbox was not "
+            "captured: access denied");
+        return false;
+    }
+    try {
+        pm = priv.capture.getPolicyManagerRef();
+    } catch (std::bad_alloc&) {
+        xsink->raiseException(err, "the policy of the code that created the object could not be resolved (out of "
+            "memory): access denied");
+        return false;
+    }
+    return true;
+}
+
+bool QoreCallerRestrictionSnapshot::checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) const {
+    assert(xsink);
+    if (!priv) {
+        return qore_snapshot_failed("FILESYSTEM-ACCESS-DENIED", xsink);
+    }
+    if (priv->getRestrictedClasses() & QDOM_FILESYSTEM) {
+        xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the code that created the object is "
+            "restricted from file-system access (PO_NO_FILESYSTEM)", path ? path : "<unknown>");
+        return false;
+    }
+    QoreSandboxManager* policy;
+    if (!qore_snapshot_policy(*priv, "FILESYSTEM-ACCESS-DENIED", policy, xsink)) {
+        return false;
+    }
+    ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
+    return !pm || pm->checkFilesystemAccess(path, mode, xsink);
+}
+
+bool QoreCallerRestrictionSnapshot::checkNetworkAccess(const char* hostname, const struct sockaddr* addr,
+        socklen_t len, int proto, ExceptionSink* xsink) const {
+    assert(xsink);
+    if (!priv) {
+        return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
+    }
+    if (priv->getRestrictedClasses() & QDOM_NETWORK) {
+        xsink->raiseException("NETWORK-ACCESS-DENIED", "network access%s%s denied: the code that created the object "
+            "is restricted from network access (PO_NO_NETWORK)", hostname ? " to " : "", hostname ? hostname : "");
+        return false;
+    }
+    QoreSandboxManager* policy;
+    if (!qore_snapshot_policy(*priv, "NETWORK-ACCESS-DENIED", policy, xsink)) {
+        return false;
+    }
+    ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
+    if (!pm) {
+        return true;
+    }
+    return hostname ? pm->checkNetworkAccess(hostname, addr, len, proto, xsink)
+        : pm->checkNetworkAccess(addr, len, proto, xsink);
+}
+
+bool QoreCallerRestrictionSnapshot::checkNetworkBind(const struct sockaddr* addr, socklen_t len, int proto,
+        ExceptionSink* xsink) const {
+    assert(xsink);
+    if (!priv) {
+        return qore_snapshot_failed("NETWORK-ACCESS-DENIED", xsink);
+    }
+    if (priv->getRestrictedClasses() & QDOM_NETWORK) {
+        xsink->raiseException("NETWORK-ACCESS-DENIED", "network bind denied: the code that created the object is "
+            "restricted from network access (PO_NO_NETWORK)");
+        return false;
+    }
+    QoreSandboxManager* policy;
+    if (!qore_snapshot_policy(*priv, "NETWORK-ACCESS-DENIED", policy, xsink)) {
+        return false;
+    }
+    ReferenceHolder<QoreSandboxManager> pm(policy, xsink);
+    return !pm || pm->checkNetworkBind(addr, len, proto, xsink);
+}
+
+//! returns the reason that the snapshot refuses a process operation of \a domain, or nullptr if it allows it
+static const char* qore_snapshot_process_refusal(const qore_caller_restriction_snapshot_private* priv, int64 domain) {
+    if (!priv) {
+        return "the restrictions of the code that created the object could not be recorded (out of memory)";
+    }
+    // only the external-process class is a class; anything else is refused (fail closed)
+    if (domain != QDOM_EXTERNAL_PROCESS) {
+        return "the operation is not of a process restriction class that the snapshot can check";
+    }
+    if (priv->getRestrictedClasses() & domain) {
+        return "the code that created the object is restricted from starting external processes "
+            "(PO_NO_EXTERNAL_PROCESS)";
+    }
+    return nullptr;
+}
+
+int QoreCallerRestrictionSnapshot::checkProcess(int64 domain, const char* what, ExceptionSink* xsink) const {
+    assert(xsink);
+    if (const char* reason = qore_snapshot_process_refusal(priv, domain)) {
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "cannot %s: %s", what ? what : "start a process", reason);
+        return -1;
+    }
+    return 0;
+}
+
+bool QoreCallerRestrictionSnapshot::allowsProcess(int64 domain, std::string* reason) const {
+    if (const char* r = qore_snapshot_process_refusal(priv, domain)) {
+        if (reason) {
+            try {
+                *reason = r;
+            } catch (std::bad_alloc&) {
+                // the refusal stands without the reason
+            }
+        }
+        return false;
+    }
+    return true;
+}
+// ---- end of restriction classes of uncontrolled APIs ----

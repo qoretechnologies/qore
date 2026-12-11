@@ -126,8 +126,9 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             has never been checked (then @ref status is \c "not checked" and @ref last_check is @ref nothing, so a
             reader can tell a connection that was never checked from one that is down).
 
-            It is set to @ref True "True" by a successful ping (@ref handlePingSuccess(), called by @ref ping() and by
-            connection monitoring), by a successful connection made with @ref get() with \a connect
+            It is set to @ref True "True" by a successful ping (@ref handlePingSuccessIntern(), called by @ref ping()
+            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or the
+            connection's owner), by a successful connection made with @ref get() with \a connect
             @ref True "True", and by the first connection that an async HTTP or REST client acquired with
             @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
             \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
@@ -447,6 +448,13 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             It is never handed to the connection's class
         */
         transient *HttpClientIo::HttpClientCreatorProof creator_proof;
+
+        #! The program id of the code that created the connection, for owner checks (qore#9213)
+        /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
+            @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections);
+            this member tracks ownership for all @ref AbstractConnection subclasses.
+        */
+        transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
         #! The members that the connection's clients are created from, as the code that created it set them (qore#7327)
         /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
@@ -916,8 +924,8 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @return a @ref PingInfo hash
 
-        A successful ping marks the connection up (@ref handlePingSuccess()), and a failed ping marks it down
-        (@ref handlePingFailed()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
+        A successful ping marks the connection up (@ref handlePingSuccessIntern()), and a failed ping marks it down
+        (@ref handlePingFailedIntern()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
 
         An automatic ping (@ref PF_AUTOMATIC_PING) of a connection whose automatic pings are disabled (the
         \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
@@ -993,7 +1001,7 @@ class MyDataProvider inherits AbstractDataProvider {
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
             setLastCheckFrom(start);
-            handlePingFailed(delta, ex);
+            handlePingFailedIntern(delta, ex);
             if (ping_flags & PF_THROW_EXCEPTION) {
                 rethrow;
             }
@@ -1040,7 +1048,7 @@ class MyDataProvider inherits AbstractDataProvider {
         date start = now_us();
         pingImpl();
         date delta = now_us() - start;
-        handlePingSuccess(delta);
+        handlePingSuccessIntern(delta);
         return rv += {
             "ok": True,
             "time": delta,
@@ -2629,9 +2637,23 @@ class MyDataProvider inherits AbstractDataProvider {
     /** Marks the connection up: sets @ref up to @ref True "True" and @ref status to \c "OK"
 
         @param delta the duration of the ping
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingSuccess(date delta) {
-        setState(True, "OK", False);
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingSuccessIntern(delta);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2639,9 +2661,23 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
         @param ex the exception that the ping raised
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex1) {
+                if (ex1.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingFailedIntern(delta, ex);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2649,8 +2685,45 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
         @param err the error string
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingFailed(date delta, string err) {
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingFailedIntern(delta, err);
+    }
+
+    #! Internal ping-success state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingSuccess()
+        so pings initiated by restricted or tenant borrowers update connection state without bypassing the owner check
+        on public @ref handlePingSuccess().
+    */
+    private:hierarchy handlePingSuccessIntern(date delta) {
+        setState(True, "OK", False);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
+    private:hierarchy handlePingFailedIntern(date delta, hash<ExceptionInfo> ex) {
+        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
+    private:hierarchy handlePingFailedIntern(date delta, string err) {
         setState(False, err, True);
     }
 
@@ -3326,6 +3399,22 @@ class MyDataProvider inherits AbstractDataProvider {
         }
     }
 
+    #! Checks non-sandboxed parse-option-restricted callers; returns @ref True when the public caller must also run
+    #! @ref Qore::SandboxManager::checkSecretAccess() directly in its own frame (qore#9213)
+    private:internal bool checkPingStateOwner() {
+        if (!SandboxManager::isRestricted()
+            && (!SandboxManager::callerMayReceiveHostSecrets()
+                || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE))) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (!exists creator_program_id || !exists caller || caller != creator_program_id) {
+                throw "PERMISSION-DENIED", "restricted code cannot change the state of a connection that it does "
+                    "not own";
+            }
+            return False;
+        }
+        return True;
+    }
+
     #! Sets the state of the connection atomically
     /** @param up the new value of @ref up
         @param status the new value of @ref status
@@ -3805,6 +3894,7 @@ scheme://user:pass@hostname:port/path
         creator_may_load_classes = AbstractConnection::getCreatorMayLoadClasses();
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
             {"proxy": members.opts.proxy});
+        creator_program_id = SandboxManager::getCallerProgramId();
         checkCreation(members.name);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
@@ -3819,7 +3909,8 @@ scheme://user:pass@hostname:port/path
 
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
-        "creator_proof", "creator_target", "creator_may_load_classes", "creator_lent_restrictions");
+        "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
+        "creator_lent_restrictions");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);

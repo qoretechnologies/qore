@@ -16210,6 +16210,13 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             return err;
         }
         QoreParseOptions refused = used_dom & ~QoreParseOptions::POSITIVE_OPTIONS & inherited_po;
+        // code that uses uncontrolled APIs is refused them for the restriction classes that their runtimes do not
+        // enforce, as its source is (qore#7832); the image records the uncontrolled-API domain, not whose builtins
+        // the code uses, so every class refuses (fail closed), unless the module is library code that its header
+        // trusts with uncontrolled APIs, which is trusted with what they reach
+        if ((used_dom.getLo() & QDOM_UNCONTROLLED_API) && !qore_program_trusts_uncontrolled_apis(local_pgm)) {
+            refused |= inherited_po & QoreParseOptions(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
+        }
         if (refused) {
             QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
                 "options of the Program loading it do not allow (restricted options: 0x%llx:0x%llx)",

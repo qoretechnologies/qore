@@ -1820,6 +1820,9 @@ public:
     //! the helper of the outermost call that could not be recorded for lack of memory, or nullptr: while it runs,
     //! qore_get_builtin_call_site_program() fails closed in this thread (the helper's destructor clears it)
     const QoreSandboxProvenanceHelper* call_site_lost = nullptr;
+    //! the innermost frame of a call that library code made for a call reference that the code of a library module did
+    //! not create, or nullptr (qore#9172; see qore_enter_foreign_call_reference_frame())
+    const QoreStackLocation* foreign_call_ref_frame = nullptr;
 
     // issue #4285: sandbox policy barrier depth; when non-zero, POLICY resolution
     // (filesystem/network) does not walk out to enclosing caller Programs, so trusted
@@ -2324,6 +2327,14 @@ public:
 
     // used to track the current module context
     const char* module_context_name = nullptr;
+
+    //! the initialization frame of the binary module whose init function runs on the thread (qore#7832)
+    QoreModuleInitEnforcementFrame* module_enforcement_frame = nullptr;
+    //! the default enforced restriction classes of the builtins created on the thread (qore#7832)
+    int64 module_ambient_enforced = 0;
+    //! the module context name (module_context_name) in which module_ambient_enforced was set: the default applies
+    //! only to the builtins created in that context, not to those that another module creates meanwhile (qore#7832)
+    const char* module_ambient_context = nullptr;
 
     // used to track the current module context path
     const char* module_context_path = nullptr;
@@ -7379,6 +7390,115 @@ const char* get_module_context_name() {
     return td ? td->module_context_name : nullptr;
 }
 
+QoreModuleInitEnforcementHelper::QoreModuleInitEnforcementHelper(QoreModuleInitEnforcementFrame& frame) {
+    ThreadData* td = thread_data.get();
+    active = td != nullptr;
+    if (active) {
+        old_frame = td->module_enforcement_frame;
+        old_enforced = td->module_ambient_enforced;
+        old_context = td->module_ambient_context;
+        td->module_enforcement_frame = &frame;
+        // the module enforces nothing until it declares (fail closed), also inside a scope of another module
+        td->module_ambient_enforced = 0;
+        td->module_ambient_context = td->module_context_name;
+    } else {
+        old_frame = nullptr;
+        old_enforced = 0;
+        old_context = nullptr;
+    }
+}
+
+QoreModuleInitEnforcementHelper::~QoreModuleInitEnforcementHelper() {
+    if (active) {
+        ThreadData* td = thread_data.get();
+        assert(td);
+        td->module_enforcement_frame = old_frame;
+        td->module_ambient_enforced = old_enforced;
+        td->module_ambient_context = old_context;
+    }
+}
+
+//! returns true if both module context names are the same (both nullptr, or equal strings)
+static bool qore_same_module_context(const char* a, const char* b) {
+    return a == b || (a && b && !strcmp(a, b));
+}
+
+int64 qore_module_take_ambient_enforced_domains() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    if (td->module_enforcement_frame) {
+        td->module_enforcement_frame->created = true;
+    }
+    // the default reaches only the builtins created in the module context in which it was set: the builtins that
+    // another module creates meanwhile (a user module that the init function loads, which makes Python classes, for
+    // example) enforce nothing (fail closed)
+    if (!td->module_ambient_enforced
+            || !qore_same_module_context(td->module_context_name, td->module_ambient_context)) {
+        return 0;
+    }
+    return td->module_ambient_enforced;
+}
+
+void qore_module_enforcement_push_scope(int64 enforced, void*& old_frame, int64& old_enforced,
+        const char*& old_context, bool& active) {
+    ThreadData* td = thread_data.get();
+    active = td != nullptr;
+    if (!active) {
+        old_frame = nullptr;
+        old_enforced = 0;
+        old_context = nullptr;
+        return;
+    }
+    old_frame = td->module_enforcement_frame;
+    old_enforced = td->module_ambient_enforced;
+    old_context = td->module_ambient_context;
+    // a scope is not a module initialization: nothing can be declared in it
+    td->module_enforcement_frame = nullptr;
+    td->module_ambient_enforced = enforced;
+    td->module_ambient_context = td->module_context_name;
+}
+
+void qore_module_enforcement_pop_scope(void* old_frame, int64 old_enforced, const char* old_context) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    td->module_enforcement_frame = static_cast<QoreModuleInitEnforcementFrame*>(old_frame);
+    td->module_ambient_enforced = old_enforced;
+    td->module_ambient_context = old_context;
+}
+
+int qore_module_declare_enforced_domains(int64 domains, ExceptionSink* xsink) {
+    assert(xsink);
+    ThreadData* td = thread_data.get();
+    QoreModuleInitEnforcementFrame* frame = td ? td->module_enforcement_frame : nullptr;
+    if (!frame) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "qore_module_declare_enforced_domains() can only be called "
+            "from the init function of a binary module");
+        return -1;
+    }
+    if (frame->declared) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s': qore_module_declare_enforced_domains() was "
+            "already called", frame->feature);
+        return -1;
+    }
+    if (frame->created) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s': qore_module_declare_enforced_domains() must be "
+            "called before the module creates any builtin class or function", frame->feature);
+        return -1;
+    }
+    if (domains & ~static_cast<int64>(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        xsink->raiseException("MODULE-ENFORCEMENT-ERROR", "module '%s': invalid restriction classes 0x" QLLX " (only "
+            "the bits of QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, 0x" QLLX ", can be declared)", frame->feature,
+            domains, static_cast<int64>(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS));
+        return -1;
+    }
+    frame->declared = true;
+    frame->enforced = domains;
+    td->module_ambient_enforced = domains;
+    return 0;
+}
+
 const char* set_module_context_path(const char* p) {
     ThreadData* td = thread_data.get();
     const char* rv = td->module_context_path;
@@ -11543,24 +11663,109 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool
     return !past_trusting || !qore_thread_reached_context_restricted(td, policy);
 }
 
+int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found, bool past_trusting) {
+    // no manager exists: none can refuse them or restrict a class (qore#7374); none is found, as in
+    // qore_thread_sandbox_allows_uncontrolled_apis()
+    if (qore_no_sandbox_manager_seen()) {
+        if (found) {
+            *found = false;
+        }
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    int64 rv = 0;
+    // one walk for both answers of a call of an uncontrolled API: the first manager that refuses them ends it, as in
+    // qore_thread_sandbox_allows_uncontrolled_apis(); otherwise every manager is visited, as in
+    // qore_thread_sandbox_uncontrolled_api_restricted_classes()
+    auto visit = [&rv, found](QoreSandboxManager* sm) -> bool {
+        // a manager exists: the fast path above was not taken (qore#7374)
+        QORE_ASSERT_SANDBOX_SEEN("uncontrolled API state lookup found a manager");
+        if (found) {
+            *found = true;
+        }
+        if (!sm->getUncontrolledApiPolicy()) {
+            return false;
+        }
+        if (sm->filesystemRestricts()) {
+            rv |= QDOM_FILESYSTEM;
+        }
+        if (sm->networkRestricts()) {
+            rv |= QDOM_NETWORK;
+        }
+        return true;
+    };
+    // resolved as in qore_thread_sandbox_allows_uncontrolled_apis() with the same past_trusting: with the restriction
+    // of the code (the default), a trusted manager of a Program does not end the walk, and the work that code it
+    // governs continues for restricted code is restricted (qore#8947); otherwise the sandbox of the code alone
+    if (!visit_thread_sandbox_stack(td, nullptr, policy, false, visit, past_trusting)
+            || !visit_thread_provenance(td, policy, false, visit)
+            || (past_trusting && qore_thread_reached_context_restricted(td, policy))) {
+        return -1;
+    }
+    return rv & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
+int64 qore_thread_sandbox_uncontrolled_api_restricted_classes(bool policy) {
+    // no manager exists: none restricts a class (qore#7374)
+    if (qore_no_sandbox_manager_seen()) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    int64 rv = 0;
+    // every manager that the walks visit governs the code (a composition restricts if a member does)
+    auto collect = [&rv](QoreSandboxManager* sm) -> bool {
+        if (sm->filesystemRestricts()) {
+            rv |= QDOM_FILESYSTEM;
+        }
+        if (sm->networkRestricts()) {
+            rv |= QDOM_NETWORK;
+        }
+        return true;
+    };
+    // with the restriction of the code: a trusted manager of a Program does not end the walk (qore#8947)
+    visit_thread_sandbox_stack(td, nullptr, policy, false, collect, true);
+    visit_thread_provenance(td, policy, false, collect);
+    return rv & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+}
+
 bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return true;
     }
-    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager that denies them ends the walk (qore#8320)
+    // as qore_thread_sandbox_allows_uncontrolled_apis(): the first manager whose setting denies them ends the walk
+    // (qore#8320)
     auto allows = [found](QoreSandboxManager* sm) -> bool {
         if (found) {
             *found = true;
         }
-        return sm->getRawDatasourcePolicy();
+        return sm->getRawDatasourcePolicySetting();
     };
     // unlike the restriction of the code (past_trusting there), the walk ends at a Program's own manager that governs
     // alone, also one that trusts uncontrolled APIs: the choice of connection targets is an I/O policy of the code's
     // own sandbox, which governs its code alone for it, as for the file system and the network, also while the code
-    // runs for restricted code (see sandbox_manager_classes; qore#8947)
-    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
-        && visit_thread_provenance(td, policy, false, allows);
+    // runs for restricted code (see sandbox_manager_classes; qore#8947); both walks below are made so
+    if (visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
+            && visit_thread_provenance(td, policy, false, allows)) {
+        return true;
+    }
+    // otherwise allowed only if the code can use uncontrolled APIs, which reach any database: the code, and the code
+    // that it acts for, is restricted from no restriction class (its parse options, qore#7832; the same domains that
+    // a datasource records, qore_ds_option_setter::allowsRawDatasources()), and the code's own governing sandbox as
+    // a whole (the walk that ends at its own manager, without the restriction of the code: past_trusting false)
+    // allows them and restricts no restriction class, as the effective policy of each manager
+    // (QoreSandboxManager::getRawDatasourcePolicy()) that the check when the datasource connects reads; a manager's
+    // own use of them does not lift the denial of another manager that governs the code as well
+    if (qore_get_caller_restricted_domains().getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) {
+        return false;
+    }
+    return !qore_thread_sandbox_uncontrolled_api_state(policy, nullptr, false);
 }
 
 bool qore_thread_sandbox_governed_by(const QoreSandboxManager* sm) {
@@ -12179,6 +12384,18 @@ bool qore_caller_of_builtin_caller_is_library_code() {
     const QoreStackLocation* method_call = own->getNext();
     if (!method_call || method_call->getCallType() != CT_USER
         || !qore_program_is_library_module(method_call->getProgram())) {
+        return false;
+    }
+    // a method call that starts the stack of its thread (the code of a call_async(), a thread pool task, a timer or a
+    // callback of the async I/O controller) has no call site on the thread: its frame records the Program that the
+    // thread entered for it, which is the Program of the method's object for a method call reference, not code that
+    // called the method, so no library code acts for anyone in it (qore#9172)
+    if (!method_call->getNext()) {
+        return false;
+    }
+    // nor a call that library code made for a call reference that other code created (a callback that the borrower
+    // gave it): that code called the method (qore#9172)
+    if (method_call == td->foreign_call_ref_frame) {
         return false;
     }
     // not code that restricted code created and that runs here, nor a class that restricted code declared
@@ -13117,6 +13334,28 @@ bool qore_program_is_library_module(const QoreProgram* pgm) {
     return pgm && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
 }
 
+const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    const QoreStackLocation* prev = td->foreign_call_ref_frame;
+    td->foreign_call_ref_frame = frame;
+    return prev;
+}
+
+void qore_leave_foreign_call_reference_frame(const QoreStackLocation* prev) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    td->foreign_call_ref_frame = prev;
+}
+
+bool qore_creating_code_is_library_code(ThreadData* td, const QoreProgram* pgm) {
+    if (!td || !qore_program_is_library_module(pgm)) {
+        return false;
+    }
+    const QoreStackLocation* frame = td->current_stack_location.load(std::memory_order_relaxed);
+    return frame && frame->getCallType() == CT_USER;
+}
+
 //! the parse options that are functional-domain restrictions: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
 static QoreParseOptions qore_restricting_domain_options() {
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
@@ -13364,6 +13603,46 @@ static QoreParseOptions qore_get_calling_code_restrictions_by_walk(ThreadData* t
     return (qore_get_calling_code_restrictions_intern(td, mib, &td->sandbox_policy_barrier_snapshots.back(),
             td->sandbox_policy_barrier_ctx.back(), runtime) & lent)
         | (qore_get_calling_code_restrictions_intern(td, mib, nullptr, nullptr, runtime) & ~lent);
+}
+
+int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm) {
+    if (!qore_program_trusts_uncontrolled_apis(code_pgm)) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    // only the library's own code: the options in effect are those of a call of its code (an override set for its
+    // Program) or, without an override, those of its Program running its code; an override set for anything else
+    // (the restrictions of a reflection caller, of a call across Programs) is not the library's, and its state does
+    // not record the caller (fail closed)
+    const bool own_call = td->runtime_po_state.override_mask
+        ? td->runtime_po_state.override_pgm == code_pgm
+        : runtime_get_program(td) == code_pgm;
+    if (!own_call) {
+        return 0;
+    }
+    // code compiled in another Program than the one it runs in is that Program's code, not the library's
+    // (qore#7202), unless the call is of the library's own code, which keeps the marker of its foreign caller
+    if (runtime_get_foreign_code_program(td) && td->runtime_po_state.override_pgm != code_pgm) {
+        return 0;
+    }
+    int64 relief = qore_program_private::getParseOptions(*code_pgm).getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+    // the restrictions that the library's code inherits from the code that calls it (a sandboxed caller, a restricted
+    // Program) still refuse: only the classes that the library's own Program has and the caller does not impose
+    if (td->runtime_po_state.module_pgm) {
+        relief &= ~td->runtime_po_state.caller_restrictions.getLo();
+    }
+    // module code that runs for a sandboxed caller has the caller's restrictions composed with its own, and the
+    // record of the caller's restrictions leaves out those that the module's Program has as well: a class that both
+    // have is the caller's too, so only the classes that module code always takes from its own Program (the file-system
+    // and network options, see get_module_own_access_parse_options()) are relieved then (fail closed); for any other
+    // caller the restrictions of the calling code are not composed into the module's, as for PO_NO_UNCONTROLLED_APIS
+    if (td->runtime_po_state.sandboxed) {
+        relief &= QORE_MODULE_OWN_ACCESS_OPTIONS;
+    }
+    return relief;
 }
 
 bool qore_caller_restricts_process_control() {
@@ -15516,6 +15795,29 @@ QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref() {
         return base.release();
     }
     return QoreSandboxComposition::combine(managers);
+}
+
+QoreSandboxManager* qore_find_thread_sandbox_raw_policy_manager_ref(QoreSandboxManager* policy) noexcept {
+    ThreadData* td = thread_data.get();
+    // no confinement: the policy manager of the code is its raw datasource policy
+    if (!td || td->fs_confinements.empty()) {
+        if (policy) {
+            policy->ref();
+        }
+        return policy;
+    }
+    // a confinement (SandboxManager::callWithFilesystemRoot()) restricts the file system of the code only and allows
+    // raw datasources itself; combined with the policy of the code, its file rules would count as a restriction class
+    // that refuses uncontrolled APIs (QoreSandboxManager::getRawDatasourcePolicy()), which the code inside it can
+    // still use (the uncontrolled-API walks do not visit the confinements): the policy of the code without them,
+    // failing closed as the policy does (issue #6942)
+    try {
+        return qore_sandbox_policy_fail_closed(find_thread_base_policy_ref());
+    } catch (const std::bad_alloc&) {
+        // no manager to read at each open: the decision of the walk when the record was made applies
+        // (qore_ds_option_setter::allows_raw), which leaves out the confinements as well
+        return nullptr;
+    }
 }
 
 int qore_push_fs_confinement(QoreSandboxManager* sm) {
@@ -19197,44 +19499,54 @@ QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, Q
 }
 
 QoreCallReferenceCallHelper::QoreCallReferenceCallHelper(RuntimeConfig& n_rc, const QoreListNode* args,
-        const QoreParseOptions* creator_po) {
-    if (!creator_po) {
+        const QoreCallRefCreatorOptions* creator, bool creator_library, const QoreProgram* call_pgm) {
+    if (!creator) {
         return;
     }
     rc = &n_rc;
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(n_rc);
-    old_po = i.call_ref_po;
+    old_creator = i.call_ref_creator;
     old_args = i.call_ref_args;
-    i.call_ref_po = creator_po;
+    old_foreign = i.call_ref_foreign;
+    i.call_ref_creator = creator;
     i.call_ref_args = args;
+    // library code that calls a reference that other code created, or a call of a reference that other code created
+    // that runs with the call Program context of a library (a function reference that builtin code made in the
+    // library's Program) (qore#9172)
+    i.call_ref_foreign = !creator_library && (qore_program_is_library_module(rc_get_current_program(n_rc))
+        || (call_pgm && qore_program_is_library_module(call_pgm)));
 }
 
 QoreCallReferenceCallHelper::~QoreCallReferenceCallHelper() {
     if (rc) {
         RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(*rc);
-        i.call_ref_po = old_po;
+        i.call_ref_creator = old_creator;
         i.call_ref_args = old_args;
+        i.call_ref_foreign = old_foreign;
     }
 }
 
 QoreCallReferenceArgEvalHelper::QoreCallReferenceArgEvalHelper(RuntimeConfig& rc, const QoreListNode* args)
         : rc(rc), args(args) {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
-    saved_po = i.call_ref_po;
+    saved_creator = i.call_ref_creator;
     saved_args = i.call_ref_args;
-    i.call_ref_po = nullptr;
+    saved_foreign = i.call_ref_foreign;
+    i.call_ref_creator = nullptr;
     i.call_ref_args = nullptr;
+    i.call_ref_foreign = false;
 }
 
 QoreCallReferenceArgEvalHelper::~QoreCallReferenceArgEvalHelper() {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
-    i.call_ref_po = saved_po;
+    i.call_ref_creator = saved_creator;
     i.call_ref_args = saved_args;
+    i.call_ref_foreign = saved_foreign;
 }
 
 void QoreCallReferenceArgEvalHelper::evaluated(const QoreListNode* evaluated_args) {
     // the call is made with the evaluated arguments
-    if (saved_po && saved_args == args) {
+    if (saved_creator && saved_args == args) {
         saved_args = evaluated_args;
     }
 }

@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
+    Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
+    uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,
+    \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -1273,6 +1279,17 @@
     connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
     \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
 
+    @par The HTTP/1.1 Send Methods of Socket Refuse a Header Field Name That Is Not an ASCII HTTP Token
+    @ref Qore::Socket::sendHTTPMessage() "Socket::sendHTTPMessage()",
+    @ref Qore::Socket::sendHTTPResponse() "Socket::sendHTTPResponse()" and their variants raise \c SOCKET-SEND-ERROR for
+    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name; see @ref socket_http_fields.
+
+    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
+    A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
+    space, a separator or a character that is not ASCII raises \c HTTP-CLIENT-HEADER-ERROR (\c HTTP-CLIENT-OPTION-ERROR
+    for a default header) instead of being sent; one that starts with \c ":" is not sent over HTTP/1.1 (earlier
+    versions sent it as given), and is not refused; see @ref httpclient_header_names.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
@@ -1936,6 +1953,12 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par TLS Exporter Values and Channel Binding
+    @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
+    \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
+    QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
@@ -1945,7 +1968,8 @@
     @par Trusted Authenticators Name the Credential Query Parameters That Restricted Handlers Do Not Get
     @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"
     names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
-    every protocol (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+    every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials;
+    <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -2179,6 +2203,12 @@
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
     @ref serializable_data_only; <a href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
+
+    @par Module API for Runtimes That Enforce Restriction Classes
+    A module declares the restriction classes that its runtime enforces (\c qore_module_declare_enforced_domains(),
+    \c QoreClass::setEnforcedDomains(), additive in module API 2.4, \c QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT) and
+    records its callers with \c QoreCallerRestrictionSnapshot (see @ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
@@ -3357,7 +3387,7 @@
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
-      - see @ref httputil1_6 for all changes
+      - see @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3687,7 +3717,7 @@
       - @ref Util::string_ends_with() "string_ends_with()" finds a suffix that ends with a multi-byte character
         (ex: <tt>string_ends_with("café", "é")</tt> is @ref True "True"), through the fix of
         @ref <string>::rfind() "<string>::rfind()" (issue #6246)
-      - see @ref util_3_0 for all changes
+      - see @ref util_3_1 and @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
       - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
@@ -3746,7 +3776,7 @@
       - restricted templates for template authors who are not fully trusted: templates are compiled under a
         sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
         @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
-      - see @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
+      - see @ref webutil_v1_10, @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module
       - a create-as-select, which Firebird does not support, raises \c OPTION-ERROR instead of giving SQL that the
@@ -4094,6 +4124,10 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
+      regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
+      (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing

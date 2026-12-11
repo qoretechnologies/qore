@@ -281,6 +281,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
     @section connectionprovider_3_2 ConnectionProvider 3.2
     Security behaviour changes: a module that depends on them requires <tt>ConnectionProvider >= 3.2</tt>.
+    - @ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
+      @ref ConnectionProvider::AbstractConnection::handlePingFailed() "AbstractConnection::handlePingFailed()" now
+      raise \c PERMISSION-DENIED when called directly by restricted or tenant code that does not own the connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9213">issue 9213</a>)
     - a @ref ConnectionProvider::FilesystemConnection "FilesystemConnection" gives code restricted from external
       information its directory as the root directory: its URL methods, its information and its ping results show
       the root directory, its data provider gives that code the paths relative to it, and its errors (of \c get(),

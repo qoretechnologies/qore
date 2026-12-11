@@ -784,6 +784,37 @@ public class MlTest inherits QUnit::Test {
         Program host_ok(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
         host_ok.loadModule("ml");
         host_ok.parse("list<int> sub g(ML::Tensor t) { return t.getShape(); }", "ok-host");
+
+        # ml does not enforce the restriction classes of uncontrolled APIs (its device runtimes open files and devices
+        # outside the sandbox's checks), so a program restricted from one of them is refused the device entry points
+        # as with PO_NO_UNCONTROLLED_APIS (qore#7832 step 1)
+        foreach hash<auto> i in ({"PO_NO_FILESYSTEM": PO_NO_FILESYSTEM, "PO_NO_NETWORK": PO_NO_NETWORK,
+                "PO_NO_EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS}.pairIterator()) {
+            assertThrows("PARSE-EXCEPTION", sub () {
+                Program p(PO_NEW_STYLE | i.value);
+                p.loadModule("ml");
+                p.parse("ML::Tensor sub f(ML::Tensor t) { return t.pinnedHost(); }", "pinnedHost-" + i.key);
+            }, NOTHING, i.key);
+        }
+
+        # a sandbox that allows uncontrolled APIs but restricts the file system refuses them at run time; one that
+        # also opens the file system and the network does not (qore#7832 step 1)
+        code run_sandboxed = string sub (bool open) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            if (open) {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            Program p(PO_NEW_STYLE);
+            p.loadModule("ml");
+            p.setSandboxManager(sm);
+            p.parse("string sub f(ML::Tensor t) { try { t.pinnedHost(); return \"ok\"; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err; } }", "sandboxed");
+            return p.callFunction("f", new ML::Tensor(data: new buffer<float32>((1.0,)), shape: (1,)));
+        };
+        assertEq("INVALID-FUNCTION-ACCESS", run_sandboxed(False), "allowing sandbox, file system restricted");
+        assertNeq("INVALID-FUNCTION-ACCESS", run_sandboxed(True), "allowing sandbox, file system and network open");
     }
 
     tensorPostprocessingTest() {

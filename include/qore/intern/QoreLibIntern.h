@@ -119,6 +119,18 @@ class Datasource;
 extern char* strcasestr(const char* s1, const char* s2);
 #endif
 
+//! finds \a s2 in \a s1 as ASCII without regard to case, whatever the locale of the process (see
+//! qore_ascii_strcasecmp()); for protocol tokens, as strcasestr() depends on the locale
+static inline const char* qore_ascii_strcasestr(const char* s1, const char* s2) {
+    size_t len2 = strlen(s2);
+    for (const char* p = s1; *p; ++p) {
+        if (!qore_ascii_strncasecmp(p, s2, len2)) {
+            return p;
+        }
+    }
+    return len2 ? nullptr : s1;
+}
+
 // make sure that intmax support is available from mpfr
 #define MPFR_USE_INTMAX_T 1
 
@@ -2852,6 +2864,18 @@ DLLLOCAL int q_check_secret_no_nul(const char* str, size_t len, const char* what
 DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* service, const char* err,
         ExceptionSink* xsink);
 
+//! how q_check_http_header_values() checks a header field name, besides its control and NEL characters
+enum q_http_name_rule_e : unsigned char {
+    //! no other check (the 2.x HTTP/1.1 send methods of Socket)
+    QHNR_TEXT = 0,
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that an HTTP/1.1 message cannot
+    //! have (the HTTP/1.1 writers of Socket, which write every field as given; see q_check_http_field_name())
+    QHNR_TOKEN = 1,
+    //! a name is an ASCII HTTP token, but for one that starts with \c ":", which is left to the writer (the HTTP/1.1
+    //! writer does not send a pseudo-header field, and an HTTP/2 or HTTP/3 session checks it)
+    QHNR_TOKEN_SKIP_PSEUDO = 2,
+};
+
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
     horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the
@@ -2859,11 +2883,13 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
     the field only if its name is an ASCII HTTP token, as a name given as <tt>"name: value"</tt> can
     carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
     allowed; the error of a name that has a control or NEL character gives only its length and the offset of that
-    character, as over HTTP/2 and HTTP/3
+    character, as over HTTP/2 and HTTP/3; with a \a name_rule other than QHNR_TEXT, a name is also checked as an
+    ASCII HTTP token by q_check_http_field_name() in the same pass, after its values
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
-DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
+DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink,
+        q_http_name_rule_e name_rule = QHNR_TEXT);
 
 //! checks the name and value of an HTTP/2 or HTTP/3 header field to be sent, which are UTF-8 text
 /** The name is checked by q_check_http_field_name(), with pseudo-header fields allowed for a \a request; the value
@@ -2947,12 +2973,14 @@ DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err
     @param path_sent_as_is true if the request target is written to the message as given, so that it cannot contain
     control characters, a horizontal tab or a space either (RFC 9112 sections 3 and 3.2); false if it is
     percent-encoded before it is sent, so that only a NUL character, which would cut it, is refused
+    @param name_rule how a header name is checked besides its control and NEL characters (see
+    q_check_http_header_values())
 
     @return 0 if the request can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
-        bool path_sent_as_is = true);
+        bool path_sent_as_is = true, q_http_name_rule_e name_rule = QHNR_TEXT);
 
 //! checks the method and request target of a request as the bytes that are sent
 /** For a transport that takes the method and target from more than one source (such as HTTP/2, where the caller's
