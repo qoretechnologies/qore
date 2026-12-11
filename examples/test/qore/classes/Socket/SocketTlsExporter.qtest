@@ -26,8 +26,10 @@
     Socket::getTlsExporter() and Socket::getQuicTlsExporter() (qore#9152): both ends of a TLS connection get the same
     exporter value, which depends on the label, the length and the context; the arguments are checked; a socket with
     no TLS connection, and a TLS 1.2 connection without the extended master secret, give no value; restricted code
-    cannot read the value of a server's connection socket.  The TLS 1.2 cases use a peer made with OpenSSL directly
-    (dbg_tls_exporter_peer(), debug builds only), which also gives its own value.
+    cannot read the value of a server's connection socket, nor that of a QUIC session of a server's socket.  The TLS
+    1.2 cases use a peer made with OpenSSL directly (dbg_tls_exporter_peer(), debug builds only), which also gives its
+    own value; a TLS 1.3 server whose handshake waits for the client's Finished gives no value, although OpenSSL
+    derives one then (dbg_tls_exporter_handshake_window(), debug builds only).
 */
 
 %modern
@@ -43,6 +45,14 @@ const TenantCode = "%modern
 auto sub exporter(Socket s) {
     try {
         return s.getTlsExporter(\"EXPORTER-test\", 32);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+auto sub quic_exporter(Socket s, int session_id) {
+    try {
+        return s.getQuicTlsExporter(session_id, \"EXPORTER-test\", 32);
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
@@ -69,6 +79,8 @@ class SocketTlsExporterTest inherits QUnit::Test {
         addTestCase("the QUIC method checks its session", \quicTest());
         addTestCase("TLS 1.2 and TLS 1.3 with a peer made with OpenSSL", \peerTest());
         addTestCase("restricted code cannot read the value of a server's connection socket", \guardTest());
+        addTestCase("restricted code cannot read the value of a QUIC session of a server's socket", \quicGuardTest());
+        addTestCase("no value before the client's Finished, although OpenSSL derives one", \handshakeWindowTest());
         set_return_value(main());
     }
 
@@ -278,6 +290,45 @@ class SocketTlsExporterTest inherits QUnit::Test {
         # restricted code reads the value of a socket that is not a server's
         assertEq(conn.client.getTlsExporter("EXPORTER-test", 32), p.callFunction("exporter", conn.client),
             "restricted code reads the value of a socket that is not a server's");
+    }
+
+    quicGuardTest() {
+        Program p = getTenantProgram();
+        # the guard is checked before the session: a socket without QUIC sessions shows which check refused the call
+        Socket s();
+        assertEq("QUIC-SESSION-ERROR", p.callFunction("quic_exporter", s, 1),
+            "restricted code reaches the session check of a socket that is not a server's");
+        s.setServerOwned();
+        assertEq("SOCKET-SERVER-OWNED-ERROR", p.callFunction("quic_exporter", s, 1), "a server's socket");
+        # trusted code is not refused: it reaches the session check
+        assertThrows("QUIC-SESSION-ERROR", \s.getQuicTlsExporter(), (1, "EXPORTER-test", 32),
+            "trusted code calls the method of a server's socket");
+    }
+
+    #! TLS 1.3 lets the server derive exporter values once it has sent its Finished, before the client's Finished
+    #! authenticates the handshake (half-RTT data, and 0-RTT early data, which an attacker can replay): the exporter of
+    #! Socket::getTlsExporter() and Socket::getQuicTlsExporter() gives none then
+    handshakeWindowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_tls_exporter_handshake_window() is only in debug builds");
+        }
+        foreach *binary ctx in ((NOTHING, binary("context"))) {
+            string what = exists ctx ? "with a context" : "without a context";
+            hash<auto> h = call_function("dbg_tls_exporter_handshake_window", ChannelBinding, 32, ctx);
+            assertFalse(h.window_complete, what + ": the server's handshake is not complete in the window");
+            # OpenSSL derives the value in the window: the check of the handshake is what refuses it
+            assertEq(NT_BINARY, h.window_openssl.typeCode(),
+                sprintf("%s: OpenSSL derives a value in the window: %y", what, h.window_openssl));
+            assertEq(NT_HASH, h.window.typeCode(), sprintf("%s: no value in the window: %y", what, h.window));
+            assertEq("TLS-EXPORTER-ERROR", h.window.err, what + ": the error in the window");
+            assertEq("dbg_tls_exporter_handshake_window(): the TLS handshake of the connection is not complete",
+                h.window.desc, what + ": the description of the error in the window");
+            # once the handshake is complete, both ends get the value, which OpenSSL derived in the window already
+            assertEq(NT_BINARY, h.server.typeCode(), sprintf("%s: the server's value: %y", what, h.server));
+            assertEq(32, h.server.size(), what + ": the length of the server's value");
+            assertEq(h.server, h.client, what + ": both ends get the same value");
+            assertEq(h.server, h.window_openssl, what + ": the value of the window is that of the connection");
+        }
     }
 
     #! returns a restricted Program with TenantCode

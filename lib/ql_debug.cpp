@@ -109,6 +109,7 @@
 #include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/Http2Session.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -44098,12 +44099,23 @@ struct DeclNsLoadedHold {
     std::string name;
     //! 1: released when the namespace of a class of the Program is destroyed; 2 (point 15): released then as well,
     //! and the root namespace waits until the reader holds the read lock of the runtime namespace (point 16) before it
-    //! takes the write lock
+    //! takes the write lock; 3 (point 17): released by the root namespace before it clears the namespaces of the
+    //! declarations (root point 10), which waits until the reader has read the namespace of the parent (point 18); the
+    //! reader is held there until the root namespace finds the lock of a declaration held (point 19) or the test
+    //! releases it
     int mode = 0;
     //! mode 2: the root namespace waits for the reader to take the read lock (point 16): the hooks stay installed
     bool lock_pending = false;
     //! mode 2: the reader has taken the read lock (point 16)
     bool after_lock = false;
+    //! mode 3: the reader has not left point 18 yet: the hooks stay installed
+    bool window_pending = false;
+    //! mode 3: the reader is at point 18 (it stays set when the reader continues)
+    bool at_window = false;
+    //! mode 3: the reader may leave point 18
+    bool window_released = false;
+    //! mode 3: what released the reader from point 18: "blocked" (point 19) or "test"; empty if nothing did
+    const char* window_released_by = "";
     //! a reader has reached the hold
     bool held = false;
     //! the reader may continue
@@ -44131,6 +44143,15 @@ void decl_ns_loaded_release(DeclNsLoadedHold& h, const char* by) {
     if (h.held && !h.released) {
         h.released = true;
         h.released_by = by;
+        h.cond.notify_all();
+    }
+}
+
+//! mode 3: releases the reader held at point 18, if any, with the lock held
+void decl_ns_window_release(DeclNsLoadedHold& h, const char* by) {
+    if (h.at_window && !h.window_released) {
+        h.window_released = true;
+        h.window_released_by = by;
         h.cond.notify_all();
     }
 }
@@ -44181,6 +44202,30 @@ void dbg_class_ns_point(const QoreClass* cls, int point) {
 
 //! the hook of qore_dbg_set_decl_path_hook()
 void dbg_decl_path_point(const char* name, int point) {
+    if (point == 18) {
+        // mode 3: the reader released from point 17 holds the lock of the namespace of the parent; it is held until
+        // the root namespace of the parent's Program finds a declaration lock held (point 19) or the test releases it
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::unique_lock<std::mutex> l(h.m);
+        if (!h.window_pending || h.at_window || !h.released || h.name != name) {
+            return;
+        }
+        h.at_window = true;
+        h.cond.notify_all();
+        h.cond.wait(l, [&h]() { return h.window_released; });
+        h.window_pending = false;
+        h.cond.notify_all();
+        dbg_uninstall_unused_hooks_locked(h);
+        return;
+    }
+    if (point == 19) {
+        // the root namespace waits for the lock of a declaration that another thread holds: the reader held at point
+        // 18, if any, holds it (the lock of the namespace of the parent, or the same lock stripe)
+        DeclNsLoadedHold& h = decl_ns_loaded_hold();
+        std::lock_guard<std::mutex> l(h.m);
+        decl_ns_window_release(h, "blocked");
+        return;
+    }
     if (point == 16) {
         // the reader released from point 15 in mode 2 holds the read lock: the root namespace waits for it at point 6
         DeclNsLoadedHold& h = decl_ns_loaded_hold();
@@ -44200,12 +44245,22 @@ void dbg_decl_path_point(const char* name, int point) {
 //! the readers of the namespaces of its classes, after it has cleared them, and point 9 before it if a reader holds the
 //! read lock of its runtime namespace
 void dbg_root_ns_point(const QoreProgram* pgm, int point) {
-    if (point != 6 && point != 9) {
+    if (point != 6 && point != 9 && point != 10) {
         return;
     }
     DeclNsLoadedHold& h = decl_ns_loaded_hold();
     std::unique_lock<std::mutex> l(h.m);
     if (!h.pgm || pgm != h.pgm) {
+        return;
+    }
+    if (point == 10) {
+        if (h.mode == 3) {
+            // the reader held at point 17 reads the namespace of the parent next, which is not cleared yet; the root
+            // namespace waits until it has read it (point 18) before it clears the namespaces of the declarations;
+            // the reader takes no lock that the thread that destroys the Program holds
+            decl_ns_loaded_release(h, "purge");
+            h.cond.wait(l, [&h]() { return h.at_window; });
+        }
         return;
     }
     if (point == 9) {
@@ -44222,10 +44277,10 @@ void dbg_root_ns_point(const QoreProgram* pgm, int point) {
         decl_ns_loaded_release(h, "purge");
     } else if (h.mode == 2) {
         // the reader takes the read lock of the runtime namespace, which the root namespace waits for once it holds it
-        // (QoreNamespaceEntry::enterDeclNamespace() case (c), qore#8591); the time limit is never reached unless the
-        // reader fails to take the read lock
+        // (QoreNamespaceEntry::enterDeclNamespace() case (c), qore#8591): the root namespace holds no lock of it yet,
+        // so the reader reaches point 16 without waiting for this thread
         decl_ns_loaded_release(h, "purge");
-        h.cond.wait_for(l, std::chrono::seconds(60), [&h]() { return h.after_lock; });
+        h.cond.wait(l, [&h]() { return h.after_lock; });
     } else if (h.phase == 4) {
         // a reader that holds the read lock of the runtime namespace is waited for by the root namespace, as the
         // teardown waits for a reader that entered the Program ("thread-wait")
@@ -45269,7 +45324,8 @@ static const QoreProgram* dbg_object_class_program(const QoreObject* obj) {
 //! the teardown hook if no hold or wait that uses it is armed either (the decl-ns-loaded hold releases a reader of
 //! phase 1 through it, and the Program teardown hold and the detached Program use it), so that they are not called
 //! for the rest of the process (qore#8592); \a h's lock is held
-/** The locks of the three are taken in this order here only (with \a h's taken first); each is taken alone
+/** The locks of the three are taken in this order here (with \a h's taken first), and those of the teardown hold
+    and the detached Program in the same order by dbg_hold_detached_program_teardown(); each is taken alone
     everywhere else, and the hooks are installed under them, so a hold armed meanwhile keeps its hook
 */
 static void dbg_uninstall_unused_hooks_locked(DeclNsLoadedHold& h) {
@@ -45277,7 +45333,7 @@ static void dbg_uninstall_unused_hooks_locked(DeclNsLoadedHold& h) {
     DetachedProgram& d = detached_program();
     std::lock_guard<std::mutex> l2(th.m);
     std::lock_guard<std::mutex> l3(d.m);
-    if (h.pgm || h.waiting || h.lock_pending) {
+    if (h.pgm || h.waiting || h.lock_pending || h.window_pending) {
         return;
     }
     qore_dbg_set_class_ns_hook(nullptr);
@@ -45312,7 +45368,12 @@ static void dbg_uninstall_unused_hooks() {
     reader is in another Program) of qore_dbg_set_decl_path_hook(), with \a name
     @param mode 1: the reader is released when the root namespace of the Program waits for the readers of its classes;
     2 (point 15 only): released then as well, and the root namespace waits until the reader holds the read lock of its
-    runtime namespace before it takes the write lock (\c after_lock of dbg_decl_ns_loaded_info())
+    runtime namespace before it takes the write lock (\c after_lock of dbg_decl_ns_loaded_info()); 3 (point 17 only):
+    released by the root namespace of the Program before it clears the namespaces of its declarations, which waits
+    until the reader has read the namespace of the parent (point 18, \c at_window of dbg_decl_ns_loaded_info()); the
+    reader is held there with the lock of that namespace until the root namespace finds the lock of a declaration held
+    by another thread (point 19, \c window_released_by "blocked") or dbg_release_decl_ns_loaded() releases it
+    (\c window_released_by "test")
     @param name the name of the hashdecl or enum for points 9, 10, 13, 14 and 15, of the namespace for point 12, or of
     the hashdecl whose parent is read for point 17
     @param skip the number of readers that are let pass before one is held (dbg_decl_ns_loaded_info() counts the
@@ -45328,7 +45389,7 @@ static QoreValue f_dbg_hold_decl_ns_loaded(const QoreListNode* params, RuntimeCo
     }
     DeclNsLoadedHold& h = decl_ns_loaded_hold();
     std::lock_guard<std::mutex> l(h.m);
-    if (h.pgm || h.waiting) {
+    if (h.pgm || h.waiting || h.window_pending) {
         return xsink->raiseException("DBG-ARGUMENT-ERROR", "a decl-ns-loaded hold is armed already");
     }
     h.pgm = pgm;
@@ -45338,8 +45399,16 @@ static QoreValue f_dbg_hold_decl_ns_loaded(const QoreListNode* params, RuntimeCo
         h.pgm = nullptr;
         return xsink->raiseException("DBG-ARGUMENT-ERROR", "mode 2 is for point 15 only");
     }
+    if (h.mode == 3 && h.phase != 17) {
+        h.pgm = nullptr;
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "mode 3 is for point 17 only");
+    }
     h.lock_pending = h.mode == 2;
     h.after_lock = false;
+    h.window_pending = h.mode == 3;
+    h.at_window = false;
+    h.window_released = false;
+    h.window_released_by = "";
     h.held = false;
     h.released = false;
     h.released_by = "";
@@ -45381,10 +45450,17 @@ static QoreValue f_dbg_release_decl_ns_loaded(const QoreListNode* params, Runtim
         if (!h.held) {
             h.pgm = nullptr;
             h.lock_pending = false;
+            h.window_pending = false;
             rv = false;
         } else {
             rv = !h.released;
             decl_ns_loaded_release(h, "test");
+            // mode 3: a reader at point 18 is released as well; one that has not reached it yet passes it
+            if (h.at_window) {
+                decl_ns_window_release(h, "test");
+            } else {
+                h.window_pending = false;
+            }
         }
     }
     // the hold is single-use: its hooks are not needed any more
@@ -45393,8 +45469,9 @@ static QoreValue f_dbg_release_decl_ns_loaded(const QoreListNode* params, Runtim
 }
 
 //! returns the state of the hold point "decl-ns-loaded": \c held (a reader reached it), \c released_by ("test",
-//! "purge", "thread-wait" or an empty string), \c waiting (the reader has not woken yet) and \c reached (the number
-//! of readers that reached the point since the hold was armed, held or let pass)
+//! "purge", "thread-wait" or an empty string), \c waiting (the reader has not woken yet), \c reached (the number
+//! of readers that reached the point since the hold was armed, held or let pass), \c after_lock (mode 2), and
+//! \c at_window and \c window_released_by ("blocked", "test" or an empty string; mode 3)
 static QoreValue f_dbg_decl_ns_loaded_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     DeclNsLoadedHold& h = decl_ns_loaded_hold();
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -45402,6 +45479,8 @@ static QoreValue f_dbg_decl_ns_loaded_info(const QoreListNode* params, RuntimeCo
     rv->setKeyValue("held", h.held, xsink);
     rv->setKeyValue("released_by", new QoreStringNode(h.released_by), xsink);
     rv->setKeyValue("after_lock", h.after_lock, xsink);
+    rv->setKeyValue("at_window", h.at_window, xsink);
+    rv->setKeyValue("window_released_by", new QoreStringNode(h.window_released_by), xsink);
     rv->setKeyValue("waiting", h.waiting, xsink);
     rv->setKeyValue("reached", h.reached, xsink);
     return rv.release();
@@ -46034,14 +46113,10 @@ static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& r
     return rv.release();
 }
 
-//! creates a Program that only a reference of the library holds, with the namespace DbgRtDet of
-//! dbg_add_runtime_namespace() variant 6, and returns an object of its class DbgRtDet::DbgRtM (qore#8592)
-/** The Program is torn down when that reference is the last one, by the thread that releases it (see
-    dbg_detached_program_release()); dbg_detached_program_wait_torn_down() tells which thread that was
-
-    @throw DBG-ARGUMENT-ERROR a detached Program exists already
-*/
-static QoreValue f_dbg_detached_program_create(const QoreListNode* params, RuntimeConfig& rc,
+//! creates the Program of dbg_detached_program_create(), held only by a reference of the library, with the namespace
+//! DbgRtDet of dbg_add_runtime_namespace() variant 6 and the user code \a code if given, and returns an object of its
+//! class \a cls (qore#8592)
+static QoreValue dbg_detached_program_create(const char* code, size_t code_len, const char* cls, bool module,
         ExceptionSink* xsink) {
     DetachedProgram& d = detached_program();
     {
@@ -46051,12 +46126,23 @@ static QoreValue f_dbg_detached_program_create(const QoreListNode* params, Runti
         }
     }
     // released below if the object cannot be made
-    ReferenceHolder<QoreProgram> pgm(new QoreProgram, xsink);
+    ReferenceHolder<QoreProgram> pgm(module ? new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_IN_MODULE))
+        : new QoreProgram, xsink);
     dbg_add_runtime_namespace_variant6(*pgm, "DbgRtDet");
-    const QoreClass* qc = pgm->findClass("DbgRtDet::DbgRtM", xsink);
+    if (code) {
+        // the declarations that the code makes can be freed before library cleanup, as those of a Program that Qore
+        // code creates (Program::constructor(), issue #6419)
+        qore_program_private::get(**pgm)->deletable_decls.store(true, std::memory_order_release);
+        std::string c(code, code_len);
+        pgm->parse(c.c_str(), "detached", xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+    }
+    const QoreClass* qc = pgm->findClass(cls, xsink);
     if (!qc) {
         if (!*xsink) {
-            xsink->raiseException("DBG-ARGUMENT-ERROR", "the class DbgRtDet::DbgRtM was not found");
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "the class %s was not found", cls);
         }
         return QoreValue();
     }
@@ -46072,6 +46158,89 @@ static QoreValue f_dbg_detached_program_create(const QoreListNode* params, Runti
     // the teardown of the Program is signaled (decl_ns_teardown_point())
     qore_program_private::dbg_teardown_hook.store(dbg_hold_program_teardown);
     return obj.release();
+}
+
+//! creates a Program that only a reference of the library holds, with the namespace DbgRtDet of
+//! dbg_add_runtime_namespace() variant 6, and returns an object of its class DbgRtDet::DbgRtM (qore#8592)
+/** The Program is torn down when that reference is the last one, by the thread that releases it (see
+    dbg_detached_program_release()); dbg_detached_program_wait_torn_down() tells which thread that was
+
+    @throw DBG-ARGUMENT-ERROR a detached Program exists already
+*/
+static QoreValue f_dbg_detached_program_create(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_detached_program_create(nullptr, 0, "DbgRtDet::DbgRtM", false, xsink);
+}
+
+//! creates a detached Program as dbg_detached_program_create() does, with the user code \a code parsed in it, and
+//! returns an object of its class \a cls; with \a module, the Program has the options of a user module Program
+//! (PO_IN_MODULE), as dbg_new_module_program() (qore#8565)
+/** The classes of the code have the Program as their source Program, which they keep until the teardown of the
+    Program releases them: while the teardown that the release of the last reference runs is held
+    (dbg_hold_detached_program_teardown()), the Program is being deleted (no reference to it can be taken) and its
+    classes still have it
+
+    @throw DBG-ARGUMENT-ERROR a detached Program exists already, or the class was not found
+*/
+static QoreValue f_dbg_detached_program_create_code(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringDataHelper code(get_param_value(params, 0));
+    QoreStringDataHelper cls(get_param_value(params, 1));
+    std::string c(cls.c_str(), cls.size());
+    return dbg_detached_program_create(code.c_str(), code.size(), c.c_str(),
+        get_param_value(params, 2).getAsBool(), xsink);
+}
+
+//! arms the hold of ProgramTeardownHold (dbg_hold_program_teardown()) for the Program of the last
+//! dbg_detached_program_create(), which has no Program object (qore#8565)
+/** Its teardown is run by the release of its last reference (dbg_detached_program_release()), and is held after its
+    cleanup callback: dbg_wait_program_teardown_held() and dbg_continue_program_teardown() apply to it
+
+    @throw DBG-ARGUMENT-ERROR no detached Program exists, a hold is already armed, or the thread of the previous hold
+    has not woken yet
+*/
+static QoreValue f_dbg_hold_detached_program_teardown(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ProgramTeardownHold& h = program_teardown_hold();
+    DetachedProgram& d = detached_program();
+    // the order of dbg_uninstall_unused_hooks_locked()
+    std::lock_guard<std::mutex> l(h.m);
+    std::lock_guard<std::mutex> l2(d.m);
+    if (!d.pgm) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "no detached Program exists");
+    }
+    if (h.pgm) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program teardown hold is already armed");
+    }
+    if (h.waiting) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "the teardown of the previous hold has not continued yet");
+    }
+    h.pgm = d.pgm;
+    h.held = false;
+    h.released = false;
+    h.final_wait = false;
+    h.thread_wait = false;
+    h.final_pgm = nullptr;
+    h.final_thread_wait = false;
+    h.no_wake = false;
+    qore_program_private::dbg_teardown_hook.store(dbg_hold_program_teardown);
+    return QoreValue();
+}
+
+//! returns QoreReflectionCaller::canSeeClass() for the class of the object and the target Program \a target (none if
+//! not given), decided for the calling code (qore#8565)
+static QoreValue f_dbg_reflection_can_see_class(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> target(xsink);
+    if (const QoreObject* pobj = get_param_value(params, 1).get<const QoreObject>()) {
+        target = static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!target) {
+            return QoreValue();
+        }
+    }
+    QoreReflectionCaller caller;
+    return caller.canSeeClass(*target, obj->getClass());
 }
 
 //! releases the reference of the library to the Program of dbg_detached_program_create(); returns False if there
@@ -54159,6 +54328,171 @@ static QoreValue f_dbg_tls_exporter_peer(const QoreListNode* params, RuntimeConf
     return h.release();
 }
 
+namespace {
+//! Frees an OpenSSL TLS context
+struct DbgSslCtxFree {
+    void operator()(SSL_CTX* ctx) const {
+        SSL_CTX_free(ctx);
+    }
+};
+
+//! Frees an OpenSSL TLS connection
+struct DbgSslFree {
+    void operator()(SSL* ssl) const {
+        SSL_free(ssl);
+    }
+};
+
+//! Frees an OpenSSL key
+struct DbgEvpPkeyFree {
+    void operator()(EVP_PKEY* key) const {
+        EVP_PKEY_free(key);
+    }
+};
+
+//! Frees an OpenSSL certificate
+struct DbgX509Free {
+    void operator()(X509* cert) const {
+        X509_free(cert);
+    }
+};
+
+//! Returns True if a step of a handshake over memory BIOs ended or waits for the other end
+bool dbg_tls_handshake_step_ok(SSL* ssl, int rc) {
+    return rc == 1 || SSL_get_error(ssl, rc) == SSL_ERROR_WANT_READ;
+}
+
+//! Adds the value or the error of qore_tls_export_keying_material() to \a h under \a key
+void dbg_tls_add_export(QoreHashNode* h, const char* key, SSL* ssl, const QoreTlsExporterArgs& args,
+        ExceptionSink* xsink) {
+    ExceptionSink xs;
+    BinaryNode* b = qore_tls_export_keying_material(ssl, args, "dbg_tls_exporter_handshake_window", &xs);
+    if (b) {
+        h->setKeyValue(key, b, xsink);
+        return;
+    }
+    assert(xs);
+    ReferenceHolder<QoreHashNode> err(new QoreHashNode(autoTypeInfo), xsink);
+    QoreValue ev = xs.getExceptionErr();
+    QoreValue dv = xs.getExceptionDesc();
+    err->setKeyValue("err", ev.refSelf(), xsink);
+    err->setKeyValue("desc", dv.refSelf(), xsink);
+    xs.clear();
+    h->setKeyValue(key, err.release(), xsink);
+}
+}
+
+//! Debug-only: the exporter of a TLS 1.3 server between its Finished and the client's (qore#9152)
+/** Makes a TLS 1.3 handshake between a server and a client made with OpenSSL directly over a pair of memory BIOs, and
+    stops it when the server has sent its Finished and waits for the client's: the window in which OpenSSL already
+    derives exporter values for the server (half-RTT data, and 0-RTT early data, which an attacker can replay), and
+    in which qore_tls_export_keying_material(), the exporter of Socket::getTlsExporter() and
+    Socket::getQuicTlsExporter(), must refuse to give one.  The handshake is then completed.
+
+    @param label the label of the value
+    @param length the length of the value
+    @param context the context of the value, if any
+
+    @return a hash: \c "window_complete": @ref True if OpenSSL reported the handshake of the server as complete in the
+    window; \c "window_openssl": the value that OpenSSL derives for the server in the window, or OpenSSL's error
+    (a string); \c "window": the value that qore_tls_export_keying_material() gives for the server in the window, or
+    its error (a hash with \c "err" and \c "desc"); \c "server" and \c "client": the values that it gives for both ends
+    once the handshake is complete, or their errors
+
+    @throw TLS-EXPORTER-ARG-ERROR invalid arguments
+    @throw DBG-TLS-EXPORTER-WINDOW-ERROR the handshake could not be made
+*/
+static QoreValue f_dbg_tls_exporter_handshake_window(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the label can be an inline short string (#7038)
+    QoreStringNodeValueHelper label(get_param_value(params, 0));
+    int64 length = HARD_QORE_VALUE_INT(params, 1);
+    const BinaryNode* context = get_param_value(params, 2).get<const BinaryNode>();
+    QoreTlsExporterArgs args;
+    if (args.set("dbg_tls_exporter_handshake_window", *label, length, context, xsink)) {
+        return QoreValue();
+    }
+
+    QoreOpenSSLErrorClearer clear_errors;
+    std::unique_ptr<EVP_PKEY, DbgEvpPkeyFree> key(ut_tls_make_key());
+    std::unique_ptr<X509, DbgX509Free> cert(key ? ut_tls_make_cert(key.get()) : nullptr);
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> sctx(SSL_CTX_new(TLS_server_method()));
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> cctx(SSL_CTX_new(TLS_client_method()));
+    if (!cert || !sctx || !cctx || SSL_CTX_use_certificate(sctx.get(), cert.get()) != 1
+            || SSL_CTX_use_PrivateKey(sctx.get(), key.get()) != 1
+            || SSL_CTX_set_min_proto_version(sctx.get(), TLS1_3_VERSION) != 1
+            || SSL_CTX_set_min_proto_version(cctx.get(), TLS1_3_VERSION) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the TLS contexts could not be made");
+        return QoreValue();
+    }
+    // no session tickets: the server's handshake writes nothing after its Finished
+    SSL_CTX_set_num_tickets(sctx.get(), 0);
+    SSL_CTX_set_verify(cctx.get(), SSL_VERIFY_NONE, nullptr);
+
+    std::unique_ptr<SSL, DbgSslFree> server(SSL_new(sctx.get()));
+    std::unique_ptr<SSL, DbgSslFree> client(SSL_new(cctx.get()));
+    BIO* sbio = nullptr;
+    BIO* cbio = nullptr;
+    if (!server || !client || BIO_new_bio_pair(&sbio, 0, &cbio, 0) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the TLS connections could not be made");
+        return QoreValue();
+    }
+    // each SSL object owns its end of the pair from here on
+    SSL_set_bio(server.get(), sbio, sbio);
+    SSL_set_bio(client.get(), cbio, cbio);
+    SSL_set_accept_state(server.get());
+    SSL_set_connect_state(client.get());
+
+    // the client sends its ClientHello; the server answers with its whole flight, up to its Finished, and waits for
+    // the client's Finished
+    int crc = SSL_do_handshake(client.get());
+    if (!dbg_tls_handshake_step_ok(client.get(), crc) || crc == 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the client did not start the handshake");
+        return QoreValue();
+    }
+    int src = SSL_do_handshake(server.get());
+    if (!dbg_tls_handshake_step_ok(server.get(), src) || src == 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the server did not stop before the client's Finished");
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("window_complete", static_cast<bool>(SSL_is_init_finished(server.get())), xsink);
+    {
+        std::string value(args.length, '\0');
+        if (SSL_export_keying_material(server.get(), reinterpret_cast<unsigned char*>(&value[0]), args.length,
+                args.label.c_str(), args.label.size(), reinterpret_cast<const unsigned char*>(args.context.data()),
+                args.context.size(), args.has_context ? 1 : 0) == 1) {
+            SimpleRefHolder<BinaryNode> b(new BinaryNode);
+            b->append(value.data(), value.size());
+            h->setKeyValue("window_openssl", b.release(), xsink);
+        } else {
+            char buf[256];
+            unsigned long e = ERR_get_error();
+            if (e) {
+                ERR_error_string_n(e, buf, sizeof(buf));
+            } else {
+                strcpy(buf, "no error was reported");
+            }
+            ERR_clear_error();
+            h->setKeyValue("window_openssl", new QoreStringNode(buf), xsink);
+        }
+    }
+    dbg_tls_add_export(*h, "window", server.get(), args, xsink);
+
+    // the client reads the server's flight and sends its Finished, which the server reads
+    if (SSL_do_handshake(client.get()) != 1 || SSL_do_handshake(server.get()) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the handshake was not completed");
+        return QoreValue();
+    }
+    dbg_tls_add_export(*h, "server", server.get(), args, xsink);
+    dbg_tls_add_export(*h, "client", client.get(), args, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return h.release();
+}
+
 //! returns what the HTTP/1 client send-failure hooks recorded for the connection they followed, and disarms them
 /** @return a hash with the keys \c recoveries (the number of times the response was read after a failed send) and
     \c error (the code of the first error the poll operation published, if any)
@@ -56720,6 +57054,49 @@ static QoreValue f_dbg_set_ctype_locale(const QoreListNode* params, RuntimeConfi
     return rv.release();
 }
 
+//! sends an HTTP/1.1 message with the C++ API of QoreSocket (the writers that no Qore method reaches) on a new
+//! connection to 127.0.0.1:port and returns the return code of the call; an exception of the call is raised in the
+//! caller (qore#9138)
+/** @param op \c "message", \c "message-no-xsink", \c "message-callback", \c "response" or
+    \c "response-no-xsink" (the forms without an exception sink return -1 for a refused message)
+*/
+static QoreValue f_dbg_qoresocket_send_http(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 port = HARD_QORE_VALUE_INT(params, 0);
+    QoreStringValueHelper op(get_hard_value_param(params, 1));
+    const QoreHashNode* headers = get_param_value(params, 2).get<const QoreHashNode>();
+    const ResolvedCallReferenceNode* cb = get_param_value(params, 3).get<const ResolvedCallReferenceNode>();
+    if (port <= 0 || port > 65535) {
+        xsink->raiseException("DEBUG-ERROR", "invalid port %lld", port);
+        return QoreValue();
+    }
+    QoreSocket sock;
+    if (sock.connectINET("127.0.0.1", static_cast<int>(port), 30000, xsink)) {
+        return QoreValue();
+    }
+    int rc_val;
+    if (!strcmp(op->c_str(), "message")) {
+        rc_val = sock.sendHTTPMessage(xsink, nullptr, "GET", "/", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else if (!strcmp(op->c_str(), "message-no-xsink")) {
+        rc_val = sock.sendHTTPMessage("GET", "/", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else if (!strcmp(op->c_str(), "message-callback")) {
+        if (!cb) {
+            xsink->raiseException("DEBUG-ERROR", "\"message-callback\" needs a send callback");
+            return QoreValue();
+        }
+        rc_val = sock.sendHTTPMessageWithCallback(xsink, nullptr, "POST", "/", "1.1", headers, *cb,
+            QORE_SOURCE_SOCKET, 30000);
+    } else if (!strcmp(op->c_str(), "response")) {
+        rc_val = sock.sendHTTPResponse(xsink, 200, "OK", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else if (!strcmp(op->c_str(), "response-no-xsink")) {
+        rc_val = sock.sendHTTPResponse(200, "OK", "1.1", headers, "x", 1, QORE_SOURCE_SOCKET);
+    } else {
+        xsink->raiseException("DEBUG-ERROR", "unknown operation \"%s\"", op->c_str());
+        return QoreValue();
+    }
+    sock.close();
+    return static_cast<int64>(rc_val);
+}
+
 // defined in thread.cpp
 DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t& gap);
 DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
@@ -57056,6 +57433,11 @@ void init_debug_functions(QoreNamespace& qns) {
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
     qns.addBuiltinVariant("dbg_set_ctype_locale", f_dbg_set_ctype_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
+    // it makes a connection: in the NETWORK domain too, as the other socket hooks
+    qns.addBuiltinVariant("dbg_qoresocket_send_http", f_dbg_qoresocket_send_http, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "op", hashTypeInfo, QORE_PARAM_NO_ARG, "headers", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG,
+        "send_callback");
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_call_pseudo_method", f_dbg_call_pseudo_method, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -58152,6 +58534,14 @@ void init_debug_functions(QoreNamespace& qns) {
         "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "path");
     qns.addBuiltinVariant("dbg_detached_program_create", f_dbg_detached_program_create, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, objectOrNothingTypeInfo);
+    qns.addBuiltinVariant("dbg_detached_program_create", f_dbg_detached_program_create_code, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, objectOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "cls", boolTypeInfo, QoreValue(false), "module");
+    qns.addBuiltinVariant("dbg_hold_detached_program_teardown", f_dbg_hold_detached_program_teardown, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_reflection_can_see_class", f_dbg_reflection_can_see_class, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj",
+        QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "target");
     qns.addBuiltinVariant("dbg_detached_program_release", f_dbg_detached_program_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_detached_program_wait_torn_down", f_dbg_detached_program_wait_torn_down,
@@ -58759,6 +59149,9 @@ void init_debug_functions(QoreNamespace& qns) {
         autoHashTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_version", boolTypeInfo, QORE_PARAM_NO_ARG,
         "no_ems", stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo, QORE_PARAM_NO_ARG, "length",
         binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx", codeTypeInfo, QORE_PARAM_NO_ARG, "connect");
+    qns.addBuiltinVariant("dbg_tls_exporter_handshake_window", f_dbg_tls_exporter_handshake_window, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "length", binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx");
     qns.addBuiltinVariant("dbg_http1_send_failure_result", f_dbg_http1_send_failure_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_release_http1_connection_on_close", f_dbg_release_http1_connection_on_close,

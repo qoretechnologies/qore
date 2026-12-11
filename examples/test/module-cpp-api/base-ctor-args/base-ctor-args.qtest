@@ -1,0 +1,649 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "basectorprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires basectorprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires TestInterpreter
+
+%exec-class BaseCtorArgsTest
+
+# a Qore subclass whose constructor gives the builtin class's constructor its arguments
+class QSub inherits BaseCtorProbe::Child {
+    constructor(int i) : BaseCtorProbe::Child("args", i) {
+    }
+}
+
+# a Qore subclass without a constructor: the builtin class's constructor runs without arguments
+class QNoCtor inherits BaseCtorProbe::Child {
+}
+
+# a Qore subclass whose base class argument list gives Root arguments, and the builtin constructor gives it none
+class QGiven inherits BaseCtorProbe::Child, BaseCtorProbe::Root {
+    constructor() : BaseCtorProbe::Root(4), BaseCtorProbe::Child("none") {
+    }
+}
+
+# a Qore subclass whose base class argument list gives Root arguments, and the builtin constructor gives it others
+class QConflict inherits BaseCtorProbe::Child, BaseCtorProbe::Root {
+    constructor() : BaseCtorProbe::Root(4), BaseCtorProbe::Child("args", 7) {
+    }
+}
+
+# Root is reached through Child and Mid: Child runs first and constructs it
+class QDiamond inherits BaseCtorProbe::Child, BaseCtorProbe::Mid {
+}
+
+# Root is reached through Mid and Child: Mid runs first and constructs it without arguments
+class QDiamondRev inherits BaseCtorProbe::Mid, BaseCtorProbe::Child {
+}
+
+# as QDiamondRev, but Child gives Root arguments after Mid has constructed it
+class QDiamondRevArgs inherits BaseCtorProbe::Mid, BaseCtorProbe::Child {
+    constructor() : BaseCtorProbe::Child("args", 9) {
+    }
+}
+
+# the destructor of a Qore subclass whose construction fails must not run
+class QFail inherits BaseCtorProbe::Child {
+    constructor() : BaseCtorProbe::Child("throw-after", 5) {
+    }
+
+    destructor() {
+        BaseCtorArgsTest::events += "QFail destructor";
+    }
+}
+
+# a Qore subclass of Root without a constructor, as the base class of the builtin class of Root::constructOnUser()
+class QOnUserPlain inherits BaseCtorProbe::Root {
+}
+
+# a Qore subclass of Root whose base class argument list gives Root an argument, as the base class of the builtin
+# class of Root::constructOnUser(), whose constructor has given Root an argument already
+class QOnUser inherits BaseCtorProbe::Root {
+    constructor() : BaseCtorProbe::Root(3) {
+    }
+}
+
+# Child2 (with the flag) gives Root an argument, then Child (with the flag) gives it others
+# Child gives Root arguments, then its sibling QOnUser gives Root others in its base class argument list
+class QSiblingAfter inherits BaseCtorProbe::Child, QOnUser {
+    constructor() : BaseCtorProbe::Child("args", 2) {
+    }
+}
+
+# QOnUser gives Root arguments in its base class argument list, then its sibling Child gives Root others
+class QSiblingBefore inherits QOnUser, BaseCtorProbe::Child {
+    constructor() : BaseCtorProbe::Child("args", 2) {
+    }
+}
+
+class QTwo inherits BaseCtorProbe::Child2, BaseCtorProbe::Child {
+    constructor() : BaseCtorProbe::Child("args", 7), BaseCtorProbe::Child2("root") {
+    }
+}
+
+# the base class argument list gives Soft, which the builtin constructors give no arguments to, a string that the
+# lexical semantic policy of the list converts
+class QSoftDirect inherits BaseCtorProbe::SoftDirect, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft("abc"), BaseCtorProbe::SoftDirect() {
+    }
+}
+
+class QSoftExt inherits BaseCtorProbe::SoftExt, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft("abc"), BaseCtorProbe::SoftExt() {
+    }
+}
+
+class BaseCtorArgsTest inherits QUnit::Test {
+    public {
+        static list<string> events = ();
+    }
+
+    constructor() : QUnit::Test("builtin constructors that run the constructors of their base classes", "1.0") {
+        addTestCase("arguments for a base class", \argsTest());
+        addTestCase("no arguments", \noArgsTest());
+        addTestCase("a variant chosen from the arguments", \variantTest());
+        addTestCase("negative: the base classes are not constructed", \skipTest());
+        addTestCase("negative: a second call", \twiceTest());
+        addTestCase("negative: a class that is no base class", \wrongBaseTest());
+        addTestCase("negative: arguments for a base class without a constructor", \plainTest());
+        addTestCase("negative: a call outside of the construction", \outsideTest());
+        addTestCase("negative: the constructor of the base class fails", \baseThrowsTest());
+        addTestCase("negative: the constructor fails after the base classes", \throwAfterTest());
+        addTestCase("a nested construction of the same class", \nestedTest());
+        addTestCase("Qore subclasses", \qoreSubclassTest());
+        addTestCase("negative: arguments given by a subclass and by the builtin constructor", \conflictTest());
+        addTestCase("a base class reached through two classes", \diamondTest());
+        addTestCase("a class with the flag in a child Program", \childProgramTest());
+        addTestCase("the flag of a published class is refused", \lateFlagTest());
+        addTestCase("constructors of the q_constructor_t form", \qConstructorTest());
+        addTestCase("an indirect base class", \indirectBaseTest());
+        addTestCase("two classes with the flag in a hierarchy", \twoFlaggedTest());
+        addTestCase("negative: a virtual base class", \virtualBaseTest());
+        addTestCase("negative: a base class whose private data is set", \presetTest());
+        addTestCase("negative: a call for an outer construction", \outerTest());
+        addTestCase("a class imported with Program::importClass()", \importClassTest());
+        addTestCase("a builtin class with a Qore base class", \userBaseTest());
+        addTestCase("a Program with a lexical semantic policy", \lexicalTest());
+        addTestCase("the lexical semantic policy of a base class argument list", \lexicalPolicyTest());
+        addTestCase("the flag set after a constructor is refused", \lateOrderTest());
+        addTestCase("the flag of a Qore class is refused", \flagOnTest());
+        addTestCase("a class with the flag without base classes", \noBaseClassesTest());
+        addTestCase("a class with the flag without a constructor", \noConstructorTest());
+        addTestCase("negative: a call in another thread", \otherThreadTest());
+        addTestCase("negative: the exception of a failed call is cleared", \clearedExceptionTest());
+        addTestCase("negative: a base class constructed with the arguments of a builtin constructor first",
+            \builtinGivenFirstTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        BaseCtorProbe::Root::takeLog();
+        BaseCtorArgsTest::events = ();
+    }
+
+    tearDown() {
+        # every private data object of the module has been released
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    argsTest() {
+        {
+            BaseCtorProbe::Child c("args", 3);
+            # the private data of Root and of Child
+            assertEq(2, BaseCtorProbe::Root::live());
+            assertEq(("Root(3)", "Child(args)"), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+
+        # created with the arguments of a call
+        object o = create_object("BaseCtorProbe::Child", "args", 11);
+        assertEq(("Root(11)", "Child(args)"), BaseCtorProbe::Root::takeLog());
+        delete o;
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+    }
+
+    noArgsTest() {
+        BaseCtorProbe::Child c();
+        assertEq(("Root()", "Child(none)"), BaseCtorProbe::Root::takeLog());
+        delete c;
+        BaseCtorProbe::Child d("none");
+        assertEq(("Root destructor", "Root()", "Child(none)"), BaseCtorProbe::Root::takeLog());
+        # the arguments are optional for "args" too
+        BaseCtorProbe::Child e("args");
+        assertEq(("Root()", "Child(args)"), BaseCtorProbe::Root::takeLog());
+        assertEq({"Root": False, "Child": True}, BaseCtorProbe::Root::flags());
+    }
+
+    variantTest() {
+        # Root has no variant for a string
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { BaseCtorProbe::Child c("args", "x"); });
+        # no constructor ran, and nothing was left
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    skipTest() {
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "returned without running the constructors of its base classes",
+            sub () { BaseCtorProbe::Child c("skip"); });
+        # the constructor ran; no base class constructor and no destructor ran for the object whose construction
+        # failed, and its private data was released (tearDown())
+        assertEq(("Child(skip)",), BaseCtorProbe::Root::takeLog());
+    }
+
+    twiceTest() {
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "have already been run",
+            sub () { BaseCtorProbe::Child c("twice"); });
+        # the base classes were constructed by the first call; the destructor of Root does not run
+        assertEq(("Root()",), BaseCtorProbe::Root::takeLog());
+    }
+
+    wrongBaseTest() {
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Other'.*it is not a base class",
+            sub () { BaseCtorProbe::Child c("wrong", 1); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        # the class itself is no base class
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Child'.*it is not a base class",
+            sub () { BaseCtorProbe::Child c("self", 1); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    plainTest() {
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Plain'.*has no constructor",
+            sub () { BaseCtorProbe::Child c("plain", 1); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        # no arguments for a base class without a constructor are accepted
+        BaseCtorProbe::Child c("plain");
+        assertEq(("Root()", "Child(plain)"), BaseCtorProbe::Root::takeLog());
+    }
+
+    outsideTest() {
+        BaseCtorProbe::Child c();
+        BaseCtorProbe::Root::takeLog();
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "the thread is not running a builtin constructor",
+            \BaseCtorProbe::Root::execOn(), c);
+        # nothing ran again
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    baseThrowsTest() {
+        assertThrows("ROOT-ERROR", sub () { BaseCtorProbe::Child c("args", -1); });
+        # the constructor of Root ran and failed; nothing is left
+        assertEq(("Root(-1)",), BaseCtorProbe::Root::takeLog());
+    }
+
+    throwAfterTest() {
+        assertThrows("CHILD-ERROR", sub () { BaseCtorProbe::Child c("throw-after", 5); });
+        # the destructor of Root does not run for an object whose construction failed; its private data is released
+        assertEq(("Root(5)",), BaseCtorProbe::Root::takeLog());
+
+        assertThrows("CHILD-ERROR", sub () { QFail q(); });
+        assertEq(("Root(5)",), BaseCtorProbe::Root::takeLog());
+        assertEq((), BaseCtorArgsTest::events);
+    }
+
+    nestedTest() {
+        # the constructor constructs (and releases) another object of its class before it runs the constructors of
+        # its base classes: each runs them for its own object
+        BaseCtorProbe::Child c("nested", 1);
+        assertEq(("Root(2)", "Child(args)", "Root destructor", "Root(1)", "Child(nested)"),
+            BaseCtorProbe::Root::takeLog());
+        assertEq(2, BaseCtorProbe::Root::live());
+    }
+
+    qoreSubclassTest() {
+        QSub s(6);
+        assertEq(("Root(6)", "Child(args)"), BaseCtorProbe::Root::takeLog());
+        QNoCtor n();
+        assertEq(("Root()", "Child(none)"), BaseCtorProbe::Root::takeLog());
+        # the arguments given by the base class argument list of the subclass
+        QGiven g();
+        assertEq(("Root(4)", "Child(none)"), BaseCtorProbe::Root::takeLog());
+    }
+
+    conflictTest() {
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*already been constructed for the object or given arguments",
+            sub () { QConflict q(); });
+        # Root was not constructed
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    diamondTest() {
+        QDiamond d();
+        assertEq(("Root()", "Child(none)", "Mid()"), BaseCtorProbe::Root::takeLog());
+        delete d;
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+
+        QDiamondRev r();
+        assertEq(("Root()", "Mid()", "Child(none)"), BaseCtorProbe::Root::takeLog());
+        delete r;
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+
+        # Root has been constructed already when Child gives it arguments
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*already been constructed",
+            sub () { QDiamondRevArgs a(); });
+        assertEq(("Root()", "Mid()"), BaseCtorProbe::Root::takeLog());
+
+        # a sibling class gives Root arguments after Child did
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*base class argument list of a constructor of class "
+            "'QOnUser'.*builtin constructor of the object has given it arguments", sub () { QSiblingAfter a(); });
+        assertEq(("Root(2)", "Child(args)"), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+
+        # Child gives Root arguments after a sibling class did
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*already been constructed.*another constructor of the "
+            "object", sub () { QSiblingBefore b(); });
+        assertEq(("Root(3)",), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    childProgramTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("basectorprobe");
+        p.parse("class C inherits BaseCtorProbe::Child {
+    constructor(int i) : BaseCtorProbe::Child(\"args\", i) {
+    }
+}
+list<string> sub t() {
+    C c(8);
+    BaseCtorProbe::Child k(\"args\", 10);
+    return BaseCtorProbe::Root::takeLog();
+}", "child");
+        assertEq(("Root(8)", "Child(args)", "Root(10)", "Child(args)"), p.callFunction("t"));
+        assertEq(("Root destructor", "Root destructor"), BaseCtorProbe::Root::takeLog());
+    }
+
+    qConstructorTest() {
+        # one variant without parameters: called directly
+        {
+            BaseCtorProbe::Direct d();
+            assertEq(1, BaseCtorProbe::Root::live());
+            assertEq(("Root(7)", "Direct()"), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        object o = create_object("BaseCtorProbe::Direct");
+        assertEq(("Root(7)", "Direct()"), BaseCtorProbe::Root::takeLog());
+        delete o;
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+
+        # a variant with a parameter
+        {
+            BaseCtorProbe::Simple s(4);
+            assertEq(("Root(4)", "Simple()"), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        assertThrows("ROOT-ERROR", sub () { BaseCtorProbe::Simple s(-2); });
+        assertEq(("Root(-2)",), BaseCtorProbe::Root::takeLog());
+    }
+
+    indirectBaseTest() {
+        # Root is a base class of Mid, which has no flag
+        {
+            BaseCtorProbe::Far f(5);
+            assertEq(("Root(5)", "Mid()", "Far()"), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+    }
+
+    twoFlaggedTest() {
+        # Child2 gives Root an argument; Child gives it none
+        {
+            BaseCtorProbe::Child2 c("root");
+            assertEq(("Root(5)", "Child(none)", "Child2(root)"), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        # Child2 gives Child its arguments, and Child gives Root an argument
+        {
+            BaseCtorProbe::Child2 c("child");
+            assertEq(("Root(6)", "Child(args)", "Child2(child)"), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        # Child2 gives Root an argument, then Child gives it others
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*already been constructed for the object or given "
+            "arguments", sub () { QTwo q(); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    virtualBaseTest() {
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*it is a virtual base class",
+            sub () { BaseCtorProbe::VirtChild v(); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    presetTest() {
+        # the private data of Root is set, so the constructor of Root would not run with the arguments
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*already been constructed",
+            sub () { BaseCtorProbe::Child c("preset", 2); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    outerTest() {
+        # the inner construction tries to run the constructors of the base classes of the outer object while its own
+        # construction is the innermost one: only the constructor of the object can make the call, so both
+        # constructions fail and nothing is constructed
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "of class 'Child'.*the construction of another object \\(of "
+            "class 'Child'\\) is running", sub () { BaseCtorProbe::Child c("outer", 1); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    importClassTest() {
+        # a copy of the class made by Program::importClass() with another name keeps the flag: its constructor gives
+        # Root the argument instead of the prelude running Root() first
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importClass("BaseCtorProbe::Child", "ChildCopy");
+        p.parse("sub t(int i) { ChildCopy c(\"args\", i); } sub t2() { ChildCopy c(\"skip\"); }", "import");
+        p.callFunction("t", 4);
+        assertEq(("Root(4)", "Child(args)", "Root destructor"), BaseCtorProbe::Root::takeLog());
+
+        # the copy refuses a constructor that does not make the call, as the class does
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'ChildCopy' returned without running the constructors",
+            \p.callFunction(), ("t2",));
+        assertEq(("Child(skip)",), BaseCtorProbe::Root::takeLog());
+
+        # the getter of a copy gives the flag of the class it was copied from
+        Program p2(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p2.importClass("BaseCtorProbe::Child", "ChildCopy");
+        p2.importClass("BaseCtorProbe::Plain", "PlainCopy");
+        p2.parse("bool sub child_flag() { return BaseCtorProbe::Root::flagOf(new ChildCopy(\"args\", 1)); } "
+            "bool sub plain_flag() { return BaseCtorProbe::Root::flagOf(new PlainCopy()); }", "flags");
+        assertTrue(p2.callFunction("child_flag"));
+        assertEq(("Root(1)", "Child(args)", "Root destructor"), BaseCtorProbe::Root::takeLog());
+        assertFalse(p2.callFunction("plain_flag"));
+    }
+
+    userBaseTest() {
+        # a builtin class with the flag whose base class is a Qore class gives Root, a base class of it, an argument
+        object plain = new QOnUserPlain();
+        BaseCtorProbe::Root::takeLog();
+        BaseCtorProbe::Root::constructOnUser(plain);
+        assertEq(("Root(9)", "OnUser()", "Root destructor"), BaseCtorProbe::Root::takeLog());
+
+        # the base class argument list of the Qore class gives Root an argument too
+        object given = new QOnUser();
+        assertEq(("Root(3)",), BaseCtorProbe::Root::takeLog());
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*base class argument list of a constructor of class "
+            "'QOnUser'.*builtin constructor of the object", \BaseCtorProbe::Root::constructOnUser(), given);
+        assertEq((), BaseCtorProbe::Root::takeLog());
+    }
+
+    lexicalTest() {
+        # a Program with a semantic policy other than the default constructs the objects with it
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_STRICT_BOOLEAN_EVAL);
+        p.loadModule("basectorprobe");
+        p.parse("class C inherits BaseCtorProbe::Child {
+    constructor(int i) : BaseCtorProbe::Child(\"args\", i) {
+    }
+}
+list<string> sub t() {
+    C c(8);
+    BaseCtorProbe::Child k(\"args\", 10);
+    BaseCtorProbe::Direct d();
+    BaseCtorProbe::Simple s(2);
+    return BaseCtorProbe::Root::takeLog();
+}
+string sub skip() {
+    try {
+        BaseCtorProbe::Child k(\"skip\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"\";
+}", "lexical");
+        assertEq(("Root(8)", "Child(args)", "Root(10)", "Child(args)", "Root(7)", "Direct()", "Root(2)", "Simple()"),
+            p.callFunction("t"));
+        assertEq(("Root destructor", "Root destructor", "Root destructor", "Root destructor"),
+            BaseCtorProbe::Root::takeLog());
+        assertEq("BASE-CLASS-CONSTRUCTOR-ERROR", p.callFunction("skip"));
+        assertEq(("Child(skip)",), BaseCtorProbe::Root::takeLog());
+    }
+
+    lexicalPolicyTest() {
+        # the default policy: "abc" is True
+        {
+            QSoftDirect d();
+            assertEq(("Soft(True)", "SoftDirect()"), BaseCtorProbe::Root::takeLog());
+            QSoftExt e();
+            assertEq(("Soft(True)", "SoftExt()"), BaseCtorProbe::Root::takeLog());
+        }
+        # %strict-bool-eval: the arguments that the base class argument list gives Soft are converted with its policy
+        # also when the constructor of the class with the flag constructs Soft (in both forms of the constructor)
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_STRICT_BOOLEAN_EVAL);
+        p.loadModule("basectorprobe");
+        p.parse("class QSoftDirect inherits BaseCtorProbe::SoftDirect, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft(\"abc\"), BaseCtorProbe::SoftDirect() {
+    }
+}
+class QSoftExt inherits BaseCtorProbe::SoftExt, BaseCtorProbe::Soft {
+    constructor() : BaseCtorProbe::Soft(\"abc\"), BaseCtorProbe::SoftExt() {
+    }
+}
+list<string> sub t() {
+    QSoftDirect d();
+    QSoftExt e();
+    return BaseCtorProbe::Root::takeLog();
+}", "lexical-policy");
+        assertEq(("Soft(False)", "SoftDirect()", "Soft(False)", "SoftExt()"), p.callFunction("t"));
+    }
+
+    #! runs code that calls QoreClass::setConstructorRunsBaseClassConstructors() so that it is refused, in a child
+    #! process: a debug build asserts, a release build returns -1
+    private string runRefusedFlag(string code) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        return backquote(sprintf("ulimit -c 0; LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -ne "
+            "'%%requires basectorprobe\n%s' 2>&1; echo \"exit=$?\"", libqore_dir, libqore_dir, qore_bin, code));
+    }
+
+    lateOrderTest() {
+        # the variants of a class with the flag are made when its constructors are added: the flag is refused once a
+        # constructor has been added
+        string out = runRefusedFlag("printf(\"rc=%d\\n\", BaseCtorProbe::Root::lateOrder()); "
+            "BaseCtorProbe::Child c(\"args\", 1); printf(\"log=%y\\n\", BaseCtorProbe::Root::takeLog());");
+        if (out =~ /Assertion/) {
+            # a debug build
+            assertRegex("setConstructorRunsBaseClassConstructors", out);
+            assertNRegex("exit=0\\s*$", out);
+        } else {
+            # a release build: the flag is refused and not set (lateOrder() raises an error if it is set), and the
+            # other classes are unchanged
+            assertRegex("rc=-1", out);
+            assertRegex("log=\\[\"Root\\(1\\)\", \"Child\\(args\\)\"\\]", out);
+            assertRegex("exit=0\\s*$", out);
+        }
+    }
+
+    flagOnTest() {
+        # a Qore class (one of a Program) is refused
+        checkRefusedFlag(runRefusedFlag("class Q {} printf(\"rc=%d\\n\", BaseCtorProbe::Root::flagOn(new Q()));"));
+        # a published builtin class without a constructor is refused
+        checkRefusedFlag(runRefusedFlag("printf(\"rc=%d\\n\", "
+            "BaseCtorProbe::Root::flagOn(new BaseCtorProbe::Plain()));"));
+        # a copy made by Program::importClass() is refused: it is in a namespace of the Program (qore#8874)
+        checkRefusedFlag(runRefusedFlag("Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS); "
+            "p.importClass(\"BaseCtorProbe::Plain\", \"PlainCopy\"); "
+            "p.parse(\"int sub t() { return BaseCtorProbe::Root::flagOn(new PlainCopy()); }\", \"copy\"); "
+            "printf(\"rc=%d\\n\", p.callFunction(\"t\"));"));
+        # also after the Program of the copy has been deleted, while an object of the copy is still alive
+        checkRefusedFlag(runRefusedFlag("object o; { Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS); "
+            "p.importClass(\"BaseCtorProbe::Plain\", \"PlainCopy\"); "
+            "p.parse(\"object sub mk() { return new PlainCopy(); }\", \"copy\"); "
+            "o = p.callFunction(\"mk\"); delete p; } "
+            "printf(\"rc=%d\\n\", BaseCtorProbe::Root::flagOn(o));"));
+    }
+
+    private checkRefusedFlag(string out) {
+        if (out =~ /Assertion/) {
+            # a debug build
+            assertRegex("setConstructorRunsBaseClassConstructors", out);
+            assertNRegex("exit=0\\s*$", out);
+        } else {
+            # a release build: the flag is refused and not set (flagOn() raises an error if it is set)
+            assertRegex("rc=-1", out);
+            assertNRegex("BASECTORPROBE-ERROR", out);
+            assertRegex("exit=0\\s*$", out);
+        }
+    }
+
+    noBaseClassesTest() {
+        # the call runs nothing
+        {
+            BaseCtorProbe::Lone l("call");
+            assertEq(("Lone(call)",), BaseCtorProbe::Root::takeLog());
+        }
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*not a base class",
+            sub () { BaseCtorProbe::Lone l("base"); });
+        assertEq((), BaseCtorProbe::Root::takeLog());
+        # the call is required as for any class with the flag
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Lone' returned without running",
+            sub () { BaseCtorProbe::Lone l("skip"); });
+        assertEq(("Lone(skip)",), BaseCtorProbe::Root::takeLog());
+    }
+
+    noConstructorTest() {
+        # the constructors of the base classes run as for any class without a constructor
+        {
+            BaseCtorProbe::NoCtor n();
+            assertEq(("Root()",), BaseCtorProbe::Root::takeLog());
+            assertEq(1, BaseCtorProbe::Root::live());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+    }
+
+    otherThreadTest() {
+        # another thread is not running the constructor: the call raises an error there, and the constructor's call
+        # runs them
+        {
+            BaseCtorProbe::Child c("thread", 3);
+            assertEq(("thread: BASE-CLASS-CONSTRUCTOR-ERROR", "Root(3)", "Child(thread)"),
+                BaseCtorProbe::Root::takeLog());
+        }
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+    }
+
+    clearedExceptionTest() {
+        # the constructor of Root fails, and the constructor of Child ignores it
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Child' returned without an exception after the call",
+            sub () { BaseCtorProbe::Child c("swallow", -1); });
+        assertEq(("Root(-1)", "swallowed: ROOT-ERROR", "Child(swallow)"), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+        # the call is refused (Other is no base class), and the constructor of Child ignores it
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Child' returned without an exception after the call",
+            sub () { BaseCtorProbe::Child c("swallow-other", 1); });
+        assertEq(("swallowed: BASE-CLASS-CONSTRUCTOR-ERROR", "Child(swallow-other)"), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    builtinGivenFirstTest() {
+        # Root is the first base class of the builtin class: it is constructed with the argument of the builtin
+        # constructor before the Qore class (its second base class) is constructed
+        object plain = new QOnUserPlain();
+        BaseCtorProbe::Root::takeLog();
+        BaseCtorProbe::Root::constructOnUser(plain, True);
+        assertEq(("Root(9)", "OnUser()", "Root destructor"), BaseCtorProbe::Root::takeLog());
+        delete plain;
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+
+        # the base class argument list of the Qore class gives Root an argument after it was constructed
+        object given = new QOnUser();
+        assertEq(("Root(3)",), BaseCtorProbe::Root::takeLog());
+        assertThrows("BASE-CLASS-CONSTRUCTOR-ERROR", "'Root'.*base class argument list of a constructor of class "
+            "'QOnUser'.*builtin constructor of the object", \BaseCtorProbe::Root::constructOnUser(), (given, True));
+        # the object whose construction failed is released without running any destructor
+        assertEq(("Root(9)",), BaseCtorProbe::Root::takeLog());
+        assertEq(1, BaseCtorProbe::Root::live());
+        delete given;
+        assertEq(("Root destructor",), BaseCtorProbe::Root::takeLog());
+        assertEq(0, BaseCtorProbe::Root::live());
+    }
+
+    lateFlagTest() {
+        # a debug build asserts, a release build refuses the flag: in a child process
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string out = backquote(sprintf("ulimit -c 0; LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -ne "
+            "'%%requires basectorprobe\nprintf(\"rc=%%d flags=%%y\\n\", BaseCtorProbe::Root::lateFlag(), "
+            "BaseCtorProbe::Root::flags()); BaseCtorProbe::Mid m(); printf(\"log=%%y\\n\", "
+            "BaseCtorProbe::Root::takeLog());' 2>&1; echo \"exit=$?\"", libqore_dir, libqore_dir, qore_bin));
+        if (out =~ /Assertion/) {
+            # a debug build
+            assertRegex("setConstructorRunsBaseClassConstructors", out);
+            assertNRegex("exit=0\\s*$", out);
+        } else {
+            # a release build: the flag is refused, and the class is unchanged
+            assertRegex("rc=-1 flags=\\{Root: False, Child: True\\}", out);
+            assertRegex("log=\\[\"Root\\(\\)\", \"Mid\\(\\)\"\\]", out);
+            assertRegex("exit=0\\s*$", out);
+        }
+    }
+}

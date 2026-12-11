@@ -16,10 +16,10 @@
 #   qore_ci_suite_skippable NAME COMMAND...
 #                                   runs a suite as qore_ci_suite does, for which the exit status 77 (the skip status of
 #                                   automake's test harness) means that it was skipped: the summary shows it as skipped,
-#                                   not as passed or failed, and it does not fail the job (ex: tools/check-stack-usage.py
-#                                   --skip-exit-code 77 for a build that its budgets are not calibrated for).  Skipping
-#                                   is opt-in: for any other suite, 77 is a failure (run_tests.sh exits with the number
-#                                   of failed tests, which can be 77).
+#                                   not as passed or failed, and it does not fail the job (ex:
+#                                   tools/check-stack-usage.py --skip-exit-code 77 for a build of a compiler that has
+#                                   no budgets yet).  Skipping is opt-in: for any other suite, 77 is a failure
+#                                   (run_tests.sh exits with the number of failed tests, which can be 77).
 #
 # The failing tests of a suite are taken from its output: the FAIL: and ERROR: lines of Python's unittest, and the
 # lists that run_tests.sh prints at its end ("Failed tests:", "Harness errors: ...").
@@ -40,9 +40,11 @@ qore_ci_suite() {
     qore_ci_suite_status="${qore_ci_suites_dir}/${qore_ci_suite_count}.status"
     echo "=== suite ${qore_ci_suite_count}: ${qore_ci_suite_name} ==="
     # the group is a subshell of the pipe: set -e of the calling script would end it at a failed command, before its
-    # status is written, so it is turned off there
-    { set +e; "$@" 2>&1; echo $? > "${qore_ci_suite_status}"; } | tee "${qore_ci_suite_log}"
-    qore_ci_suite_rc=$(cat "${qore_ci_suite_status}" 2>/dev/null)
+    # status is written, so it is turned off there; the suite's status is the one it writes, and the status of the
+    # pipeline (tee's, without pipefail) must not end a script that runs with set -e
+    { set +e; "$@" 2>&1; echo $? > "${qore_ci_suite_status}"; } | tee "${qore_ci_suite_log}" || :
+    # a missing status file must not end a script that runs with set -e, whose assignment would take cat's status
+    qore_ci_suite_rc=$(cat "${qore_ci_suite_status}" 2>/dev/null) || qore_ci_suite_rc=
     if [ -z "${qore_ci_suite_rc}" ]; then
         # the status could not be written: the suite did not end normally
         qore_ci_suite_rc=255
@@ -71,6 +73,10 @@ qore_ci_suite_skippable() {
 
 #! prints the failing tests of a suite from its log
 qore_ci_suite_failing_tests() {
+    if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+        echo "    (its output was not logged: see the output of the suite above)"
+        return 0
+    fi
     awk '
         /^(FAIL|ERROR): / { print "    " $0; found = 1; next }
         /^Failed tests:$/ || /^Harness errors: / { in_list = 1; print "    " $0; next }

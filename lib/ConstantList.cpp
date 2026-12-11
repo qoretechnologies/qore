@@ -1444,9 +1444,9 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
         if (existing) {
             // A child Program can parse a user module that redeclares public API constants inherited from the
             // parent Program: the inherited constant is kept and the parsed declaration dropped, as given by
-            // q_inherited_redeclaration() (#5331, qore#8948)
+            // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136)
             QoreInheritedRedeclaration redecl = (imported_ns && existing->isPublic() && i->second->isPublic())
-                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                ? q_inherited_api_redeclaration(existing->getModuleName(), i->second->getModuleName())
                 : QoreInheritedRedeclaration::DUPLICATE;
             if (redecl == QoreInheritedRedeclaration::KEEP) {
                 continue;

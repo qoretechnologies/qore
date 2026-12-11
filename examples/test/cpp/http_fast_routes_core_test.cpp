@@ -1,6 +1,7 @@
 // standalone check of the isolated fast-route core (lib/HttpFastRoutes.cpp), not part of the repository
 #include "qore/intern/HttpFastRoutes.h"
 #include "qore/intern/HttpFastRequest.h"
+#include "qore/intern/QoreHttpFieldName.h"
 
 #include <cassert>
 #include <cstring>
@@ -74,6 +75,17 @@ int main() {
     CHECK(err == "an HTTP header field name is empty (0 bytes); a name is an HTTP token");
     CHECK(!HttpFastResponse::create(200, {{":status", "x"}}, "", err));
     CHECK(err.find(":status") == std::string::npos && err.find("pseudo-header") != std::string::npos);
+    // the token table is exactly the tchar set of RFC 9110 section 5.6.2: every other byte (the delimiters, white
+    // space, control characters, DEL and every byte that is not ASCII) ends a token (qore#9138)
+    for (unsigned b = 0; b < 256; ++b) {
+        bool tchar = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+            || (b && strchr("!#$%&'*+-.^_`|~", static_cast<int>(b)));
+        char c = static_cast<char>(b);
+        if (q_http_token_end(&c, 1) != (tchar ? 1u : 0u)) {
+            printf("FAIL: byte 0x%02x is %sa token character\n", b, tchar ? "" : "not ");
+            ++failures;
+        }
+    }
     CHECK(!HttpFastResponse::create(200, {{"X", "a\r\nInjected: 1"}}, "", err));
     CHECK(!HttpFastResponse::create(200, {}, "body without a content type", err));
     CHECK(!HttpFastResponse::create(204, {}, "body", err));

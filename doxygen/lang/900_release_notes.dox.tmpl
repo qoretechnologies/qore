@@ -140,6 +140,18 @@
     - @ref <string>::splitRegex() "<string>::splitRegex()" splits also at a non-empty separator that starts where
       an empty one matches; \c TextWrap::dedent() and the \c SqlUtil modules return different results as described
       in their release notes
+    - a global substitution with a pattern that can match an empty string replaces the empty matches as Perl's
+      \c s///g does instead of raising \c REGEX-SUBST-ERROR: <tt>regex_subst("aab", "x*", "-", RE_Global)</tt>
+      gives <tt>"-a-a-b-"</tt>, and <tt>regex_subst("", "^", "x")</tt> gives \c "x" instead of \c "" (see
+      @ref qore_regex_global_matches)
+    - a global substitution also replaces the empty match at the end of the subject after a non-empty match that
+      ends there: <tt>"foo  " =~ s/\s*$/!/g</tt> gives \c "foo!!" instead of \c "foo!"; use <tt>s/\s+$/!/</tt> to
+      replace trailing whitespace once
+    - after an empty match, a pattern with \c \\G finds no match one character further on, as in Perl:
+      <tt>"aab" =~ x/\G(a?)/g</tt> gives <tt>("a", "a", "")</tt>
+    - with PCRE2 before 10.38, a match that \c \\K in a lookaround assertion makes start after its end or before the
+      position at which the search found it raises a \c REGEX-ERROR exception in the functions and operators that
+      give or replace matches, as PCRE2 10.38 and later refuse such a pattern when it is compiled
     @endparblock
 
     @par Multiplying the Result of a Function Named deprecated
@@ -1282,7 +1294,8 @@
     @par The HTTP/1.1 Send Methods of Socket Refuse a Header Field Name That Is Not an ASCII HTTP Token
     @ref Qore::Socket::sendHTTPMessage() "Socket::sendHTTPMessage()",
     @ref Qore::Socket::sendHTTPResponse() "Socket::sendHTTPResponse()" and their variants raise \c SOCKET-SEND-ERROR for
-    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name; see @ref socket_http_fields.
+    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name (earlier versions wrote such a
+    name as given), so an HttpServer handler response with such a header name is not sent; see @ref socket_http_fields.
 
     @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
     A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
@@ -1983,6 +1996,10 @@
     WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
     (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
 
+    @par TLS Certificate Pinning Option
+    The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
+    pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).
+
     @par URL Schemes in Messages
     @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()" returns the scheme of a parsed URL for a message or a
     log only if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>).
@@ -2006,6 +2023,12 @@
     keeps a builtin class's private data until all of an object's destructors have run, so a base class's destructor
     can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED (see Destructor Methods in the C++ API
     docs; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
+
+    @par Builtin Constructors Can Give Arguments to the Constructors of Their Base Classes
+    \c QoreClass::setConstructorRunsBaseClassConstructors() and \c QoreObject::execBaseClassConstructors() (C++ API,
+    \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS) let the builtin constructor of a class run the constructors of
+    its base classes itself, with arguments that it chooses from its own (see Constructor Methods in the C++ API docs;
+    <a href="https://github.com/qoretechnologies/qore/issues/8874">issue 8874</a>).
 
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
@@ -4121,6 +4144,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a \c qcc module whose \c init or \c del is a call reference to a static method ran the method outside the
+      context of its class, so a call reference that it took to a \c private or \c private:internal static method of
+      its class raised an exception; the method is now called as in the module from source
+      (<a href="https://github.com/qoretechnologies/qore/issues/9237">issue 9237</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
@@ -4186,6 +4214,11 @@
     - deserializing an object of a class with a @ref transient "transient" member whose initializer references
       another member, \c self, or a method now evaluates the initializer in the deserialized object's context
       instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8794">issue 8794</a>)
+
+    - @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" evaluated a
+      member's initializer with the reflection object as \c self; it is now evaluated without an object, and one that
+      needs an object throws \c MEMBER-INITIALIZER-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8987">issue 8987</a>)
 
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
@@ -6458,7 +6491,7 @@
     - @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients ended the host neither at a \c "#" (an \c "\@"
       in the fragment made another host) nor at a \c "?" followed by a \c "/" (such URLs now have the right host or
       are refused, see below), took any text in brackets and an IPv6 host without brackets as a host (now errors), and
-      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>)
     - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";

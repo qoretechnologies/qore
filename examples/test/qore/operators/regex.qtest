@@ -607,7 +607,9 @@ class RegexTest inherits QUnit::Test {
 
     test329() {
         string str = "hi|hi";
-        assertThrows("REGEX-SUBST-ERROR", sub () {str =~ s/|/\//g;});
+        # an empty alternative matches the empty string at every position, as in Perl (qore#8957)
+        str =~ s/|/\//g;
+        assertEq("/h/i/|/h/i/", str);
     }
 
     testDollarZero() {

@@ -173,20 +173,42 @@ MongoDatabase MongoClient::getDatabase(string name) {
 }
 
 //! Returns the connection URI string with its credentials masked
-/** @return the MongoDB connection URI as given to the constructor, with the value of each credential replaced with
-    <tt>***</tt>: the password, the values of the \c tlsCertificateKeyFilePassword and
-    \c sslClientCertificateKeyPassword options and the value of each property of \c authMechanismProperties except
-    those that never carry secrets (the credentials of @ref mongodberrors); a property of
-    \c authMechanismProperties without a <tt>:</tt> or with a name that the driver does not know (which can be a part
-    of a token with a <tt>,</tt>) is replaced whole.  User names, hosts and the other options are
-    given as they are.  The credentials cannot be retrieved from the client.
+/** @return the MongoDB connection URI as the driver read it, made from the driver's own parse of the URI given to the
+    constructor, with the value of each credential replaced with <tt>***</tt>: the password, the values of the
+    \c tlsCertificateKeyFilePassword and \c sslClientCertificateKeyPassword options and the value of each property of
+    \c authMechanismProperties except those that never carry secrets (the credentials of @ref mongodberrors); a
+    property whose name the driver does not know (which can be a part of a token with a <tt>,</tt>) is replaced whole,
+    name and value.  As the URI is made from what the driver read, a text that the driver reads as a credential is
+    never given, however it was written (percent-encoding, a <tt>\\</tt> escape, a <tt>:</tt>, <tt>&</tt> or <tt>@</tt>
+    in a value); the hosts, the user name, the database and the other options are given as the driver keeps them,
+    percent-encoded but for the unreserved characters of RFC 3986, with the option names in the driver's form (in
+    lower case, ex: \c appname), and \c gssapiServiceName as the \c SERVICE_NAME property that the driver makes of it;
+    an option that the driver ignores is not given, nor are \c readPreferenceTags, \c readConcernLevel and
+    \c compressors, which the driver keeps outside its options.  Text that can hold a secret that the user meant to
+    give is replaced too: a value of a public property with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or <tt>\\</tt>
+    (which a driver before 2.0.0 reads as taking the properties after it), and a user name with a <tt>:</tt> or
+    <tt>\\</tt>.  A libmongoc 2.x driver ends the user information at the first <tt>@</tt> of the URI, and a 1.x
+    driver at the first <tt>@</tt> before the first <tt>/</tt> (it reads none if there is none), and a 1.x driver
+    separates options with <tt>&</tt> only, so a password can be read as any part of the URI after it: a URI is given
+    as its scheme only (<tt>mongodb://***</tt>) when its user information is ambiguous (it has more than one
+    <tt>@</tt>, a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first <tt>@</tt>, a <tt>;</tt>, or an
+    <tt>@</tt> but no user name and no password in the driver's parse; see @ref mongodberrors), and when a host, the
+    database or a value that would be given has an <tt>@</tt>, a <tt>\\</tt> or a <tt>;</tt>; so is a URI with a
+    legitimate <tt>@</tt> or <tt>;</tt> in an option value, such as \c appName.  An option that the module does not
+    know (such as one of a later driver, which could be a credential) is left out.  So the credentials cannot be
+    retrieved from the client.  For a client of an ambiguous URI, and while it or any of its databases, collections
+    or cursors exists, the driver's errors and the log messages of the driver for every client in the process are
+    replaced by fixed texts (see @ref mongodberrors); percent-encode <tt>@</tt>, <tt>/</tt>, <tt>?</tt>, <tt>,</tt>
+    and <tt>;</tt> in user names and passwords to avoid this.
 
     @par Example:
     @code{.py}
 MongoClient client("mongodb://user:secret@localhost:27017/db?authSource=admin");
-string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authSource=admin"
+string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authsource=admin"
     @endcode
 */
 *string MongoClient::getUri() [flags=CONSTANT] {
+    // a std::bad_alloc becomes MEMORY-ALLOCATION-ERROR at the call of builtin code (qore#7466); the masked copy of the
+    // URI is not made then, and nothing of the URI is given
     return client->getUri();
 }

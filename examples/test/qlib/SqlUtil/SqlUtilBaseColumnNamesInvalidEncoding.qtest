@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+
+%exec-class SqlUtilBaseColumnNamesInvalidEncodingTest
+
+#! a datasource that is never connected: the tables check their options only
+class ColumnNamesDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return 160000; }
+    *string getHostName() {}
+    string getDriverName() { return ""; }
+    auto select(string sql, ...) {
+        # the system views that OracleTable looks for: none
+        if (sql =~ /from all_objects/) {
+            return {"object_name": ()};
+        }
+    }
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! a datasource of the pgsql driver with array binds, never connected
+class ColumnNamesPgsqlDatasource inherits ColumnNamesDatasource {
+    string getDriverName() { return "pgsql"; }
+    int getCapabilities() { return DBI_CAP_HAS_ARRAY_BIND; }
+}
+
+#! a datasource of SQL Server 2019, never connected
+class ColumnNamesMssqlDatasource inherits ColumnNamesDatasource {
+    auto getServerVersion() { return "Microsoft SQL Server 2019"; }
+    auto selectRow(string sql, ...) {
+        if (sql =~ /schema_name/) {
+            return {"schema": "dbo"};
+        }
+    }
+}
+
+#! gives the "returning" option of MssqlTable
+class ColumnNamesMssqlTable inherits MssqlSqlUtilBase::MssqlTable {
+    constructor() : MssqlTable(new ColumnNamesMssqlDatasource(), "t") {
+        # the columns, which are looked up: an unknown name raises KEY-ERROR there
+        columns = new Columns({"id": 1});
+    }
+
+    *hash<auto> returning(hash<auto> opt) {
+        string sql = "insert";
+        return doReturningImpl(opt, \sql, ());
+    }
+}
+
+#! a PostgreSQL table with the columns "id" and "name" and the pgsql driver's array binds
+class ColumnNamesPgsqlBulkTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor() : PgsqlTable(new ColumnNamesPgsqlDatasource(), "t") {
+        columns = new Columns({"id": new PgsqlColumn("id", "integer", "int", 4, False),
+            "name": new PgsqlColumn("name", "text", "string", 0, True)});
+    }
+
+    hash<auto> insertSql(hash<auto> row) {
+        return getInsertSqlAndArgs(row);
+    }
+
+    int copyCount(hash<auto> data) {
+        return getCopyInsertRowCount(data);
+    }
+
+    checkBulkRow(hash<auto> row) {
+        checkBulkInsertRow(row);
+    }
+
+    *hash<auto> returning(hash<auto> opt) {
+        string sql = "insert";
+        return doReturningImpl(opt, \sql, ());
+    }
+}
+
+#! gives the "returning" option of OracleTable
+class ColumnNamesOracleTable inherits OracleSqlUtilBase::OracleTable {
+    constructor() : OracleTable(new ColumnNamesDatasource(), "t") {
+        # the columns, which are looked up: an unknown name raises KEY-ERROR there
+        columns = new Columns({"id": 1});
+    }
+
+    *hash<auto> returning(hash<auto> opt) {
+        string sql = "insert";
+        return doReturningImpl(opt, \sql, ());
+    }
+}
+
+#! gives the "include" index option of PgsqlTable
+class ColumnNamesPgsqlTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor() : PgsqlTable(new ColumnNamesDatasource(), "t") {
+        # the columns, which are looked up: a UTF-16 name that is not valid raised ENCODING-CONVERSION-ERROR there
+        columns = new Columns({"id": 1});
+    }
+
+    AbstractIndex addIndex(*hash<auto> opt) {
+        return addIndexImpl("i", True, {}, opt);
+    }
+}
+
+#! The column name errors of the database-specific tables for a name that is not valid in its encoding (qore#9006)
+/** The names were written with "%y" or "%s", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class SqlUtilBaseColumnNamesInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("SqlUtilBaseColumnNamesInvalidEncoding", "1.0") {
+        addTestCase("Oracle returning columns", \oracleReturning());
+        addTestCase("PostgreSQL include columns", \pgsqlInclude());
+        addTestCase("upsert_columns", \upsertColumns());
+        addTestCase("PostgreSQL bulk DML columns", \pgsqlBulk());
+        addTestCase("PostgreSQL index order and nulls", \pgsqlIndexOrder());
+        addTestCase("SQL Server returning columns", \mssqlReturning());
+        set_return_value(main());
+    }
+
+    #! a "returning" column raises the KEY-ERROR of the lookup of an unknown column, as a valid unknown name does
+    #! (a UTF-16 name raised ENCODING-CONVERSION-ERROR there)
+    oracleReturning() {
+        foreach string str in (invalidStrings()) {
+            checkException("KEY-ERROR", "returning " + str.encoding(), getError(sub () {
+                new ColumnNamesOracleTable().returning({"returning": (str,)});
+            }), "^cannot access unknown column " + Name + "; expecting one of: \\[\"id\"\\]$");
+            checkException("KEY-ERROR", "returning hash " + str.encoding(), getError(sub () {
+                new ColumnNamesOracleTable().returning({"returning": ({"key": str},)});
+            }), "^cannot access unknown column " + Name + "; expecting one of: \\[\"id\"\\]$");
+        }
+        # a valid name is given as before
+        checkException("KEY-ERROR", "returning valid", getError(sub () {
+            new ColumnNamesOracleTable().returning({"returning": ("zz",)});
+        }), "^cannot access unknown column \"zz\"; expecting one of: \\[\"id\"\\]$");
+    }
+
+    pgsqlInclude() {
+        foreach string str in (invalidStrings()) {
+            checkException("INDEX-OPTION-ERROR", "include " + str.encoding(), getError(sub () {
+                new ColumnNamesPgsqlTable().addIndex({"include": (str,)});
+            }), "^Unknown INCLUDE column " + Value + "$");
+        }
+        # a valid name is given as before
+        checkException("INDEX-OPTION-ERROR", "include valid", getError(sub () {
+            new ColumnNamesPgsqlTable().addIndex({"include": ("zz",)});
+        }), "^Unknown INCLUDE column \"zz\"$");
+    }
+
+    upsertColumns() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        foreach hash<auto> c in (
+                {"label": "Oracle", "table": new OracleTable(new ColumnNamesDatasource(), "t")},
+                {"label": "PostgreSQL", "table": new PgsqlTable(new ColumnNamesDatasource(), "t")},
+                ) {
+            AbstractTable t = c.table;
+            checkException("UPSERT-ERROR", c.label + " upsert_columns", getError(sub () {
+                t.getUpsertClosure({"id": 1}, AbstractTable::UpsertInsertFirst, {"upsert_columns": (key,)});
+            }), "'upsert_columns' contains the following columns not referenced in the row data: \\[" + Name
+                + "\\]$");
+            checkException("UPSERT-ERROR", c.label + " upsert_columns valid", getError(sub () {
+                t.getUpsertClosure({"id": 1}, AbstractTable::UpsertInsertFirst, {"upsert_columns": ("zz",)});
+            }), "'upsert_columns' contains the following columns not referenced in the row data: \\[\"zz\"\\]$");
+        }
+    }
+
+    #! the bulk DML of PostgreSQL: the columns of a row of list values, of its set and condition, its
+    #! upsert_columns, and its lists
+    pgsqlBulk() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        ColumnNamesPgsqlBulkTable t();
+        checkException("UPSERT-ERROR", "bulk upsert upsert_columns", getError(sub () {
+            t.getBulkUpsertClosure({"id": (1, 2)}, AbstractTable::UpsertInsertFirst, {"upsert_columns": (key,)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[" + Name
+            + "\\]$");
+        checkException("UPSERT-ERROR", "bulk upsert upsert_columns valid", getError(sub () {
+            t.getBulkUpsertClosure({"id": (1, 2)}, AbstractTable::UpsertInsertFirst, {"upsert_columns": ("zz",)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[\"zz\"\\]$");
+        # a column of the row, of the set or of the condition: the column lookup raises KEY-ERROR
+        foreach hash<auto> c in (
+                {"label": "bulk insert column", "code": sub (string k) { t.insertSql({"id": (1, 2), k: (1, 2)}); }},
+                {"label": "bulk upsert column", "code": sub (string k) {
+                    t.getBulkUpsertClosure({"id": (1, 2), k: (1, 2)}, AbstractTable::UpsertInsertFirst); }},
+                {"label": "bulk update set", "code": sub (string k) { t.getBulkUpdateClosure({k: 1}, {"id": 1}); }},
+                {"label": "bulk update condition", "code": sub (string k) {
+                    t.getBulkUpdateClosure({"name": 1}, {k: 1}); }},
+                ) {
+            checkException("KEY-ERROR", c.label, getError(sub () { c.code(key); }),
+                "^cannot access unknown column " + Name + "; expecting one of: \\[\"id\", \"name\"\\]$");
+            checkException("KEY-ERROR", c.label + " valid", getError(sub () { c.code("zz"); }),
+                "^cannot access unknown column \"zz\"; expecting one of: \\[\"id\", \"name\"\\]$");
+        }
+        checkException("BULK-INSERT-ERROR", "copy column", getError(sub () {
+            t.copyCount({"id": (1, 2), key: (1,)});
+        }), "column " + Name + " has 1 values, expected 2$");
+        checkException("BULK-INSERT-ERROR", "copy column valid", getError(sub () {
+            t.copyCount({"id": (1, 2), "zz": (1,)});
+        }), "column \"zz\" has 1 values, expected 2$");
+        checkException("INSERT-ERROR", "bulk row lists", getError(sub () {
+            t.checkBulkRow({"id": (1, 2), "name": (key,)});
+        }), "column \"name\" has 1 element, the first list 2: a hash that holds a string that is not valid in its "
+            "encoding$");
+        checkException("INSERT-ERROR", "bulk row lists valid", getError(sub () {
+            t.checkBulkRow({"id": (1, 2), "name": ("a",)});
+        }), "column \"name\" has 1 element, the first list 2: \\{id: \\[1, 2\\], name: \\[\"a\"\\]\\}$");
+        foreach string str in (invalidStrings()) {
+            checkException("KEY-ERROR", "returning " + str.encoding(), getError(sub () {
+                t.returning({"returning": (str,)});
+            }), "^cannot access unknown column " + Name + "; expecting one of: \\[\"id\", \"name\"\\]$");
+        }
+        checkException("KEY-ERROR", "returning valid", getError(sub () {
+            t.returning({"returning": ("zz",)});
+        }), "^cannot access unknown column \"zz\"; expecting one of: \\[\"id\", \"name\"\\]$");
+    }
+
+    pgsqlIndexOrder() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("INDEX-OPTION-ERROR", "order", getError(sub () {
+            new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING, {"order": {key: "asc"}});
+        }), "^Invalid index sort direction for " + Name + "$");
+        checkException("INDEX-OPTION-ERROR", "nulls", getError(sub () {
+            new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING, {"nulls": {key: "first"}});
+        }), "^Invalid index null placement for " + Name + "$");
+        checkException("INDEX-OPTION-ERROR", "order valid", getError(sub () {
+            new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING, {"order": {"zz": "asc"}});
+        }), "^Invalid index sort direction for \"zz\"$");
+    }
+
+    mssqlReturning() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        foreach string str in (invalidStrings()) {
+            checkException("KEY-ERROR", "returning " + str.encoding(), getError(sub () {
+                new ColumnNamesMssqlTable().returning({"returning": (str,)});
+            }), "^cannot access unknown column " + Name + "; expecting one of: \\[\"id\"\\]$");
+        }
+        checkException("KEY-ERROR", "returning valid", getError(sub () {
+            new ColumnNamesMssqlTable().returning({"returning": ("zz",)});
+        }), "^cannot access unknown column \"zz\"; expecting one of: \\[\"id\"\\]$");
+        # the upsert_columns of a MERGE upsert
+        MssqlTable t(new ColumnNamesMssqlDatasource(), "t");
+        checkException("UPSERT-ERROR", "upsert_columns", getError(sub () {
+            t.getUpsertClosure({"id": 1}, AbstractTable::UpsertInsertFirst, {"upsert_columns": (key,)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[" + Name
+            + "\\]$");
+        checkException("UPSERT-ERROR", "upsert_columns valid", getError(sub () {
+            t.getUpsertClosure({"id": 1}, AbstractTable::UpsertInsertFirst, {"upsert_columns": ("zz",)});
+        }), "'upsert_columns' contains the following columns not referenced in the row data: \\[\"zz\"\\]$");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

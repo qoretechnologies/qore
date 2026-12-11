@@ -6522,6 +6522,10 @@ AbstractPrivateData* QoreObject::getAndClearPrivateData(qore_classid_t key, Exce
     return nullptr;
 }
 
+int QoreObject::execBaseClassConstructors(const QoreClass* base, const QoreListNode* args, ExceptionSink* xsink) {
+    return QoreBaseClassConstructionFrame::exec(this, base, args, xsink);
+}
+
 // called only during constructor execution, therefore no need for locking
 void QoreObject::setPrivate(qore_classid_t key, AbstractPrivateData* pd) {
     priv->setPrivate(key, pd);

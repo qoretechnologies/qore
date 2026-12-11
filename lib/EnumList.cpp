@@ -187,9 +187,9 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
             const qore_enum_decl_private* new_priv = qore_enum_decl_private::get(*i->second);
             // A child Program can parse a user module that redeclares public API enums inherited from the parent
             // Program: the inherited enum is kept and the parsed declaration dropped, as given by
-            // q_inherited_redeclaration() (#5331, qore#8948)
+            // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136)
             QoreInheritedRedeclaration redecl = (ns.imported && existing_priv->isPublic() && new_priv->isPublic())
-                ? q_inherited_redeclaration(existing_priv->getModuleName(), new_priv->getModuleName())
+                ? q_inherited_api_redeclaration(existing_priv->getModuleName(), new_priv->getModuleName())
                 : QoreInheritedRedeclaration::DUPLICATE;
             if (redecl == QoreInheritedRedeclaration::DUPLICATE) {
                 parse_error(*new_priv->getParseLocation(), "enum '%s' has already been defined in namespace '%s'",

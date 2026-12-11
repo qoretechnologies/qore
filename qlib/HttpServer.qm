@@ -14699,8 +14699,21 @@ class Http3HandlerSocket inherits Qore::Socket {
         @throw TLS-EXPORTER-ERROR the TLS handshake of the session is not complete (a request in 0-RTT early data,
         which an attacker can replay, gets no value), or OpenSSL could not derive the value
 
-        @note The session carries every request of its client on it, and the value identifies the session, not the
-        request
+        @note
+        - The session carries every request of its client on it, and the value identifies the session, not the
+          request
+        - The value is the session's for any label and context: the handler of every other request of the session,
+          which can be another handler of the server, or one of another tenant, derives the same values with the
+          socket of its own request, also for the label and context that this handler uses.  Use it as the input of a
+          channel binding, never as keying material that the client shares with this handler only (see
+          @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()")
+        - Unlike the socket of an HTTP/1.x request, which gives no value once its request has ended, this object
+          gives the value of its session until the handler closes it (close()), or until the session ends
+          (\c QUIC-SESSION-ERROR), also after its stream ended when the handler keeps it: the server keeps using this
+          object after the handler returned for a stream that stays open (an SSE stream, a WebSocket connection of an
+          extended \c CONNECT), and the end of the stream is known only to the session's QUIC transport.  A kept
+          object gives no value of another session, nor any value that the handler of a live request of the same
+          session cannot get
 
         @since HttpServer 1.7
     */
@@ -15204,13 +15217,26 @@ class Http2HandlerSocket inherits Qore::Socket {
         @return the value of the connection's socket
 
         @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
-        @throw TLS-EXPORTER-ERROR the connection is not a TLS connection, or uses TLS 1.2 or earlier without the
-        extended master secret, or OpenSSL could not derive the value
+        @throw TLS-EXPORTER-ERROR the connection is not a TLS connection, or has ended, or uses TLS 1.2 or earlier
+        without the extended master secret, or OpenSSL could not derive the value
 
         @throw HTTP2-HANDLER-SOCKET-ERROR the handler closed the stream of its request
 
-        @note The connection carries every request of its client on it, and the value identifies the connection, not
-        the request
+        @note
+        - The connection carries every request of its client on it, and the value identifies the connection, not
+          the request
+        - The value is the connection's for any label and context: the handler of every other stream of the
+          connection, which can be another handler of the server, or one of another tenant, derives the same values
+          with the socket of its own request, also for the label and context that this handler uses.  Use it as the
+          input of a channel binding, never as keying material that the client shares with this handler only (see
+          @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
+        - Unlike the socket of an HTTP/1.x request, which gives no value once its request has ended, this object
+          gives the value of its connection until the handler closes it (close()), or until the connection ends
+          (\c TLS-EXPORTER-ERROR), also after its stream ended when the handler keeps it: the server keeps using this
+          object after the handler returned for a stream that stays open (an SSE stream, a WebSocket connection of an
+          extended \c CONNECT), and the end of the stream is known only to the connection's HTTP/2 transport.  A kept
+          object gives no value of another connection, nor any value that the handler of a live stream of the same
+          connection cannot get
 
         @since HttpServer 1.7
     */
@@ -16590,8 +16616,14 @@ class Http1HandlerSocket inherits Qore::Socket {
         @throw HTTP-HANDLER-SOCKET-ERROR the handler's request has ended: a persistent connection's later requests
         can be those of other handlers
 
-        @note A persistent connection carries the client's later requests too: the value identifies the connection,
-        not the request
+        @note
+        - A persistent connection carries the client's later requests too: the value identifies the connection, not
+          the request
+        - The value is the connection's for any label and context: the handler of a later request of the connection,
+          which can be another handler of the server, or one of another tenant, derives the same values with the
+          socket of its own request, also for the label and context that this handler uses.  Use it as the input of a
+          channel binding, never as keying material that the client shares with this handler only (see
+          @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
 
         @since HttpServer 1.7
     */

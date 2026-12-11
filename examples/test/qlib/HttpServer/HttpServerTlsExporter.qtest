@@ -29,7 +29,8 @@
     HTTP/1.x handler socket refuses the QUIC method, and the HTTP/3 handler socket refuses another session.  The
     handler of a restricted (sandboxed) Program gets the same value through the socket of its request; the socket of
     an HTTP/1.x request gives no value after its request has ended, and the socket of an HTTP/2 or HTTP/3 request none
-    after its handler closed it.
+    after its handler closed it, but the value of its connection or session after its stream ended, when its handler
+    keeps it.
 */
 
 %modern
@@ -297,6 +298,15 @@ AbstractHttpRequestHandler sub get_handler(Queue results, string label, int leng
         # the first connection continues
         hash<string, string> r4 = parseResult(http2Get(c, mux, port, "/exp/4").body);
         assertEq(client_value.toHex(), r4.exporter, "the first connection continues");
+
+        # unlike the socket of an HTTP/1.x request, a socket that the handler keeps gives the connection's value also
+        # after its stream ended, while the connection is open (see Http2HandlerSocket::getTlsExporter())
+        hash<string, string> r5 = parseResult(http2Get(c, mux, port, "/exp/keep/5").body);
+        assertEq(client_value.toHex(), r5.exporter, "the kept stream's value");
+        Socket kept = handler.sockets.get(HangGuard);
+        assertEq("Http2HandlerSocket", kept.className(), "the kept socket is that of an HTTP/2 stream");
+        assertEq(client_value, kept.getTlsExporter(Label, Length),
+            "the kept socket of an ended stream gives the connection's value");
     }
 
     #! A raw QUIC client and an HTTPClient each make a session; the handler of each request gets its own session's
@@ -385,7 +395,7 @@ AbstractHttpRequestHandler sub get_handler(Queue results, string label, int leng
             "timeout": HangGuard,
         });
         on_exit b.disconnect();
-        hash<string, string> r3 = parseResult(b.get("/exp/3?other=" + r1.session_id));
+        hash<string, string> r3 = parseResult(b.get("/exp/keep/3?other=" + r1.session_id));
         assertEq(r3, handler.results.get(HangGuard), "the response gives the handler's results");
         assertEq("Http3HandlerSocket", r3."class", "the other client's handler has an HTTP/3 handler socket");
         assertNeq(r1.session_id, r3.session_id, "the other client has a session of its own");
@@ -396,6 +406,13 @@ AbstractHttpRequestHandler sub get_handler(Queue results, string label, int leng
             "the handler cannot read the value of another client's session");
         assertEq(sprintf("QUIC-SESSION-ERROR: session %d not found", r1.session_id.toInt() + 1000000),
             r3.quic_missing, "a session that does not exist gives the same error");
+
+        # unlike the socket of an HTTP/1.x request, a socket that the handler keeps gives the session's value also
+        # after its stream ended, while the session is open (see Http3HandlerSocket::getTlsExporter())
+        Socket kept = handler.sockets.get(HangGuard);
+        assertEq("Http3HandlerSocket", kept.className(), "the kept socket is that of an HTTP/3 request");
+        assertEq(r3.exporter, kept.getTlsExporter(Label, Length).toHex(),
+            "the kept socket of an ended stream gives the session's value");
 
         # the first session continues
         assertEq(client_value, a.getQuicTlsExporter(a_session, Label, Length), "the first session continues");
