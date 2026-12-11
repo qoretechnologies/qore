@@ -2069,7 +2069,7 @@ struct QoreFixedCallCaller {
 
     //! the options that the domains are also checked against: the creator's for a call through a call reference, else
     //! the caller's
-    DLLLOCAL const QoreParseOptions* userDomPo() const {
+    const QoreParseOptions* userDomPo() const {
         return call_ref_creator ? &call_ref_creator->po : user_dom_po;
     }
 };
