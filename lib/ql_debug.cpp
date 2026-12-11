@@ -53033,6 +53033,7 @@ std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
 std::atomic<bool> qore_dbg_timer_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_timer_after_claim_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
+std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
 
 void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     DbgHttpHold h;
@@ -53052,6 +53053,8 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::TimerAfterClaim) {
             qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::Http3FastRead) {
+            qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -53238,7 +53241,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "timer-before-call": a callback worker popped a fired timer work item and is about to check owner/program
     shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925);
     \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
-    true) and is about to invoke its callback (worker thread, no lock held; qore#8925)
+    true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
+    \c "h3-fast-read": a read pass of an HTTP/3 client poll operation sent its pending packets and is about to read
+    once more before it waits for its socket (the I/O thread); \c "h3-drain-close": the drain of an HTTP/3 server poll
+    operation is about to send the CONNECTION_CLOSE of a session that has no request left (the I/O thread); both hold
+    the thread with the lock of the operation's socket held, so that a call that uses the socket (a request submitted
+    on the client connection, a close of the listener) waits for the release (qore#9267)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
@@ -53352,6 +53360,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::TimerBeforeCall);
     } else if (!strcmp(name->c_str(), "timer-after-claim")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::TimerAfterClaim);
+    } else if (!strcmp(name->c_str(), "h3-fast-read")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3FastRead);
+    } else if (!strcmp(name->c_str(), "h3-drain-close")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DrainClose);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
@@ -53413,6 +53425,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_timer_before_call_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::TimerAfterClaim)) {
         qore_dbg_timer_after_claim_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::Http3FastRead)) {
+        qore_dbg_h3_fast_read_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -53624,6 +53638,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }
 

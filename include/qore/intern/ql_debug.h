@@ -725,6 +725,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! QoreCallDispatcher::workerLoop() checked spop_obj->isCurrent() and is about to call abort() on the poll
     //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
     AbortBeforeCall,
+    //! an HTTP/3 client poll operation's read pass sent its pending packets and is about to read again before it
+    //! waits for its socket (the I/O thread, with the socket's lock held; qore#9267)
+    Http3FastRead,
+    //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
+    //! left (the I/O thread, with the socket's lock held; qore#9267)
+    Http3DrainClose,
     //! the number of hold points
     Count,
 };
@@ -759,6 +765,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
     neither point is armed (qore#9112)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3FastRead and no thread has reached it yet
+/** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the
+    path takes no lock while the point is not armed (qore#9267)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
 
 //! holds the creation of a child Program after its options were checked and before the Program is created, if
 //! dbg_hold_child_program_create() armed it (one-shot)
