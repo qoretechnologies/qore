@@ -45,6 +45,18 @@ class OracleSqlUtilIndexOptionInvalidEncodingTest inherits QUnit::Test {
                 OracleTable::checkIndexOptions("i", {"with": {"x": str}});
             }), "^index \"i\": the value a string that is not valid in its encoding of the domain index parameter \"x\" is not one word");
         }
+        # an option name that is not valid in its encoding (a hash key is UTF-8): the match of the name raised
+        # INVALID-ENCODING before the error, and the name was written with "%y"
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("INDEX-OPTION-ERROR", "with key", getError(sub () {
+            OracleTable::checkIndexOptions("i", {"with": {key: 1}});
+        }), "^index \"i\": the domain index parameter a name that is not valid in its encoding is not a name$");
+        # an index name that is not valid in its encoding was written with "%y"
+        foreach string str in (invalidStrings()) {
+            checkException("INDEX-OPTION-ERROR", "index name " + str.encoding(), getError(sub () {
+                OracleTable::checkIndexOptions(str, {"method": 1});
+            }), "^index a name that is not valid in its encoding: the index method 1 is not bitmap, btree, normal, reverse ");
+        }
         # valid values are accepted as before
         OracleTable::checkIndexOptions("i", {"method": "ctxsys.context", "with": {"x": "abc"}});
         assertTrue(True, "valid options");

@@ -551,9 +551,9 @@ hash schema = (
       (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
     - the index option errors
       (@ref OracleSqlUtilBase::OracleTable::checkIndexOptions() "OracleTable::checkIndexOptions()")
-      describe a value that is not valid in its encoding and raise \c INDEX-OPTION-ERROR for it, where they gave
-      its invalid bytes or raised \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires
-      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section oracle16 OracleSqlUtilBase v1.6
     - fixed a bug in the IN operator
@@ -6163,24 +6163,30 @@ group by p.index_name", schema.upr(), name.upr());
         a domain index parameter name is not a name, or its value is not a scalar value
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
         if (exists opt.method && (opt.method.typeCode() != NT_STRING
                 || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: the index method %s is not bitmap, btree, normal, reverse "
-                "or the name of a domain indextype", iname, DataProvider::AbstractDataProvider::getErrorValue(opt.method));
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
+                "or the name of a domain indextype", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the domain index parameter %y is not a name", iname,
-                    i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the domain index parameter %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             # a value is one word: one with a space would add other parameters to the parameters string
             if (!exists i.value || i.value.typeCode() == NT_HASH || i.value.typeCode() == NT_LIST
                     || i.value.typeCode() == NT_OBJECT || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
                     || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %s of the domain index parameter %y is not "
-                    "one word", iname, DataProvider::AbstractDataProvider::getErrorValue(i.value), i.key);
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the domain index parameter %s is not "
+                    "one word", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
