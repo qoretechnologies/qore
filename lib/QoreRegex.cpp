@@ -179,80 +179,53 @@ QoreListNode* QoreRegex::extractSubstrings(const QoreString* target, ExceptionSi
 
     ReferenceHolder<QoreListNode> l(xsink);
 
-    PCRE2_SIZE offset = 0;
-
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
-    // See extractWithPattern() below for the rationale; first call validates,
-    // subsequent calls skip the O(N) UTF-8 rescan.
-    uint32_t match_options = 0;
-
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the matches as PCRE2's global match loop finds them, also at the end of the subject (qore#8957)
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match")) {
             return nullptr;
         }
 
-        if (offset >= subject_len) {
+        int rc = matches.next(xsink);
+        if (rc < 0) {
+            assert(*xsink);
+            return nullptr;
+        }
+        if (!rc) {
             break;
         }
 
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md, &scan);
-        //printd(5, "QoreRegex::extractSubstrings('%s') =~ /xxx/ = %d (global: %d)\n", subject + offset, rc, global);
-        // rc == 0 means the ovector was not large enough, which should not happen when using
-        // pcre2_match_data_create_from_pattern()
-        assert(rc);
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
 
-        if (rc < 1) {
-            if (qore_pcre2_check_match_error(rc, xsink, subject, subject_len)) {
-                assert(*xsink);
+        // a global match adds an element for each group of the pattern for every match, NOTHING for a group that
+        // the match does not set (also one after the last group it sets, where rc ends), so that the elements of a
+        // match are always at the same offsets of the list (qore#8957); a single match adds those up to the last
+        // group that it sets
+        const int groups = global ? static_cast<int>(capture_count) : rc - 1;
+        for (int x = 1; x <= groups; ++x) {
+            int pos = x * 2;
+            if (!l) {
+                l = new QoreListNode(stringOrNothingTypeInfo);
+            }
+            if (x >= rc || ovector[pos] == PCRE2_UNSET) {
+                l->push(QoreValue(), xsink);
+                continue;
+            }
+            QoreStringNode* tstr = qore_regex_capture(subject + ovector[pos], ovector[pos + 1] - ovector[pos],
+                subject_encoding, xsink);
+            if (!tstr) {
                 return nullptr;
             }
-            break;
-        }
-
-        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
-
-        if (rc > 1) {
-            for (int x = 1; x < rc; ++x) {
-                int pos = x * 2;
-                if (ovector[pos] == PCRE2_UNSET) {
-                    if (!l) {
-                        l = new QoreListNode(stringOrNothingTypeInfo);
-                    }
-                    l->push(QoreValue(), xsink);
-                    continue;
-                }
-                QoreStringNode* tstr = qore_regex_capture(subject + ovector[pos], ovector[pos + 1] - ovector[pos],
-                    subject_encoding, xsink);
-                if (!tstr) {
-                    return nullptr;
-                }
-                if (!l) {
-                    l = new QoreListNode(stringOrNothingTypeInfo);
-                }
-                //printd(5, "substring %d: %d - %d (len %d) tstr: '%s' (%d)\n", x, ovector[pos], ovector[pos + 1],
-                //    ovector[pos + 1] - ovector[pos], tstr->c_str(), (int)tstr->size());
-                l->push(tstr, xsink);
-            }
+            l->push(tstr, xsink);
         }
 
         if (!global || !capture_count) {
             break;
         }
-
-        // Advance from the end of the whole match (ovector[1]), not the last capture; on a zero-length whole match
-        // (ovector[0] == ovector[1]), step past one UTF-8 code point so global matching cannot loop (qore#2083, #8957).
-        offset = ovector[0] != ovector[1]
-            ? ovector[1]
-            : qore_regex_after_empty_match(subject, subject_len, ovector[1]);
-
-        // Subject is verified UTF-8 after the first successful match; skip rescan.
-        match_options = PCRE2_NO_UTF_CHECK;
     }
 
     return l.release();
@@ -268,6 +241,10 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     }
 
     ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), xsink);
+    // an empty subject has no pieces, also when the separator matches it, as with <string>::split()
+    if (!t->size()) {
+        return l.release();
+    }
     PCRE2_SIZE offset = 0;
     auto make_piece = [&](size_t end) {
         if (!offset && end == t->size()) {
@@ -275,31 +252,18 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
         }
         return qore_regex_capture(t->c_str() + offset, end - offset, target.getEncoding(), xsink);
     };
-    PCRE2_SIZE search_offset = 0;
     int split_count = 0;
 
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
-    // PCRE2 re-validates the entire subject as UTF-8 from byte 0 on every
-    // pcre2_match() call.  In a split loop that's O(N) per call, O(N^2)
-    // overall.  We pay the validation once on the first call, then pass
-    // PCRE2_NO_UTF_CHECK so subsequent calls skip the rescan.  Anything
-    // less than UTF-8 valid would have surfaced as a UTF-8 error code on
-    // the first call (handled below) — once we see a successful match the
-    // subject is known good.
-    uint32_t match_options = 0;
-
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the separators are the matches as PCRE2's global match loop finds them (qore#8957); the first match checks
+    // the subject for valid UTF-8, and the others do not check it again
+    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
     while (true) {
         // a split over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression split")) {
             return nullptr;
-        }
-
-        if (search_offset >= t->size()) {
-            break;
         }
 
         // if limit is reached, add the remainder and stop
@@ -307,21 +271,23 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
             break;
         }
 
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(t->c_str()), t->size(), search_offset,
-            match_options, md, &scan);
+        int rc = matches.next(xsink);
         printd(5, "QoreRegex::extractWithPattern('%s') = %d\n", t->c_str() + offset, rc);
-
-        assert(rc);
-
-        if (rc < 1) {
-            if (qore_pcre2_check_match_error(rc, xsink, t->c_str(), t->size())) {
-                assert(*xsink);
-                return nullptr;
-            }
+        if (rc < 0) {
+            assert(*xsink);
+            return nullptr;
+        }
+        if (!rc) {
             break;
         }
 
-        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+        // a separator that ends at the end of the subject ends the last piece, and there is no empty piece after it
+        // (as with a separator that cannot match an empty string); the empty match that the global match loop then
+        // finds at the end of the subject is not another separator (qore#8957)
+        if (split_count && offset == t->size() && ovector[0] == offset && ovector[1] == offset) {
+            break;
+        }
         PCRE2_SIZE piece_end = ovector[include_pattern ? 1 : 0];
         auto* piece = make_piece(piece_end);
         if (!piece) {
@@ -329,11 +295,7 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
         }
         l->push(piece, xsink);
         offset = ovector[1];
-        search_offset = ovector[0] == offset ? qore_regex_after_empty_match(t->c_str(), t->size(), offset) : offset;
         ++split_count;
-        // First successful match — subject is verified valid UTF-8; skip
-        // re-validation on subsequent calls.
-        match_options = PCRE2_NO_UTF_CHECK;
     }
 
     if (offset < t->size()) {
@@ -353,46 +315,27 @@ int64 QoreRegex::countMatches(const QoreString* target, ExceptionSink* xsink) co
     }
 
     int64 count = 0;
-    PCRE2_SIZE offset = 0;
 
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
-    // See extractWithPattern() for the rationale; first call validates,
-    // subsequent calls pass PCRE2_NO_UTF_CHECK to avoid O(N^2) UTF-8 rescans.
-    uint32_t match_options = 0;
-
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the matches as PCRE2's global match loop finds them (qore#8957)
+    QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression match count")) {
             return 0;
         }
 
-        if (offset >= t->size()) {
+        int rc = matches.next(xsink);
+        if (rc < 0) {
+            assert(*xsink);
+            return 0;
+        }
+        if (!rc) {
             break;
         }
-
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(t->c_str()), t->size(), offset,
-            match_options, md, &scan);
-        if (rc < 1) {
-            if (qore_pcre2_check_match_error(rc, xsink, t->c_str(), t->size())) {
-                assert(*xsink);
-                return 0;
-            }
-            break;
-        }
-
         ++count;
-
-        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
-
-        // advance past this match; on a zero-length match, advance one UTF-8 code point from ovector[1] (qore#8957)
-        offset = ovector[0] != ovector[1]
-            ? ovector[1]
-            : qore_regex_after_empty_match(t->c_str(), t->size(), ovector[1]);
-        match_options = PCRE2_NO_UTF_CHECK;
     }
 
     return count;
@@ -424,33 +367,25 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     ReferenceHolder<QoreListNode> result_list(xsink);  // for global mode
-    PCRE2_SIZE offset = 0;
-    // See extractWithPattern() for the rationale.
-    uint32_t match_options = 0;
 
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the matches as PCRE2's global match loop finds them (qore#8957)
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression named group match")) {
             return QoreValue();
         }
 
-        if (offset >= subject_len) {
+        int rc = matches.next(xsink);
+        if (rc < 0) {
+            assert(*xsink);
+            return QoreValue();
+        }
+        if (!rc) {
             break;
         }
 
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md, &scan);
-        if (rc < 1) {
-            if (qore_pcre2_check_match_error(rc, xsink, subject, subject_len)) {
-                assert(*xsink);
-                return QoreValue();
-            }
-            break;
-        }
-
-        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
 
         // build hash from nametable
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(stringOrNothingTypeInfo), xsink);
@@ -481,12 +416,6 @@ QoreValue QoreRegex::extractNamedGroups(const QoreString* target, ExceptionSink*
         if (*xsink) {
             return QoreValue();
         }
-
-        // advance past this match; on a zero-length match, advance one UTF-8 code point from ovector[1] (qore#8957)
-        offset = ovector[0] != ovector[1]
-            ? ovector[1]
-            : qore_regex_after_empty_match(subject, subject_len, ovector[1]);
-        match_options = PCRE2_NO_UTF_CHECK;
     }
 
     return result_list ? result_list.release() : QoreValue();
@@ -516,33 +445,25 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
     ReferenceHolder<QoreListNode> result_list(xsink);
-    PCRE2_SIZE offset = 0;
-    // See extractWithPattern() for the rationale.
-    uint32_t match_options = 0;
 
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the matches as PCRE2's global match loop finds them (qore#8957)
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
     while (true) {
         // a global match over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression detailed match")) {
             return nullptr;
         }
 
-        if (offset >= subject_len) {
+        int rc = matches.next(xsink);
+        if (rc < 0) {
+            assert(*xsink);
+            return nullptr;
+        }
+        if (!rc) {
             break;
         }
 
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md, &scan);
-        if (rc < 1) {
-            if (qore_pcre2_check_match_error(rc, xsink, subject, subject_len)) {
-                assert(*xsink);
-                return nullptr;
-            }
-            break;
-        }
-
-        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
 
         // build RegexMatchInfo hash
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclRegexMatchInfo, xsink), xsink);
@@ -608,15 +529,9 @@ QoreListNode* QoreRegex::extractDetailed(const QoreString* target, ExceptionSink
             return nullptr;
         }
 
-        // advance past this match; on a zero-length match, advance one UTF-8 code point from ovector[1] (qore#8957)
-        offset = ovector[0] != ovector[1]
-            ? ovector[1]
-            : qore_regex_after_empty_match(subject, subject_len, ovector[1]);
-
         if (!global) {
             break;
         }
-        match_options = PCRE2_NO_UTF_CHECK;
     }
 
     return result_list.release();

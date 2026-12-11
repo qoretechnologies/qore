@@ -4,8 +4,9 @@
 /*  qore#9154: a connection whose request returns while its listener is removed is ended by both the removal and the
     submission of its next operation (submitConnectionOpIntern() ends a connection whose listener was removed, and the
     removal ends the connections that it finds): the two may both end it, and do so without harm.  Its delayed
-    responses are canceled once (the timer of each is canceled by whichever path finds it first), both paths wait for
-    the delayed responses' callbacks (a flush is only a wait), and the connection is closed.
+    responses are canceled once (the timer of each is canceled by whichever path finds it first), both paths flush
+    the delayed responses' callbacks, the removal once (a flush waits for a callback that runs, and discards those
+    that have not started, of which none is left after the cancel), and the connection is closed.
 
     Both orders of the close of the connection's socket are covered: removeListener() leaves the socket to the
     submission, and closeListenerConnections() (as the stop of a listener) closes it before the held submission goes on.
@@ -78,6 +79,8 @@ class CountingIo inherits AsyncSocketIoController {
         Queue flushes();
         #! called after each of its flushes
         *code on_flush;
+        #! the number of its flushes made by each thread
+        hash<string, int> tid_flushes;
     }
 
     bool cancelTimer(int timer_id) {
@@ -88,6 +91,7 @@ class CountingIo inherits AsyncSocketIoController {
     flushCallbacksByOwner(string o) {
         AsyncSocketIoController::flushCallbacksByOwner(o);
         if (o == owner) {
+            ++tid_flushes{gettid()};
             flushes.push(o);
             if (on_flush) {
                 on_flush();
@@ -225,6 +229,8 @@ public class HttpServerRemovedListenerSubmitOverlapTest inherits QUnit::Test {
         } else {
             srv.io().removeListener(srv.getListenerHash(lh.id));
         }
+        # the removal runs in this thread, and has returned
+        assertEq(1, cio.tid_flushes{gettid()}, "the removal flushes the delayed responses' callbacks once");
         assertEq(owner, cio.flushes.get(HangGuard), "the removal waits for the delayed responses' callbacks");
         assertEq(owner, cio.flushes.get(HangGuard), "the submission after the removal waits for them too");
         assertEq(1, cio.cancels, "the timer of the delayed response is canceled once");

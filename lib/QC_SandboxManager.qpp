@@ -487,7 +487,9 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 // returns true if a sandbox that does not trust its code governs the code of the closure or call reference (see
 // SandboxManager::isCodeFromRestrictedProgram())
 static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
-    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
+    // the code of a method of a class whose owning Program has been deleted has unknown restrictions: it fails closed
+    // (qore#8592)
+    if (qore_program_is_restricted(qore_call_reference_code_program(c)) || qore_call_reference_code_owner_deleted(c)) {
         return true;
     }
     // a closure or call reference that restricted code created is that code's
@@ -3030,7 +3032,8 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
     the %Program that defines a closure, that declares the class of the method that a method reference calls (the
     object's class, which a call dispatches on), or the %Program of a function reference; or when the code that
     created the closure or call reference was restricted so.  It is evaluated at each call, and fails closed: a
-    %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted.
+    %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted, and so is the code of a
+    method of a class whose %Program has been deleted.
 
     Library code that hands data to code that another component registered with it, such as a request dispatcher that
     calls the callbacks of an application, uses it to give restricted code only what it may see, also when trusted code

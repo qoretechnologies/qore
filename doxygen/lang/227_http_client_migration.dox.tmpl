@@ -74,13 +74,13 @@ if (resp.status_code != 200) {
 
     @subsection http_client_migration_qore2_targets Request Targets: Changes From Qore 2
 
-    Every HTTP client request target is sent in origin-form (RFC 9112 section 3.2.1), directly and through a proxy,
-    with the HTTP/1, HTTP/2 and HTTP/3 protocols:
-    - a target without a leading \c "/" gets one; %Qore 2 sent it as given (ex: <tt>GET x HTTP/1.1</tt>), so through a
-      plain HTTP proxy it became part of the authority of the absolute-form target and could change the host of the
-      request
+    Every HTTP client request target is in origin-form (RFC 9112 section 3.2.1) with the HTTP/1, HTTP/2 and HTTP/3
+    protocols; to a plain HTTP proxy, it follows the origin in the absolute-form target (RFC 9112 section 3.2.2):
+    - a target without a leading \c "/" gets one; %Qore 2 sent it as given on a direct connection and through a
+      \c CONNECT tunnel (ex: <tt>GET x HTTP/1.1</tt>); to a plain HTTP proxy, it gave it a \c "/", as now
     - an absolute URL given to \c HTTPClient::send() is sent as a path of the client's origin; %Qore 2 sent it as an
-      absolute-form target. Use \c HTTPClient::sendUrl() to send a request to a URL
+      absolute-form target on a direct connection and through a \c CONNECT tunnel; to a plain HTTP proxy, it sent it
+      as a path of the client's origin, as now. Use \c HTTPClient::sendUrl() to send a request to a URL
     - only \c "*" for an \c OPTIONS request (whose \c effective-url is the origin alone) and the target of a \c CONNECT
       request are sent as given
     - a Digest authentication response gives the target as it is sent as its \c uri (the absolute-form target to a

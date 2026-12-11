@@ -59,6 +59,31 @@ enum qore_modifier_t {
 
 DLLLOCAL int get_access(ClassAccess access);
 
+//! Releases a dependency reference to a Program, such as one returned by TypedHashDecl::getProgramDepRef()
+class ReflectionProgramDepRefHolder {
+public:
+    //! takes over the dependency reference of \a pgm, if not @c nullptr
+    DLLLOCAL explicit ReflectionProgramDepRefHolder(QoreProgram* pgm) : pgm(pgm) {
+    }
+
+    DLLLOCAL ~ReflectionProgramDepRefHolder() {
+        if (pgm) {
+            pgm->depDeref();
+        }
+    }
+
+    ReflectionProgramDepRefHolder(const ReflectionProgramDepRefHolder&) = delete;
+    ReflectionProgramDepRefHolder& operator=(const ReflectionProgramDepRefHolder&) = delete;
+
+    //! returns the Program, or @c nullptr
+    DLLLOCAL QoreProgram* operator*() const {
+        return pgm;
+    }
+
+private:
+    QoreProgram* pgm;
+};
+
 //! Checks that the caller may read or write values in the Program of a reflection object
 /** See QoreReflectionCaller::checkProgramAccess() and design/reflection-caller-privilege.md
 
@@ -149,6 +174,30 @@ DLLLOCAL int reflection_check_variant_call(const QoreReflectionCaller& caller, c
 */
 DLLLOCAL const QoreNamespace* reflection_program_namespace(QoreProgram* pgm, const QoreNamespace* ns,
         ExceptionSink* xsink);
+
+//! Returns the namespace in a reflection object's Program that corresponds to the namespace of a declaration
+/** As reflection_program_namespace() for the namespace of a class, hashdecl or enum, which can belong to another
+    Program that can destroy it in another thread: it is looked up while it cannot be destroyed
+    (qore_program_find_decl_namespace(), qore#8591).  The caller is in \a pgm (QoreExternalProgramContextHelper), which
+    keeps the namespace returned from being destroyed.
+
+    @return the namespace in \a pgm, or nullptr if the declaration has no namespace or if \a pgm has none with its
+    path (UNKNOWN-NAMESPACE is raised)
+*/
+template <typename T>
+DLLLOCAL const QoreNamespace* reflection_decl_namespace(QoreProgram* pgm, const T& decl, ExceptionSink* xsink) {
+    std::string missing_path;
+    const QoreNamespace* rv = qore_program_find_decl_namespace(*pgm, decl, missing_path);
+    if (!rv) {
+        if (missing_path.empty()) {
+            xsink->raiseException("UNKNOWN-NAMESPACE", "the symbol has no namespace");
+        } else {
+            xsink->raiseException("UNKNOWN-NAMESPACE", "namespace '%s' is not visible in the Program of the "
+                "reflection object", missing_path.c_str());
+        }
+    }
+    return rv;
+}
 
 //! The export boundary of a user module for lookups in a namespace of a reflection object's Program
 /** A caller to which the boundary applies (QoreReflectionCaller::appliesModuleExports()) finds in a module's

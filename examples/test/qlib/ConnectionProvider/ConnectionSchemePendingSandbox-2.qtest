@@ -1,0 +1,23 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# SchemeInitDeadlockZ and SchemeInitFailReg: modules that the initializations of the rows load
+%prepend-module-path "${SCRIPT_DIR}/scheme-init-deadlock"
+%requires QUnit
+%requires ConnectionProvider
+
+%include ConnectionSchemePendingSandbox.qc
+
+%exec-class ConnectionSchemePendingSandboxPart2
+
+#! runs part 2 of 2 of the cases of ConnectionSchemePendingSandboxBase
+class ConnectionSchemePendingSandboxPart2 inherits ConnectionSchemePendingSandboxBase {
+    constructor() : ConnectionSchemePendingSandboxBase("ConnectionSchemePendingSandboxPart2", 2) {
+    }
+}
