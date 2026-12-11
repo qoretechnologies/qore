@@ -315,6 +315,11 @@ module SqlUtil {
     - a foreign constraint's \c on_delete or \c on_update action that is not valid in its encoding raises
       \c FOREIGN-CONSTRAINT-ERROR (it raised \c INVALID-ENCODING)
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of a @ref table_desc_hash "table description" and of a partition strategy or specification
+      describe a key, a name or a value that is not valid in its encoding instead of giving its invalid bytes; such
+      a partition key column, partition column, list partition value or new partition name in UTF-16 no longer raises
+      \c ENCODING-CONVERSION-ERROR, but the error of the description or of the partition
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another

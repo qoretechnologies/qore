@@ -1961,8 +1961,9 @@ list<auto> changes = source_table.getAlignSql(target);
         # process column definitions
         foreach string cn in (columns.keyIterator()) {
             if (columns{cn}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to column key %y is not a hash, got type %y "
-                    "instead (%y)", getDesc(), cn, columns{cn}.type(), columns{cn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to column key %s is not a hash, got type %y "
+                    "instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cn), columns{cn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(columns{cn}));
             AbstractDatabase::checkDriverOptions(\columns{cn}, drv);
         }
         desc.columns = columns;
@@ -2002,8 +2003,10 @@ list<auto> changes = source_table.getAlignSql(target);
         # add indexes to table
         foreach string ixn in (desc.indexes.keyIterator()) {
             if (desc.indexes{ixn}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %y is not a hash, got type %y "
-                    "instead (%y)", getDesc(), ixn, desc.indexes{ixn}.type(), desc.indexes{ixn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %s is not a hash, got type %y "
+                    "instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(ixn),
+                    desc.indexes{ixn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.indexes{ixn}));
 
             hash<auto> ih = desc.indexes{ixn};
 
@@ -2011,8 +2014,10 @@ list<auto> changes = source_table.getAlignSql(target);
             AbstractDatabase::checkDriverOptions(\ih, drv);
 
             if (!ih.columns || !inlist(ih.columns.typeCode(), (NT_LIST, NT_STRING)))
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for index %y is not a list "
-                    "or a string, got type %y instead (%y)", getDesc(), ixn, ih.columns.type(), ih.columns);
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for index %s is not a list "
+                    "or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(ixn), ih.columns.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(ih.columns));
 
             # build the per-index option hash: take the global index options from opt, plus any
             # index-specific keys from ih (e.g. method, with, opclass, index_tablespace); the "unique"
@@ -2027,8 +2032,8 @@ list<auto> changes = source_table.getAlignSql(target);
                 throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to primary_key is not a hash, got type %y "
                     "instead (%y)", getDesc(), desc.primary_key.type(), desc.primary_key);
             if (!desc.primary_key.name || desc.primary_key.name.typeCode() != NT_STRING)
-                throw "DESCRIPTION-ERROR", sprintf("%s: missing string value for 'name' key in primary_key hash: %y",
-                    getDesc(), desc.primary_key);
+                throw "DESCRIPTION-ERROR", sprintf("%s: missing string value for 'name' key in primary_key hash: %s",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorValue(desc.primary_key));
 
             hash<auto> pk_opt = opt.(getConstraintOptions().keys())
                 + (desc.primary_key - ("name", "columns"));
@@ -2041,17 +2046,20 @@ list<auto> changes = source_table.getAlignSql(target);
         # add unique constraints to table
         foreach string un in (desc.unique_constraints.keyIterator()) {
             if (desc.unique_constraints{un}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %y is not a hash, got type %y "
-                    "instead (%y)", getDesc(), un, desc.unique_constraints{un}.type(), desc.unique_constraints{un});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %s is not a hash, got type %y "
+                    "instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(un),
+                    desc.unique_constraints{un}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.unique_constraints{un}));
 
             hash<auto> ch = desc.unique_constraints{un};
 
             AbstractDatabase::checkDriverOptions(\ch, drv);
 
             if (!ch.columns || !inlist(ch.columns.typeCode(), (NT_LIST, NT_STRING)))
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for unique constraint %y "
-                    "is not a list or a string, got type %y instead (%y)", getDesc(), un, ch.columns.type(),
-                    ch.columns);
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for unique constraint %s "
+                    "is not a list or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(un),
+                    ch.columns.type(), DataProvider::AbstractDataProvider::getErrorValue(ch.columns));
 
             if (constraints.hasKey(un))
                 continue;
@@ -2073,25 +2081,29 @@ list<auto> changes = source_table.getAlignSql(target);
         # add foreign constraints to table
         foreach string cn in (desc.foreign_constraints.keyIterator()) {
             if (desc.foreign_constraints{cn}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to foreign constraint key %y is not a hash, "
-                    "got type %y instead (%y)", getDesc(), cn, desc.foreign_constraints{cn}.type(),
-                    desc.foreign_constraints{cn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to foreign constraint key %s is not a hash, "
+                    "got type %y instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cn),
+                    desc.foreign_constraints{cn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.foreign_constraints{cn}));
 
             hash<auto> ch = desc.foreign_constraints{cn};
 
             if (!ch.columns || !inlist(ch.columns.typeCode(), (NT_LIST, NT_STRING)))
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for foreign constraint %y "
-                    "is not a list or a string, got type %y instead (%y)", getDesc(), cn, ch.columns.type(),
-                    ch.columns);
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for foreign constraint %s "
+                    "is not a list or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(cn),
+                    ch.columns.type(), DataProvider::AbstractDataProvider::getErrorValue(ch.columns));
 
             if (!ch.table || ch.table.typeCode() != NT_STRING)
                 throw "DESCRIPTION-ERROR", sprintf("%s: missing string value for \"table\" key in foreign constraint "
-                    "%y description: %y", getDesc(), cn, ch);
+                    "%s description: %s", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cn),
+                    DataProvider::AbstractDataProvider::getErrorValue(ch));
 
             if (exists ch.target_columns && !inlist(ch.target_columns.typeCode(), (NT_LIST, NT_STRING)))
                 throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"target_columns\" key for foreign "
-                    "constraint %y is not a list or a string, got type %y instead (%y)", getDesc(), cn,
-                    ch.target_columns.type(), ch.target_columns);
+                    "constraint %s is not a list or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(cn), ch.target_columns.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(ch.target_columns));
 
             if (!ch.target_columns)
                 ch.target_columns = ch.columns;
@@ -2112,8 +2124,8 @@ list<auto> changes = source_table.getAlignSql(target);
             has_check_description = True;
             foreach hash<auto> item in (desc.check_constraints.pairIterator()) {
                 if (item.value.typeCode() != NT_STRING || !trim(item.value).val()) {
-                    throw "DESCRIPTION-ERROR", sprintf("check constraint %y requires a nonempty SQL expression",
-                        item.key);
+                    throw "DESCRIPTION-ERROR", sprintf("check constraint %s requires a nonempty SQL expression",
+                        DataProvider::AbstractDataProvider::getErrorName(item.key));
                 }
                 checkUniqueConstraintName("DESCRIPTION-ERROR", item.key);
                 if (!constraints) {
@@ -2126,9 +2138,10 @@ list<auto> changes = source_table.getAlignSql(target);
         # add triggers to table
         foreach string tn in (desc.triggers.keyIterator()) {
             if (desc.triggers{tn}.typeCode() != NT_STRING)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to trigger key %y is not a string giving the "
-                    "trigger source code, got type %y instead (%y)", getDesc(), tn, desc.triggers{tn}.type(),
-                    desc.triggers{tn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to trigger key %s is not a string giving the "
+                    "trigger source code, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(tn),
+                    desc.triggers{tn}.type(), DataProvider::AbstractDataProvider::getErrorValue(desc.triggers{tn}));
             string src = desc.triggers{tn};
 
             addTriggerUnlocked(tn, src, opt.(getTriggerOptions().keys()));
@@ -2136,16 +2149,18 @@ list<auto> changes = source_table.getAlignSql(target);
 
         foreach string pn in (desc.partitions.keyIterator()) {
             if (desc.partitions{pn}.typeCode() != NT_HASH) {
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to partition key %y is not a hash, got type "
-                    "%y instead (%y)", getDesc(), pn, desc.partitions{pn}.type(), desc.partitions{pn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to partition key %s is not a hash, got type "
+                    "%y instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(pn),
+                    desc.partitions{pn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.partitions{pn}));
             }
 
             hash<auto!> ps(desc.partitions{pn});
             if (!ps.name) {
                 ps.name = pn;
             } else if (ps.name != pn) {
-                throw "DESCRIPTION-ERROR", sprintf("%s: partition key %y has mismatched name %y", getDesc(), pn,
-                    ps.name);
+                throw "DESCRIPTION-ERROR", sprintf("%s: partition key %s has mismatched name %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(pn), getErrorNameValue(ps.name));
             }
             addPartitionToCacheUnlocked(normalizePartitionSpecUnlocked(ps, "DESCRIPTION-ERROR"));
         }
@@ -2268,6 +2283,34 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(name)) {
             throw err, sprintf("%s: the %s name is not valid in its encoding", getDesc(), what);
         }
+    }
+
+    #! Returns a name for an error message (qore#9006)
+    /** @param name the name; a string, or another value, such as no value for a partition without a name
+
+        @return a string as @ref DataProvider::AbstractDataProvider::getErrorName() writes it, another value as
+        @ref DataProvider::AbstractDataProvider::getErrorValue() writes it (ex: \c "null" for no value)
+    */
+    private static string getErrorNameValue(auto name) {
+        return name.typeCode() == NT_STRING
+            ? DataProvider::AbstractDataProvider::getErrorName(name)
+            : DataProvider::AbstractDataProvider::getErrorValue(name);
+    }
+
+    #! Returns @ref True if the value is, or a list holds, a string that is not valid in its encoding (qore#9006)
+    /** Such a list cannot be compared with a list of another encoding: a UTF-16 string with a lone surrogate raises
+        \c ENCODING-CONVERSION-ERROR
+    */
+    private static bool hasEncodingInvalidString(auto value) {
+        if (value.typeCode() == NT_LIST) {
+            foreach auto v in (value) {
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(v)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        return DataProvider::AbstractDataProvider::isEncodingInvalid(value);
     }
 
     private AbstractColumn addColumnUnlocked(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
@@ -12106,7 +12149,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
             }
         }
 
-        throw err, sprintf("%s: partition matching specification %y was not found%s", getDesc(), spec,
+        throw err, sprintf("%s: partition matching specification %s was not found%s", getDesc(),
+            DataProvider::AbstractDataProvider::getErrorValue(spec),
             lookup.reason ? sprintf(": %s", lookup.reason) : "");
     }
 
@@ -12645,11 +12689,17 @@ string sql = table.getCreateTableSql();
             getColumnsUnlocked();
         }
 
-        hash<string, bool> pch = map {$1: True}, pcols;
+        # a column name that is not valid in its encoding is no column; a UTF-16 one cannot be a key of the hash
+        # (qore#9006)
+        list<string> unknown = (select pcols, DataProvider::AbstractDataProvider::isEncodingInvalid($1));
+        hash<string, bool> pch = map {$1: True}, pcols, !DataProvider::AbstractDataProvider::isEncodingInvalid($1);
         *hash<string, bool> invalid = pch - columns.keys();
         if (invalid) {
-            throw err, sprintf("%s: partition key references unknown column(s): %y; known columns: %y", getDesc(),
-                invalid.keys(), columns.keys());
+            unknown += invalid.keys();
+        }
+        if (unknown) {
+            throw err, sprintf("%s: partition key references unknown column(s): %s; known columns: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorNames(unknown), columns.keys());
         }
     }
 
@@ -12752,15 +12802,17 @@ string sql = table.getCreateTableSql();
             ps.method = strategy.method;
         }
         if (ps.method != strategy.method) {
-            throw err, sprintf("%s: partition method %y does not match table partition method %y", getDesc(),
-                ps.method, strategy.method);
+            throw err, sprintf("%s: partition method %s does not match table partition method %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(ps.method), strategy.method);
         }
 
         if (!ps.columns) {
             ps.columns = strategy.columns;
-        } else if (ps.columns != strategy.columns) {
-            throw err, sprintf("%s: partition columns %y do not match table partition columns %y", getDesc(),
-                ps.columns, strategy.columns);
+        } else if (hasEncodingInvalidString(ps.columns) || ps.columns != strategy.columns) {
+            # a column that is not valid in its encoding is no partition column: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the comparison (qore#9006)
+            throw err, sprintf("%s: partition columns %s do not match table partition columns %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(ps.columns), strategy.columns);
         }
 
         if (!exists ps.is_default) {
@@ -12782,33 +12834,35 @@ string sql = table.getCreateTableSql();
         switch (ps.method) {
             case "range": {
                 if (has_values || has_values_sql || has_modulus || has_remainder) {
-                    throw err, sprintf("%s: range partition %y cannot define list values or hash bucket fields",
-                        getDesc(), ps.name);
+                    throw err, sprintf("%s: range partition %s cannot define list values or hash bucket fields",
+                        getDesc(), getErrorNameValue(ps.name));
                 }
                 if (ps.is_default) {
                     if (has_typed || has_sql_pair || has_bound_sql) {
-                        throw err, sprintf("%s: default range partition %y cannot have bounds", getDesc(), ps.name);
+                        throw err, sprintf("%s: default range partition %s cannot have bounds", getDesc(),
+                            getErrorNameValue(ps.name));
                     }
                     break;
                 }
                 if (has_bound_sql && (has_typed || has_sql_pair)) {
-                    throw err, sprintf("%s: partition %y cannot combine %y with typed or paired SQL bounds",
-                        getDesc(), ps.name, "bound_sql");
+                    throw err, sprintf("%s: partition %s cannot combine %y with typed or paired SQL bounds",
+                        getDesc(), getErrorNameValue(ps.name), "bound_sql");
                 }
                 if (has_typed && has_sql_pair) {
-                    throw err, sprintf("%s: partition %y cannot combine typed bounds with SQL bounds", getDesc(),
-                        ps.name);
+                    throw err, sprintf("%s: partition %s cannot combine typed bounds with SQL bounds", getDesc(),
+                        getErrorNameValue(ps.name));
                 }
                 if (has_typed_from != has_typed_to) {
-                    throw err, sprintf("%s: partition %y must define both %y and %y", getDesc(), ps.name,
-                        "bound_from", "bound_to");
+                    throw err, sprintf("%s: partition %s must define both %y and %y", getDesc(),
+                        getErrorNameValue(ps.name), "bound_from", "bound_to");
                 }
                 if (has_sql_from != has_sql_to) {
-                    throw err, sprintf("%s: partition %y must define both %y and %y", getDesc(), ps.name,
-                        "bound_from_sql", "bound_to_sql");
+                    throw err, sprintf("%s: partition %s must define both %y and %y", getDesc(),
+                        getErrorNameValue(ps.name), "bound_from_sql", "bound_to_sql");
                 }
                 if (!has_bound_sql && !has_typed && !has_sql_pair) {
-                    throw err, sprintf("%s: partition %y must define range bounds", getDesc(), ps.name);
+                    throw err, sprintf("%s: partition %s must define range bounds", getDesc(),
+                        getErrorNameValue(ps.name));
                 }
                 if (has_typed) {
                     validatePartitionBoundCardinalityUnlocked(ps.bound_from, ps.columns, err, "bound_from");
@@ -12822,23 +12876,24 @@ string sql = table.getCreateTableSql();
             }
             case "list": {
                 if (has_typed || has_sql_pair || has_bound_sql || has_modulus || has_remainder) {
-                    throw err, sprintf("%s: list partition %y cannot define range bounds or hash bucket fields",
-                        getDesc(), ps.name);
+                    throw err, sprintf("%s: list partition %s cannot define range bounds or hash bucket fields",
+                        getDesc(), getErrorNameValue(ps.name));
                 }
                 if (ps.is_default) {
                     if (has_values || has_values_sql) {
-                        throw err, sprintf("%s: default list partition %y cannot define values", getDesc(),
-                            ps.name);
+                        throw err, sprintf("%s: default list partition %s cannot define values", getDesc(),
+                            getErrorNameValue(ps.name));
                     }
                     break;
                 }
                 if (has_values == has_values_sql) {
-                    throw err, sprintf("%s: list partition %y must define exactly one of %y or %y", getDesc(),
-                        ps.name, "values", "values_sql");
+                    throw err, sprintf("%s: list partition %s must define exactly one of %y or %y", getDesc(),
+                        getErrorNameValue(ps.name), "values", "values_sql");
                 }
                 if (has_values) {
                     if (!ps.values) {
-                        throw err, sprintf("%s: list partition %y values cannot be empty", getDesc(), ps.name);
+                        throw err, sprintf("%s: list partition %s values cannot be empty", getDesc(),
+                            getErrorNameValue(ps.name));
                     }
                     list<auto> values = ();
                     hash<string, bool> seen;
@@ -12847,8 +12902,8 @@ string sql = table.getCreateTableSql();
                         value = coercePartitionBoundUnlocked(value, ps.columns, err, "values", ps.name);
                         string key = getPartitionValueKey(value);
                         if (seen{key}) {
-                            throw err, sprintf("%s: list partition %y contains duplicate value %y", getDesc(),
-                                ps.name, value);
+                            throw err, sprintf("%s: list partition %s contains duplicate value %s", getDesc(),
+                                getErrorNameValue(ps.name), DataProvider::AbstractDataProvider::getErrorValue(value));
                         }
                         seen{key} = True;
                         values += value;
@@ -12859,16 +12914,17 @@ string sql = table.getCreateTableSql();
             }
             case "hash": {
                 if (ps.is_default || has_typed || has_sql_pair || has_bound_sql || has_values || has_values_sql) {
-                    throw err, sprintf("%s: hash partition %y can define only modulus and remainder bucket fields",
-                        getDesc(), ps.name);
+                    throw err, sprintf("%s: hash partition %s can define only modulus and remainder bucket fields",
+                        getDesc(), getErrorNameValue(ps.name));
                 }
                 if (!has_modulus || !has_remainder) {
-                    throw err, sprintf("%s: hash partition %y requires both %y and %y", getDesc(), ps.name,
-                        "modulus", "remainder");
+                    throw err, sprintf("%s: hash partition %s requires both %y and %y", getDesc(),
+                        getErrorNameValue(ps.name), "modulus", "remainder");
                 }
                 if (ps.modulus <= 0 || ps.remainder < 0 || ps.remainder >= ps.modulus) {
-                    throw err, sprintf("%s: hash partition %y requires modulus > 0 and 0 <= remainder < modulus; "
-                        "got modulus %d and remainder %d", getDesc(), ps.name, ps.modulus, ps.remainder);
+                    throw err, sprintf("%s: hash partition %s requires modulus > 0 and 0 <= remainder < modulus; "
+                        "got modulus %d and remainder %d", getDesc(), getErrorNameValue(ps.name), ps.modulus,
+                        ps.remainder);
                 }
                 break;
             }
@@ -12876,22 +12932,23 @@ string sql = table.getCreateTableSql();
 
         if (ps.subpartitions) {
             if (!strategy.subpartition) {
-                throw err, sprintf("%s: partition %y defines subpartitions but the table strategy does not",
-                    getDesc(), ps.name);
+                throw err, sprintf("%s: partition %s defines subpartitions but the table strategy does not",
+                    getDesc(), getErrorNameValue(ps.name));
             }
             hash<PartitionStrategy> child_strategy(strategy.subpartition);
             hash<string, hash<auto>> subpartitions;
             foreach hash<auto> i in (ps.subpartitions.pairIterator()) {
                 if (i.value.typeCode() != NT_HASH) {
-                    throw err, sprintf("%s: subpartition %y of partition %y must be a hash; got %y", getDesc(),
-                        i.key, ps.name, i.value.type());
+                    throw err, sprintf("%s: subpartition %s of partition %s must be a hash; got %y", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key), getErrorNameValue(ps.name),
+                        i.value.type());
                 }
                 hash<auto> child = {} + i.value;
                 if (!child.name) {
                     child.name = i.key;
                 } else if (child.name != i.key) {
-                    throw err, sprintf("%s: subpartition key %y has mismatched name %y", getDesc(), i.key,
-                        child.name);
+                    throw err, sprintf("%s: subpartition key %s has mismatched name %s", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key), getErrorNameValue(child.name));
                 }
                 subpartitions{i.key} = normalizePartitionSpecForStrategyUnlocked(child, child_strategy, err);
             }
@@ -12951,8 +13008,9 @@ string sql = table.getCreateTableSql();
                 try {
                     value = date(value);
                 } catch (hash<ExceptionInfo> ex) {
-                    throw err, sprintf("%s: partition %y %s value %y is not a valid ISO date or datetime for "
-                        "column %y: %s", getDesc(), partition_name, key, value, column_name, ex.desc);
+                    throw err, sprintf("%s: partition %s %s value %y is not a valid ISO date or datetime for "
+                        "column %y: %s", getDesc(), getErrorNameValue(partition_name), key, value, column_name,
+                        ex.desc);
                 }
             }
         }
@@ -12986,7 +13044,8 @@ string sql = table.getCreateTableSql();
 
     private validatePartitionTypedBoundsStructureUnlocked(hash<auto> ps, string err) {
         if (!partitionBoundLess(ps.bound_from, ps.bound_to)) {
-            throw err, sprintf("%s: partition %y lower bound must be less than upper bound", getDesc(), ps.name);
+            throw err, sprintf("%s: partition %s lower bound must be less than upper bound", getDesc(),
+                getErrorNameValue(ps.name));
         }
     }
 
@@ -13004,7 +13063,9 @@ string sql = table.getCreateTableSql();
         }
 
         hash<string, PartitionInfo> ph = getPartitionsUnlocked();
-        if (ph.hasKey(ps.name)) {
+        # a name that is not valid in its encoding is the name of no partition: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(ps.name) && ph.hasKey(ps.name)) {
             throw err, sprintf("%s: partition %y already exists", getDesc(), ps.name);
         }
 
@@ -13024,8 +13085,8 @@ string sql = table.getCreateTableSql();
                                 continue;
                             }
                             if (partitionBoundsOverlap(ps.bound_from, ps.bound_to, pi.bound_from, pi.bound_to)) {
-                                throw err, sprintf("%s: partition %y bounds overlap existing partition %y",
-                                    getDesc(), ps.name, pi.name);
+                                throw err, sprintf("%s: partition %s bounds overlap existing partition %y",
+                                    getDesc(), getErrorNameValue(ps.name), pi.name);
                             }
                         }
                     }
@@ -13045,8 +13106,10 @@ string sql = table.getCreateTableSql();
                         foreach auto value in (ps.values) {
                             string key = getPartitionValueKey(value);
                             if (existing_values.hasKey(key)) {
-                                throw err, sprintf("%s: list partition %y value %y is already assigned to "
-                                    "partition %y", getDesc(), ps.name, value, existing_values{key});
+                                throw err, sprintf("%s: list partition %s value %s is already assigned to "
+                                    "partition %y", getDesc(), getErrorNameValue(ps.name),
+                                    DataProvider::AbstractDataProvider::getErrorValue(value),
+                                    existing_values{key});
                             }
                         }
                     }
@@ -13058,12 +13121,14 @@ string sql = table.getCreateTableSql();
                             continue;
                         }
                         if (pi.modulus != ps.modulus) {
-                            throw err, sprintf("%s: hash partition %y modulus %d does not match existing "
-                                "partition %y modulus %d", getDesc(), ps.name, ps.modulus, pi.name, pi.modulus);
+                            throw err, sprintf("%s: hash partition %s modulus %d does not match existing "
+                                "partition %y modulus %d", getDesc(), getErrorNameValue(ps.name), ps.modulus, pi.name,
+                                pi.modulus);
                         }
                         if (pi.remainder == ps.remainder) {
-                            throw err, sprintf("%s: hash partition %y bucket %d/%d duplicates existing "
-                                "partition %y", getDesc(), ps.name, ps.remainder, ps.modulus, pi.name);
+                            throw err, sprintf("%s: hash partition %s bucket %d/%d duplicates existing "
+                                "partition %y", getDesc(), getErrorNameValue(ps.name), ps.remainder, ps.modulus,
+                                pi.name);
                         }
                     }
                     break;
@@ -13136,12 +13201,14 @@ string sql = table.getCreateTableSql();
         foreach hash<auto> raw in (specs.iterator()) {
             hash<PartitionSpec> spec(raw);
             if (!spec.name) {
-                throw err, sprintf("%s: every subpartition of %y requires a name", getDesc(), parent_name);
+                throw err, sprintf("%s: every subpartition of %s requires a name", getDesc(),
+                    getErrorNameValue(parent_name));
             }
             if (spec.is_default) {
                 if (default_name) {
-                    throw err, sprintf("%s: subpartitions %y and %y of %y are both default partitions", getDesc(),
-                        spec.name, default_name, parent_name);
+                    throw err, sprintf("%s: subpartitions %s and %s of %s are both default partitions",
+                        getDesc(), getErrorNameValue(spec.name), getErrorNameValue(default_name),
+                        getErrorNameValue(parent_name));
                 }
                 default_name = spec.name;
                 continue;
@@ -13157,8 +13224,10 @@ string sql = table.getCreateTableSql();
                     foreach auto value in (spec.values) {
                         string key = getPartitionValueKey(value);
                         if (list_value_owners.hasKey(key)) {
-                            throw err, sprintf("%s: list value %y is assigned to subpartitions %y and %y in "
-                                "partition %y", getDesc(), value, spec.name, list_value_owners{key}, parent_name);
+                            throw err, sprintf("%s: list value %s is assigned to subpartitions %s and %s in "
+                                "partition %s", getDesc(), DataProvider::AbstractDataProvider::getErrorValue(value),
+                                getErrorNameValue(spec.name),
+                                getErrorNameValue(list_value_owners{key}), getErrorNameValue(parent_name));
                         }
                         list_value_owners{key} = spec.name;
                     }
@@ -13166,14 +13235,16 @@ string sql = table.getCreateTableSql();
                 }
                 case "hash": {
                     if (exists hash_modulus && spec.modulus != hash_modulus) {
-                        throw err, sprintf("%s: hash subpartition %y in partition %y uses modulus %d instead of "
-                            "%d", getDesc(), spec.name, parent_name, spec.modulus, hash_modulus);
+                        throw err, sprintf("%s: hash subpartition %s in partition %s uses modulus %d instead of "
+                            "%d", getDesc(), getErrorNameValue(spec.name), getErrorNameValue(parent_name), spec.modulus,
+                            hash_modulus);
                     }
                     hash_modulus = spec.modulus;
                     string key = spec.remainder.toString();
                     if (hash_remainder_owners.hasKey(key)) {
-                        throw err, sprintf("%s: hash subpartitions %y and %y in partition %y use duplicate "
-                            "bucket %d/%d", getDesc(), spec.name, hash_remainder_owners{key}, parent_name,
+                        throw err, sprintf("%s: hash subpartitions %s and %s in partition %s use duplicate "
+                            "bucket %d/%d", getDesc(), getErrorNameValue(spec.name),
+                            getErrorNameValue(hash_remainder_owners{key}), getErrorNameValue(parent_name),
                             spec.remainder, spec.modulus);
                     }
                     hash_remainder_owners{key} = spec.name;
@@ -13189,13 +13260,29 @@ string sql = table.getCreateTableSql();
         for (int i = 1; i < ranges.size(); ++i) {
             if (partitionBoundsOverlap(ranges[i - 1].bound_from, ranges[i - 1].bound_to,
                 ranges[i].bound_from, ranges[i].bound_to)) {
-                throw err, sprintf("%s: subpartition %y bounds overlap sibling %y in partition %y", getDesc(),
-                    ranges[i].name, ranges[i - 1].name, parent_name);
+                throw err, sprintf("%s: subpartition %s bounds overlap sibling %s in partition %s", getDesc(),
+                    getErrorNameValue(ranges[i].name), getErrorNameValue(ranges[i - 1].name),
+                    getErrorNameValue(parent_name));
             }
         }
     }
 
     private static string getPartitionValueKey(auto value) {
+        # a string that is not valid in its encoding cannot be written with "%y" (a UTF-16 one raises
+        # ENCODING-CONVERSION-ERROR), so its key gives its encoding and its bytes, and a list that holds one the keys
+        # of its elements (qore#9006)
+        switch (value.typeCode()) {
+            case NT_STRING:
+                if (!value.isEncodingValid()) {
+                    return sprintf("string:%s:%s", value.encoding(), binary(value).toHex());
+                }
+                break;
+            case NT_LIST:
+                if (hasEncodingInvalidString(value)) {
+                    return sprintf("list:[%s]", (foldl $1 + "," + $2, (map getPartitionValueKey($1), value)));
+                }
+                break;
+        }
         return sprintf("%y:%y", value.type(), value);
     }
 
@@ -13648,7 +13735,9 @@ string sql = table.getCreateTableSql();
         }
         if (source != target) {
             throw "PARTITION-ERROR", sprintf("cannot align partition strategy for %s to %s; normalized existing: "
-                "%y; normalized desired: %y", getDesc(), t.getDesc(), source, target);
+                "%s; normalized desired: %s", getDesc(), t.getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(source),
+                DataProvider::AbstractDataProvider::getErrorValue(target));
         }
     }
 

@@ -1,0 +1,511 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+
+%exec-class SqlUtilTableDescriptionInvalidEncodingTest
+
+#! a datasource of PostgreSQL that is never connected
+class DescriptionErrorsDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return 160000; }
+    *string getHostName() {}
+    string getDriverName() { return "pgsql"; }
+    auto select(string sql, ...) {}
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! The errors of a table description (AbstractTable::setupTable()) and of a partition specification for a string that
+#! is not valid in its encoding (qore#9006)
+/** The strings were written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; a UTF-16 string cannot be a key of a hash, so
+    a name given as a key is checked in UTF-8 only.  Each case also checks the message of a valid string ("zz"), which
+    is written with "%y" as before
+*/
+class SqlUtilTableDescriptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+        const HashValue = "a hash that holds a string that is not valid in its encoding";
+        const ListValue = "a list that holds a string that is not valid in its encoding";
+
+        #! the columns of the tables
+        const TableColumns = {
+            "id": {"qore_type": "integer", "notnull": True},
+            "name": {"qore_type": "string", "size": 20},
+            "d": {"qore_type": "date"},
+        };
+
+        const RangeStrategy = {"method": "range", "columns": "id"};
+        const ListStrategy = {"method": "list", "columns": "name"};
+        const HashStrategy = {"method": "hash", "columns": "id"};
+
+        #! the valid string of each case
+        const Valid = "zz";
+    }
+
+    private {
+        #! the description of the tables in the errors
+        string desc;
+    }
+
+    constructor() : QUnit::Test("SqlUtilTableDescriptionInvalidEncoding", "1.0") {
+        desc = new PgsqlTable(new DescriptionErrorsDatasource(), "t").getDesc();
+        addTestCase("the objects of a table description", \description());
+        addTestCase("partition specifications", \partitionSpecs());
+        addTestCase("subpartitions", \subpartitions());
+        addTestCase("new partitions", \newPartitions());
+        set_return_value(main());
+    }
+
+    description() {
+        string d = desc;
+        # the columns
+        check("DESCRIPTION-ERROR", "column key", sub (string s) { mk({"columns": TableColumns + {s: 1}}); },
+            string sub (string v) { return d + ": value assigned to column key " + v + " is not a hash, got type "
+                "\"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "column value", sub (string s) { mk({"columns": TableColumns + {"x": s}}); },
+            string sub (string v) { return d + ": value assigned to column key \"x\" is not a hash, got type "
+                "\"string\" instead (" + v + ")"; }, Value);
+        # the indexes
+        check("DESCRIPTION-ERROR", "index key", sub (string s) { mk({"columns": TableColumns, "indexes": {s: 1}}); },
+            string sub (string v) { return d + ": value assigned to index key " + v + " is not a hash, got type "
+                "\"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "index value", sub (string s) {
+                mk({"columns": TableColumns, "indexes": {"ix": s}});
+            }, string sub (string v) { return d + ": value assigned to index key \"ix\" is not a hash, got type "
+                "\"string\" instead (" + v + ")"; }, Value);
+        check("DESCRIPTION-ERROR", "index key without columns", sub (string s) {
+                mk({"columns": TableColumns, "indexes": {s: {}}});
+            }, string sub (string v) { return d + ": value assigned to \"columns\" key for index " + v + " is not a "
+                "list or a string, got type \"nothing\" instead (null)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "index columns", sub (string s) {
+                mk({"columns": TableColumns, "indexes": {"ix": {"columns": {"a": s}}}});
+            }, string sub (string v) { return d + ": value assigned to \"columns\" key for index \"ix\" is not a "
+                "list or a string, got type \"hash\" instead (" + v + ")"; }, HashValue, auto sub (string s) {
+                return {"a": s}; });
+        # the primary key
+        check("DESCRIPTION-ERROR", "primary key", sub (string s) {
+                mk({"columns": TableColumns, "primary_key": {"columns": s}});
+            }, string sub (string v) { return d + ": missing string value for 'name' key in primary_key hash: "
+                + v; }, HashValue, auto sub (string s) { return {"columns": s}; });
+        # the unique constraints
+        check("DESCRIPTION-ERROR", "unique constraint key", sub (string s) {
+                mk({"columns": TableColumns, "unique_constraints": {s: 1}});
+            }, string sub (string v) { return d + ": value assigned to index key " + v + " is not a hash, got type "
+                "\"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "unique constraint value", sub (string s) {
+                mk({"columns": TableColumns, "unique_constraints": {"uk": s}});
+            }, string sub (string v) { return d + ": value assigned to index key \"uk\" is not a hash, got type "
+                "\"string\" instead (" + v + ")"; }, Value);
+        check("DESCRIPTION-ERROR", "unique constraint key without columns", sub (string s) {
+                mk({"columns": TableColumns, "unique_constraints": {s: {}}});
+            }, string sub (string v) { return d + ": value assigned to \"columns\" key for unique constraint " + v
+                + " is not a list or a string, got type \"nothing\" instead (null)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "unique constraint columns", sub (string s) {
+                mk({"columns": TableColumns, "unique_constraints": {"uk": {"columns": {"a": s}}}});
+            }, string sub (string v) { return d + ": value assigned to \"columns\" key for unique constraint \"uk\" "
+                "is not a list or a string, got type \"hash\" instead (" + v + ")"; }, HashValue,
+            auto sub (string s) { return {"a": s}; });
+        # the foreign constraints
+        check("DESCRIPTION-ERROR", "foreign constraint key", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {s: 1}});
+            }, string sub (string v) { return d + ": value assigned to foreign constraint key " + v + " is not a "
+                "hash, got type \"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "foreign constraint value", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {"fk": s}});
+            }, string sub (string v) { return d + ": value assigned to foreign constraint key \"fk\" is not a hash, "
+                "got type \"string\" instead (" + v + ")"; }, Value);
+        check("DESCRIPTION-ERROR", "foreign constraint key without columns", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {s: {}}});
+            }, string sub (string v) { return d + ": value assigned to \"columns\" key for foreign constraint " + v
+                + " is not a list or a string, got type \"nothing\" instead (null)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "foreign constraint columns", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {"fk": {"columns": {"a": s}}}});
+            }, string sub (string v) { return d + ": value assigned to \"columns\" key for foreign constraint \"fk\" "
+                "is not a list or a string, got type \"hash\" instead (" + v + ")"; }, HashValue,
+            auto sub (string s) { return {"a": s}; });
+        check("DESCRIPTION-ERROR", "foreign constraint key without table", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {s: {"columns": "id"}}});
+            }, string sub (string v) { return d + ": missing string value for \"table\" key in foreign constraint "
+                + v + " description: {columns: \"id\"}"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "foreign constraint description", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {"fk": {"columns": "id", "x": s}}});
+            }, string sub (string v) { return d + ": missing string value for \"table\" key in foreign constraint "
+                "\"fk\" description: " + v; }, HashValue, auto sub (string s) { return {"columns": "id", "x": s}; });
+        check("DESCRIPTION-ERROR", "foreign constraint key with target columns", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {s: {"columns": "id", "table": "o",
+                    "target_columns": 1}}});
+            }, string sub (string v) { return d + ": value assigned to \"target_columns\" key for foreign constraint "
+                + v + " is not a list or a string, got type \"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "foreign constraint target columns", sub (string s) {
+                mk({"columns": TableColumns, "foreign_constraints": {"fk": {"columns": "id", "table": "o",
+                    "target_columns": {"a": s}}}});
+            }, string sub (string v) { return d + ": value assigned to \"target_columns\" key for foreign constraint "
+                "\"fk\" is not a list or a string, got type \"hash\" instead (" + v + ")"; }, HashValue,
+            auto sub (string s) { return {"a": s}; });
+        # the check constraints
+        check("DESCRIPTION-ERROR", "check constraint key", sub (string s) {
+                mk({"columns": TableColumns, "check_constraints": {s: ""}});
+            }, string sub (string v) { return "check constraint " + v + " requires a nonempty SQL expression"; },
+            Name, NOTHING, True);
+        # the triggers
+        check("DESCRIPTION-ERROR", "trigger key", sub (string s) { mk({"columns": TableColumns, "triggers": {s: 1}}); },
+            string sub (string v) { return d + ": value assigned to trigger key " + v + " is not a string giving "
+                "the trigger source code, got type \"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "trigger value", sub (string s) {
+                mk({"columns": TableColumns, "triggers": {"tr": (s,)}});
+            }, string sub (string v) { return d + ": value assigned to trigger key \"tr\" is not a string giving "
+                "the trigger source code, got type \"list\" instead (" + v + ")"; }, ListValue,
+            auto sub (string s) { return (s,); });
+        # the partitions
+        check("DESCRIPTION-ERROR", "partition key", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy, "partitions": {s: 1}});
+            }, string sub (string v) { return d + ": value assigned to partition key " + v + " is not a hash, got "
+                "type \"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "partition value", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy, "partitions": {"p": s}});
+            }, string sub (string v) { return d + ": value assigned to partition key \"p\" is not a hash, got type "
+                "\"string\" instead (" + v + ")"; }, Value);
+        check("DESCRIPTION-ERROR", "partition key of a name", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy, "partitions": {s: {"name": "x"}}});
+            }, string sub (string v) { return d + ": partition key " + v + " has mismatched name \"x\""; }, Name,
+            NOTHING, True);
+        check("DESCRIPTION-ERROR", "partition name", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy, "partitions": {"p": {"name": s,
+                    "bound_from": 1, "bound_to": 2}}});
+            }, string sub (string v) { return d + ": partition key \"p\" has mismatched name " + v; }, Name);
+        # the columns of the partition strategy (a UTF-16 name raised ENCODING-CONVERSION-ERROR where it was made a
+        # key of a hash)
+        check("DESCRIPTION-ERROR", "partition strategy columns", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": {"method": "range", "columns": ("id", s)}});
+            }, string sub (string v) { return d + ": partition key references unknown column(s): " + v + "; known "
+                "columns: [\"id\", \"name\", \"d\"]"; }, "[" + Name + "]", auto sub (string s) { return (s,); });
+        # the existing and the desired partition strategy of an alignment
+        check("PARTITION-ERROR", "partition strategy alignment", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy}).getAlignSql(
+                    mk({"columns": TableColumns, "partition_strategy": RangeStrategy + {"auto": {"x": s}}}));
+            }, string sub (string v) { return "cannot align partition strategy for " + d + " to " + d + "; "
+                "normalized existing: {method: \"range\", columns: [\"id\"]}; normalized desired: " + v; },
+            HashValue, auto sub (string s) { return {"method": "range", "columns": ("id",), "auto": {"x": s}}; });
+        check("PARTITION-ERROR", "existing partition strategy alignment", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy + {"auto": {"x": s}}}).getAlignSql(
+                    mk({"columns": TableColumns, "partition_strategy": RangeStrategy}));
+            }, string sub (string v) { return "cannot align partition strategy for " + d + " to " + d + "; "
+                "normalized existing: " + v + "; normalized desired: {method: \"range\", columns: [\"id\"]}"; },
+            HashValue, auto sub (string s) { return {"method": "range", "columns": ("id",), "auto": {"x": s}}; });
+    }
+
+    partitionSpecs() {
+        string d = desc;
+        # the method and the columns of a specification (a UTF-16 column raised ENCODING-CONVERSION-ERROR in the
+        # comparison of the lists)
+        check("PARTITION-ERROR", "partition method", sub (string s) { add(RangeStrategy, {"name": "p", "method": s}); },
+            string sub (string v) { return d + ": partition method " + v + " does not match table partition method "
+                "\"range\""; }, Value);
+        check("PARTITION-ERROR", "partition columns", sub (string s) {
+                add(RangeStrategy, {"name": "p", "columns": ("id", s)});
+            }, string sub (string v) { return d + ": partition columns " + v + " do not match table partition "
+                "columns [\"id\"]"; }, ListValue, auto sub (string s) { return ("id", s); });
+        # a list of the size of the table's, whose elements are compared
+        check("PARTITION-ERROR", "partition column", sub (string s) { add(RangeStrategy, {"name": "p",
+                "columns": (s,)}); },
+            string sub (string v) { return d + ": partition columns " + v + " do not match table partition "
+                "columns [\"id\"]"; }, ListValue, auto sub (string s) { return (s,); });
+        # the lookup of a partition
+        check("PARTITION-ERROR", "partition specification lookup", sub (string s) {
+                mk({"columns": TableColumns, "partition_strategy": RangeStrategy}).getDropPartitionSql({"name": s,
+                    "bound_from": 1, "bound_to": 2});
+            }, string sub (string v) { return d + ": partition matching specification " + v + " was not found"; },
+            HashValue, auto sub (string s) { return {"name": s, "bound_from": 1, "bound_to": 2}; });
+        # range partitions
+        checkName("range partition with values", RangeStrategy, {"values": (1,)},
+            string sub (string v) { return d + ": range partition " + v + " cannot define list values or hash "
+                "bucket fields"; });
+        checkName("default range partition with bounds", RangeStrategy, {"is_default": True, "bound_from": 1},
+            string sub (string v) { return d + ": default range partition " + v + " cannot have bounds"; });
+        checkName("range partition with bound_sql", RangeStrategy, {"bound_sql": "x", "bound_from": 1, "bound_to": 2},
+            string sub (string v) { return d + ": partition " + v + " cannot combine \"bound_sql\" with typed or "
+                "paired SQL bounds"; });
+        checkName("range partition with typed and SQL bounds", RangeStrategy, {"bound_from": 1, "bound_to": 2,
+                "bound_from_sql": "1", "bound_to_sql": "2"},
+            string sub (string v) { return d + ": partition " + v + " cannot combine typed bounds with SQL bounds"; });
+        checkName("range partition with one typed bound", RangeStrategy, {"bound_from": 1},
+            string sub (string v) { return d + ": partition " + v + " must define both \"bound_from\" and "
+                "\"bound_to\""; });
+        checkName("range partition with one SQL bound", RangeStrategy, {"bound_from_sql": "1"},
+            string sub (string v) { return d + ": partition " + v + " must define both \"bound_from_sql\" and "
+                "\"bound_to_sql\""; });
+        checkName("range partition without bounds", RangeStrategy, {},
+            string sub (string v) { return d + ": partition " + v + " must define range bounds"; });
+        # the error of the date follows the message
+        string date_error;
+        try {
+            date_error = sprintf("not raised: %n", date("2020-02-30"));
+        } catch (hash<ExceptionInfo> ex) {
+            date_error = ex.desc;
+        }
+        checkName("range partition with an invalid date", RangeStrategy + {"columns": "d"},
+            {"bound_from": "2020-02-30", "bound_to": "2021-01-01"},
+            string sub (string v) { return d + ": partition " + v + " bound_from value \"2020-02-30\" is not a "
+                "valid ISO date or datetime for column \"d\": " + date_error; });
+        checkName("range partition with reversed bounds", RangeStrategy, {"bound_from": 3, "bound_to": 1},
+            string sub (string v) { return d + ": partition " + v + " lower bound must be less than upper bound"; });
+        # list partitions
+        checkName("list partition with bounds", ListStrategy, {"bound_from": 1},
+            string sub (string v) { return d + ": list partition " + v + " cannot define range bounds or hash "
+                "bucket fields"; });
+        checkName("default list partition with values", ListStrategy, {"is_default": True, "values": ("a",)},
+            string sub (string v) { return d + ": default list partition " + v + " cannot define values"; });
+        checkName("list partition without values", ListStrategy, {},
+            string sub (string v) { return d + ": list partition " + v + " must define exactly one of \"values\" or "
+                "\"values_sql\""; });
+        checkName("list partition with no values", ListStrategy, {"values": ()},
+            string sub (string v) { return d + ": list partition " + v + " values cannot be empty"; });
+        checkName("list partition with a duplicate value", ListStrategy, {"values": ("a", "a")},
+            string sub (string v) { return d + ": list partition " + v + " contains duplicate value \"a\""; });
+        # the key of a list value is made of its text, which raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+        check("PARTITION-ERROR", "duplicate list value", sub (string s) {
+                add(ListStrategy, {"name": "p", "values": (s, s)});
+            }, string sub (string v) { return d + ": list partition \"p\" contains duplicate value " + v; }, Value);
+        # the key of a value of a multi-column list partition is made of the keys of its elements
+        check("PARTITION-ERROR", "duplicate multi-column list value", sub (string s) {
+                add({"method": "list", "columns": ("name", "id")}, {"name": "p", "values": ((s, 1), (s, 1))});
+            }, string sub (string v) { return d + ": list partition \"p\" contains duplicate value " + v; },
+            ListValue, auto sub (string s) { return (s, 1); });
+        # hash partitions
+        checkName("hash partition with bounds", HashStrategy, {"is_default": True},
+            string sub (string v) { return d + ": hash partition " + v + " can define only modulus and remainder "
+                "bucket fields"; });
+        checkName("hash partition without remainder", HashStrategy, {"modulus": 2},
+            string sub (string v) { return d + ": hash partition " + v + " requires both \"modulus\" and "
+                "\"remainder\""; });
+        checkName("hash partition with modulus 0", HashStrategy, {"modulus": 0, "remainder": 0},
+            string sub (string v) { return d + ": hash partition " + v + " requires modulus > 0 and 0 <= remainder "
+                "< modulus; got modulus 0 and remainder 0"; });
+    }
+
+    subpartitions() {
+        string d = desc;
+        hash<auto> range_list = RangeStrategy + {"subpartition": ListStrategy};
+        checkName("subpartitions without a subpartition strategy", RangeStrategy, {"bound_from": 1, "bound_to": 2,
+                "subpartitions": {"sp": {}}},
+            string sub (string v) { return d + ": partition " + v + " defines subpartitions but the table strategy "
+                "does not"; });
+        checkName("subpartition that is not a hash", range_list, {"bound_from": 1, "bound_to": 2,
+                "subpartitions": {"sp": 1}},
+            string sub (string v) { return d + ": subpartition \"sp\" of partition " + v + " must be a hash; got "
+                "\"integer\""; });
+        check("PARTITION-ERROR", "subpartition key that is not a hash", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {s: 1}});
+            }, string sub (string v) { return d + ": subpartition " + v + " of partition \"p\" must be a hash; got "
+                "\"integer\""; }, Name, NOTHING, True);
+        check("PARTITION-ERROR", "subpartition key of a name", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {s: {"name": "x"}}});
+            }, string sub (string v) { return d + ": subpartition key " + v + " has mismatched name \"x\""; }, Name,
+            NOTHING, True);
+        check("PARTITION-ERROR", "subpartition name", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {"sp": {"name": s,
+                    "values": ("a",)}}});
+            }, string sub (string v) { return d + ": subpartition key \"sp\" has mismatched name " + v; }, Name);
+        # the siblings: the names of subpartitions are keys of a hash, so only their parent can be a UTF-16 name
+        checkName("subpartition without a name", range_list, {"bound_from": 1, "bound_to": 2,
+                "subpartitions": {"": {"values": ("a",)}}},
+            string sub (string v) { return d + ": every subpartition of " + v + " requires a name"; });
+        hash<auto> defaults = {"bound_from": 1, "bound_to": 2, "subpartitions": {"sp": {"is_default": True},
+            "sq": {"is_default": True}}};
+        checkName("two default subpartitions", range_list, defaults,
+            string sub (string v) { return d + ": subpartitions \"sq\" and \"sp\" of " + v + " are both default "
+                "partitions"; });
+        check("PARTITION-ERROR", "two default subpartitions: the second", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {"sp":
+                    {"is_default": True}, s: {"is_default": True}}});
+            }, string sub (string v) { return d + ": subpartitions " + v + " and \"sp\" of \"p\" are both default "
+                "partitions"; }, Name, NOTHING, True);
+        check("PARTITION-ERROR", "two default subpartitions: the first", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {s:
+                    {"is_default": True}, "sq": {"is_default": True}}});
+            }, string sub (string v) { return d + ": subpartitions \"sq\" and " + v + " of \"p\" are both default "
+                "partitions"; }, Name, NOTHING, True);
+        # a list value of two subpartitions
+        checkName("list value of two subpartitions", range_list, {"bound_from": 1, "bound_to": 2,
+                "subpartitions": {"sp": {"values": ("a",)}, "sq": {"values": ("a",)}}},
+            string sub (string v) { return d + ": list value \"a\" is assigned to subpartitions \"sq\" and \"sp\" in "
+                "partition " + v; });
+        check("PARTITION-ERROR", "list value of two subpartitions: the value", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {"sp":
+                    {"values": (s,)}, "sq": {"values": (s,)}}});
+            }, string sub (string v) { return d + ": list value " + v + " is assigned to subpartitions \"sq\" and "
+                "\"sp\" in partition \"p\""; }, Value);
+        check("PARTITION-ERROR", "list value of two subpartitions: the second", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {"sp":
+                    {"values": ("a",)}, s: {"values": ("a",)}}});
+            }, string sub (string v) { return d + ": list value \"a\" is assigned to subpartitions " + v + " and "
+                "\"sp\" in partition \"p\""; }, Name, NOTHING, True);
+        check("PARTITION-ERROR", "list value of two subpartitions: the first", sub (string s) {
+                add(range_list, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {s:
+                    {"values": ("a",)}, "sq": {"values": ("a",)}}});
+            }, string sub (string v) { return d + ": list value \"a\" is assigned to subpartitions \"sq\" and " + v
+                + " in partition \"p\""; }, Name, NOTHING, True);
+        # hash subpartitions
+        hash<auto> range_hash = RangeStrategy + {"subpartition": HashStrategy};
+        checkName("hash subpartitions of two moduli", range_hash, {"bound_from": 1, "bound_to": 2,
+                "subpartitions": {"sp": {"modulus": 2, "remainder": 0}, "sq": {"modulus": 3, "remainder": 1}}},
+            string sub (string v) { return d + ": hash subpartition \"sq\" in partition " + v + " uses modulus 3 "
+                "instead of 2"; });
+        check("PARTITION-ERROR", "hash subpartitions of two moduli: the subpartition", sub (string s) {
+                add(range_hash, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {"sp":
+                    {"modulus": 2, "remainder": 0}, s: {"modulus": 3, "remainder": 1}}});
+            }, string sub (string v) { return d + ": hash subpartition " + v + " in partition \"p\" uses modulus 3 "
+                "instead of 2"; }, Name, NOTHING, True);
+        checkName("hash subpartitions of one bucket", range_hash, {"bound_from": 1, "bound_to": 2,
+                "subpartitions": {"sp": {"modulus": 2, "remainder": 0}, "sq": {"modulus": 2, "remainder": 0}}},
+            string sub (string v) { return d + ": hash subpartitions \"sq\" and \"sp\" in partition " + v + " use "
+                "duplicate bucket 0/2"; });
+        check("PARTITION-ERROR", "hash subpartitions of one bucket: the second", sub (string s) {
+                add(range_hash, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {"sp":
+                    {"modulus": 2, "remainder": 0}, s: {"modulus": 2, "remainder": 0}}});
+            }, string sub (string v) { return d + ": hash subpartitions " + v + " and \"sp\" in partition \"p\" use "
+                "duplicate bucket 0/2"; }, Name, NOTHING, True);
+        check("PARTITION-ERROR", "hash subpartitions of one bucket: the first", sub (string s) {
+                add(range_hash, {"name": "p", "bound_from": 1, "bound_to": 2, "subpartitions": {s:
+                    {"modulus": 2, "remainder": 0}, "sq": {"modulus": 2, "remainder": 0}}});
+            }, string sub (string v) { return d + ": hash subpartitions \"sq\" and " + v + " in partition \"p\" use "
+                "duplicate bucket 0/2"; }, Name, NOTHING, True);
+        # range subpartitions
+        hash<auto> list_range = ListStrategy + {"subpartition": RangeStrategy};
+        checkName("overlapping range subpartitions", list_range, {"values": ("a",), "subpartitions": {"sp":
+                {"bound_from": 1, "bound_to": 5}, "sq": {"bound_from": 2, "bound_to": 6}}},
+            string sub (string v) { return d + ": subpartition \"sq\" bounds overlap sibling \"sp\" in partition "
+                + v; });
+        check("PARTITION-ERROR", "overlapping range subpartitions: the second", sub (string s) {
+                add(list_range, {"name": "p", "values": ("a",), "subpartitions": {"sp": {"bound_from": 1,
+                    "bound_to": 5}, s: {"bound_from": 2, "bound_to": 6}}});
+            }, string sub (string v) { return d + ": subpartition " + v + " bounds overlap sibling \"sp\" in "
+                "partition \"p\""; }, Name, NOTHING, True);
+        check("PARTITION-ERROR", "overlapping range subpartitions: the first", sub (string s) {
+                add(list_range, {"name": "p", "values": ("a",), "subpartitions": {s: {"bound_from": 1,
+                    "bound_to": 5}, "sq": {"bound_from": 2, "bound_to": 6}}});
+            }, string sub (string v) { return d + ": subpartition \"sq\" bounds overlap sibling " + v + " in "
+                "partition \"p\""; }, Name, NOTHING, True);
+    }
+
+    #! a new partition beside the partitions of a description: a UTF-16 name raised ENCODING-CONVERSION-ERROR in the
+    #! lookup of an existing partition of that name
+    newPartitions() {
+        string d = desc;
+        checkName("overlapping range partition", RangeStrategy, {"bound_from": 2, "bound_to": 3},
+            string sub (string v) { return d + ": partition " + v + " bounds overlap existing partition \"p1\""; },
+            {"p1": {"bound_from": 1, "bound_to": 5}});
+        checkName("list value of an existing partition", ListStrategy, {"values": ("a",)},
+            string sub (string v) { return d + ": list partition " + v + " value \"a\" is already assigned to "
+                "partition \"p1\""; }, {"p1": {"values": ("a",)}});
+        check("PARTITION-ERROR", "list value of an existing partition: the value", sub (string s) {
+                add(ListStrategy, {"name": "p", "values": (s,)}, {"p1": {"values": (s,)}});
+            }, string sub (string v) { return d + ": list partition \"p\" value " + v + " is already assigned to "
+                "partition \"p1\""; }, Value);
+        checkName("hash partition of another modulus", HashStrategy, {"modulus": 3, "remainder": 0},
+            string sub (string v) { return d + ": hash partition " + v + " modulus 3 does not match existing "
+                "partition \"p1\" modulus 2"; }, {"p1": {"modulus": 2, "remainder": 0}});
+        checkName("hash partition of an existing bucket", HashStrategy, {"modulus": 2, "remainder": 0},
+            string sub (string v) { return d + ": hash partition " + v + " bucket 0/2 duplicates existing partition "
+                "\"p1\""; }, {"p1": {"modulus": 2, "remainder": 0}});
+    }
+
+    #! checks the error of a partition name given in the specification of a new partition, of the given strategy
+    private checkName(string label, hash<auto> strategy, hash<auto> spec, code msg, *hash<auto> partitions) {
+        check("PARTITION-ERROR", label, sub (string s) { add(strategy, spec + {"name": s}, partitions); }, msg,
+            Name);
+    }
+
+    #! checks the error of each invalid string, and of a valid one
+    /** @param err the error code
+        @param label the label of the check
+        @param run the code that raises the error for the string that it is given
+        @param msg returns the expected message for the text of the string in it
+        @param text the text of an invalid string in the message
+        @param value returns the value written in the message for the string, if not the string itself
+        @param utf8_only the string is a key of a hash, so it cannot be a UTF-16 string that is not valid
+    */
+    private check(string err, string label, code run, code msg, string text, *code value, *bool utf8_only) {
+        foreach string str in (invalidStrings()) {
+            if (utf8_only && str.encoding() != "UTF-8") {
+                continue;
+            }
+            checkError(err, label + " " + str.encoding(), run, str, msg(text));
+        }
+        # a valid string is written with "%y", as before
+        checkError(err, label + " valid", run, Valid, msg(sprintf("%y", value ? value(Valid) : Valid)));
+    }
+
+    private checkError(string err, string label, code run, string str, string expected) {
+        *hash<ExceptionInfo> ex;
+        try {
+            run(str);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertEq(expected, ex.desc, label);
+        }
+    }
+
+    #! returns a table set up with the given description
+    private PgsqlTable mk(hash<auto> desc) {
+        PgsqlTable t(new DescriptionErrorsDatasource(), "t");
+        t.setupTable(desc);
+        return t;
+    }
+
+    #! returns the SQL that adds a partition to a table of the given partition strategy and partitions
+    private string add(hash<auto> strategy, hash<auto> spec, *hash<auto> partitions) {
+        return mk({"columns": TableColumns, "partition_strategy": strategy, "partitions": partitions})
+            .getAddPartitionSql(spec);
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}
