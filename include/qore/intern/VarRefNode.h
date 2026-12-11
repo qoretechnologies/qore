@@ -274,6 +274,8 @@ protected:
     bool new_decl : 1;       // is this a new variable declaration
     bool explicit_scope : 1; // scope was explicitly provided
     bool read_only_decl : 1; // declaration uses const/read-only binding syntax
+    //! a declaration with a type in a discarded @debug/@assert statement, which has no variable (qore#9184)
+    bool discarded_typed_decl : 1 = false;
     //! the assignment state of a local variable at this read; see getReadState()
     qore_local_read_state_e read_state = qore_local_read_state_e::Assigned;
 
@@ -306,7 +308,7 @@ protected:
 
     DLLLOCAL void resolve(const QoreTypeInfo* typeInfo);
     DLLLOCAL int parseInitIntern(QoreParseContext& parse_context, bool is_new = false);
-    DLLLOCAL VarRefNewObjectNode* globalMakeNewCall(QoreValue args);
+    DLLLOCAL AbstractQoreNode* globalMakeNewCall(QoreValue args);
 
     // initializes during parsing
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
@@ -381,6 +383,19 @@ public:
     DLLLOCAL GlobalVarRefNode(const QoreProgramLocation* loc, char* n, Var* v, bool n_has_effect = false)
         : VarRefNode(loc, n, v, n_has_effect, false, v && v->isThreadLocal() ? VT_THREAD_LOCAL : VT_GLOBAL) {
         explicit_scope = true;
+    }
+
+    //! A reference to the variable of a declaration in a discarded @debug/@assert statement (qore#9184)
+    /** It has no variable and is never resolved; it is a declaration with the scope of the declaration and whether
+        it has a type, which the grammar reads (such as the checks of a variable declaration list and makeNewCall())
+
+        @param has_type true if the declaration has a type
+    */
+    DLLLOCAL GlobalVarRefNode(const QoreProgramLocation* loc, char* n, qore_var_t type, bool has_type, bool /* discarded */)
+        : VarRefNode(loc, n, (Var*)nullptr, false, true, type) {
+        assert(type == VT_GLOBAL || type == VT_THREAD_LOCAL);
+        explicit_scope = true;
+        discarded_typed_decl = has_type;
     }
 
     DLLLOCAL GlobalVarRefNode(const QoreProgramLocation* loc, char* n, const QoreTypeInfo* typeInfo = nullptr,

@@ -433,8 +433,21 @@ static VarRefNewObjectNode* qore_make_var_ref_new(Args&&... args) {
         : new VarRefNewObjectNode(std::forward<Args>(args)...);
 }
 
-VarRefNewObjectNode* VarRefNode::globalMakeNewCall(QoreValue args) {
+AbstractQoreNode* VarRefNode::globalMakeNewCall(QoreValue args) {
     assert(type == VT_GLOBAL || type == VT_THREAD_LOCAL);
+    if (!ref.var) {
+        // a declaration in a discarded @debug/@assert statement (qore#9184): with a type, it is the same kind of node
+        // as with a variable (a declaration that has an effect, which the grammar checks), without a variable; its
+        // type is never resolved, so any type stands for the declared one; without a type it is an error, as with a
+        // variable
+        if (!discarded_typed_decl) {
+            return nullptr;
+        }
+        VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), (Var*)nullptr, make_args(loc, args),
+            anyTypeInfo, (QoreParseTypeInfo*)nullptr);
+        deref();
+        return rv;
+    }
     if (ref.var->hasTypeInfo()) {
         QoreParseTypeInfo* pti = ref.var->copyParseTypeInfo();
         VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), ref.var,

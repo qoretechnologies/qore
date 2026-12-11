@@ -2860,6 +2860,9 @@ protected:
     DLLLOCAL Var* parseCheckImplicitGlobalVarIntern(const QoreProgramLocation* loc, const NamedScope& name,
         const QoreTypeInfo* typeInfo);
 
+    DLLLOCAL void parseCheckDiscardedGlobalVarDefIntern(const QoreProgramLocation* loc, const NamedScope& name,
+        bool has_type, qore_var_t type, bool pub, bool check_decl = true);
+
     DLLLOCAL Var* parseFindGlobalVarIntern(const NamedScope& vname) {
         assert(vname.size() > 1);
 
@@ -4020,6 +4023,28 @@ public:
         qore_root_ns_private* rpriv = getRootNS()->rpriv;
         RuntimeNamespaceWriteGuard wg(*rpriv);
         return rpriv->parseAddResolvedGlobalVarDefIntern(loc, vname, typeInfo, type);
+    }
+
+    //! Checks the declaration of a global or thread_local variable in a discarded @debug/@assert statement
+    /** Raises the parse errors and warnings of the declaration that parseAddGlobalVarDef() raises, but declares no
+        variable, as the statement is discarded (qore#9184)
+
+        @param has_type true if the declaration has a type
+        @param pub true if the declaration is public
+    */
+    DLLLOCAL static void parseCheckDiscardedGlobalVarDef(const QoreProgramLocation* loc, const NamedScope& vname,
+            bool has_type, qore_var_t type, bool pub) {
+        getRootNS()->rpriv->parseCheckDiscardedGlobalVarDefIntern(loc, vname, has_type, type, pub);
+    }
+
+    //! Checks that the variable of a declaration in a discarded @debug/@assert statement can be made public
+    /** Raises the parse errors that making the variable public raises (VarRefNode::setPublic()), for an element
+        with a scope of its own in a public variable declaration list, whose declaration was checked when it was made
+        (qore#9184)
+    */
+    DLLLOCAL static void parseCheckDiscardedPublicDecl(const QoreProgramLocation* loc, const NamedScope& vname,
+            qore_var_t type) {
+        getRootNS()->rpriv->parseCheckDiscardedGlobalVarDefIntern(loc, vname, false, type, true, false);
     }
 
     DLLLOCAL static Var* parseAddGlobalVarDef(const QoreProgramLocation* loc, const NamedScope& vname,

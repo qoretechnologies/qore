@@ -398,9 +398,9 @@ public:
     DLLLOCAL void inc() {
         ++stack[stack.size() - 1];
     }
-    DLLLOCAL void clear() {
-        stack.clear();
-        stack.push_back(0);
+    DLLLOCAL void swap(std::vector<int>& other_stack, int& other_in) {
+        stack.swap(other_stack);
+        std::swap(in, other_in);
     }
 };
 
@@ -3047,10 +3047,6 @@ public:
         path.append("::");
         path.append(name);
         return path;
-    }
-
-    DLLLOCAL void parseRollback() {
-        npvec.clear();
     }
 
     DLLLOCAL qore_ns_private* set_ns(qore_ns_private* ns) {
@@ -7283,9 +7279,11 @@ int get_pop_argv_ref() {
    return thread_data.get()->argv_refs.pop();
 }
 
-// clears the argv reference stack
-void clear_argv_ref() {
-    thread_data.get()->argv_refs.clear();
+void swap_parse_thread_state(QoreParseThreadState& state) {
+    ThreadData* td = thread_data.get();
+    td->argv_refs.swap(state.argv_stack, state.argv_ignore);
+    td->npvec.swap(state.class_names);
+    td->nspvec.swap(state.ns_names);
 }
 
 int get_implicit_element() {

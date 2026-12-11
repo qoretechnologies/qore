@@ -179,7 +179,7 @@ class AssertDebugTest inherits QUnit::Test {
         # The syntax @debug(1) { ... } looks valid but is not; it should use either:
         # - @debug(exp); for expression form
         # - @debug { ... } for block form
-        # This should be caught when debug is DISABLED (scanner level)
+        # The form is rejected with the same message whether debug is disabled or enabled (qore#9184)
         Program p3(PO_NEW_STYLE);  # No PO_ENABLE_DEBUG
         assertThrows("PARSE-EXCEPTION", "invalid @debug/@assert syntax",
             \p3.parse(), ("sub t() { @debug(1) { int x = 1; } }", "test"));
@@ -189,14 +189,14 @@ class AssertDebugTest inherits QUnit::Test {
         assertThrows("PARSE-EXCEPTION", "invalid @debug/@assert syntax",
             \p4.parse(), ("sub t() { @assert(True) { int x = 1; } }", "test"));
 
-        # Test invalid syntax when debug is ENABLED (parser level)
+        # The same when debug is enabled
         Program p5(PO_NEW_STYLE | PO_ENABLE_DEBUG);
-        assertThrows("PARSE-EXCEPTION", "syntax error",
+        assertThrows("PARSE-EXCEPTION", "invalid @debug/@assert syntax",
             \p5.parse(), ("sub t() { @debug(1) { int x = 1; } }", "test"));
 
         # Same for @assert when enabled
         Program p6(PO_NEW_STYLE | PO_ENABLE_DEBUG);
-        assertThrows("PARSE-EXCEPTION", "syntax error",
+        assertThrows("PARSE-EXCEPTION", "invalid @debug/@assert syntax",
             \p6.parse(), ("sub t() { @assert(True) { int x = 1; } }", "test"));
     }
 

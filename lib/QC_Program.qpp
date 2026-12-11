@@ -1396,8 +1396,15 @@ const PO_NO_INHERIT_PROGRAM_DATA = PO_NO_INHERIT_PROGRAM_DATA;
 */
 const PO_BROKEN_VARARGS = PO_BROKEN_VARARGS;
 
-//! enables \@assert and \@debug statements (otherwise ignored at parse time)
-/** @see @ref enable-debug "%enable-debug"
+//! enables \@assert and \@debug statements (otherwise they are parsed and checked, then discarded)
+/** Without this option, \@assert and \@debug statements are parsed with the full grammar and checked: a syntax
+    error or a declaration that the parse options do not allow is the same error in both modes, a local variable
+    declaration in the expression of <tt>\@debug(...)</tt> or <tt>\@assert(...)</tt> is an error in both modes, and
+    parse directives in the statements take effect; errors that are found only when names are resolved (unknown
+    functions or variables, for example) are raised only when the option is set, as only then is the code of the
+    statements made and resolved.
+
+    @see @ref enable-debug "%enable-debug"
 
     @since %Qore 3.0
 */
