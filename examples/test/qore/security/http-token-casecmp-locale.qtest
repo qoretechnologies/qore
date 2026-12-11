@@ -207,7 +207,8 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
             }
             setenv("LOCPATH", locale_dir.path);
             list<string> made = findLocales();
-            if (made.size() > locales.size()) {
+            # the set that covers more of the two forms is used; with the same forms, the installed one
+            if (formCount(made) > formCount(locales)) {
                 locales = made;
             } else {
                 # the installed locales, if any, are found again
@@ -227,6 +228,15 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
             # the CI jobs require both forms, so that a pass means that the checks ran in each
             fail_reason = sprintf("QORE_TEST_REQUIRE_CTYPE_LOCALE is set, and the locales found (%s) are not both an "
                 "ISO-8859-9 and a UTF-8 locale", (foldl $1 + ", " + $2, locales));
+        }
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # each check resets the locale to "C" when it ends (on_exit); this also covers a case that a failure ends
+            # between setting the locale and that reset
+            # debug-builtin-guard: each test case skips without library debugging (skip_reason, globalSetUp())
+            call_function("dbg_set_ctype_locale", "C");
         }
     }
 
@@ -263,6 +273,11 @@ class HttpTokenCasecmpLocaleTest inherits QUnit::Test {
             }
         }
         return False;
+    }
+
+    #! returns the number of the two forms (ISO-8859-9 and UTF-8) that the locales cover
+    private static int formCount(list<string> l) {
+        return (hasForm(l, "iso88599") ? 1 : 0) + (hasForm(l, "utf8") ? 1 : 0);
     }
 
     #! runs the checks of a test case in each locale found
