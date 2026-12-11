@@ -107,6 +107,7 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
         addTestCase("compound assignment with borrowed RHS", \testCompoundAssignmentBorrowedRhs());
         addTestCase("hash literal key borrowed across its value", \testHashLiteralKeyBorrowed());
         addTestCase("weak closure-bound left operand", \testWeakClosureBoundLeftOperand());
+        addTestCase("operands borrowed across later operands", \testOperandsBorrowedAcrossLaterOperands());
         set_return_value(main());
     }
 
@@ -780,6 +781,112 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             reference r = \gt.prop;
             assertTrue(w != r, "w != r");
             assertEq(("dtor:wcl_ne",), g_dtor_log, "w != r: the object is destroyed by the right operand");
+        }
+    }
+
+    testOperandsBorrowedAcrossLaterOperands() {
+        # each operand below is read from a variable (borrowed) and freed by a later operand of the same expression;
+        # the later operand makes a new value of the same size, which reuses the memory of the freed one
+        # [a..b]: the start index
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            assertEq((1, 2, 3), l[n..((n = NOTHING) ?? ownNumber(3))], "range start index freed by the stop index");
+        }
+        # [a..b] in a foreach statement (functional iterator)
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            list<int> got = ();
+            foreach int i in (l[n..((n = NOTHING) ?? ownNumber(3))]) {
+                push got, i;
+            }
+            assertEq((1, 2, 3), got, "foreach range start index freed by the stop index");
+        }
+        # extract: the offset freed by the length, the length freed by the new value
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            assertEq((1, 2), (extract l, n, ((n = NOTHING) ?? ownNumber(2))), "extract offset freed by the length");
+            assertEq((0, 3, 4), l);
+        }
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(2);
+            assertEq((1, 2), (extract l, 1, n, ((n = NOTHING) ?? int(ownNumber(9)))),
+                "extract length freed by the value");
+            assertEq((0, 9, 3, 4), l);
+        }
+        # extract: the offset freed by the access path of the lvalue
+        {
+            hash<auto> h = {"a": ownList((0, 1, 2, 3))};
+            auto n = ownNumber(1);
+            assertEq((1, 2, 3), (extract h{(n = NOTHING) ?? "a"}, n), "extract offset freed by the lvalue's path");
+            assertEq((0,), h.a);
+        }
+        # extract: the new value freed by the access path of the lvalue
+        {
+            hash<auto> h = {"a": ownList((0, 1, 2, 3))};
+            auto v = ownList((7, 8));
+            assertEq((1, 2), (extract h{(v = NOTHING) ?? "a"}, 1, 2, v), "extract value freed by the lvalue's path");
+            assertEq((0, 7, 8, 3), h.a);
+        }
+        # splice: the offset freed by the length
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            splice l, n, ((n = NOTHING) ?? ownNumber(2));
+            assertEq((0, 3, 4), l, "splice offset freed by the length");
+        }
+        # splice: the length freed by the new value, the new value freed by the access path of the lvalue
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(2);
+            splice l, 1, n, ((n = NOTHING) ?? int(ownNumber(9)));
+            assertEq((0, 9, 3, 4), l, "splice length freed by the value");
+        }
+        {
+            hash<auto> h = {"a": ownList((0, 1, 2, 3))};
+            auto v = ownList((7, 8));
+            splice h{(v = NOTHING) ?? "a"}, 1, 2, v;
+            assertEq((0, 7, 8, 3), h.a, "splice value freed by the lvalue's path");
+        }
+        # hmap: the key of a single value freed by the value
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {k: ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, 1;
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value"}, h, "hmap single value key");
+        }
+        # hmap: the key of a list element freed by the value
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {(k ?? "z"): ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, (1, 2);
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value", "z": "value_made_in_the_value"}, h,
+                "hmap list element key");
+        }
+        # hmap: the list freed by the value of an element
+        {
+            *list<string> l = map sprintf("%s", $1), ("a", "b");
+            auto h = map {$1: ((l = NOTHING) ?? $1)}, l;
+            assertEq({"a": "a", "b": "b"}, h, "hmap list freed by an element's value");
+            assertEq(NOTHING, l);
+        }
+        # hmap select: the key of a single value and the list, freed by the value
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {k: ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, 1, True;
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value"}, h, "hmap select single value key");
+        }
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {(k ?? "z"): ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, (1, 2), True;
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value", "z": "value_made_in_the_value"}, h,
+                "hmap select list element key");
+        }
+        {
+            *list<string> l = map sprintf("%s", $1), ("a", "b");
+            auto h = map {$1: ((l = NOTHING) ?? $1)}, l, True;
+            assertEq({"a": "a", "b": "b"}, h, "hmap select list freed by an element's value");
         }
     }
 }

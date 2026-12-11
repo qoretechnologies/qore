@@ -138,7 +138,11 @@ so that it is destroyed when its last strong reference is released, as in the ot
 object in a thread-local variable, which every read that borrows an object strongly clears
 (`qore_last_weak_object_borrow_tls`).  The operand of a change to an lvalue path is pinned the same way while the
 path is evaluated (`QoreScopedEvalHolder::pinBorrowed()`), or before the temporaries of an operand evaluated as a
-statement of its own are released, and so is the key of a hash literal while its value is evaluated.
+statement of its own are released, and so is the key of a hash literal while its value is evaluated.  An operand
+that a later operand of the same operator can free is pinned the same way (`QoreBorrowedValuePin`) when the later
+operand is evaluated: the start index of a range (`l[a..b]`), the offset and length of `extract` and `splice`, and the
+key of `hmap` and `hmapselect`; the list operand of `hmap` and `hmapselect` gets a reference of its own while it is
+iterated.
 
 The left operand is held only while its operator runs; an object that a variable reads through a weak reference is held
 by the statement as well (`QoreStatementTempScope::holdWeakRead()`), as a weak reference, when the read gives it

@@ -33,6 +33,7 @@
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreStatementTemps.h"
 
 #include <optional>
 
@@ -309,17 +310,23 @@ QoreValue QoreExtractOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
         new_exp.getTypeName(), xsink->isEvent());
 
     // evaluate arguments
+    // an operand read from a variable is borrowed, and the operands evaluated after it, and the access path of the
+    // lvalue, can assign the variable (qore#8997)
+    bool path_evaluated = lvalue_exp.getType() != NT_VARREF;
     ValueEvalOptimizedRefHolder eoffset(offset_exp, xsink);
     if (*xsink)
         return QoreValue();
+    QoreBorrowedValuePin offset_pin(eoffset, path_evaluated || length_exp.needsEval() || new_exp.needsEval());
 
     ValueEvalOptimizedRefHolder elength(length_exp, xsink);
     if (*xsink)
         return QoreValue();
+    QoreBorrowedValuePin length_pin(elength, path_evaluated || new_exp.needsEval());
 
     ValueEvalOptimizedRefHolder exp(new_exp, xsink);
     if (*xsink)
         return QoreValue();
+    QoreBorrowedValuePin exp_pin(exp, path_evaluated);
 
     // the values removed: released after the lvalue's helper has released its lock, unless they are returned
     // (qore#8034)

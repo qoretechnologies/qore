@@ -238,6 +238,8 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
         QoreScopedEvalHolder arg_key(e[0], elementScope(0), xsink);
         if (*xsink)
             return QoreValue();
+        // a key read from a variable is borrowed, and the value can assign the variable (qore#8997)
+        QoreBorrowedValuePin key_pin(arg_key, e[1].needsEval());
 
         QoreScopedEvalHolder arg_val(e[1], elementScope(1), xsink);
         if (*xsink)
@@ -268,6 +270,9 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
             }
         }
     } else { // List of values
+        // a list read from a variable is borrowed, and the code of an element can assign the variable, which would
+        // free the list being iterated: it gets a reference of its own, as the map operator takes one (qore#8997)
+        arg_lst.ensureReferencedValue();
         ConstListIterator li(arg_lst->get<const QoreListNode>());
         while (li.next()) {
             // set offset in thread-local data for "$#"
@@ -286,6 +291,8 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
                 QoreScopedEvalHolder ekey(e[0], elementScope(0), xsink);
                 if (*xsink)
                     return QoreValue();
+                // a key read from a variable is borrowed, and the value can assign the variable (qore#8997)
+                QoreBorrowedValuePin key_pin(ekey, e[1].needsEval());
 
                 // we have to convert to a string in the default encoding to use a hash key
                 QoreHashKeyHelper key(*ekey, xsink);
