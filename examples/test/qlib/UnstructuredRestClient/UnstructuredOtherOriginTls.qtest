@@ -6,7 +6,8 @@
 
 /*  When the deployment of an Unstructured connection rejects its API key, the key is tried against the other known
     deployments; the verification opt-out and the pin of the connection apply only to the origin of the connection,
-    so another deployment is verified, and the key is not sent to one that is not (qore#9124).
+    so another deployment is verified, and the key is not sent to one that is not (qore#9124).  The same applies to
+    the Transform API of extractData() on another origin.
 */
 
 %modern
@@ -74,6 +75,7 @@ class UnstructuredOtherOriginTlsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("Unstructured other origin TLS", "1.0") {
         addTestCase("the API key is not tried against an unverified deployment", \retryTest());
+        addTestCase("the Transform API of another origin is verified", \extractTest());
         set_return_value(main());
     }
 
@@ -117,6 +119,47 @@ class UnstructuredOtherOriginTlsTest inherits QUnit::Test {
             assertTrue(ping.ok, sprintf("%s: with the CA file of the other deployment: %s", what, ping.info ?? ""));
             assertEq(hits + 1, other_handler.hits.getCount(), what + ": the other deployment was reached");
             assertEq(other.url, conn.getAsync().getSafeUrl(), what + ": the connection moved");
+        }
+    }
+
+    #! extractData() sends the document and the API key to the Transform API, here on another origin
+    extractTest() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+        hash<auto> request = {"schema": {"type": "object", "properties": {"a": {"type": "string"}}},
+            "parse_id": "parse-1"};
+        foreach hash<auto> tls in (({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_pinned_cert": configured.pki.localhost_cert})) {
+            string what = sprintf("%y", tls.firstKey());
+            {
+                UnstructuredRestClientIo rc({"url": configured.url, "transform_url": other.url, "apikey": "k"}
+                    + tls);
+                on_exit rc.close();
+                int hits = other_handler.hits.getCount();
+                bool reached = False;
+                try {
+                    rc.extractData(request, {"max_wait": 10s});
+                    reached = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("certificate verify failed", ex.desc + " " + (ex.arg.desc ?? ""),
+                        sprintf("%s: %s: %s", what, ex.err, ex.desc));
+                }
+                assertFalse(reached, what + ": the Transform API was not verified");
+                assertEq(hits, other_handler.hits.getCount(), what + ": the Transform API got no request");
+            }
+            UnstructuredRestClientIo rc({"url": configured.url, "transform_url": other.url, "apikey": "k",
+                "ssl_ca_file": other.pki.ca_file} + tls);
+            on_exit rc.close();
+            int hits = other_handler.hits.getCount();
+            try {
+                rc.extractData(request, {"max_wait": 10s});
+            } catch (hash<ExceptionInfo> ex) {
+                # the answer of the test server is not an extraction result
+                assertFalse((ex.desc + " " + (ex.arg.desc ?? "")) =~ /certificate verify failed/,
+                    sprintf("%s: with the CA file: %s: %s", what, ex.err, ex.desc));
+            }
+            assertEq(hits + 1, other_handler.hits.getCount(), what + ": the Transform API was reached with its CA");
         }
     }
 }

@@ -563,7 +563,9 @@ printf("%y\n", result.extracted_data[0].data);
         string url = getTransformUrl();
         UnstructuredRestClientIo client = url == getUrl()
             ? self
-            : cast<UnstructuredRestClientIo>(copyWithUrl(url));
+            # the Transform API can be another origin, whose server is verified without the TLS opt-out, pin and client
+            # certificate of this client (qore#9124)
+            : cast<UnstructuredRestClientIo>(copyForOtherOrigin(url));
         return client.extractIntern(prepared, max_wait, poll_interval);
     }
 

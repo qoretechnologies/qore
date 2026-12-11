@@ -73,6 +73,21 @@ string sub closeClient(AwsRestClient::AwsRestClientIo rc) {
 }
 ";
 
+#! The code of a sandboxed borrower that creates a router with a connection manager that the host lends to it:
+#! returns the error of the router's creation, if any
+const RouterBorrowerCode = "%modern
+%requires HttpClientIo
+%requires BedrockDataProvider
+*string sub createRouter(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
+    try {
+        BedrockDataProvider::BedrockEndpointRestClientIo rc(opts, mgr);
+        rc.close();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
 #! Records the messages logged
 class LogCapture inherits LoggerAppenderWithLayout {
     private {
@@ -174,6 +189,8 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             \stsTest());
         addTestCase("the client certificate of the runtime is not presented to the control plane", \clientCertTest());
         addTestCase("the control plane of a copy for another origin is verified", \copyForOtherOriginTest());
+        addTestCase("a borrower's router on a lent manager that presents a client certificate is refused",
+            \borrowerClientCertTest());
         set_return_value(main());
     }
 
@@ -801,6 +818,43 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
 
     #! the client certificate of the runtime client is presented to the runtime's origin only: the control plane of
     #! another origin, which requires a client certificate, gets a manager without it (qore#9124)
+    #! a sandboxed borrower that creates a router with a manager that the host lends to it may not copy the manager for
+    #! the control plane of another origin; a manager with a pin is then used for the control plane (it checks the pin
+    #! there, fail closed), but a manager that presents a client certificate, which it would present to the control
+    #! plane, is not: the router is refused (qore#9124)
+    borrowerClientCertTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedIPRange("::1/128");
+        sm.addNetworkAllowedPort(ep.special.port);
+        sm.addNetworkAllowedPort(ep.trusted.port);
+        p.setSandboxManager(sm);
+        p.parse(RouterBorrowerCode, "client-cert-borrower");
+        hash<string, hash<auto>> managers = {
+            "pin": {"ssl_pinned_cert": pki.localhost_cert, "ssl_trust_store": pki.trustStore()},
+            "client certificate": {"ssl_trust_store": pki.trustStore(), "client_cert": new SSLCertificate(pki.other_cert),
+                "client_pk": new SSLPrivateKey(pki.other_key)},
+        };
+        foreach hash<auto> i in (managers.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(
+                i.value));
+            on_exit mgr.closeAll();
+            *string err = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
+                "bedrock_control_url": ep.special.url}, mgr);
+            if (i.key == "pin") {
+                # the control plane uses the lent manager, which checks the pin there
+                assertEq(NOTHING, err, i.key + ": the borrower's router is created");
+            } else {
+                assertEq("PERMISSION-DENIED", err, i.key + ": the borrower's router is refused");
+            }
+        }
+    }
+
     clientCertTest() {
         if (!pki) {
             testSkip("no PKI");

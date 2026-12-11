@@ -30,7 +30,7 @@ public class BflJobs {
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string origin = url.protocol + "://" + format_url_host(url.host) + (url.port ? ":" + url.port : "");
         # Client copies apply the same global/regional scope as every authenticated request.
-        client.copyWithUrl(origin);
+        client.copyForOtherOrigin(origin);
         return {"origin": origin, "path": url.path};
     }
 
@@ -85,7 +85,9 @@ public class BflJobs {
     static hash<auto> get(BflRestClientIo client, hash<auto> job, timeout budget = 30s) {
         date start = now_us();
         hash<auto> target = route(client, job);
-        BflRestClientIo routed = cast<BflRestClientIo>(client.copyWithUrl(target.origin));
+        # the polling URL is chosen by the server: an origin other than the client's is verified without the client's
+        # pin and client certificate (qore#9124)
+        BflRestClientIo routed = cast<BflRestClientIo>(client.copyForOtherOrigin(target.origin));
         int remaining = int(budget) - get_duration_milliseconds(now_us() - start);
         if (remaining <= 0) { timedOut(job); }
         routed.setTimeout(min(client.getTimeout(), remaining));

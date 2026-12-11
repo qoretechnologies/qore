@@ -275,7 +275,9 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
         if (!urls.hasKey(service)) {
             throw "ASSEMBLYAI-CONFIG-ERROR", sprintf("unknown AssemblyAI service %y", service);
         }
-        return cast<AssemblyAiRestClientIo>(copyWithUrl(urls{service}));
+        # a service host is another origin: the TLS opt-out, pin and client certificate of this client apply only to
+        # its own (qore#9124)
+        return cast<AssemblyAiRestClientIo>(copyForOtherOrigin(urls{service}));
     }
 
     #! Copies authentication, transport settings, lifetime ownership, and regional context
