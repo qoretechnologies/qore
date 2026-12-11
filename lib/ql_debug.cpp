@@ -109,6 +109,7 @@
 #include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/Http2Session.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -54159,6 +54160,171 @@ static QoreValue f_dbg_tls_exporter_peer(const QoreListNode* params, RuntimeConf
     return h.release();
 }
 
+namespace {
+//! Frees an OpenSSL TLS context
+struct DbgSslCtxFree {
+    void operator()(SSL_CTX* ctx) const {
+        SSL_CTX_free(ctx);
+    }
+};
+
+//! Frees an OpenSSL TLS connection
+struct DbgSslFree {
+    void operator()(SSL* ssl) const {
+        SSL_free(ssl);
+    }
+};
+
+//! Frees an OpenSSL key
+struct DbgEvpPkeyFree {
+    void operator()(EVP_PKEY* key) const {
+        EVP_PKEY_free(key);
+    }
+};
+
+//! Frees an OpenSSL certificate
+struct DbgX509Free {
+    void operator()(X509* cert) const {
+        X509_free(cert);
+    }
+};
+
+//! Returns True if a step of a handshake over memory BIOs ended or waits for the other end
+bool dbg_tls_handshake_step_ok(SSL* ssl, int rc) {
+    return rc == 1 || SSL_get_error(ssl, rc) == SSL_ERROR_WANT_READ;
+}
+
+//! Adds the value or the error of qore_tls_export_keying_material() to \a h under \a key
+void dbg_tls_add_export(QoreHashNode* h, const char* key, SSL* ssl, const QoreTlsExporterArgs& args,
+        ExceptionSink* xsink) {
+    ExceptionSink xs;
+    BinaryNode* b = qore_tls_export_keying_material(ssl, args, "dbg_tls_exporter_handshake_window", &xs);
+    if (b) {
+        h->setKeyValue(key, b, xsink);
+        return;
+    }
+    assert(xs);
+    ReferenceHolder<QoreHashNode> err(new QoreHashNode(autoTypeInfo), xsink);
+    QoreValue ev = xs.getExceptionErr();
+    QoreValue dv = xs.getExceptionDesc();
+    err->setKeyValue("err", ev.refSelf(), xsink);
+    err->setKeyValue("desc", dv.refSelf(), xsink);
+    xs.clear();
+    h->setKeyValue(key, err.release(), xsink);
+}
+}
+
+//! Debug-only: the exporter of a TLS 1.3 server between its Finished and the client's (qore#9152)
+/** Makes a TLS 1.3 handshake between a server and a client made with OpenSSL directly over a pair of memory BIOs, and
+    stops it when the server has sent its Finished and waits for the client's: the window in which OpenSSL already
+    derives exporter values for the server (half-RTT data, and 0-RTT early data, which an attacker can replay), and
+    in which qore_tls_export_keying_material(), the exporter of Socket::getTlsExporter() and
+    Socket::getQuicTlsExporter(), must refuse to give one.  The handshake is then completed.
+
+    @param label the label of the value
+    @param length the length of the value
+    @param context the context of the value, if any
+
+    @return a hash: \c "window_complete": @ref True if OpenSSL reported the handshake of the server as complete in the
+    window; \c "window_openssl": the value that OpenSSL derives for the server in the window, or OpenSSL's error
+    (a string); \c "window": the value that qore_tls_export_keying_material() gives for the server in the window, or
+    its error (a hash with \c "err" and \c "desc"); \c "server" and \c "client": the values that it gives for both ends
+    once the handshake is complete, or their errors
+
+    @throw TLS-EXPORTER-ARG-ERROR invalid arguments
+    @throw DBG-TLS-EXPORTER-WINDOW-ERROR the handshake could not be made
+*/
+static QoreValue f_dbg_tls_exporter_handshake_window(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the label can be an inline short string (#7038)
+    QoreStringNodeValueHelper label(get_param_value(params, 0));
+    int64 length = HARD_QORE_VALUE_INT(params, 1);
+    const BinaryNode* context = get_param_value(params, 2).get<const BinaryNode>();
+    QoreTlsExporterArgs args;
+    if (args.set("dbg_tls_exporter_handshake_window", *label, length, context, xsink)) {
+        return QoreValue();
+    }
+
+    QoreOpenSSLErrorClearer clear_errors;
+    std::unique_ptr<EVP_PKEY, DbgEvpPkeyFree> key(ut_tls_make_key());
+    std::unique_ptr<X509, DbgX509Free> cert(key ? ut_tls_make_cert(key.get()) : nullptr);
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> sctx(SSL_CTX_new(TLS_server_method()));
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> cctx(SSL_CTX_new(TLS_client_method()));
+    if (!cert || !sctx || !cctx || SSL_CTX_use_certificate(sctx.get(), cert.get()) != 1
+            || SSL_CTX_use_PrivateKey(sctx.get(), key.get()) != 1
+            || SSL_CTX_set_min_proto_version(sctx.get(), TLS1_3_VERSION) != 1
+            || SSL_CTX_set_min_proto_version(cctx.get(), TLS1_3_VERSION) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the TLS contexts could not be made");
+        return QoreValue();
+    }
+    // no session tickets: the server's handshake writes nothing after its Finished
+    SSL_CTX_set_num_tickets(sctx.get(), 0);
+    SSL_CTX_set_verify(cctx.get(), SSL_VERIFY_NONE, nullptr);
+
+    std::unique_ptr<SSL, DbgSslFree> server(SSL_new(sctx.get()));
+    std::unique_ptr<SSL, DbgSslFree> client(SSL_new(cctx.get()));
+    BIO* sbio = nullptr;
+    BIO* cbio = nullptr;
+    if (!server || !client || BIO_new_bio_pair(&sbio, 0, &cbio, 0) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the TLS connections could not be made");
+        return QoreValue();
+    }
+    // each SSL object owns its end of the pair from here on
+    SSL_set_bio(server.get(), sbio, sbio);
+    SSL_set_bio(client.get(), cbio, cbio);
+    SSL_set_accept_state(server.get());
+    SSL_set_connect_state(client.get());
+
+    // the client sends its ClientHello; the server answers with its whole flight, up to its Finished, and waits for
+    // the client's Finished
+    int crc = SSL_do_handshake(client.get());
+    if (!dbg_tls_handshake_step_ok(client.get(), crc) || crc == 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the client did not start the handshake");
+        return QoreValue();
+    }
+    int src = SSL_do_handshake(server.get());
+    if (!dbg_tls_handshake_step_ok(server.get(), src) || src == 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the server did not stop before the client's Finished");
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("window_complete", static_cast<bool>(SSL_is_init_finished(server.get())), xsink);
+    {
+        std::string value(args.length, '\0');
+        if (SSL_export_keying_material(server.get(), reinterpret_cast<unsigned char*>(&value[0]), args.length,
+                args.label.c_str(), args.label.size(), reinterpret_cast<const unsigned char*>(args.context.data()),
+                args.context.size(), args.has_context ? 1 : 0) == 1) {
+            SimpleRefHolder<BinaryNode> b(new BinaryNode);
+            b->append(value.data(), value.size());
+            h->setKeyValue("window_openssl", b.release(), xsink);
+        } else {
+            char buf[256];
+            unsigned long e = ERR_get_error();
+            if (e) {
+                ERR_error_string_n(e, buf, sizeof(buf));
+            } else {
+                strcpy(buf, "no error was reported");
+            }
+            ERR_clear_error();
+            h->setKeyValue("window_openssl", new QoreStringNode(buf), xsink);
+        }
+    }
+    dbg_tls_add_export(*h, "window", server.get(), args, xsink);
+
+    // the client reads the server's flight and sends its Finished, which the server reads
+    if (SSL_do_handshake(client.get()) != 1 || SSL_do_handshake(server.get()) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the handshake was not completed");
+        return QoreValue();
+    }
+    dbg_tls_add_export(*h, "server", server.get(), args, xsink);
+    dbg_tls_add_export(*h, "client", client.get(), args, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return h.release();
+}
+
 //! returns what the HTTP/1 client send-failure hooks recorded for the connection they followed, and disarms them
 /** @return a hash with the keys \c recoveries (the number of times the response was read after a failed send) and
     \c error (the code of the first error the poll operation published, if any)
@@ -58741,6 +58907,9 @@ void init_debug_functions(QoreNamespace& qns) {
         autoHashTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "max_version", boolTypeInfo, QORE_PARAM_NO_ARG,
         "no_ems", stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo, QORE_PARAM_NO_ARG, "length",
         binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx", codeTypeInfo, QORE_PARAM_NO_ARG, "connect");
+    qns.addBuiltinVariant("dbg_tls_exporter_handshake_window", f_dbg_tls_exporter_handshake_window, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "length", binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx");
     qns.addBuiltinVariant("dbg_http1_send_failure_result", f_dbg_http1_send_failure_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_release_http1_connection_on_close", f_dbg_release_http1_connection_on_close,
