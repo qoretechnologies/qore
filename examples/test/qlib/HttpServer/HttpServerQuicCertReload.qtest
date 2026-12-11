@@ -85,6 +85,8 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         addTestCase("unknown listeners", \unknownListenerTest());
         addTestCase("stopped listeners", \stoppedListenerTest());
         addTestCase("concurrent reloads", \concurrentReloadTest());
+        addTestCase("a reload from a corrupt file", \corruptFileTest());
+        addTestCase("open connections across a reload", \openConnectionTest());
         set_return_value(main());
     }
 
@@ -234,6 +236,56 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         checkCert(p, cert_b, "after the concurrent reloads");
     }
 
+    #! A reload by the QUIC listener's ID or name from a corrupt file fails and keeps the old certificate on both
+    corruptFileTest() {
+        ListenerPair p = makePair(True);
+        on_exit p.server.stop();
+
+        # a corrupt certificate file, then a corrupt private key file: the error is that of the TCP listener's reload
+        list<list<string>> cases = (
+            ("not a certificate", key_b, "X.509 certificate"),
+            (cert_b, "not a private key", "private key"),
+        );
+        foreach list<string> c in (cases) {
+            writeCert(p, c[0], c[1]);
+            assertThrows("REFRESH-CERTIFICATE-ERROR", "HTTPSERVER-SSL-SETUP-ERROR: cannot setup " + c[2],
+                \p.server.reloadListenerCertificate(), p.quic_id);
+            assertThrows("REFRESH-CERTIFICATE-ERROR", "HTTPSERVER-SSL-SETUP-ERROR: cannot setup " + c[2],
+                \p.server.reloadListenerCertificateName(), p.quic_name);
+            checkCert(p, cert_a, "after the failed reloads from a corrupt " + c[2] + " file");
+        }
+
+        # the files are good again: the reload succeeds
+        writeCert(p, cert_b, key_b);
+        p.server.reloadListenerCertificate(p.quic_id);
+        checkCert(p, cert_b, "after the reload from the good files");
+    }
+
+    #! HTTP/3 and HTTP/1.1 connections that are open across a reload keep working; new ones get the new certificate
+    openConnectionTest() {
+        ListenerPair p = makePair(True);
+        on_exit p.server.stop();
+
+        # the clients pin the first certificate: a new connection after the reload would fail, so their requests after
+        # the reload are made in the connections that they opened before it
+        HTTPClient h3(getClientOptions(p.port, cert_a, True));
+        on_exit h3.disconnect();
+        HTTPClient h1(getClientOptions(p.port, cert_a, False));
+        on_exit h1.disconnect();
+        assertEq("ok", h3.get("/"), "HTTP/3 before the reload");
+        assertEq("ok", h1.get("/"), "HTTP/1.1 before the reload");
+
+        writeCert(p, cert_b, key_b);
+        p.server.reloadListenerCertificate(p.quic_id);
+
+        assertEq("ok", h3.get("/"), "HTTP/3 in the connection opened before the reload");
+        assertEq("ok", h1.get("/"), "HTTP/1.1 in the connection opened before the reload");
+        assertTrue(h3.isConnected(), "the HTTP/3 connection is still open");
+        assertTrue(h1.isConnected(), "the HTTP/1.1 connection is still open");
+        # new connections get the new certificate
+        checkCert(p, cert_b, "after the reload with open connections");
+    }
+
     #! Reloads the pair's certificate by the QUIC listener's ID and name and by the TCP listener's ID
     private reloadLoop(ListenerPair p, int t, Counter done, Queue errors) {
         on_exit done.dec();
@@ -323,18 +375,28 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
 
     #! Returns the error of an HTTP/3 request in a new connection with the given certificate pinned, if any
     private *string h3Error(int port, string pin) {
-        return requestError({"url": "https://127.0.0.1:" + port, "http3_mode": "required", "ssl_pinned_cert": pin});
+        return requestError(getClientOptions(port, pin, True));
     }
 
     #! Returns the error of an HTTP/1.1 request in a new connection with the given certificate pinned, if any
     private *string h1Error(int port, string pin) {
-        return requestError({"url": "https://127.0.0.1:" + port, "http_version": "1.1", "http3_mode": "disabled",
-            "ssl_pinned_cert": pin});
+        return requestError(getClientOptions(port, pin, False));
+    }
+
+    #! Returns the options of an HTTP/3 or an HTTP/1.1 client with the given certificate pinned
+    private hash<auto> getClientOptions(int port, string pin, bool h3) {
+        hash<auto> rv = {
+            "url": "https://127.0.0.1:" + port,
+            "ssl_pinned_cert": pin,
+            "connect_timeout": 20s,
+            "timeout": 20s,
+        };
+        return rv + (h3 ? {"http3_mode": "required"} : {"http_version": "1.1", "http3_mode": "disabled"});
     }
 
     private *string requestError(hash<auto> opts) {
         try {
-            HTTPClient hc(opts + {"connect_timeout": 20s, "timeout": 20s});
+            HTTPClient hc(opts);
             on_exit hc.disconnect();
             hc.get("/");
             return NOTHING;

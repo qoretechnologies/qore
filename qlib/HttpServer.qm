@@ -888,6 +888,10 @@ log("started listener on %s", lh.desc);
       body, with backpressure over HTTP/1.x, HTTP/2 and HTTP/3
     - added the \c after_send response callback, called once after the response has been sent or has failed to be
       sent (see @ref httpserver_after_send)
+    - the certificate of the QUIC listener that the server creates for an HTTPS listener is reloaded with that of the
+      HTTPS listener, also by its own ID or name (@ref HttpServer::HttpServer::reloadListenerCertificate()
+      "reloadListenerCertificate()"); added @ref HttpServer::HttpListener::hasCertificateLocation()
+      "HttpListener::hasCertificateLocation()" (<a href="https://github.com/qoretechnologies/qore/issues/9046">issue 9046</a>)
 
     @section http1_4 HttpServer 1.4
     - allow authentication methods to set the call context
@@ -11015,7 +11019,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns @ref True if the listener has the location of its certificate, so that reloadCertificate() can reload it
-    /** @since HttpServer 1.7
+    /** The server calls it to reload the certificate of the QUIC listener that it created for an HTTPS listener with
+        that of the HTTPS listener (see @ref HttpServer::HttpServer::reloadListenerCertificate()
+        "HttpServer::reloadListenerCertificate()")
+
+        @since HttpServer 1.7
     */
     bool hasCertificateLocation() {
         # the condition of reloadCertificate()
