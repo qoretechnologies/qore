@@ -544,6 +544,12 @@ const qore_option_s qore_option_list_l[] = {
      QO_FUNCTION,
      true
    },
+   // TLS certificate pinning is always available since Qore 3.0 (qore#8723)
+   { QORE_OPT_SSL_PINNED_CERT,
+     "HAVE_SSL_PINNED_CERT",
+     QO_OPTION,
+     true
+   },
 };
 
 const qore_option_s* qore_option_list = qore_option_list_l;
