@@ -98,7 +98,9 @@ printf("%Y\n", ans.body);
       is not given as an option to update when the TLS options of the client apply only to its origin; the URL of the
       account of the \c account_id option is the URL of the client; a connection or option set saved before with the
       account's URL as its \c url keeps it as its configured origin: save it again or give the login URL to get this
-      behaviour
+      behaviour; the account ID, of the \c account_id option or of the login response, is checked
+      (@ref NetSuiteRestClient::NetSuiteRestClientBase::checkAccountId() "checkAccountId()") before it is put into a
+      host name, and an invalid one is refused before any request is made with it (\c NETSUITE-ACCOUNT-ID-ERROR)
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - added the @ref NetSuiteRestClient::NetSuiteRestClientIo "NetSuiteRestClientIo" class, which makes the
       module's requests with the async I/O of the @ref restclientiointro "RestClientIo" module;
@@ -156,6 +158,50 @@ public class NetSuiteRestClientBase {
     static hash<auto> getOptions(hash<auto> opts) {
         return DefaultOptions + opts;
     }
+
+    #! Checks a NetSuite account ID before it is put into a host name
+    /** A NetSuite account ID has only ASCII letters, digits, \c "_" and \c "-"; any other value, from the
+        \c account_id option or from the \c company of a login response, could make another host of the URLs that
+        the account ID is put into (ex: \c "evil.example/x?"), and is refused before any request is made with it
+        (qore#9124)
+
+        @param account_id the account ID to check
+
+        @return the account ID as a string
+
+        @throw NETSUITE-ACCOUNT-ID-ERROR the account ID is not a string or an integer, or it has a character that is not
+        an ASCII letter or digit, \c "_" or \c "-"
+
+        @since %NetSuiteRestClient 1.1
+    */
+    static string checkAccountId(auto account_id) {
+        *string id;
+        switch (account_id.typeCode()) {
+            case NT_STRING:
+            case NT_INT:
+                id = account_id.toString();
+                break;
+        }
+        # \z: "$" would also match before a final newline
+        if (!exists id || id !~ /^[A-Za-z0-9_-]+\z/) {
+            throw "NETSUITE-ACCOUNT-ID-ERROR", sprintf("the NetSuite account ID %y is invalid: an account ID has only "
+                "ASCII letters, digits, \"_\" and \"-\"", account_id);
+        }
+        return id;
+    }
+
+    #! Returns a URL of the given account: the account ID is checked before it is put into the host of the URL
+    /** @param url_template the URL with \c "{{account_id}}" in its host (ex: @ref DefaultUrl)
+        @param account_id the account ID
+        @param suffix a suffix of the account ID in the host (ex: \c ".app")
+
+        @throw NETSUITE-ACCOUNT-ID-ERROR the account ID is invalid; see @ref checkAccountId()
+
+        @since %NetSuiteRestClient 1.1
+    */
+    static string getAccountTemplateUrl(string url_template, auto account_id, string suffix = "") {
+        return replace(url_template, "{{account_id}}", NetSuiteRestClientBase::checkAccountId(account_id) + suffix);
+    }
 }
 
 #! this class provides the REST client API for communication with NetSuite servers
@@ -210,7 +256,7 @@ NetSuiteRestClient rest(opts);
     private static hash<auto> getClientOptions(hash<auto> opts) {
         hash<auto> rv = NetSuiteRestClientBase::getOptions(opts);
         if (opts.account_id.val()) {
-            rv.url = replace(DefaultUrl, "{{account_id}}", opts.account_id.toString());
+            rv.url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultUrl, opts.account_id);
         }
         return rv;
     }
@@ -219,7 +265,7 @@ NetSuiteRestClient rest(opts);
     /** @since %NetSuiteRestClient 1.1
     */
     private string getAccountUrl(string account_id) {
-        return replace(DefaultUrl, "{{account_id}}", account_id);
+        return NetSuiteRestClientBase::getAccountTemplateUrl(DefaultUrl, account_id);
     }
 
     #! Checks if a login is necessary; if so, then the login is performed
@@ -235,6 +281,8 @@ NetSuiteRestClient rest(opts);
     private setOAuth2LoginInfo(hash<auto> h) {
         RestClient::setOAuth2LoginInfo(h);
         if (h.company != account_id) {
+            # the account ID, which the login response gives, is checked before it is put into any host (qore#9124)
+            NetSuiteRestClientBase::checkAccountId(h.company);
             # the URL of the account that the login response gave is another origin than the URL of the client
             # unless it is on its origin: the TLS settings of the client that apply only to its origin are not used
             # for it; the account is set only when the client is pointed at it, so that a refusal is repeated at the
@@ -272,6 +320,8 @@ NetSuiteRestClient rest(opts);
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
         *hash<auto> new_opts = RestClient::getUpdateOptionsAfterLogin(h);
         if (h.company) {
+            # the account ID, which the login response gives, is checked before it is put into any host (qore#9124)
+            NetSuiteRestClientBase::checkAccountId(h.company);
             # the account, which the login response gives, is not given as an option of the client if the client
             # does not use its TLS settings for its URL: a client made from the options would take its URL for the
             # origin of its settings (qore#9124)
@@ -284,15 +334,17 @@ NetSuiteRestClient rest(opts);
                     new_opts.account_id = account_id;
                 }
             }
-            string new_oauth2_auth_url = replace(DefaultAuthUrl, "{{account_id}}", account_id + ".app");
+            string new_oauth2_auth_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultAuthUrl, account_id,
+                ".app");
             if (oauth2_auth_url != new_oauth2_auth_url) {
                 new_opts.oauth2_auth_url = oauth2_auth_url = new_oauth2_auth_url;
             }
-            string new_oauth2_token_url = replace(DefaultTokenUrl, "{{account_id}}", account_id);
+            string new_oauth2_token_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultTokenUrl, account_id);
             if (oauth2_token_url != new_oauth2_token_url) {
                 new_opts.oauth2_token_url = oauth2_token_url = new_oauth2_token_url;
             }
-            string new_oauth2_logout_url = replace(DefaultLogoutUrl, "{{account_id}}", account_id);
+            string new_oauth2_logout_url = NetSuiteRestClientBase::getAccountTemplateUrl(DefaultLogoutUrl,
+                account_id);
             if (oauth2_logout_url != new_oauth2_logout_url) {
                 new_opts.oauth2_token_url = oauth2_token_url = new_oauth2_token_url;
             }
@@ -429,8 +481,10 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
     */
     string getAuthUrl(*bool allow_relative) {
         if (opts.oauth2_auth_url == "auto") {
-            return replace(NetSuiteRestClientBase::DefaultAuthUrl, "{{account_id}}",
-                (opts.account_id ? opts.account_id + ".app" : "system"));
+            return opts.account_id
+                ? NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultAuthUrl,
+                    opts.account_id, ".app")
+                : replace(NetSuiteRestClientBase::DefaultAuthUrl, "{{account_id}}", "system");
         }
         return RestConnection::getAuthUrl(allow_relative);
     }
@@ -441,7 +495,8 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
     */
     string getTokenUrl(*bool allow_relative) {
         if (opts.oauth2_token_url == "auto" && opts.account_id) {
-            return replace(NetSuiteRestClientBase::DefaultTokenUrl, "{{account_id}}", opts.account_id);
+            return NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultTokenUrl,
+                opts.account_id);
         }
         return RestConnection::getTokenUrl(allow_relative);
     }
@@ -483,7 +538,7 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
     private string getUrlOption(string opt, *bool allow_relative) {
         string url = RestConnection::getUrlOption(opt, allow_relative);
         if (exists (*string account_id = real_opts.account_id)) {
-            url = replace(url, "{{account_id}}", account_id);
+            url = NetSuiteRestClientBase::getAccountTemplateUrl(url, account_id);
         }
         return url;
     }
@@ -517,7 +572,8 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
     */
     private setRealUrl(*string url) {
         if (exists url && exists opts.account_id) {
-            real_url = replace(NetSuiteRestClientBase::DefaultUrl, "{{account_id}}", opts.account_id);
+            real_url = NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultUrl,
+                opts.account_id);
         } else {
             RestConnection::setRealUrl(url);
         }

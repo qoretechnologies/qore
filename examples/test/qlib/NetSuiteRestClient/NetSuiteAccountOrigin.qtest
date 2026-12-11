@@ -20,6 +20,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
+%requires FsUtil
 %requires QUnit
 %requires HttpServer
 %requires Mime
@@ -32,6 +33,10 @@
 class LoginHandler inherits AbstractHttpRequestHandler {
     public {
         Counter tokens();
+        #! the requests that are not token requests
+        Counter other();
+        #! the account of the token responses
+        auto company = "acct";
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -42,9 +47,10 @@ class LoginHandler inherits AbstractHttpRequestHandler {
                 "access_token": "tok",
                 "token_type": "Bearer",
                 "expires_in": 3600,
-                "company": "acct",
+                "company": company,
             }), {"Content-Type": MimeTypeJson});
         }
+        other.inc();
         return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
     }
 }
@@ -88,6 +94,9 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
         *TlsClientOptionsServer acct;
         LoginHandler login_handler();
         AccountHandler acct_handler();
+        #! a CA file with the CAs of both servers
+        *TmpDir tmp;
+        string both_ca_file;
     }
 
     constructor() : QUnit::Test("NetSuite account origin", "1.0") {
@@ -99,6 +108,7 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
         addTestCase("the account is not given as an option to update", \updateOptionsTest());
         addTestCase("a token endpoint of the login server given as a URL keeps its settings", \absTokenUrlTest());
         addTestCase("a client certificate is not presented to an account of another origin", \clientCertTest());
+        addTestCase("an invalid account ID is refused before any request", \invalidAccountTest());
         set_return_value(main());
     }
 
@@ -109,12 +119,19 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
         if (!TlsClientOptionsServer::unavailable()) {
             login = new TlsClientOptionsServer(login_handler, MimeTypeJson);
             acct = new TlsClientOptionsServer(acct_handler, MimeTypeJson);
+            tmp = new TmpDir("ns-account-origin-");
+            both_ca_file = tmp.path + "/cas.pem";
+            File f();
+            f.open2(both_ca_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(login.pki.ca_pem + acct.pki.ca_pem);
+            f.close();
         }
     }
 
     globalTearDown() {
         delete login;
         delete acct;
+        delete tmp;
     }
 
     private checkPki() {
@@ -298,5 +315,84 @@ class NetSuiteAccountOriginTest inherits QUnit::Test {
             assertEq(True, rc.get("v1/vendor").body.ok, v.what);
             assertEq("acct", updated.account_id, v.what + ": same origin");
         }
+    }
+
+    #! an account ID that is not a NetSuite account ID, from the login response or from the options, is refused before
+    #! it is put into a host and before any request is made with it
+    invalidAccountTest() {
+        checkPki();
+        on_exit login_handler.company = "acct";
+        list<auto> bad = ("evil.example/x?", "evil.example", "acct\n", "a@b", "", {"a": 1});
+        foreach auto company in (bad) {
+            string what = sprintf("company %y", company);
+            login_handler.company = company;
+            # a client whose accounts are on the account server of the test, which it trusts: a request with the
+            # account would reach it
+            foreach hash<auto> extra in ({}, {"update_options": sub (hash<auto> h) {}}) {
+                TestNetSuiteRestClient rc = makeClient({}, acct.url, extra + {"ssl_ca_file": both_ca_file});
+                int tokens = login_handler.tokens.getCount();
+                int other = login_handler.other.getCount();
+                int hits = acct_handler.hits.getCount();
+                string w = what + (extra ? " (options updated)" : "");
+                if (company === "") {
+                    # an empty account is no account: the client stays on the login server
+                    assertEq(True, rc.get("v1/vendor").body.ok, w);
+                    assertEq(hits, acct_handler.hits.getCount(), w + ": the account server was not reached");
+                    continue;
+                }
+                assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () { rc.get("v1/vendor"); }, NOTHING, w);
+                assertEq(tokens + 1, login_handler.tokens.getCount(), w + ": the token request");
+                assertEq(other, login_handler.other.getCount(), w + ": no other request to the login server");
+                assertEq(hits, acct_handler.hits.getCount(), w + ": the account server was not reached");
+                assertNRegex("evil", rc.getURL(), w + ": the URL of the client");
+            }
+            # a client with the default account URLs
+            if (company !== "") {
+                NetSuiteRestClient rc({
+                    "url": login.url,
+                    "oauth2_token_url": "/token",
+                    "oauth2_client_id": "client",
+                    "oauth2_client_secret": "secret",
+                    "oauth2_grant_type": "client_credentials",
+                    "ssl_ca_file": login.pki.ca_file,
+                    "update_options": sub (hash<auto> h) {},
+                }, True);
+                int other = login_handler.other.getCount();
+                assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () { rc.get("v1/vendor"); }, NOTHING,
+                    what + ": default URLs");
+                assertEq(other, login_handler.other.getCount(), what + ": default URLs: no other request");
+                assertNRegex("evil", rc.getURL(), what + ": default URLs: the URL of the client");
+            }
+        }
+        # the account_id option
+        foreach auto account_id in ("evil.example/x?", "acct\n", "a b") {
+            string what = sprintf("account_id %y", account_id);
+            assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+                NetSuiteRestClient rc({
+                    "account_id": account_id,
+                    "token": "tok",
+                }, True);
+            }, NOTHING, what + ": client");
+            assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+                NetSuiteRestConnection conn({
+                    "name": "ns",
+                    "desc": "ns",
+                    "url": NetSuiteRestConnection::DefaultUrl,
+                    "opts": {
+                        "account_id": account_id,
+                        "oauth2_client_id": "client",
+                        "oauth2_client_secret": "secret",
+                    },
+                });
+            }, NOTHING, what + ": connection");
+        }
+        # valid account IDs
+        foreach string account_id in ("1234567", "1234567_SB1", "tstdrv-1") {
+            assertEq(account_id, NetSuiteRestClientBase::checkAccountId(account_id), account_id);
+            NetSuiteRestClient rc({"account_id": account_id, "token": "tok"}, True);
+            assertEq(replace(NetSuiteRestClientBase::DefaultUrl, "{{account_id}}", account_id), rc.getURL(),
+                account_id);
+        }
+        assertEq("1234567", NetSuiteRestClientBase::checkAccountId(1234567), "an integer");
     }
 }
