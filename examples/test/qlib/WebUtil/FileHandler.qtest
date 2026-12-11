@@ -102,7 +102,7 @@ public class FileHandlerTest inherits QUnit::Test {
         f.write(content);
     }
 
-    private hash<auto> setupServer(*hash<auto> handler_opts) {
+    private hash<auto> setupServer(*hash<auto> handler_opts, string url_root = "/") {
         Logger logger("test", LoggerLevel::getLevelInfo());
         if (m_options.verbose > 2) {
             logger.addAppender(new StdoutAppender());
@@ -112,7 +112,7 @@ public class FileHandlerTest inherits QUnit::Test {
             "debug": True,
         };
         HttpServer srv(http_opts);
-        FileHandler fh(tmpdir, "/", handler_opts);
+        FileHandler fh(tmpdir, url_root, handler_opts);
         srv.setHandler("fh", "/", MimeTypeHtml, fh);
         srv.setDefaultHandler("fh", fh);
         int p = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
@@ -531,11 +531,14 @@ public class FileHandlerTest inherits QUnit::Test {
 
     encodedQuestionMarkTest() {
         # the name of the resource is decoded from the raw request target: "%3F" is a "?" of the name, and "%253F" a
-        # "%3F" (qore#9161)
-        assertEq("/q?x.txt", FileHandler::getResourceName("/q%3Fx.txt?a=1", "/q%3fx.txt?a=1"));
-        assertEq("/q%3Fx.txt", FileHandler::getResourceName("/q%3Fx.txt?a=1", "/q%253Fx.txt?a=1"));
-        assertEq("/q.txt", FileHandler::getResourceName("/q.txt?a=%3F", "/q.txt?a=%3F"));
-        assertEq("/q%3Fx.txt", FileHandler::getResourceName("/q%3Fx.txt"));
+        # "%3F" (qore#9161); the name is in the form of hdr.path, without the leading "/" of the target
+        assertEq("q?x.txt", FileHandler::getResourceName("q%3Fx.txt?a=1", "/q%3fx.txt?a=1"));
+        assertEq("q%3Fx.txt", FileHandler::getResourceName("q%3Fx.txt?a=1", "/q%253Fx.txt?a=1"));
+        assertEq("q.txt", FileHandler::getResourceName("q.txt?a=%3F", "/q.txt?a=%3F"));
+        assertEq("q%3Fx.txt", FileHandler::getResourceName("q%3Fx.txt"));
+        assertEq("site/q?x.txt", FileHandler::getResourceName("site/q%3Fx.txt", "/site/q%3Fx.txt"));
+        assertEq("/q?x.txt", FileHandler::getResourceName("/q%3Fx.txt", "//q%3Fx.txt"));
+        assertEq("http://x/q?x.txt", FileHandler::getResourceName("http://x/q%3Fx.txt", "http://x/q%3Fx.txt"));
         if (Platform.Windows) {
             testSkip("a file name cannot have a \"?\" on Windows");
         }
@@ -551,6 +554,33 @@ public class FileHandlerTest inherits QUnit::Test {
         assertEq({"status": 200, "body": "question mark"}, rawGet(ctx.port, "/q%3fx.txt?a=1"));
         assertEq({"status": 200, "body": "encoded question mark"}, rawGet(ctx.port, "/q%253Fx.txt"));
         assertEq({"status": 200, "body": "q"}, rawGet(ctx.port, "/q?x.txt"));
+
+        # a URL root other than "/" is found in the name decoded from the raw target as in hdr.path: "/site/q%3Fx.txt"
+        # names root/q?x.txt, not root/site/q?x.txt
+        mkdir(tmpdir + DirSep + "site");
+        writeFile(tmpdir + DirSep + "site" + DirSep + "q?x.txt", "site question mark");
+        writeFile(tmpdir + DirSep + "q.txt", "plain");
+        hash<auto> site = setupServer({
+            "serve_precompressed": False,
+            "max_compress_size": 0,
+        }, "site");
+        on_exit delete site.server;
+        assertEq({"status": 200, "body": "plain"}, rawGet(site.port, "/site/q.txt"));
+        assertEq({"status": 200, "body": "question mark"}, rawGet(site.port, "/site/q%3Fx.txt"));
+        assertEq({"status": 200, "body": "question mark"}, rawGet(site.port, "/site/q%3fx.txt?a=1"));
+        assertEq({"status": 200, "body": "question mark"}, rawGet(site.port, "/site%2fq%3fx.txt"));
+        assertEq({"status": 200, "body": "encoded question mark"}, rawGet(site.port, "/site/q%253Fx.txt"));
+        # the traversal checks apply to the name however it is made: a file next to the root is never served
+        string outside = sprintf("fhout_%d", getpid());
+        string outside_path = tmp_location() + DirSep + outside + "?x.txt";
+        writeFile(outside_path, "OUTSIDE");
+        on_exit unlink(outside_path);
+        foreach string target in ("/site/..%2f" + outside + "%3Fx.txt", "/site/%2e%2e/" + outside + "%3Fx.txt",
+                "/site/../" + outside + "%3Fx.txt", "/site/%2E%2E%2F" + outside + "%3fx.txt") {
+            hash<auto> rv = rawGet(site.port, target);
+            assertNeq(200, rv.status, target);
+            assertEq(-1, rv.body.find("OUTSIDE"), target);
+        }
     }
 
     # ---- Phase 5: Stat Cache Tests ----

@@ -1630,6 +1630,14 @@ bool SandboxManager::getFilesystemDefaultPolicy() {
     A host that attaches a sandbox only for its resource limits, interrupts or I/O policy, and trusts the code to use
     uncontrolled APIs, allows them.
 
+    A sandbox that allows uncontrolled APIs and whose filesystem or network policy restricts the code (see
+    filesystemRestricts() and networkRestricts(); a new sandbox restricts both until its default policies allow
+    access) still refuses the uncontrolled APIs whose modules do not enforce that restriction class themselves, as
+    their runtimes would not apply the policy: a call raises \c INVALID-FUNCTION-ACCESS, and their module commands are
+    refused (see @ref uncontrolled-api-restriction-classes).  A host that trusts the code with the uncontrolled runtimes
+    therefore also allows the file system and the network (as in the example below), or runs the infrastructure that
+    uses them in a system-policy call.
+
     @warning allowing uncontrolled APIs trusts the code with the whole process: the runtimes that they give access to
     (Java, Python, JavaScript) reach files, processes, the network and the data of every %Program in the process
     without any sandbox seeing it; never allow them for code that is not trusted, such as the code of a tenant (see
@@ -1669,7 +1677,11 @@ nothing SandboxManager::setUncontrolledApiPolicy(bool allow) [flags=NAMED_ARGS] 
     value (user, password, database, host, port) or an option that chooses the target.  A sandbox that denies it (the
     default) refuses such a connection when it is opened, also when trusted code opens it later
     (\c DATASOURCE-ACCESS-DENIED), and refuses the setters of such code at once.  A sandbox that allows uncontrolled
-    APIs (setUncontrolledApiPolicy()) allows raw datasources effectively, as uncontrolled APIs reach any database.
+    APIs (setUncontrolledApiPolicy()) and restricts neither the file system nor the network allows raw datasources
+    effectively, as uncontrolled APIs reach any database; one that restricts either refuses the code the uncontrolled
+    APIs that do not enforce that restriction (see @ref uncontrolled-api-restriction-classes), so its setting applies,
+    as it does for code that its own parse options (or those of the code that it acts for) restrict from files, the
+    network or external processes.
     When more than one sandbox governs the code, raw datasources are allowed only if every one of them allows them.
     See @ref sandbox_raw_datasources.
 
@@ -1701,8 +1713,10 @@ nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
 }
 
 //! Returns whether code that the sandbox governs may choose the connection target of a datasource
-/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy()) or the sandbox allows
-    uncontrolled APIs; for a composition, @ref Qore::True "True" only if every member does
+/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy(); for a composition, the
+    setting of every member), or if the sandbox allows uncontrolled APIs and restricts neither the file system nor the
+    network (for a composition, every member allows them and none restricts either); see
+    @ref uncontrolled-api-restriction-classes
 
     @since %Qore 3.0
 */
@@ -4662,7 +4676,10 @@ static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY]
     - the code is not restricted (@ref isRestricted()) and is not a tenant: no sandbox that has an
       @ref sandbox_isolation_domains "isolation domain", or more than one, governs it
     - the method's own caller is the code of a library module (a module that restricted code loaded itself is not
-      library code): the module acts for its caller
+      library code): the module acts for its caller; not when library code calls the method through a call reference
+      that code other than library code created (a callback that its caller gave it, also one that builtin code made
+      for its caller, such as \c getCallReference()), and not when the method's call starts the stack of its thread
+      (the code that call_async(), a thread pool or the async I/O controller runs), which has no caller
 
     An owner that calls the method through a class that it declared itself (a subclass of the library class) is
     refused, as code that a class of restricted code or of a tenant runs: the owner calls it through the library class.
@@ -4672,14 +4689,15 @@ static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY]
     library code, as the caller, and it allows everything.
 
     The method's own caller is decided from the call stack, never from file names: it is the code that called the
-    method that called this method, on the thread's call stack (a call through call_object_method() or a call
-    reference or closure of the borrower is the borrower's code, so it is refused).
+    method that called this method, on the thread's call stack (a call through call_object_method(), call_function()
+    or with_call_context(), or of a call reference or closure of the borrower, is the borrower's code, so it is
+    refused, also when library code makes the call of the borrower's reference).
 
     @note The check cannot see that library code forwards a call that a borrower chose, with arguments that a borrower
-    chose, to the method: library code must not call a callable that its caller supplied, with arguments that its caller
-    supplied, in a way that reaches a protected value, and must not give a closure or call reference of its own that
-    reaches the method to its caller, as the closure is library code when the borrower calls it (see
-    design/module-sandboxing-audit-guide.md).
+    chose, through code of its own to the method (call_object_method() with a method name that the borrower gave, for
+    example): library code must not do that in a way that reaches a protected value, and must not give a closure or
+    call reference of its own that reaches the method to its caller, as the closure is library code when the borrower
+    calls it (see design/module-sandboxing-audit-guide.md).
 
     @param owner the program id of the code that owns the object (see getCallerProgramId()), or @ref nothing if it has
     none, in which case only the second and third conditions allow
@@ -4835,7 +4853,11 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 
 //! Returns @ref Qore::True "True" if the current thread's code may choose the connection target of a datasource
 /** Resolves the sandboxes that govern the code as isUncontrolledApiAllowed() does; raw datasources are allowed if no
-    sandbox governs the code or every governing sandbox allows them (setRawDatasourcePolicy()), and the code is not
+    sandbox governs the code, every governing sandbox allows them (setRawDatasourcePolicy()), or the code may use
+    uncontrolled APIs (isUncontrolledApiAllowed()), no governing sandbox restricts the file system or the network, and
+    neither its parse options nor those of the code that it acts for restrict files, the network or external processes
+    (see @ref uncontrolled-api-restriction-classes); the confinements of SandboxManager::callWithFilesystemRoot() do
+    not count as such a restriction, as the code inside them may still use uncontrolled APIs; and the code is not
     restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" (see isCallerRestricted()).  Library code uses it for an
     early, clear error before it creates a datasource from a target that its caller gave; the check when the
     datasource connects is the boundary.

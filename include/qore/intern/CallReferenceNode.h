@@ -123,14 +123,25 @@ public:
     /** a call through the reference runs with the permissions of the context that created it: the functional domains
         declared on a user function or method in Qore source are checked against these options
     */
-    DLLLOCAL const QoreParseOptions* getCreatorParseOptions() const {
-        return has_creator_po ? &creator_po : nullptr;
+    DLLLOCAL const QoreCallRefCreatorOptions* getCreatorParseOptions() const {
+        return has_creator_po ? &creator : nullptr;
     }
 
     //! returns the effective parse options of the code that created the reference if it is the code of a Program that
     //! is not a module's, or nullptr (qore#7056)
+    /** Such code has no relief of the domains that a module declares (see QoreCallRefCreatorOptions)
+    */
     DLLLOCAL const QoreParseOptions* getNonModuleCreatorParseOptions() const {
-        return has_creator_po && creator_non_module ? &creator_po : nullptr;
+        assert(!has_creator_po || !creator_non_module || creator.po == creator.class_po);
+        return has_creator_po && creator_non_module ? &creator.po : nullptr;
+    }
+
+    //! returns true if the code that created the reference is the code of a library module (qore#9172)
+    /** A method that library code calls through a reference that other code created is not called by library code
+        (see qore_caller_of_builtin_caller_is_library_code())
+    */
+    DLLLOCAL bool creatorIsLibraryCode() const {
+        return creator_library;
     }
 
     //! returns the Program whose code a call of the reference runs, or nullptr for builtin code (qore#6520)
@@ -171,11 +182,13 @@ protected:
     DLLLOCAL void captureCreatorParseOptions();
 
 private:
-    QoreParseOptions creator_po;
+    QoreCallRefCreatorOptions creator;
     bool has_creator_po = false;
     //! true if the code that created the reference is the code of a Program that is not a module's, whose options
-    //! are \c creator_po (see qore_callable_origin_restrictions_po(), qore#7056)
+    //! are \c creator (see qore_callable_origin_restrictions_po(), qore#7056)
     bool creator_non_module = false;
+    //! true if the code that created the reference is the code of a library module (see creatorIsLibraryCode())
+    bool creator_library = false;
     //! true if the reference was created on a thread whose chain origin was not clean (qore#8257); see
     //! qore_capture_call_reference_origin()
     bool attest_unclean_origin = false;

@@ -385,13 +385,13 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
                 sprintf("method %y", v));
         }
         # a header name with a character that is not ASCII is refused: a name is an ASCII HTTP token (RFC 9110
-        # section 5.6.2), as over HTTP/2 and HTTP/3, where a peer could fold such a character to another field
-        # (qore#9020)
+        # section 5.6.2), as over HTTP/2 and HTTP/3, where a peer could fold such a character to another field; the
+        # client refuses it with its own error (qore#9020)
         try {
             h.get("/", {"X-\u00e9": "v"});
             assertTrue(False, "name with a non-ASCII character: no exception");
         } catch (hash<ExceptionInfo> ex) {
-            assertEq("HTTP-HEADER-ERROR", ex.err, "name with a non-ASCII character");
+            assertEq("HTTP-CLIENT-HEADER-ERROR", ex.err, "name with a non-ASCII character");
             assertRegex("not an HTTP token \\(4 bytes, first byte that is not allowed at offset 2\\)", ex.desc,
                 "name with a non-ASCII character");
         }

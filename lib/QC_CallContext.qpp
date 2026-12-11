@@ -107,7 +107,9 @@ QoreValue qore_call_context_private::run(const ResolvedCallReferenceNode* code, 
         return QoreValue();
     }
 
-    ProgramCallContextHelper pch(code->getProgram());
+    // the code is called with the call Program context of the code that runs it, as a direct call of the code is, so
+    // the frame of a method called through a reference records the Program of that code as its call site, not the
+    // Program of the method's object (qore#9172)
     return code->invoke(args, xsink);
 }
 

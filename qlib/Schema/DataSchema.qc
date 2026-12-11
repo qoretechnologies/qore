@@ -126,9 +126,9 @@ public class DataSchema inherits AbstractVersionedSchema {
         return SqlUtil::sqlutil_description_sql_text(rest, True);
     }
 
-    #! Refuses a schema at the untrusted access level that gives SQL text, before it does anything (qore#6578)
+    #! Refuses a schema at the untrusted access level (or from a parse-option-restricted caller) that gives SQL text, before it does anything (qore#6578, qore#9216)
     private checkAccess() {
-        if (access_level == AL_UNTRUSTED) {
+        if (SchemaAccessCheck::effectiveAccessLevel(access_level) == AL_UNTRUSTED) {
             SchemaAccessCheck::checkUntrustedDescription(schema_data);
         }
     }

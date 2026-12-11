@@ -26,6 +26,14 @@ hashdecl DebugBuiltinInfo {
     bool method = False;
 }
 
+#! A registration of a builtin in DEBUG-only code, for DebugBuiltinSources
+hashdecl DebugRegistrationInfo {
+    #! the C++ function that it is in, if any
+    *string fn;
+    #! the builtin
+    hash<DebugBuiltinInfo> reg;
+}
+
 #! A C++ or qpp source file for DebugBuiltinSources
 hashdecl SourceFileInfo {
     #! the text, with every character that is not ASCII replaced, so that offsets are characters
@@ -60,6 +68,11 @@ hashdecl DebugBuiltinCallInfo {
     qpp declaration) under \c "#ifdef DEBUG" (or \c "#if" with \c defined(DEBUG)), or in a C++ function that is
     called only there, such as \c init_debug_functions(); a name that is also registered outside such code is not
     debug-only.
+
+    Only the registrations that a build installs count: a registration in a C++ unit test of the library (a function
+    with a \c UnitTestCounters parameter, the harness of \c run_debug_unit_tests()) or in a function that is called
+    only from unit tests adds a builtin to a namespace or class of the test's own, which no build has, so it is
+    ignored: it neither makes its name debug-only nor makes a debug-only name one of every build (qore#7832).
 */
 class DebugBuiltinSources {
     public {
@@ -77,6 +90,9 @@ class DebugBuiltinSources {
         const FunctionStart = "(?m)^(?!(?:return|else|if|while|for|switch|case|do|namespace|class|struct|typedef|"
             "template|static_assert)\\b)[A-Za-z_][\\w:\\t \\*&<>,]*?\\b(\\w+)[ \\t]*\\((?![^\\n]*;[ \\t]*$)";
 
+        #! the parameter of the harness of the library's C++ unit tests: a function with one is a unit test
+        const UnitTestParameter = "\\bUnitTestCounters\\s*&";
+
         #! the start of a qpp declaration (a function or a method); group 1 is its name
         const QppDeclaration = "(?m)^[A-Za-z_][\\w:\\*<>, ]*?[ \\t]\\*?(?:\\w+::)?(\\w+)[ \\t]*\\([^;\\n]*$";
     }
@@ -87,10 +103,10 @@ class DebugBuiltinSources {
         hash<string, hash<SourceFileInfo>> files = {};
         #! function -> registrations in code that is not DEBUG-only
         hash<string, list<hash<DebugBuiltinInfo>>> fn_regs = {};
-        #! the names registered in DEBUG-only code
-        hash<string, hash<DebugBuiltinInfo>> debug_names = {};
-        #! the names registered in other code: function -> name -> True
-        hash<string, hash<string, bool>> other_names = {};
+        #! the registrations in DEBUG-only code, in the order of the sources
+        list<hash<DebugRegistrationInfo>> debug_regs = ();
+        #! the library's C++ unit tests: the functions with a UnitTestCounters parameter
+        hash<string, bool> unit_tests = {};
     }
 
     constructor(string root) {
@@ -112,9 +128,29 @@ class DebugBuiltinSources {
         foreach string file in (paths) {
             readFile(file);
         }
+        # the functions with registrations that are unit tests or are called only from unit tests (or from other such
+        # functions): the namespaces and classes that they register builtins in are the tests' own
+        hash<string, bool> reg_fns = map {$1: True}, keys fn_regs;
+        map reg_fns{$1.fn} = True, debug_regs, $1.fn;
+        hash<string, list<list>> calls = findCalls(keys reg_fns);
+        hash<string, bool> test_fns = unit_tests;
+        while (True) {
+            bool changed = False;
+            foreach string fn in (keys reg_fns) {
+                if (test_fns{fn} || !calls{fn}) {
+                    continue;
+                }
+                if (!(select calls{fn}, !($1[1] && $1[1] != fn && test_fns{$1[1]}))) {
+                    test_fns{fn} = True;
+                    changed = True;
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
         # the functions that are called only in DEBUG-only code (or in other such functions)
         hash<string, bool> debug_fns = {};
-        hash<string, list<list>> calls = findCalls(keys fn_regs);
         while (True) {
             bool changed = False;
             foreach string fn in (keys fn_regs) {
@@ -131,9 +167,17 @@ class DebugBuiltinSources {
                 break;
             }
         }
-        hash<string, hash<DebugBuiltinInfo>> rv = debug_names;
+        hash<string, hash<DebugBuiltinInfo>> rv = {};
+        foreach hash<DebugRegistrationInfo> r in (debug_regs) {
+            if (!r.fn || !test_fns{r.fn}) {
+                rv{r.reg.name} = r.reg;
+            }
+        }
         hash<string, bool> other = {};
         foreach hash<auto> i in (fn_regs.pairIterator()) {
+            if (test_fns{i.key}) {
+                continue;
+            }
             foreach hash<DebugBuiltinInfo> reg in (i.value) {
                 if (debug_fns{i.key}) {
                     if (!rv{reg.name}) {
@@ -142,11 +186,6 @@ class DebugBuiltinSources {
                 } else {
                     other{reg.name} = True;
                 }
-            }
-        }
-        foreach string fn in (keys other_names) {
-            if (!debug_fns{fn}) {
-                map other{$1} = True, keys other_names{fn};
             }
         }
         # a name that is also registered in code that is not DEBUG-only is not debug-only
@@ -229,7 +268,14 @@ class DebugBuiltinSources {
             }
         }
         # the starts of the C++ functions: [offset, name]
-        list<list> fns = map ($1.offset, $1.groups[0]), regex_extract_detailed(text, FunctionStart, RE_Global) ?? ();
+        list<list> fns = ();
+        foreach hash<RegexMatchInfo> m in (regex_extract_detailed(text, FunctionStart, RE_Global) ?? ()) {
+            fns += ((m.offset, m.groups[0]),);
+            # a unit test: the harness's parameter is in its parameters, before its body (or the end of a declaration)
+            if (regex(text.substr(m.offset + m.length, 4096), "^[^{;]*" + UnitTestParameter)) {
+                unit_tests{m.groups[0]} = True;
+            }
+        }
         files{file} = <SourceFileInfo>{"text": text, "line_starts": starts, "regions": regions, "fns": fns};
 
         foreach hash<RegexMatchInfo> m in (regex_extract_detailed(text, Registration, RE_Global) ?? ()) {
@@ -237,11 +283,11 @@ class DebugBuiltinSources {
             hash<DebugBuiltinInfo> reg = <DebugBuiltinInfo>{"name": name,
                 "location": sprintf("%s:%d", file, DebugBuiltinSources::lineOf(starts, m.offset)),
                 "method": (text.substr(m.offset, 64) =~ /^add\w*Method/)};
+            *string fn = DebugBuiltinSources::functionAt(fns, m.offset);
             if (DebugBuiltinSources::inRegions(regions, m.offset)) {
-                debug_names{name} = reg;
-            } else if (*string fn = DebugBuiltinSources::functionAt(fns, m.offset)) {
+                debug_regs += <DebugRegistrationInfo>{"fn": fn, "reg": reg};
+            } else if (fn) {
                 fn_regs{fn} += (reg,);
-                other_names{fn}{name} = True;
             }
         }
         if (file =~ /\.qpp$/) {
@@ -256,8 +302,8 @@ class DebugBuiltinSources {
                 }
                 string prev = text.substr(starts[line - 2], starts[line - 1] - starts[line - 2]);
                 if (prev =~ /^\s*(\*\/|\/\/!)/) {
-                    debug_names{m.groups[0]} = <DebugBuiltinInfo>{"name": m.groups[0],
-                        "location": sprintf("%s:%d", file, line)};
+                    debug_regs += <DebugRegistrationInfo>{"reg": <DebugBuiltinInfo>{"name": m.groups[0],
+                        "location": sprintf("%s:%d", file, line)}};
                 }
             }
         }
@@ -1775,6 +1821,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "#ifdef DEBUG\n"
             "    ns.addBuiltinVariant(\"sample_ifdef\", f, QCF_NO_FLAGS);\n"
             "    hidden(ns);\n"
+            "    shared(ns);\n"
             "#else\n"
             "    ns.addBuiltinVariant(\"sample_release\", f, QCF_NO_FLAGS);\n"
             "#endif\n"
@@ -1788,6 +1835,30 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "    ns.addBuiltinVariant(\"sample_both\", f, QCF_NO_FLAGS);\n"
             "#endif\n"
             "    ns.addBuiltinVariant(\"sample_both\", g, QCF_NO_FLAGS);\n"
+            "}\n"
+            # the builtins of the library's C++ unit tests are in namespaces and classes of their own, which no build
+            # has: their registrations are ignored (qore#7832)
+            "#ifdef DEBUG\n"
+            "static void ut_sample(UnitTestCounters& c,\n"
+            "        bool b) {\n"
+            "    std::unique_ptr<QoreNamespace> ns(new QoreNamespace(\"UtNs\"));\n"
+            "    ns->addBuiltinVariant(\"sample_unit_test\", f, QCF_NO_FLAGS);\n"
+            "    QoreClass* qc = new QoreClass(\"UtClass\");\n"
+            "    qc->addMethod(\"sample_unit_test_m\", f, Public, QCF_NO_FLAGS);\n"
+            "    fixture(*ns);\n"
+            "    shared(*ns);\n"
+            "}\n"
+            "#endif\n"
+            # a function that only unit tests call is theirs; one that a build installs with is not
+            "static void fixture(QoreNamespace& ns) {\n"
+            "    ns.addBuiltinVariant(\"sample_fixture\", f, QCF_NO_FLAGS);\n"
+            "    ns.addBuiltinVariant(\"sample_ifdef\", g, QCF_NO_FLAGS);\n"
+            "}\n"
+            "static void shared(QoreNamespace& ns) {\n"
+            "    ns.addBuiltinVariant(\"sample_shared\", f, QCF_NO_FLAGS);\n"
+            "}\n"
+            "static void ut_other(UnitTestCounters& c) {\n"
+            "    ns.addBuiltinVariant(\"sample_hidden\", f, QCF_NO_FLAGS);\n"
             "}\n");
         f.close();
         f.open2(r + "/lib/header.h", O_CREAT | O_WRONLY | O_TRUNC);
@@ -1806,8 +1877,11 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "}\n");
         f.close();
         hash<string, hash<DebugBuiltinInfo>> names = new DebugBuiltinSources(r).get();
-        assertEq(("sample_hidden", "sample_if_defined", "sample_ifdef", "sample_qpp"), sort(keys names));
+        assertEq(("sample_hidden", "sample_if_defined", "sample_ifdef", "sample_qpp", "sample_shared"),
+            sort(keys names));
         assertEq("lib/debug.cpp:2", names.sample_hidden.location, "registered in a function called only under DEBUG");
+        assertEq("lib/debug.cpp:7", names.sample_ifdef.location, "a unit test's fixture registers no builtin");
+        assertEq("lib/debug.cpp:40", names.sample_shared.location, "a function that a build calls is not a test's");
         assertEq("modules/m/src/m.qpp:3", names.sample_qpp.location);
     }
 

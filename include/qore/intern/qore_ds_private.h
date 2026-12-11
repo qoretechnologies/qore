@@ -170,9 +170,13 @@ public:
 
     //! returns true if the code may choose the connection target of a datasource now (qore#8320)
     /** False if the code that the record acted for was restricted from the \c DATABASE domain; otherwise, with a
-        raw-policy manager, its current QoreSandboxManager::getRawDatasourcePolicy(), so that a host that changes the
-        policy later is honored in both directions; without one, the value captured when the record was made, which
-        is always true then
+        raw-policy manager, read now, so that a host that changes the policy later is honored in both directions: its
+        setting (QoreSandboxManager::getRawDatasourcePolicySetting()), or its effective policy
+        (QoreSandboxManager::getRawDatasourcePolicy()) if the code was restricted from no class of
+        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS (its parse options and those of the code that it acted for, in
+        the domains of the record: qore#7832); without one, the value captured when the record was made: true
+        if no sandbox policy governed the code, otherwise the decision of the walk then (the raw-policy lookup could
+        not allocate)
     */
     DLLLOCAL bool allowsRawDatasources() const;
 
@@ -228,8 +232,9 @@ private:
     const bool copier;
     //! the policy manager (referenced) of the code that set the option, or nullptr if no sandbox policy governed it
     QoreSandboxManager* const policy;
-    //! the manager (referenced) whose raw datasource policy applies (qore#8320): \c policy, or that of the chooser
-    //! source; nullptr if no sandbox policy governed the code
+    //! the manager (referenced) whose raw datasource policy applies (qore#8320): \c policy without the confinements
+    //! of the calls on the thread (qore#7832, qore_find_thread_sandbox_raw_policy_manager_ref()), or that of the
+    //! chooser source; nullptr if no sandbox policy governed the code or the lookup could not allocate
     QoreSandboxManager* const raw_policy;
 };
 

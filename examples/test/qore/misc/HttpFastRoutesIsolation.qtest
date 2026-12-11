@@ -28,6 +28,8 @@ class HttpFastRoutesIsolationTest inherits QUnit::Test {
             "lib/HttpFastRoutes.cpp",
             "include/qore/intern/HttpFastRequest.h",
             "lib/HttpFastRequest.cpp",
+            # the HTTP field name rule, shared with the other HTTP writers (qore#9138)
+            "include/qore/intern/QoreHttpFieldName.h",
         );
 
         #! the headers that these files may include besides the standard library
@@ -38,6 +40,8 @@ class HttpFastRoutesIsolationTest inherits QUnit::Test {
             "qore/intern/HttpFastRoutes.h",
             "qore/intern/HttpFastPublished.h",
             "qore/intern/HttpFastRequest.h",
+            # the HTTP field name rule: the standard library only (qore#9138)
+            "qore/intern/QoreHttpFieldName.h",
         );
 
         #! types and keywords of the Qore interpreter, of threads and of I/O that these files must not name
