@@ -1687,7 +1687,12 @@ protected:
     const QoreTypeInfo* initializer_type_info;
     std::shared_ptr<const QoreTypeInfo> initializer_filter;
     LexicalSemanticPolicy initializer_policy;
+    //! the class that declares the member: the first class where it is accessible (or the class it was copied to);
+    //! set for a normal member (QoreMemberInfo) only
+    const qore_class_private* decl_cls = nullptr;
     bool instance_initializer = false;
+    //! true if the initialization expression needs an object (see QoreParseObjectUseRecorder, qore#8987)
+    bool init_needs_object = false;
 
 public:
     //! the base declarations of the mortal derived types of the initializer expression, which the declaration names,
@@ -1697,7 +1702,9 @@ public:
 protected:
     DLLLOCAL QoreMemberInfoBase(const QoreMemberInfoBase& old, bool copy_initializer = true) : typeInfo(old.typeInfo),
             initializer_type_info(old.initializer_type_info), initializer_filter(old.initializer_filter),
-            initializer_policy(old.initializer_policy), instance_initializer(old.instance_initializer),
+            initializer_policy(old.initializer_policy), decl_cls(old.decl_cls),
+            instance_initializer(old.instance_initializer),
+            init_needs_object(copy_initializer && old.init_needs_object),
             init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
             exp(copy_initializer ? old.exp.refSelf() : QoreValue()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
@@ -1732,6 +1739,25 @@ public:
     // store parse location in case of errors
     const QoreProgramLocation* loc;
     QoreParseTypeInfo* parseTypeInfo;
+
+    //! returns the class that declares a normal member (QoreMemberInfo), or nullptr for another kind of member
+    DLLLOCAL const qore_class_private* getDeclaringClass() const {
+        return decl_cls;
+    }
+
+    //! returns true if the initialization expression needs an object: it refers to self, a member or a method of the
+    //! object, or starts a background expression in its context (see QoreParseObjectUseRecorder, qore#8987)
+    /** Only the initialization expression of a normal member can need an object; it is evaluated without one only
+        by QoreExternalMemberBase::getDefaultValue(), which refuses an expression that needs one
+    */
+    DLLLOCAL bool initNeedsObject() const {
+        return init_needs_object;
+    }
+
+    //! sets the flag that the initialization expression needs an object, for a member read from an AOT binary
+    DLLLOCAL void setInitNeedsObject() {
+        init_needs_object = true;
+    }
 
     //! returns true if the initialization expression is code to evaluate (a value that needs no evaluation is not)
     /** The code is that of the Program that declared the member; see QoreDeclaringProgramHelper
@@ -1934,8 +1960,8 @@ public:
     DLLLOCAL QoreMemberInfo(const QoreProgramLocation* loc, const QoreTypeInfo* n_typeInfo = nullptr,
             QoreParseTypeInfo* n_parseTypeInfo = nullptr, QoreValue e = QoreValue(), ClassAccess n_access = Public,
             const qore_class_private* qc = nullptr)
-            : QoreMemberInfoBaseAccess(loc, n_typeInfo, n_parseTypeInfo, e, n_access), decl_cls(qc),
-            is_local(true) {
+            : QoreMemberInfoBaseAccess(loc, n_typeInfo, n_parseTypeInfo, e, n_access), is_local(true) {
+        decl_cls = qc;
     }
 
     // copy to a new class - same member, new class
@@ -2126,9 +2152,6 @@ private:
     // the accessors of a member whose value is held in external storage owned by a module; shared with the copies of
     // the member in subclasses
     std::shared_ptr<const QoreMemberAccessors> accessors;
-    // the first class where this member is accessible: the class where the member was defined (or the class it was
-    // copied to)
-    const qore_class_private* decl_cls = nullptr;
     // the other classes where this member is accessible, the last one first
     std::shared_ptr<QoreMemberClassNode> cls_list;
     // maps class contexts to class pointers in object storage for private members

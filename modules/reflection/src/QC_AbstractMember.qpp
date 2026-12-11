@@ -109,14 +109,42 @@ Type AbstractMember::getType() [flags=RET_VALUE_ONLY] {
 }
 
 //! Returns the default value for the member or @ref nothing if the member has no default value
-/** @par Example:
+/** The member's initialization expression is evaluated without an object, in the context of the class that declares
+    the member (no class context for a member of a @ref hashdecl "hashdecl"), and outside of the closure, if any, that
+    calls this method: the object that calls this method, which can be an object of the member's class, is not
+    the object of the expression.
+
+    An initialization expression of a normal member that needs an object of its class cannot be evaluated without one,
+    and this method throws a \c MEMBER-INITIALIZER-ERROR exception for it without evaluating any of it: an expression
+    needs an object if it refers to \c self, to a member of the object or to a method of the object (with a call of a
+    normal method, also one that can be static or not, or a call reference to one; a call reference written without
+    the class name, such as \c \\method(), is resolved with the object, so it counts also for a static method), or
+    if it uses the @ref background "background operator", also in the code or the default values of a closure that it
+    creates.
+
+    @par Example:
     @code{.py}
-auto v = m.getDefaultValue();
+class Example {
+    public {
+        int a = 10;
+        int b = a + 5;  # refers to member a: needs an object
+        int c = 2 * 5;
+        code f = int sub (int x) { return x + 1; };
+    }
+}
+
+Class cls = Class::forName("Example");
+int c = cls.getNormalMember("c").getDefaultValue();    # 10
+code f = cls.getNormalMember("f").getDefaultValue();   # a closure that runs without an object
+cls.getNormalMember("b").getDefaultValue();            # throws MEMBER-INITIALIZER-ERROR
     @endcode
 
     @return the default value for the member or @ref nothing if the member has no default value
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
+    @throw MEMBER-INITIALIZER-ERROR the initialization expression of the member needs an object of its class (it
+    refers to \c self, to a member or a method of the object, or uses the @ref background "background operator"; see
+    above)
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program whose values the calling code may not read or write (see @ref reflection_caller_privilege)
 */
 auto AbstractMember::getDefaultValue() {

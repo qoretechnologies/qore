@@ -4224,6 +4224,11 @@
       another member, \c self, or a method now evaluates the initializer in the deserialized object's context
       instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8794">issue 8794</a>)
 
+    - @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" evaluated a
+      member's initializer with the reflection object as \c self; it is now evaluated without an object, and one that
+      needs an object throws \c MEMBER-INITIALIZER-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8987">issue 8987</a>)
+
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
       (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/8779">issue 8779</a>)

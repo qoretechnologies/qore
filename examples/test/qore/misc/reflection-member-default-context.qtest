@@ -1,0 +1,585 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# tests that AbstractMember::getDefaultValue() evaluates a member's initialization expression without an object, in
+# the context of the class that declares the member, and refuses one that needs an object with
+# MEMBER-INITIALIZER-ERROR before evaluating any of it (qore#8987)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ReflectionMemberDefaultContextTest
+
+const GlobalVal = 321;
+our int global_var;
+# counts the evaluations of initializers that must not be evaluated
+our int side_effects;
+
+int sub bump() {
+    return ++side_effects;
+}
+
+class Sample {
+    private {
+        const PrivConst = 123;
+        static int priv_static = 456;
+    }
+
+    private:internal {
+        int internal_secret = 77;
+    }
+
+    public {
+        static *Sample proto;
+
+        int no_default;
+        int a = 10;
+        int lit_expr = 2 * 5;
+        *object obj_member;
+
+        # the core case of the issue: it gave 5, reading member a of the reflection object
+        int b = a + 5;
+        auto s_direct = self;
+        code fn_self = auto sub () { return self; };
+        code fn_a = int sub () { return a; };
+        code fn_default_a = int sub (int x = a) { return x; };
+
+        # no object needed: evaluated in the context of Sample, with no object
+        int from_priv_const = PrivConst;
+        int from_priv_static = priv_static;
+        int from_priv_static_method = Sample::getPrivConst();
+        int from_unqualified_static_method = getPrivConst();
+        int from_proto = proto ? proto.internal_secret : -1;
+        int from_global = GlobalVal;
+        int from_global_var = global_var;
+        int from_function = bump() * 0 + 7;
+        string from_new_object = (new Other()).name();
+        code smref = \Sample::getPrivConst();
+
+        code fn_const = int sub () { return 42; };
+        code fn_global = int sub () { return GlobalVal; };
+        code fn_global_var = int sub () { return global_var; };
+        code fn_priv_static = int sub () { return Sample::getPrivConst(); };
+        code fn_unqualified_static = int sub () { return getPrivConst(); };
+        code fn_priv_internal = int sub (Sample o) { return o.internal_secret; };
+        code fn_arg = int sub (int x = PrivConst) { return x + 1; };
+        code fn_nested = code sub () { return int sub () { return PrivConst; }; };
+        code fn_other_member = int sub (Other o) { return o.v; };
+
+        static int sm_lit = 777;
+        static int sm_priv = Sample::getPrivConst();
+        static code sm_fn = int sub () { return Sample::getPrivConst(); };
+        static int sm_from_proto = proto ? proto.internal_secret : -1;
+    }
+
+    constructor() {
+    }
+
+    copy() {
+    }
+
+    int getA() {
+        return a;
+    }
+
+    int take(int x) {
+        return a + x;
+    }
+
+    private static int getPrivConst() {
+        return PrivConst;
+    }
+
+    auto evalOwnDefault(string name) {
+        return Class::forName("Sample").getNormalMember(name).getDefaultValue();
+    }
+
+    auto callInsideSelf(code fn) {
+        return fn();
+    }
+
+    int getOwnInternal() {
+        return internal_secret;
+    }
+}
+
+#! a class whose initializers need an object; it is never instantiated: the initializers change the object
+class NeedObj {
+    public {
+        int a = 10;
+        int b = a + 5;
+        # needs an object: self, members, methods (calls and call references), background
+        auto s_direct = self;
+        int s_member = self.a + 5;
+        string s_cname = self.className();
+        int m_call = getA();
+        int q_call = NeedObj::getA();
+        code mref = \getA();
+        code qmref = \NeedObj::getA();
+        auto c_call = copy();
+        int inc_a = ++a;
+        int set_a = (a = 99);
+        auto rem_a = remove a;
+        auto del_a = (delete a, 1);
+        auto ref_a = \a;
+        auto ref_self_a = \self.a;
+        int bg_tid = background getA();
+        int bg_closure = background (sub () { bump(); })();
+        int cond_self = global_var == -1 ? self.a : 1;
+        # an initializer that needs an object is not evaluated at all: the arguments have no side effects
+        int se_call = take(bump());
+        int se_member = bump() + a;
+        int se_self = (bump(), self.a)[1];
+
+        # closures that need an object, in their code or in their default values
+        code fn_self = auto sub () { return self; };
+        code fn_self_cname = string sub () { return self.className(); };
+        code fn_a = int sub () { return a; };
+        code fn_set_a = int sub () { return a = 55; };
+        code fn_getA = int sub () { return getA(); };
+        code fn_qgetA = int sub () { return NeedObj::getA(); };
+        code fn_copy = auto sub () { return copy(); };
+        code fn_mref = code sub () { return \getA(); };
+        code fn_ref_a = auto sub () { reference r = \a; return r; };
+        code fn_bg = int sub () { return background bump(); };
+        code fn_default_a = int sub (int x = a) { return x; };
+        code fn_nested_self = code sub () { return auto sub () { return self; }; };
+        code fn_cond_self = int sub (bool flag) { if (flag) { return self.a; } return 42; };
+
+    }
+
+    copy() {
+    }
+
+    int getA() {
+        return a;
+    }
+
+    int take(int x) {
+        return a + x;
+    }
+}
+
+#! its initializer is parsed before LazyB, whose method signature and members are then parsed on demand: their use of
+#! LazyB's object is not a use of an object of LazyA
+class LazyA {
+    public {
+        int x = (new LazyB()).m();
+        int y = LazyB::sm();
+    }
+}
+
+class LazyB {
+    public {
+        int a = 3;
+        auto s = self;
+    }
+
+    int m(int v = a) {
+        return v + getA();
+    }
+
+    int getA() {
+        return a;
+    }
+
+    static int sm() {
+        return 4;
+    }
+}
+
+class Other {
+    public {
+        int v = 5;
+    }
+
+    string name() {
+        return "other";
+    }
+}
+
+class PrivCtorClass {
+    private constructor() {
+    }
+
+    public {
+        int tag = 88;
+        code make_one = PrivCtorClass sub () { return new PrivCtorClass(); };
+    }
+}
+
+class SubSample inherits Sample {
+    public {
+        int sub_from_base = a + 1;
+        code sub_fn_a = int sub () { return a; };
+        code sub_fn_const = int sub () { return 99; };
+    }
+}
+
+class OtherCaller {
+    public {
+        int a = 999;
+    }
+
+    auto evalDefault(AbstractMember m) {
+        # a closure that captures the caller's self is in scope
+        code keep_self = auto sub () { return self; };
+        if (keep_self().className() != "OtherCaller") {
+            throw "SELF-CHECK-ERROR", sprintf("expected OtherCaller, got %y", keep_self().className());
+        }
+        return m.getDefaultValue();
+    }
+
+    auto callInsideOther(code fn) {
+        return fn();
+    }
+
+    string checkRestoredAfterError(AbstractMember m) {
+        try {
+            m.getDefaultValue();
+            return "unexpected-success";
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s:%s:%d", ex.err, self.className(), a);
+        }
+    }
+}
+
+class ReentrantInit {
+    public {
+        auto s = self;
+        string probe = ReentrantInit::probeDefault("s");
+        int lit = 3;
+        string probe_lit = ReentrantInit::probeDefault("lit");
+    }
+
+    static string probeDefault(string name) {
+        try {
+            return sprintf("%y", Class::forName("ReentrantInit").getNormalMember(name).getDefaultValue());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+class SimpleSample {
+    public {
+        int a = 10;
+        int b = a + 5;
+        code fn_self = auto sub () { return self; };
+        code fn_a = int sub () { return a; };
+        code fn_getA = int sub () { return getA(); };
+        int bg = background SimpleSample::nop();
+    }
+
+    int getA() {
+        return a;
+    }
+
+    static nop() {
+    }
+}
+
+# parsing an initializer of PendingBase initializes PendingChild, which copies the members of PendingBase while their
+# initializers are being parsed: the copies receive the result when the parse completes
+class PendingChild inherits PendingBase {
+    public {
+        const K = 2;
+    }
+
+    static int s() {
+        return 4;
+    }
+}
+
+class PendingBase {
+    public {
+        int a = 1;
+        # resolving the static method initializes the subclass
+        int b = a + PendingChild::s();
+        # resolving the constant evaluates a static method of the subclass
+        int c = a + PendingConst::G;
+        int d = PendingChild::s() + 1;
+        int e = PendingConst::G + 2;
+    }
+}
+
+class PendingConst {
+    public {
+        const G = PendingChild::s();
+    }
+}
+
+hashdecl SampleHash {
+    int x = 11;
+    int y;
+    code hfn = int sub () { return 22; };
+    int from_global = GlobalVal;
+}
+
+class ReflectionMemberDefaultContextTest inherits QUnit::Test {
+    public {
+        #! code parsed with the old style: \c $.member, \c $.method() and \c \\$.method() references
+        const OldStyleCode = "%old-style
+class OldStyle {
+    public {
+        int $.a = 10;
+        int $.b = $.a + 1;
+        int $.m = $.getA();
+        code $.r = \\$.getA();
+        code $.fr = int sub () { return $.getA(); };
+        int $.k = 5;
+        int $.sk = OldStyle::sGet();
+    }
+    int getA() {
+        return $.a;
+    }
+    static int sGet() {
+        return 6;
+    }
+}
+list sub make() {
+    my OldStyle $o();
+    return ($o.a, $o.b, $o.m, $o.r(), $o.fr());
+}
+";
+
+        const NeedObject = (
+            "b", "s_direct", "s_member", "s_cname", "m_call", "q_call", "mref", "qmref", "c_call",
+            "inc_a", "set_a", "rem_a", "del_a", "ref_a", "ref_self_a", "bg_tid", "bg_closure", "cond_self",
+            "se_call", "se_member", "se_self",
+            "fn_self", "fn_self_cname", "fn_a", "fn_set_a", "fn_getA", "fn_qgetA", "fn_copy", "fn_mref", "fn_ref_a",
+            "fn_bg", "fn_default_a", "fn_nested_self", "fn_cond_self",
+        );
+    }
+
+    constructor() : Test("ReflectionMemberDefaultContextTest", "1.0") {
+        addTestCase("initializers that need an object", \testNeedObject());
+        addTestCase("initializers evaluated without an object", \testNoObject());
+        addTestCase("closures evaluated without an object", \testClosures());
+        addTestCase("declaring class context", \testDeclaringClassContext());
+        addTestCase("caller object and closure isolation", \testCallerIsolation());
+        addTestCase("static and typed hash members", \testSiblings());
+        addTestCase("old-style member references, calls and call references", \testOldStyle());
+        addTestCase("members copied while their initializers are parsed", \testPendingCopies());
+        addTestCase("objects are created as before", \testRealObjectControl());
+        set_return_value(main());
+    }
+
+    testNeedObject() {
+        Class ncls = Class::forName("NeedObj");
+        side_effects = 0;
+        foreach string name in (NeedObject) {
+            NormalMember m = ncls.getNormalMember(name);
+            assertThrows("MEMBER-INITIALIZER-ERROR", "NeedObj::" + name + "'.*needs an object",
+                \m.getDefaultValue(), (), name);
+        }
+        # no initializer that needs an object was evaluated in part
+        assertEq(0, side_effects);
+
+        Class cls = Class::forName("Sample");
+        foreach string name in ("b", "s_direct", "fn_self", "fn_a", "fn_default_a") {
+            assertThrows("MEMBER-INITIALIZER-ERROR", "Sample::" + name + "'", \cls.getNormalMember(name).getDefaultValue(),
+                (), name);
+        }
+
+        # the exception names the declaration
+        try {
+            cls.getNormalMember("b").getDefaultValue();
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MEMBER-INITIALIZER-ERROR", ex.err);
+            assertRegex("member 'Sample::b' declared at .*reflection-member-default-context.qtest:[0-9]+ needs an "
+                "object", ex.desc);
+        }
+
+        # an inherited member reflected through a subclass, and a subclass member
+        Class sub_cls = Class::forName("SubSample");
+        assertThrows("MEMBER-INITIALIZER-ERROR", "SubSample::b'", \sub_cls.getNormalMember("b").getDefaultValue());
+        assertThrows("MEMBER-INITIALIZER-ERROR", \sub_cls.getNormalMember("sub_from_base").getDefaultValue());
+        assertThrows("MEMBER-INITIALIZER-ERROR", \sub_cls.getNormalMember("sub_fn_a").getDefaultValue());
+
+        # a background expression in a member initializer needs the object, also when it uses none of it
+        assertThrows("MEMBER-INITIALIZER-ERROR", \Class::forName("SimpleSample").getNormalMember("bg").getDefaultValue());
+    }
+
+    testNoObject() {
+        Class cls = Class::forName("Sample");
+        assertNothing(cls.getNormalMember("no_default").getDefaultValue());
+        assertEq(10, cls.getNormalMember("a").getDefaultValue());
+        assertEq(10, cls.getNormalMember("lit_expr").getDefaultValue());
+        assertEq(321, cls.getNormalMember("from_global").getDefaultValue());
+        global_var = 654;
+        on_exit global_var = 0;
+        assertEq(654, cls.getNormalMember("from_global_var").getDefaultValue());
+        side_effects = 0;
+        assertEq(7, cls.getNormalMember("from_function").getDefaultValue());
+        assertEq(1, side_effects);
+        assertEq("other", cls.getNormalMember("from_new_object").getDefaultValue());
+
+        # code of another class parsed on demand while the initializer is parsed
+        Class lazy = Class::forName("LazyA");
+        assertEq(6, lazy.getNormalMember("x").getDefaultValue());
+        assertEq(4, lazy.getNormalMember("y").getDefaultValue());
+        assertThrows("MEMBER-INITIALIZER-ERROR", \Class::forName("LazyB").getNormalMember("s").getDefaultValue());
+    }
+
+    testClosures() {
+        Class cls = Class::forName("Sample");
+
+        # a closure that needs no object works, also after the reflection object is released
+        code f_const;
+        {
+            NormalMember m = cls.getNormalMember("fn_const");
+            f_const = m.getDefaultValue();
+        }
+        # past the IR and JIT thresholds
+        for (int i = 0; i < 120; ++i) {
+            assertEq(42, f_const());
+        }
+        assertEq(321, cls.getNormalMember("fn_global").getDefaultValue()());
+        global_var = 11;
+        on_exit global_var = 0;
+        assertEq(11, cls.getNormalMember("fn_global_var").getDefaultValue()());
+
+        code f_arg = cls.getNormalMember("fn_arg").getDefaultValue();
+        assertEq(124, f_arg());
+        assertEq(3, f_arg(2));
+        code f_nested = cls.getNormalMember("fn_nested").getDefaultValue();
+        code inner = f_nested();
+        assertEq(123, inner());
+        assertEq(5, cls.getNormalMember("fn_other_member").getDefaultValue()(new Other()));
+        assertEq(123, cls.getNormalMember("smref").getDefaultValue()());
+    }
+
+    testDeclaringClassContext() {
+        Class cls = Class::forName("Sample");
+
+        # private constants, static variables and static methods of Sample
+        assertEq(123, cls.getNormalMember("from_priv_const").getDefaultValue());
+        assertEq(456, cls.getNormalMember("from_priv_static").getDefaultValue());
+        assertEq(123, cls.getNormalMember("from_priv_static_method").getDefaultValue());
+        assertEq(123, cls.getNormalMember("from_unqualified_static_method").getDefaultValue());
+        assertEq(123, cls.getNormalMember("fn_priv_static").getDefaultValue()());
+        assertEq(123, cls.getNormalMember("fn_unqualified_static").getDefaultValue()());
+
+        # the private:internal member of another object of Sample: the class context of Sample, not AbstractMember
+        Sample::proto = new Sample();
+        on_exit Sample::proto = NOTHING;
+        assertEq(77, cls.getNormalMember("from_proto").getDefaultValue());
+        assertEq(77, cls.getNormalMember("fn_priv_internal").getDefaultValue()(Sample::proto));
+
+        # an inherited member reflected through a subclass runs in the context of the class that declares it, which can
+        # access its private:internal member, as the subclass cannot
+        Class sub_cls = Class::forName("SubSample");
+        assertEq(77, sub_cls.getNormalMember("from_proto").getDefaultValue());
+        assertEq(99, sub_cls.getNormalMember("sub_fn_const").getDefaultValue()());
+
+        # a closure that calls the private constructor of the class that declares the member
+        code make_one = Class::forName("PrivCtorClass").getNormalMember("make_one").getDefaultValue();
+        PrivCtorClass p = make_one();
+        assertEq(88, p.tag);
+    }
+
+    testCallerIsolation() {
+        Class cls = Class::forName("Sample");
+        OtherCaller other();
+
+        # a caller that is an object of another class with a member with the same name
+        assertThrows("MEMBER-INITIALIZER-ERROR", \other.evalDefault(), cls.getNormalMember("b"));
+        assertEq(123, other.evalDefault(cls.getNormalMember("from_priv_const")));
+        code f = other.evalDefault(cls.getNormalMember("fn_const"));
+        assertEq(42, other.callInsideOther(f));
+        # the caller's object and class context are restored after the exception
+        assertEq("MEMBER-INITIALIZER-ERROR:OtherCaller:999", other.checkRestoredAfterError(cls.getNormalMember("b")));
+
+        # a caller that is an object of the class itself: its object is not used either
+        Sample s();
+        assertThrows("MEMBER-INITIALIZER-ERROR", \s.evalOwnDefault(), "b");
+        assertThrows("MEMBER-INITIALIZER-ERROR", \s.evalOwnDefault(), "fn_self");
+        assertEq(10, s.evalOwnDefault("a"));
+        assertEq(42, s.callInsideSelf(s.evalOwnDefault("fn_const")));
+        assertEq(77, s.getOwnInternal());
+
+        # getDefaultValue() called from a member initializer while the object is constructed
+        ReentrantInit ri();
+        assertEq("MEMBER-INITIALIZER-ERROR", ri.probe);
+        assertEq("3", ri.probe_lit);
+
+        # getDefaultValue() called from a closure
+        code via_closure = auto sub (AbstractMember m) {
+            return m.getDefaultValue();
+        };
+        assertEq(10, via_closure(cls.getNormalMember("a")));
+        assertEq(42, via_closure(cls.getNormalMember("fn_const"))());
+        assertThrows("MEMBER-INITIALIZER-ERROR", via_closure, cls.getNormalMember("b"));
+    }
+
+    testSiblings() {
+        Class cls = Class::forName("Sample");
+        Sample::proto = new Sample();
+        on_exit Sample::proto = NOTHING;
+
+        # static members run in the context of their class
+        assertEq(777, cls.getStaticMember("sm_lit").getDefaultValue());
+        assertEq(123, cls.getStaticMember("sm_priv").getDefaultValue());
+        assertEq(123, cls.getStaticMember("sm_fn").getDefaultValue()());
+        assertEq(77, cls.getStaticMember("sm_from_proto").getDefaultValue());
+
+        # typed hash members
+        TypedHash th = TypedHash::forName("SampleHash");
+        assertEq(11, th.getMember("x").getDefaultValue());
+        assertNothing(th.getMember("y").getDefaultValue());
+        assertEq(22, th.getMember("hfn").getDefaultValue()());
+        assertEq(321, th.getMember("from_global").getDefaultValue());
+    }
+
+    testOldStyle() {
+        Program p();
+        p.parse(OldStyleCode, "old-style");
+        Class cls = Class::forName(p, "OldStyle");
+        foreach string name in ("b", "m", "r", "fr") {
+            assertThrows("MEMBER-INITIALIZER-ERROR", "OldStyle::" + name + "'", \cls.getNormalMember(name).getDefaultValue(),
+                (), name);
+        }
+        assertEq(5, cls.getNormalMember("k").getDefaultValue());
+        assertEq(6, cls.getNormalMember("sk").getDefaultValue());
+        # an object of the class is created as before
+        assertEq((10, 11, 10, 10, 10), p.callFunction("make"));
+    }
+
+    testPendingCopies() {
+        foreach string cname in ("PendingBase", "PendingChild") {
+            Class cls = Class::forName(cname);
+            foreach string name in ("b", "c") {
+                assertThrows("MEMBER-INITIALIZER-ERROR", cname + "::" + name + "'",
+                    \cls.getNormalMember(name).getDefaultValue(), (), cname + "::" + name);
+            }
+            assertEq(1, cls.getNormalMember("a").getDefaultValue(), cname + "::a");
+            assertEq(5, cls.getNormalMember("d").getDefaultValue(), cname + "::d");
+            assertEq(6, cls.getNormalMember("e").getDefaultValue(), cname + "::e");
+        }
+        PendingChild child();
+        assertEq((1, 5, 5, 5, 6), (child.a, child.b, child.c, child.d, child.e));
+    }
+
+    testRealObjectControl() {
+        SimpleSample obj();
+        assertEq(10, obj.a);
+        assertEq(15, obj.b);
+        assertTrue(obj.fn_self() == obj);
+        assertEq(10, obj.fn_a());
+        assertEq(10, obj.fn_getA());
+        assertGt(0, obj.bg);
+
+        Sample s();
+        assertEq(15, s.b);
+        assertEq(s, s.s_direct);
+        assertEq(10, s.fn_a());
+        assertEq(10, s.fn_default_a());
+    }
+}
