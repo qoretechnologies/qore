@@ -363,7 +363,7 @@ static int socket_check_head_response(bool head, const QoreHashNode* headers, co
     if (headers) {
         ConstHashIterator hi(headers);
         while (hi.next()) {
-            if (strcasecmp(hi.getKey(), "content-length")) {
+            if (qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
                 continue;
             }
             QoreStringValueHelper str(hi.get());

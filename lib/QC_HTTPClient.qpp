@@ -1061,15 +1061,15 @@ nothing HTTPClient::setHttp2Mode(string mode) [flags=NAMED_ARGS] {
     }
     const char* str = mode->c_str();
     int mode_int;
-    if (!strcasecmp(str, "disabled") || !strcmp(str, "0")) {
+    if (!qore_ascii_strcasecmp(str, "disabled") || !strcmp(str, "0")) {
         mode_int = HTTP2_MODE_DISABLED;
-    } else if (!strcasecmp(str, "auto") || !strcmp(str, "1")) {
+    } else if (!qore_ascii_strcasecmp(str, "auto") || !strcmp(str, "1")) {
         mode_int = HTTP2_MODE_AUTO;
-    } else if (!strcasecmp(str, "required") || !strcmp(str, "2")) {
+    } else if (!qore_ascii_strcasecmp(str, "required") || !strcmp(str, "2")) {
         mode_int = HTTP2_MODE_REQUIRED;
-    } else if (!strcasecmp(str, "h2c") || !strcasecmp(str, "h2c-direct") || !strcmp(str, "3")) {
+    } else if (!qore_ascii_strcasecmp(str, "h2c") || !qore_ascii_strcasecmp(str, "h2c-direct") || !strcmp(str, "3")) {
         mode_int = HTTP2_MODE_H2C_DIRECT;
-    } else if (!strcasecmp(str, "h2c-upgrade") || !strcmp(str, "4")) {
+    } else if (!qore_ascii_strcasecmp(str, "h2c-upgrade") || !strcmp(str, "4")) {
         mode_int = HTTP2_MODE_H2C_UPGRADE;
     } else {
         xsink->raiseException("HTTP2-MODE-ERROR", "invalid value '%s' for HTTP/2 mode; "

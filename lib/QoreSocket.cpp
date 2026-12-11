@@ -329,7 +329,7 @@ bool qore_find_http_media_type_param(const char* content_type, const char* name,
         while (*p && *p != ';') {
             ++p;
         }
-        if (pname_len == name_len && !strncasecmp(pname, name, name_len)) {
+        if (pname_len == name_len && !qore_ascii_strncasecmp(pname, name, name_len)) {
             param.value = std::move(value);
             param.begin = begin - content_type;
             param.end = p - content_type;
@@ -7961,8 +7961,8 @@ static std::string qore_cares_hosts_file(const std::string& debug_hosts_file) {
 static bool qore_is_localhost_name(const std::string& name) {
     static constexpr char suffix[] = ".localhost";
     static constexpr size_t suffix_len = sizeof(suffix) - 1;
-    return !strcasecmp(name.c_str(), "localhost")
-        || (name.size() >= suffix_len && !strcasecmp(name.c_str() + name.size() - suffix_len, suffix));
+    return !qore_ascii_strcasecmp(name.c_str(), "localhost")
+        || (name.size() >= suffix_len && !qore_ascii_strcasecmp(name.c_str() + name.size() - suffix_len, suffix));
 }
 
 //! Reads the addresses that a hosts file gives a name
@@ -8016,7 +8016,7 @@ static void qore_hosts_file_addresses(const std::string& path, const std::string
             }
             end = line.find_first_of(blanks, start);
             size_t len = (end == std::string::npos ? line.size() : end) - start;
-            if (len == name.size() && !strncasecmp(line.c_str() + start, name.c_str(), len)) {
+            if (len == name.size() && !qore_ascii_strncasecmp(line.c_str() + start, name.c_str(), len)) {
                 addrs.push_back(a);
                 break;
             }
@@ -25824,7 +25824,7 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
             if (ce_it != stream->headers.end() && !ce_it->second.empty()) {
                 const std::string& ce = ce_it->second.back();
                 // "identity" means no encoding — treat as uncompressed
-                if (!ce.empty() && strcasecmp(ce.c_str(), "identity") != 0) {
+                if (!ce.empty() && qore_ascii_strcasecmp(ce.c_str(), "identity") != 0) {
                     has_content_encoding = true;
                 }
             }
