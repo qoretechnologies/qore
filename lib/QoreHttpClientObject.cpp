@@ -1075,6 +1075,12 @@ struct HttpRedirectTarget {
     requests that select different targets can run at the same time on one client.
 */
 struct HttpRequestTarget {
+    //! The client's URL that the target was resolved against, copied under the client's lock
+    /** The origin that the client's configured credentials and the TLS settings that are bound to an origin belong
+        to for this request, so that the resolution and the origin decisions of the request use the same URL also
+        when setURL() changes it meanwhile (qore#9281)
+    */
+    con_info client_conn;
     //! The connection of the target
     con_info conn;
     //! The request target (path and query); already percent-encoded
@@ -1649,6 +1655,7 @@ struct qore_httpclient_priv {
     mutable std::mutex conn_mgr_lock;
 
     //! The connection manager of the requests that a redirect sends to another origin than the original request's
+    //! and of the requests that select another origin than the client's (sendUrl(); qore#9281)
     /** Created by getCrossOriginConnMgr() when the TLS settings of @ref conn_mgr are bound to the origin of the
         requests (see tls_options_bound_to_origin()), so that a connection made with them is never used for another
         origin; protected by @ref conn_mgr_lock (qore#9201)
@@ -1851,6 +1858,7 @@ struct qore_httpclient_priv {
     }
 
     //! Returns the connection manager for a request that a redirect sends to another origin than the original one
+    //! or that selects another origin than the client's (sendUrl(); qore#9281)
     /** A manager whose TLS settings are bound to the origin of the requests (an opt-out of the verification of the
         server, a pinned certificate, or a client certificate or key; see tls_options_bound_to_origin()) has a
         manager of its own for such requests, made with the same settings except those (see
@@ -3083,19 +3091,42 @@ struct qore_httpclient_priv {
         @return 0 if the URL was resolved, -1 if an exception was raised
     */
     DLLLOCAL int resolveRequestUrlUnlocked(ExceptionSink* xsink, const QoreString& url, HttpRequestTarget& rv) {
+        return resolveRequestUrlFrom(xsink, url, connection, default_path, rv);
+    }
+
+    //! Resolves the URL of a request that selects its own target against a copy of the client's URL
+    /** The client's URL and default path are copied under the client's lock into \a rv.client_conn, which the
+        request then uses for its origin decisions (see HttpRequestTarget::client_conn; qore#9281); must not be
+        called with the client's lock held
+
+        @return 0 if the URL was resolved, -1 if an exception was raised
+    */
+    DLLLOCAL int resolveRequestUrl(ExceptionSink* xsink, const QoreString& url, HttpRequestTarget& rv) {
+        std::string def_path;
+        {
+            AutoLocker al(msock->m);
+            rv.client_conn = connection;
+            def_path = default_path;
+        }
+        return resolveRequestUrlFrom(xsink, url, rv.client_conn, def_path, rv);
+    }
+
+    //! Resolves the URL of a request that selects its own target against the given client URL and default path
+    DLLLOCAL int resolveRequestUrlFrom(ExceptionSink* xsink, const QoreString& url, const con_info& base,
+            const std::string& def_path, HttpRequestTarget& rv) {
         TempEncodingHelper str(url, QCS_UTF8, xsink);
         if (*xsink) {
             return -1;
         }
         // the base is the client's URL, whose path is the one a request without a path is sent to
-        std::string base_path = connection.path.empty()
-            ? (default_path.empty() ? std::string("/") : default_path)
-            : connection.path;
+        std::string base_path = base.path.empty()
+            ? (def_path.empty() ? std::string("/") : def_path)
+            : base.path;
         // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
         // the message always did, while the reference is resolved with its whole size
         HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
         return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
-            str->size(), connection, base_path, rv.conn, rv.target);
+            str->size(), base, base_path, rv.conn, rv.target);
     }
 
     //! Processes a redirect response that is followed and determines the next request of the chain
@@ -3594,7 +3625,10 @@ struct qore_httpclient_priv {
     DLLLOCAL QoreHashNode* getRequestHeaders(ExceptionSink* xsink, const QoreHashNode* headers,
             const QoreEncoding* string_body_enc, bool msg_body, bool send_chunked, bool& keep_alive,
             bool& host_override, bool suppress_configured_origin_headers = false,
-            const std::set<std::string>* extra_origin_headers = nullptr) {
+            const std::set<std::string>* extra_origin_headers = nullptr, const con_info* credential_conn = nullptr) {
+        // the client's URL that the credentials come from: the copy that the request made its origin decisions with,
+        // if given (qore#9281)
+        const con_info& cred_conn = credential_conn ? *credential_conn : connection;
         // a header value would be sent cut at a NUL character, or corrupt the message; a name is an ASCII HTTP token
         // (RFC 9110 section 5.6.2), as the HTTP/1.1 writer and HTTP/2 and HTTP/3 require (one such as "Host " or with
         // ':' would be read as another field), checked here so that the error is this class's; a pseudo-header field
@@ -3711,7 +3745,7 @@ struct qore_httpclient_priv {
         }
 
         // the credentials configured on the client belong to the origin of its URL and are sent only there
-        if (!connection.username.empty() && !suppress_configured_origin_headers) {
+        if (!cred_conn.username.empty() && !suppress_configured_origin_headers) {
             // check for "Authorization" header
             bool auth_found = false;
             if (headers) {
@@ -3726,7 +3760,7 @@ struct qore_httpclient_priv {
 
             if (!auth_found) {
                 QoreString tmp;
-                tmp.sprintf("%s:%s", connection.username.c_str(), connection.password.c_str());
+                tmp.sprintf("%s:%s", cred_conn.username.c_str(), cred_conn.password.c_str());
                 QoreStringNode* auth_str = new QoreStringNode("Basic ");
                 auth_str->concatBase64(&tmp);
                 nh->setKeyValue("Authorization", auth_str, xsink);
@@ -4222,15 +4256,18 @@ struct qore_httpclient_priv {
         @param mpath request path
         @param req_conn the connection that the request was sent to: the client's own, or the one of a request that
         names its own target or of a followed redirect
+        @param client_conn the client's URL that the request made its origin decisions with, whose credentials answer
+        a 401 challenge (qore#9281)
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
         @return true if an auth header was computed and the request should be retried
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
-            const char* mpath, const con_info& req_conn, QoreHashNode* nh, ExceptionSink* xsink) {
+            const char* mpath, const con_info& req_conn, const con_info& client_conn, QoreHashNode* nh,
+            ExceptionSink* xsink) {
         const char* challenge_hdr = (code == 401) ? "www-authenticate" : "proxy-authenticate";
         const char* auth_hdr = (code == 401) ? "Authorization" : "Proxy-Authorization";
-        const con_info& creds = (code == 401) ? connection : proxy_connection;
+        const con_info& creds = (code == 401) ? client_conn : proxy_connection;
 
         if (creds.username.empty()) {
             return false;
@@ -6665,7 +6702,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         const HttpRequestTarget* request_target) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
 
-    con_info this_connection = connection;
+    // the client's URL: the origin of the client's credentials and of its TLS settings that are bound to an origin;
+    // for a request that selected its own URL, the copy that the URL was resolved against (qore#9281)
+    const con_info& client_connection = request_target ? request_target->client_conn : connection;
+    con_info this_connection = request_target ? request_target->conn : client_connection;
 
     // Build path
     QoreString pathstr(enc ? enc : QCS_UTF8);
@@ -6675,10 +6715,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // the target is already resolved and percent-encoded
     bool cross_origin = false;
     if (request_target) {
-        this_connection = request_target->conn;
         mpath = request_target->target.c_str();
         path_already_encoded = true;
-        cross_origin = !is_same_origin(connection, this_connection);
+        cross_origin = !is_same_origin(client_connection, this_connection);
     }
 
     bool bodyp = false;
@@ -6699,7 +6738,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get()), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_connection), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -6717,7 +6756,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
     // Redirect + auth retry loop; the headers the request carries are bound to the origin it targets, while the
     // credentials configured on the client stay bound to the origin of the client's URL
-    HttpRedirectChain chain(this_connection, connection, std::move(effective_sensitive_headers));
+    HttpRedirectChain chain(this_connection, client_connection, std::move(effective_sensitive_headers));
     chain.init(**nh, xsink);
     if (*xsink) {
         return nullptr;
@@ -6851,11 +6890,15 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             xsink->clear();
             return true;
         };
-        // a redirect to another origin than the original request's is sent without the TLS settings bound to the
-        // original origin, on connections of their own; a manager that another thread replaced meanwhile raises
-        // HTTPCLIENT-SHUTDOWN, and the request is repeated on the client's current manager (qore#9201)
+        // each request of the chain whose origin is not the client's (a target that sendUrl() selects, or a redirect
+        // target) is sent without the TLS settings bound to the client's origin, on connections of their own, and a
+        // request of the chain to the client's origin with them, also a redirect back there from a target that
+        // sendUrl() selected (qore#9201, qore#9281); the origin is compared only after a redirect or for a target of
+        // sendUrl() on another origin, as the first request of the client's own targets the client's origin; a
+        // manager that another thread replaced meanwhile raises HTTPCLIENT-SHUTDOWN, and the request is repeated on
+        // the client's current manager
         std::shared_ptr<HttpClientConnectionManagerBase> xo_mgr_holder;
-        if (chain.count && !is_same_origin(chain.origin, this_connection)) {
+        if ((cross_origin || chain.count) && !is_same_origin(chain.credential_origin, this_connection)) {
             xo_mgr_holder = getCrossOriginConnMgr(mgr_holder, xsink);
             if (*xsink || !xo_mgr_holder) {
                 if (repeat_on_retired_mgr()) {
@@ -7252,7 +7295,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         // Handle 401/407 auth challenges in streaming path
                         if (!auth_retried && !error_passthru
                                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection,
+                            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
                                     *nh, xsink)) {
                                 if (*xsink) {
                                     channel->close();
@@ -7750,7 +7793,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // Handle 401/407 auth challenges
                     if (!auth_retried && !error_passthru
                             && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                        if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection,
+                        if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
                                 *nh, xsink)) {
                             if (*xsink) {
                                 channel->close();
@@ -8261,7 +8304,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // Handle 401/407 auth challenges — retry once with computed credentials
         if (!auth_retried && !error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, *nh, xsink)) {
+            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin, *nh, xsink)) {
                 if (*xsink) {
                     return nullptr;
                 }
@@ -8495,7 +8538,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     if (request_target) {
         this_connection = request_target->conn;
         mpath = request_target->target.c_str();
-        cross_origin = !is_same_origin(connection, this_connection);
+        // against the copy of the client's URL that the target was resolved against (qore#9281)
+        cross_origin = !is_same_origin(request_target->client_conn, this_connection);
     }
     if (!this_connection.has_url()) {
         xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR",
@@ -8508,7 +8552,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get()), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(),
+        request_target ? &request_target->client_conn : nullptr), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -8566,6 +8611,11 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.client_key = httpKey();
     opts.proxy_url = getConnMgrProxyUrl();
     opts.proxy_authorization = getConnMgrProxyAuthorization();
+    // a request that selects another origin than the client's is made without the TLS settings bound to the client's
+    // origin, as a redirect to another origin is (see qore_httpclient_priv::getCrossOriginConnMgr(); qore#9281)
+    if (cross_origin && tls_options_bound_to_origin(opts, (bool)owned_origin)) {
+        set_cross_origin_tls_options(opts, (bool)owned_origin);
+    }
 
     HttpClientConnectionManagerBase mgr(opts, xsink);
     if (*xsink) {
@@ -8894,7 +8944,7 @@ QoreHashNode* QoreHttpClientObject::send(const char* meth, const char* new_path,
 QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& url, const QoreHashNode* headers,
         const void* data, unsigned size, bool getbody, QoreHashNode* info, ExceptionSink* xsink) {
     HttpRequestTarget request_target;
-    if (http_priv->resolveRequestUrlUnlocked(xsink, url, request_target)) {
+    if (http_priv->resolveRequestUrl(xsink, url, request_target)) {
         return nullptr;
     }
     return http_priv->send_internal(xsink, "sendUrl", meth, nullptr, headers, nullptr, data, size, nullptr,
@@ -8905,7 +8955,7 @@ QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& 
 QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& url, const QoreHashNode* headers,
         const QoreStringNode& body, bool getbody, QoreHashNode* info, ExceptionSink* xsink) {
     HttpRequestTarget request_target;
-    if (http_priv->resolveRequestUrlUnlocked(xsink, url, request_target)) {
+    if (http_priv->resolveRequestUrl(xsink, url, request_target)) {
         return nullptr;
     }
     const QoreEncoding* enc = http_priv->getEncoding();
