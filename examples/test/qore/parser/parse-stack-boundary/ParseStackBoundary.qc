@@ -528,10 +528,15 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
     }
 
     #! the number of AOT modules in the chain of AOT modules that require each other
-    /** The chain's loads must run short of the smallest stacks of the sweep and fit in the largest ones: with 50
-        modules, the stack runs short at about 350KB.  Each module is compiled with the modules after it loaded, so the
-        compile time grows with the square of the length: 100 modules took most of the time limit of a test with
-        ThreadSanitizer (issue #9227)
+    /** The length is what makes the case test the stack check of each module load (#6047): the "stack error" results of
+        the small stacks do not depend on it, as a chain of 2 modules gets them too, but without the check the nested
+        loads must overflow the smallest stack of the sweep (96KB), which needs a chain of more than 20 and at most 30
+        modules in a debug build on x86_64.  With the check disabled (qore_module_load_check_stack() always returns 0),
+        chains of 30, 50 and 100 modules crash at 96KB and chains of 10 and 20 do not, so 50 keeps a margin of about
+        two; do not shorten the chain because the case still passes.  With 50 modules and the check in place, the stack
+        runs short at about 350KB.  Each module is compiled with the modules after it loaded, so the compile time grows
+        with the square of the length: 100 modules took most of the time limit of a test with ThreadSanitizer (issue
+        #9227)
     */
     const AotRequiresChainLength = 50;
 
