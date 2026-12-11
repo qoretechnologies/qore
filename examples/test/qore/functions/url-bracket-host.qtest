@@ -282,7 +282,13 @@ class UrlBracketHostTest inherits QUnit::Test {
             assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setProxyURL(), url, url);
             assertEq("http://host:8080/p", hc.getURL(), url);
             assertEq("http://proxy:3128", hc.getProxyURL(), url);
+            # also as an origin of TLS client credentials
+            assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", sub () {
+                new HTTPClient({"url": "http://host:1"}, NOTHING, NOTHING, (url,));
+            }, NOTHING, "credential origin: " + url);
         }
+        # a credential origin with an IPv6 host in brackets is accepted
+        new HTTPClient({"url": "http://host:1"}, NOTHING, NOTHING, ("http://[::1]:8080",));
         # a valid host in brackets
         HTTPClient hc({"url": "http://[fe80::1%25eth0]:8080/p", "proxy": "http://[::1]:3128"});
         assertEq("http://[fe80::1%25eth0]:8080/p", hc.getSafeURL());
