@@ -54884,9 +54884,9 @@ bool dbg_tls_handshake_step_ok(SSL* ssl, int rc) {
 
 //! Adds the value or the error of qore_tls_export_keying_material() to \a h under \a key
 void dbg_tls_add_export(QoreHashNode* h, const char* key, SSL* ssl, const QoreTlsExporterArgs& args,
-        ExceptionSink* xsink) {
+        const char* mname, ExceptionSink* xsink) {
     ExceptionSink xs;
-    BinaryNode* b = qore_tls_export_keying_material(ssl, args, "dbg_tls_exporter_handshake_window", &xs);
+    BinaryNode* b = qore_tls_export_keying_material(ssl, args, mname, &xs);
     if (b) {
         h->setKeyValue(key, b, xsink);
         return;
@@ -54998,15 +54998,209 @@ static QoreValue f_dbg_tls_exporter_handshake_window(const QoreListNode* params,
             h->setKeyValue("window_openssl", new QoreStringNode(buf), xsink);
         }
     }
-    dbg_tls_add_export(*h, "window", server.get(), args, xsink);
+    dbg_tls_add_export(*h, "window", server.get(), args, "dbg_tls_exporter_handshake_window", xsink);
 
     // the client reads the server's flight and sends its Finished, which the server reads
     if (SSL_do_handshake(client.get()) != 1 || SSL_do_handshake(server.get()) != 1) {
         xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the handshake was not completed");
         return QoreValue();
     }
-    dbg_tls_add_export(*h, "server", server.get(), args, xsink);
-    dbg_tls_add_export(*h, "client", client.get(), args, xsink);
+    dbg_tls_add_export(*h, "server", server.get(), args, "dbg_tls_exporter_handshake_window", xsink);
+    dbg_tls_add_export(*h, "client", client.get(), args, "dbg_tls_exporter_handshake_window", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return h.release();
+}
+
+namespace {
+//! Exchanges the records of two TLS connections over memory BIOs until neither has anything to do
+/** Each round reads with both ends, which also drives a handshake or renegotiation in progress; returns the error of
+    an end whose connection failed, if any, in \a cerr and \a serr
+*/
+void dbg_tls_pump(SSL* client, SSL* server, std::string& cerr, std::string& serr) {
+    char buf[1];
+    // a renegotiation takes fewer than ten rounds; more rounds change nothing once both ends wait for the other
+    for (int i = 0; i < 16; ++i) {
+        for (SSL* ssl : {server, client}) {
+            std::string& err = ssl == client ? cerr : serr;
+            if (!err.empty()) {
+                continue;
+            }
+            int rc = SSL_read(ssl, buf, sizeof(buf));
+            if (rc > 0) {
+                continue;
+            }
+            int e = SSL_get_error(ssl, rc);
+            if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) {
+                continue;
+            }
+            char ebuf[256];
+            unsigned long oe = ERR_get_error();
+            if (oe) {
+                ERR_error_string_n(oe, ebuf, sizeof(ebuf));
+            } else {
+                snprintf(ebuf, sizeof(ebuf), "SSL_read() error %d", e);
+            }
+            ERR_clear_error();
+            err = ebuf;
+        }
+    }
+}
+
+//! Adds the value that OpenSSL derives for an end, without the checks of qore_tls_export_keying_material()
+void dbg_tls_add_openssl_export(QoreHashNode* h, const char* key, SSL* ssl, const QoreTlsExporterArgs& args,
+        ExceptionSink* xsink) {
+    std::string value(args.length, '\0');
+    if (SSL_export_keying_material(ssl, reinterpret_cast<unsigned char*>(&value[0]), args.length,
+            args.label.c_str(), args.label.size(), reinterpret_cast<const unsigned char*>(args.context.data()),
+            args.context.size(), args.has_context ? 1 : 0) == 1) {
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(value.data(), value.size());
+        h->setKeyValue(key, b.release(), xsink);
+    }
+    ERR_clear_error();
+}
+}
+
+//! Debug-only: the exporter of a TLS 1.2 connection that is or would be renegotiated (qore#9152)
+/** Makes a TLS 1.2 handshake with the extended master secret between a server and a client made with OpenSSL
+    directly over a pair of memory BIOs, and then a renegotiation: RFC 9266 does not define the tls-exporter channel
+    binding for a connection that can be renegotiated, so qore_tls_export_keying_material(), the exporter of
+    Socket::getTlsExporter(), must refuse a connection that was renegotiated, and must disable renegotiation on a
+    connection once it has given a value.
+
+    @param mode \c "server": the server requests a renegotiation; \c "after-export": the client derives a value with
+    qore_tls_export_keying_material() first, then the server requests a renegotiation; \c "client": the client starts
+    a renegotiation, which the server refuses; \c "client-allowed": the server accepts renegotiations that the client
+    starts (\c SSL_OP_ALLOW_CLIENT_RENEGOTIATION, as the OpenSSL configuration can set), and the client starts one;
+    \c "client-allowed-disabled": the same, but the server also disables renegotiation
+    (\c SSL_OP_NO_RENEGOTIATION), so it refuses the renegotiation.  The contexts have neither option otherwise,
+    whatever the OpenSSL configuration sets
+    @param label the label of the value
+    @param length the length of the value
+    @param context the context of the value, if any
+
+    @return a hash: \c "before": the value that qore_tls_export_keying_material() gives for the client before the
+    renegotiation (\c "after-export" only), or its error (a hash with \c "err" and \c "desc"); \c "server_before":
+    the same for the server (\c "client-allowed" and \c "client-allowed-disabled" only); \c "server" and
+    \c "client": the values that it gives for both ends after it, or their errors; \c "openssl_client_before",
+    \c "openssl_server_before", \c "openssl" and \c "openssl_server": the values that OpenSSL derives for the client and
+    the server before and after it; \c "client_renegotiations" and \c "server_renegotiations": the renegotiations of
+    each end (SSL_total_renegotiations()); \c "client_error" and \c "server_error": the error of an end whose connection
+    failed in the renegotiation, if any
+
+    @throw TLS-EXPORTER-ARG-ERROR invalid arguments
+    @throw DBG-TLS-EXPORTER-RENEGOTIATION-ERROR invalid mode, or the handshake could not be made
+*/
+static QoreValue f_dbg_tls_exporter_renegotiation(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    static constexpr const char* mname = "dbg_tls_exporter_renegotiation";
+    // the strings can be inline short strings (#7038)
+    QoreStringValueHelper mode(get_param_value(params, 0));
+    QoreStringNodeValueHelper label(get_param_value(params, 1));
+    int64 length = HARD_QORE_VALUE_INT(params, 2);
+    const BinaryNode* context = get_param_value(params, 3).get<const BinaryNode>();
+    bool server_requests = !strcmp(mode->c_str(), "server");
+    bool after_export = !strcmp(mode->c_str(), "after-export");
+    bool client_allowed = !strcmp(mode->c_str(), "client-allowed");
+    bool client_allowed_disabled = !strcmp(mode->c_str(), "client-allowed-disabled");
+    if (!server_requests && !after_export && !client_allowed && !client_allowed_disabled
+            && strcmp(mode->c_str(), "client")) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "invalid mode '%s'", mode->c_str());
+        return QoreValue();
+    }
+    QoreTlsExporterArgs args;
+    if (args.set(mname, *label, length, context, xsink)) {
+        return QoreValue();
+    }
+
+    QoreOpenSSLErrorClearer clear_errors;
+    std::unique_ptr<EVP_PKEY, DbgEvpPkeyFree> key(ut_tls_make_key());
+    std::unique_ptr<X509, DbgX509Free> cert(key ? ut_tls_make_cert(key.get()) : nullptr);
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> sctx(SSL_CTX_new(TLS_server_method()));
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> cctx(SSL_CTX_new(TLS_client_method()));
+    if (!cert || !sctx || !cctx || SSL_CTX_use_certificate(sctx.get(), cert.get()) != 1
+            || SSL_CTX_use_PrivateKey(sctx.get(), key.get()) != 1
+            || SSL_CTX_set_max_proto_version(sctx.get(), TLS1_2_VERSION) != 1
+            || SSL_CTX_set_max_proto_version(cctx.get(), TLS1_2_VERSION) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "the TLS contexts could not be made");
+        return QoreValue();
+    }
+    SSL_CTX_set_verify(cctx.get(), SSL_VERIFY_NONE, nullptr);
+    // the renegotiation options of the OpenSSL configuration (system_default) do not apply
+    for (SSL_CTX* ctx : {sctx.get(), cctx.get()}) {
+        SSL_CTX_clear_options(ctx, SSL_OP_ALLOW_CLIENT_RENEGOTIATION | SSL_OP_NO_RENEGOTIATION);
+    }
+    if (client_allowed || client_allowed_disabled) {
+        SSL_CTX_set_options(sctx.get(), SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
+    }
+    if (client_allowed_disabled) {
+        SSL_CTX_set_options(sctx.get(), SSL_OP_NO_RENEGOTIATION);
+    }
+
+    std::unique_ptr<SSL, DbgSslFree> server(SSL_new(sctx.get()));
+    std::unique_ptr<SSL, DbgSslFree> client(SSL_new(cctx.get()));
+    BIO* sbio = nullptr;
+    BIO* cbio = nullptr;
+    if (!server || !client || BIO_new_bio_pair(&sbio, 0, &cbio, 0) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "the TLS connections could not be made");
+        return QoreValue();
+    }
+    // each SSL object owns its end of the pair from here on
+    SSL_set_bio(server.get(), sbio, sbio);
+    SSL_set_bio(client.get(), cbio, cbio);
+    SSL_set_accept_state(server.get());
+    SSL_set_connect_state(client.get());
+
+    // the handshake takes two round trips with TLS 1.2
+    for (int i = 0; i < 4 && (!SSL_is_init_finished(client.get()) || !SSL_is_init_finished(server.get())); ++i) {
+        int crc = SSL_do_handshake(client.get());
+        int src = SSL_do_handshake(server.get());
+        if (!dbg_tls_handshake_step_ok(client.get(), crc) || !dbg_tls_handshake_step_ok(server.get(), src)) {
+            break;
+        }
+    }
+    if (!SSL_is_init_finished(client.get()) || !SSL_is_init_finished(server.get())
+            || SSL_version(client.get()) != TLS1_2_VERSION || SSL_get_extms_support(client.get()) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "no TLS 1.2 handshake with the extended "
+            "master secret was made");
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    dbg_tls_add_openssl_export(*h, "openssl_client_before", client.get(), args, xsink);
+    dbg_tls_add_openssl_export(*h, "openssl_server_before", server.get(), args, xsink);
+    if (after_export) {
+        dbg_tls_add_export(*h, "before", client.get(), args, mname, xsink);
+    }
+    if (client_allowed || client_allowed_disabled) {
+        // refused with client_allowed: OpenSSL does not count a renegotiation that the client starts
+        dbg_tls_add_export(*h, "server_before", server.get(), args, mname, xsink);
+    }
+    SSL* initiator = server_requests || after_export ? server.get() : client.get();
+    // the errors of each end are taken from the error queue of the thread, which then has theirs only
+    ERR_clear_error();
+    if (SSL_renegotiate(initiator) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "SSL_renegotiate() failed");
+        return QoreValue();
+    }
+    std::string cerr;
+    std::string serr;
+    dbg_tls_pump(client.get(), server.get(), cerr, serr);
+
+    h->setKeyValue("client_renegotiations", static_cast<int64>(SSL_total_renegotiations(client.get())), xsink);
+    h->setKeyValue("server_renegotiations", static_cast<int64>(SSL_total_renegotiations(server.get())), xsink);
+    if (!cerr.empty()) {
+        h->setKeyValue("client_error", new QoreStringNode(cerr), xsink);
+    }
+    if (!serr.empty()) {
+        h->setKeyValue("server_error", new QoreStringNode(serr), xsink);
+    }
+    dbg_tls_add_openssl_export(*h, "openssl", client.get(), args, xsink);
+    dbg_tls_add_openssl_export(*h, "openssl_server", server.get(), args, xsink);
+    dbg_tls_add_export(*h, "server", server.get(), args, mname, xsink);
+    dbg_tls_add_export(*h, "client", client.get(), args, mname, xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -59672,6 +59866,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_tls_exporter_handshake_window", f_dbg_tls_exporter_handshake_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoHashTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "length", binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx");
+    qns.addBuiltinVariant("dbg_tls_exporter_renegotiation", f_dbg_tls_exporter_renegotiation, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "mode", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "label", bigIntTypeInfo, QORE_PARAM_NO_ARG, "length", binaryOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "ctx");
     qns.addBuiltinVariant("dbg_http1_send_failure_result", f_dbg_http1_send_failure_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_release_http1_connection_on_close", f_dbg_release_http1_connection_on_close,

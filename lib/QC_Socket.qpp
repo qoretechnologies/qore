@@ -6923,15 +6923,16 @@ bool Socket::getHttpFieldsAtTopLevel() [guard=none; flags=CONSTANT] {
 //! Returns an exporter value of the TLS connection (RFC 5705, RFC 8446 section 7.5)
 /** @par Example:
     @code{.py}
-# the tls-exporter channel binding of RFC 9266
-binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32);
+# the tls-exporter channel binding of RFC 9266: an empty context
+binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32, binary());
     @endcode
 
-    An exporter value is a secret that both ends of the TLS connection derive from it and from the label and
-    context given; no one else can derive it.  An application binds its own authentication to the connection with
-    it: for example, a signature or token that covers the value cannot be replayed over another connection
-    (<a href="https://www.rfc-editor.org/rfc/rfc9266">RFC 9266</a> \c "tls-exporter" channel binding: label
-    \c "EXPORTER-Channel-Binding", 32 bytes, no context).
+    An exporter value is a secret that the ends of the TLS connection derive from its keys and from the label and
+    context given: a third party that sees or relays the connection's traffic cannot derive it, but any code that can
+    call this method for either end of the connection can (see below).  An application binds its own authentication
+    to the connection with it: for example, a signature or token that covers the value cannot be replayed over
+    another connection (<a href="https://www.rfc-editor.org/rfc/rfc9266">RFC 9266</a> \c "tls-exporter" channel
+    binding: label \c "EXPORTER-Channel-Binding", 32 bytes, an empty context).
 
     Both ends of a connection get the same value for the same arguments, and different arguments give unrelated
     values.
@@ -6945,6 +6946,22 @@ binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32);
     is therefore safe as the input of a channel binding, which binds an authentication to the connection (the peer
     checks it), but must not be used as keying material that the client shares with one handler only: another handler
     that gets a request on the same connection can derive the same value.
+
+    @par TLS 1.2 connections
+    With TLS 1.2 and earlier, a value identifies the connection only with the extended master secret (RFC 7627), and a
+    renegotiation would give the connection new values; RFC 9266 does not define the \c "tls-exporter" channel binding
+    for a connection on which renegotiation is enabled.  The method therefore refuses a connection that was
+    renegotiated, and its first value disables renegotiation on the connection, so that its values cannot change: a
+    later request of the peer to renegotiate is refused, which ends the connection if the peer insists on it.  A
+    connection on which renegotiation was enabled until then, but which was not renegotiated, gives the values of its
+    handshake.  %Qore never starts a renegotiation, and a server socket refuses one that the client starts, so a client
+    socket can only have been renegotiated at the request of its server.  A server socket accepts one that the client
+    starts only when the OpenSSL configuration allows it (\c "Options = ClientRenegotiation"); as OpenSSL does not count
+    such a renegotiation, the method then refuses the server socket, unless the configuration also disables
+    renegotiation (\c "Options = NoRenegotiation").  With TLS 1.2, a context that is given, even an empty one, changes
+    the value, so both ends must agree on whether there is one: RFC 9266 channel binding uses an empty context, as in
+    the example above, and a peer that derives its value with no context instead gets another value with TLS 1.2 (TLS
+    1.3 gives the same value for both).  Prefer TLS 1.3 for channel binding: it has neither issue.
 
     @par Access
     The method is in the network functional domain of the class (\c QDOM_NETWORK), like every method of the class: code
@@ -6961,14 +6978,15 @@ binary cb = sock.getTlsExporter("EXPORTER-Channel-Binding", 32);
     @param length the length of the value in bytes, from 1 to 1024
     @param ctx an optional context of at most 65535 bytes that the value is also derived from; with TLS 1.3,
     no context and an empty context give the same value (RFC 8446 section 7.5), with TLS 1.2 they give different
-    values (RFC 5705 section 4)
+    values (RFC 5705 section 4); RFC 9266 channel binding uses an empty context (\c binary())
 
     @return the exporter value, \a length bytes long
 
     @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
-    @throw TLS-EXPORTER-ERROR the socket has no TLS connection, its handshake is not complete, or it uses TLS 1.2
+    @throw TLS-EXPORTER-ERROR the socket has no TLS connection, its handshake is not complete, it uses TLS 1.2
     or earlier without the extended master secret (RFC 7627), with which its exporter values would not identify
-    the connection; or OpenSSL could not derive the value
+    the connection, or it uses TLS 1.2 or earlier and was renegotiated or is a server connection that accepts
+    renegotiations that the client starts (see above); or OpenSSL could not derive the value
     @throw SOCKET-SERVER-OWNED-ERROR the object is the connection socket of a server (see setServerOwned()) and
     the caller is restricted code; restricted code reads the value of its request's connection with the handler
     socket that it is given (see
@@ -10382,8 +10400,8 @@ bool Socket::isQuicGoawayReceived(int session_id) [guard=none; flags=NAMED_ARGS]
 //! Returns an exporter value of the TLS connection of a QUIC session (RFC 5705, RFC 8446 section 7.5, RFC 9001)
 /** @par Example:
     @code{.py}
-# the tls-exporter channel binding of RFC 9266
-binary cb = sock.getQuicTlsExporter(session_id, "EXPORTER-Channel-Binding", 32);
+# the tls-exporter channel binding of RFC 9266: an empty context
+binary cb = sock.getQuicTlsExporter(session_id, "EXPORTER-Channel-Binding", 32, binary());
     @endcode
 
     The value of a QUIC session, as @ref getTlsExporter() gives it for a TLS connection; QUIC uses TLS 1.3, with
