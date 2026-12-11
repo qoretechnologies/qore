@@ -4450,10 +4450,13 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     auto build_fail_key = [&]() -> ModuleLoadFailKey {
         ModuleLoadFailKey fail_key;
         fail_key.spec = name;
+        // Match loadUserModuleFromPath() and the raw-path loader (cacheable implies !mpgm): when both pgm and
+        // path_pgm are null (e.g. findAvailableOptionalModule, attachChildModules, AOT dependency loads), the
+        // loaders inherit reexport imports, parse options, and module paths from getProgram() (qore#8988 fu8)
+        QoreProgram* eff_pgm = ctx_pgm ? ctx_pgm : getProgram();
         if (strchrs(name, "./\\") && !q_absolute_path(name)) {
-            QoreProgram* dir_pgm = ctx_pgm ? ctx_pgm : getProgram();
-            if (dir_pgm) {
-                const char* sd = qore_program_ops(dir_pgm).parseGetScriptDir();
+            if (eff_pgm) {
+                const char* sd = qore_program_ops(eff_pgm).parseGetScriptDir();
                 if (sd) {
                     fail_key.script_dir = sd;
                 }
@@ -4466,8 +4469,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.dep_restrictions = dep_restrictions;
         fail_key.aot_relief_dom = relief_dom;
         fail_key.has_target_pgm = (pgm != nullptr);
-        if (ctx_pgm) {
-            QoreParseOptions cpo = ctx_pgm->getParseOptions();
+        if (eff_pgm) {
+            QoreParseOptions cpo = eff_pgm->getParseOptions();
             fail_key.po_restrictions = get_inherited_module_parse_options(cpo,
                 PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS | PO_ENABLE_DEBUG)
                 | (cpo & (PO_NO_MODULES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO));
@@ -4476,10 +4479,10 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             if ((cpo & PO_ENABLE_DEBUG) && !(cpo & PO_NO_PROCESS_CONTROL)) {
                 fail_key.po_restrictions |= PO_ENABLE_DEBUG;
             }
-            fail_key.target_sandboxed = qore_program_private::isSandboxed(ctx_pgm);
+            fail_key.target_sandboxed = qore_program_private::isSandboxed(eff_pgm);
             QoreSandboxManager* own_sm = nullptr;
             QoreSandboxManager* creator_sm = nullptr;
-            qore_program_private::get(*ctx_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
+            qore_program_private::get(*eff_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
             fail_key.own_sm_id = qore_sandbox_manager_ops::getIdImpl(own_sm);
             fail_key.creator_sm_id = qore_sandbox_manager_ops::getIdImpl(creator_sm);
             if (own_sm) {
@@ -4488,14 +4491,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             if (creator_sm) {
                 creator_sm->deref();
             }
-            qore_program_private::getEffectiveModulePathLists(ctx_pgm, fail_key.prepended_paths,
+            qore_program_private::getEffectiveModulePathLists(eff_pgm, fail_key.prepended_paths,
                 fail_key.appended_paths);
-            qore_program_private::getReexportImportSignature(ctx_pgm, fail_key.reexport_imports);
+            qore_program_private::getReexportImportSignature(eff_pgm, fail_key.reexport_imports);
             qore_exec_mode_t em = QEM_AST;
-            if (qore_program_private::get(*ctx_pgm)->getInheritableExecMode(em)) {
+            if (qore_program_private::get(*eff_pgm)->getInheritableExecMode(em)) {
                 fail_key.target_exec_mode = static_cast<int>(em);
             }
-            fail_key.target_library_module = qore_program_private::get(*ctx_pgm)->library_module;
+            fail_key.target_library_module = qore_program_private::get(*eff_pgm)->library_module;
         }
         // Key by the calling code's sandbox identity as well as the target Program's (qore#8988 fu1 B1)
         qore_program_id_t caller_sb_pgm_id = 0;
@@ -4525,7 +4528,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.caller_may_load_native = qore_caller_may_load_native_code();
         fail_key.load_opt = load_opt;
         fail_key.warning_mask = warning_mask;
-        fail_key.msg_restricted = qore_caller_no_external_info(ctx_pgm);
+        fail_key.msg_restricted = qore_caller_no_external_info(eff_pgm);
         return fail_key;
     };
 
