@@ -75,8 +75,8 @@ int main() {
     CHECK(err == "an HTTP header field name is empty (0 bytes); a name is an HTTP token");
     CHECK(!HttpFastResponse::create(200, {{":status", "x"}}, "", err));
     CHECK(err.find(":status") == std::string::npos && err.find("pseudo-header") != std::string::npos);
-    // the token table is exactly the tchar set of RFC 9110 section 5.6.2: every other byte (the delimiters, white space,
-    // control characters, DEL and every byte that is not ASCII) ends a token (qore#9138)
+    // the token table is exactly the tchar set of RFC 9110 section 5.6.2: every other byte (the delimiters, white
+    // space, control characters, DEL and every byte that is not ASCII) ends a token (qore#9138)
     for (unsigned b = 0; b < 256; ++b) {
         bool tchar = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
             || (b && strchr("!#$%&'*+-.^_`|~", static_cast<int>(b)));

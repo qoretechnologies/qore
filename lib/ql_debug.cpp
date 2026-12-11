@@ -56697,9 +56697,11 @@ void init_debug_functions(QoreNamespace& qns) {
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
     qns.addBuiltinVariant("dbg_set_ctype_locale", f_dbg_set_ctype_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
-    qns.addBuiltinVariant("dbg_qoresocket_send_http", f_dbg_qoresocket_send_http, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", stringTypeInfo, QORE_PARAM_NO_ARG, "op",
-        hashTypeInfo, QORE_PARAM_NO_ARG, "headers", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "send_callback");
+    // it makes a connection: in the NETWORK domain too, as the other socket hooks
+    qns.addBuiltinVariant("dbg_qoresocket_send_http", f_dbg_qoresocket_send_http, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "op", hashTypeInfo, QORE_PARAM_NO_ARG, "headers", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG,
+        "send_callback");
     qns.addBuiltinVariant("dbg_jit_force_deopt", f_dbg_jit_force_deopt, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_call_pseudo_method", f_dbg_call_pseudo_method, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

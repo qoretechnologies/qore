@@ -73,6 +73,7 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
         foreach string op in (CppOperations) {
             addTestCase("names refused by the C++ API of QoreSocket: " + op, getCppCase(op));
         }
+        addTestCase("the debug builtin of the C++ API cases is in the NETWORK domain", \cppApiNoNetworkTest());
         set_return_value(main());
     }
 
@@ -184,6 +185,39 @@ class SocketHttp1SendNamesTest inherits QUnit::Test {
         hash<auto> msg = s.readHTTPHeader(30s);
         assertEq("1", msg."x-ok", "C++ " + op);
         assertEq("2", msg{all.lwr()}, "C++ " + op);
+    }
+
+    #! dbg_qoresocket_send_http() makes a connection, so it is in the NETWORK functional domain: a Program restricted
+    #! with PO_NO_NETWORK cannot call it, and nothing is sent; the same Program without the restriction can
+    cppApiNoNetworkTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug builtins (dbg_qoresocket_send_http())");
+        }
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getPort();
+        # debug-builtin-guard: cppApiNoNetworkTest() skips without library debugging
+        string src = "int sub send(int port) { return call_function(\"dbg_qoresocket_send_http\", port, \"message\", "
+            "{\"X-Ok\": \"1\"}); }";
+        Program restricted(PO_NEW_STYLE | PO_NO_NETWORK);
+        restricted.parse(src, "no-network");
+        *hash<ExceptionInfo> ex;
+        try {
+            restricted.callFunction("send", port);
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex, "refused under PO_NO_NETWORK");
+        assertFalse(listener.isDataAvailable(0), "no connection was made under PO_NO_NETWORK");
+        # the control: the same code without the restriction sends the message
+        Program allowed(PO_NEW_STYLE);
+        allowed.parse(src, "network");
+        assertEq(0, allowed.callFunction("send", port), "sent without PO_NO_NETWORK");
+        Socket s = listener.accept();
+        on_exit s.close();
+        assertEq("1", s.readHTTPHeader(30s)."x-ok", "the message without PO_NO_NETWORK");
     }
 
     testOperation(string op) {
