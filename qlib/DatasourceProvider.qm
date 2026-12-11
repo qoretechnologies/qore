@@ -31,7 +31,7 @@ module DatasourceProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the datasource provider modules; never a Program,
     # Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.3";
+    version = "1.2";
     desc    = "API for providing datasource connection strings";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -169,11 +169,6 @@ $env:QORE_DATASOURCE_PROVIDERS="MyDatasourceProvider;OtherDatasourceProvider"
 
     @section datasourceproviderrelnotes Release Notes
 
-    @subsection datasourceprovider_1_3 DatasourceProvider 1.3
-    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
-      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
-      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-
     @subsection datasourceprovider_1_2 DatasourceProvider 1.2
     - added @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()", which also returns a snapshot bound to a
       datasource that a provider module that the host configured, and that declares that its targets are the host's
@@ -197,6 +192,9 @@ $env:QORE_DATASOURCE_PROVIDERS="MyDatasourceProvider;OtherDatasourceProvider"
       name, instead of the string; the verbose output of @ref DatasourceProvider::get_ds_string() "get_ds_string()"
       shows no text of the exception of a provider module for such a string
       (<a href="https://github.com/qoretechnologies/qore/issues/6988">issue 6988</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @subsection datasourceprovider_1_1 DatasourceProvider 1.1
     - added support for the \c get_ds_hash() function

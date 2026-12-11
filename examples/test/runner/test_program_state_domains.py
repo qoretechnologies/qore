@@ -30,8 +30,9 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    would let a caller restricted from the domain reach that API through the module, whose own code is not
    restricted.  This holds whatever domains the module declares, since the declaration of a module relieves only its own
    use of the domain; a function or method that declares the domain itself, and a normal method or constructor of a
-   class that inherits a class of the domain (whose objects such a caller cannot have), cannot be called by such a
-   caller and do not count; a static method of such a class declares the domain itself.  A Program that the caller gives
+   class that inherits a class of the domain (whose objects such a caller cannot create, and which rule 6 keeps the
+   modules from giving it), cannot be called by such a caller and do not count; a static method of such a class
+   declares the domain itself.  A Program that the caller gives
    so, and that the code stores in a member of a state type, or of a type that can hold one (untyped, auto or object),
    on which its class calls an API of the domain, counts as a use at the assignment.  Values are not followed through
    other files, closures, globals or containers that the code builds and reads back.  A site that must stay is listed in
@@ -43,15 +44,22 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    less the domains that the module declares, so the module would fail for a caller restricted from the domain; which
    calls are resolved at run time is not checked, so every use counts.  The declaration relieves only the module's
    own Programs: rule 4 refuses a Program that a caller gives whatever the module declares;
-6. no public class of a module in qlib/ gives its caller an object of a class of the domain (one that inherits a
-   class of rule 2) that the class creates (new X(...), or a member declared X m(...)), through a member that a
-   subclass can see (any but a private:internal one) that the class assigns it to, or through a method that a subclass
-   can call (any but a private:internal one) that returns it (return new X(...), or return m for such a member): the
+6. no public function of a module in qlib/, and no public class of one, gives its caller an object of a class of
+   the domain (one that inherits a class of rule 2) that the module creates (new X(...), create_object("X", ...) with
+   the class name as a literal, a member or local declared X m(...), or one assigned such a value): through a member
+   that a subclass can see (any but a private:internal one) that the class assigns it to, through a function or a
+   method that a subclass can call (any but a private:internal one) that returns it (return new X(...), return m for
+   such a member or local, or a value that contains one, such as {"d": m} or (m,)), or through a method that passes it
+   to a method of the class that a subclass can override (any but a private:internal, static or final one): the
    class domain is checked when the object is created, and the module's code creates it, so a caller restricted from
    the domain would get a debugger or a ProgramControl, whose methods are not checked again.  An object that the
-   caller gives the class is one that it has already, and does not count.  A class whose constructors declare the
-   domain, a class of the domain, and a method that declares the domain do not count (see rule 4); a site that must
-   stay is listed in DOMAIN_OBJECT_ALLOWED with the reason.
+   caller gives is one that it has already, and does not count.  A class of the domain, the normal methods and the
+   members of a class whose constructors declare the domain (but not its static methods), and a function or method
+   that declares the domain do not count (see rule 4).  Not followed: a value that the code stores in a container or a
+   global and reads back elsewhere, other files, closures, and create_object() with a class name that is not a
+   literal; the static methods of a class that is not public, which no caller can call but through the module's own
+   code, count only through the public definitions that return their value.  A site that must stay is listed in
+   DOMAIN_OBJECT_ALLOWED with the reason.
 
 Usage: test_program_state_domains.py [-v]
 """
@@ -150,8 +158,10 @@ DOMAIN_OBJECT_ALLOWED = {}
 MODULE_DOMAIN_ALLOWED = {
     "qlib/DebugProgramControl.qm": "a debugger of the Programs that the host registers with it: code restricted from "
                                    "the domain may not inspect or control them through it",
-    "qlib/LineCoverage.qm": "its classes inherit DebugProgram, which code restricted from the domain cannot use; it "
-                            "calls the APIs of the domain only on the ProgramControl objects of debugger events",
+    "qlib/LineCoverage.qm": "a debugger: its Recorder inherits DebugProgram, which code restricted from the domain "
+                            "cannot create, and create_recorder(), which creates one for its caller, declares the "
+                            "domains of a debugger (rule 6); it calls the APIs of the domain only on the "
+                            "ProgramControl objects that the recorder's own caller gives it and of debugger events",
 }
 
 #! the types of the objects whose APIs reach the state of a Program
@@ -923,8 +933,9 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
             # a subclass can call or override every method but a private:internal one
             if cls not in public_classes or INTERNAL_BLOCK.search(header):
                 continue
-            # the class domain refuses a caller restricted from the domain an object of the class and a subclass,
-            # and so its normal methods and those that only a subclass can call; a public static method has no
+            # the class domain refuses a caller restricted from the domain an object of the class and a subclass
+            # that it creates, and rule 6 keeps the modules from giving it one that they create, and so its normal
+            # methods and those that only a subclass can call do not count; a public static method has no
             # object, so it declares the domain itself.  Such a caller cannot create an object of a class whose
             # constructors declare the domain (or of a subclass), so its normal methods do not count either, but it
             # can define a subclass, whose static methods can call the static methods of the class
@@ -1002,11 +1013,22 @@ def proxy_problems(tagged, allowed=None):
     return problems
 
 
+#! a create_object() call with a literal class name (in the code before strings are blanked)
+CREATE_OBJECT = re.compile(r'\bcreate_object[ \t]*\([ \t]*"((?:\w+::)*\w+)"[ \t]*,?')
+
+
+def rule6_code(text):
+    """Returns a Qore source text without comments and strings for rule 6: a create_object() call with a literal class
+    name is first rewritten as "new X(", padded to the same length, so that it counts as a creation."""
+    return inv.strip(CREATE_OBJECT.sub(lambda m: ("new %s(" % m.group(1)).ljust(len(m.group(0))), text), True)
+
+
 def domain_object_sites(code, path, bases, ctor_classes):
-    """Returns the sites of rule 6 in a Qore source file (without comments and strings): [(path, line, class or
-    definition, member or "return", what)] for each member that a subclass of a public class can see that holds an
-    object of a class of the domain that the class creates, and each method of such a class that a subclass can call
-    that returns one.
+    """Returns the sites of rule 6 in a Qore source file (without comments and strings; see rule6_code()): [(path,
+    line, class or definition, the member, "return" or "arg:<method>", what)] for each member that a subclass of a
+    public class can see that holds an object of a class of the domain that the module creates, each public function
+    and each method of such a class that a subclass can call that returns one (also inside a value), and each such
+    method that passes one to a method of the class that a subclass can override.
 
     bases: {class: {base}} of all the files that the scan reads; ctor_classes: the classes whose constructors declare
     the domain (see ctor_domain_classes()), of all the files."""
@@ -1017,6 +1039,30 @@ def domain_object_sites(code, path, bases, ctor_classes):
             name = name.lstrip("*").split("::")[-1]
             return bool(name) and inv.inherits(name, DOMAIN_CLASSES)
 
+        def created_in(body):
+            """{name: class} of the names that the body assigns a new object of a class of the domain, or declares
+            with a constructor call"""
+            rv = {}
+            for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*new\s+([\w:]+)\s*\(", body):
+                if domain_class(m.group(2)):
+                    rv.setdefault(m.group(1), m.group(2).split("::")[-1])
+            # a member or local declared with a constructor call: X m(...);
+            for m in re.finditer(r"(?<![\w.:$])\*?([\w:]+)\s+(\w+)\s*\([^;{}]*\)\s*;", body):
+                if domain_class(m.group(1)) and m.group(1) not in ("return", "new"):
+                    rv.setdefault(m.group(2), m.group(1).split("::")[-1])
+            return rv
+
+        def holds(expr, created):
+            """the class of a domain object that the expression is or contains: a new object of a class of the domain
+            or a name in created (not the receiver of a call, member access or index)"""
+            n = re.search(r"\bnew\s+([\w:]+)\s*\(", expr)
+            if n and domain_class(n.group(1)):
+                return n.group(1).split("::")[-1]
+            for m in re.finditer(r"(?<![\w.$:])(\w+)\b(?!\s*(?:[.(\[{]|::))", expr):
+                if m.group(1) in created:
+                    return created[m.group(1)]
+            return None
+
         public_classes = set(re.findall(r"\bpublic\s+(?:(?:abstract|final)\s+)*class\s+(\w+)", code))
         exempt = {c for c in public_classes if domain_class(c) or inv.inherits(c, ctor_classes)}
         rv = []
@@ -1025,15 +1071,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
         created_by = {}
         for cm in CLASS_DEF.finditer(code):
             start = cm.end() - 1
-            body = code[start:close_brace(code, start)]
-            created = created_by.setdefault(cm.group(1), {})
-            for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*new\s+([\w:]+)\s*\(", body):
-                if domain_class(m.group(2)):
-                    created.setdefault(m.group(1), m.group(2).split("::")[-1])
-            # a member declared with a constructor call: X m(...);
-            for m in re.finditer(r"(?<![\w.:$])\*?([\w:]+)\s+(\w+)\s*\([^;{}]*\)\s*;", body):
-                if domain_class(m.group(1)) and m.group(1) not in ("return", "new"):
-                    created.setdefault(m.group(2), m.group(1).split("::")[-1])
+            created_by.setdefault(cm.group(1), {}).update(created_in(code[start:close_brace(code, start)]))
         for cm in CLASS_DEF.finditer(code):
             cls = cm.group(1)
             if cls not in public_classes or cls in exempt:
@@ -1056,7 +1094,6 @@ def domain_object_sites(code, path, bases, ctor_classes):
                     if not words or not re.fullmatch(r"\$?\w+", words[-1]):
                         continue
                     name = words[-1].lstrip("$")
-                    mtype = " ".join(words[:-1])
                     newv = re.match(r"\s*new\s+([\w:]+)", init[1]) if len(init) > 1 else None
                     what = newv.group(1).split("::")[-1] if newv and domain_class(newv.group(1)) \
                         else created.get(name)
@@ -1064,25 +1101,73 @@ def domain_object_sites(code, path, bases, ctor_classes):
                         off = m.end() + code[m.end():bend].find(name)
                         rv.append((path, code.count("\n", 0, off) + 1, cls, name,
                                    "a member that a subclass can see holds an object of %s" % what))
-        for dstart, dend, name in inv.definitions_in(code, {}):
+        spans = inv.definitions_in(code, {})
+        # the methods of each class that a subclass can override: {class: {method}}
+        overridable = {}
+        for dstart, dend, name in spans:
             if "::" not in name:
                 continue
             cls, meth = name.split("::")[0], name.split("::")[-1]
-            if cls not in public_classes or cls in exempt or meth in ("constructor", "destructor", "copy"):
+            header = header_before(code, dstart)
+            if meth in ("constructor", "destructor", "copy") or INTERNAL_BLOCK.search(header) \
+                    or re.search(r"\b(?:static|final)\b", header):
                 continue
+            overridable.setdefault(cls, set()).add(meth)
+
+        def can_override(cls, seen=None):
+            seen = set() if seen is None else seen
+            if cls in seen:
+                return set()
+            seen.add(cls)
+            rv = set(overridable.get(cls, ()))
+            for b in bases.get(cls, ()):
+                rv |= can_override(b, seen)
+            return rv
+
+        for dstart, dend, name in spans:
             header = header_before(code, dstart)
             if INTERNAL_BLOCK.search(header) or header_declares_domain(header):
                 continue
+            if "::" in name:
+                cls, meth = name.split("::")[0], name.split("::")[-1]
+                static = re.search(r"\bstatic\b", header)
+                if cls not in public_classes or meth in ("constructor", "destructor", "copy") or domain_class(cls) \
+                        or (not static and inv.inherits(cls, ctor_classes)):
+                    continue
+            elif not (re.search(r"\bpublic\b", header) and re.search(r"\bsub\b", header)):
+                continue
+            else:
+                cls = None
             dbody = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[dstart:dend])
-            newv = re.search(r"\breturn\s+new\s+([\w:]+)\s*\(", dbody)
-            what = newv.group(1).split("::")[-1] if newv and domain_class(newv.group(1)) else None
-            if not what:
-                created = created_by.get(cls, {})
-                retm = next((m for m in re.finditer(r"\breturn\s+(\w+)\s*;", dbody) if m.group(1) in created), None)
-                what = created[retm.group(1)] if retm else None
-            if what:
-                rv.append((path, code.count("\n", 0, dstart) + 1, name, "return",
-                           "returns an object of %s" % what))
+            created = dict(created_by.get(cls, {})) if cls else {}
+            created.update(created_in(dbody))
+            line = code.count("\n", 0, dstart) + 1
+            for r in re.finditer(r"\breturn\b([^;]*);", dbody):
+                expr = r.group(1)
+                n = re.match(r"\s*new\s+([\w:]+)\s*\(", expr)
+                what = n.group(1).split("::")[-1] if n and domain_class(n.group(1)) else None
+                if not what:
+                    v = re.fullmatch(r"\s*(\w+)\s*", expr)
+                    what = created.get(v.group(1)) if v else None
+                if what:
+                    rv.append((path, line, name, "return", "returns an object of %s" % what))
+                    break
+                what = holds(expr, created)
+                if what:
+                    rv.append((path, line, name, "return", "returns a value that contains an object of %s" % what))
+                    break
+            if cls:
+                targets = can_override(cls)
+                for c in re.finditer(r"(?<![\w.$:])(\w+)\s*\(", dbody):
+                    if c.group(1) not in targets:
+                        continue
+                    aend = close_paren(dbody, c.end())
+                    what = holds(dbody[c.end():aend - 1 if aend > 0 else len(dbody)], created)
+                    if what:
+                        rv.append((path, line, name, "arg:" + c.group(1),
+                                   "passes an object of %s to %s(), which a subclass can override" % (what,
+                                                                                                      c.group(1))))
+                        break
         return rv
     finally:
         inv.BASES = saved
@@ -1094,7 +1179,7 @@ def domain_object_problems(allowed=None):
     codes = {}
     bases = {}
     for f in qore_sources():
-        code = inv.strip(f.read_text(encoding="utf-8", errors="replace"), True)
+        code = rule6_code(f.read_text(encoding="utf-8", errors="replace"))
         codes[f] = code
         inv.definitions_in(code, bases)
     ctor_classes = set()
@@ -1111,8 +1196,9 @@ def domain_object_problems(allowed=None):
                 continue
             problems.append("%s:%d: %s: %s, so a caller restricted from the %s domain gets it through the module, "
                             "which created it (the class domain is checked only when the object is created); declare "
-                            "the domain on the constructors of the class or on the method, make the member or the "
-                            "method private:internal, or list the site in DOMAIN_OBJECT_ALLOWED with the reason"
+                            "the domain on the constructors of the class or on the function or method, make the "
+                            "member or the method private:internal, or list the site in DOMAIN_OBJECT_ALLOWED with "
+                            "the reason"
                             % (path, line, name, what, DOMAIN))
     for key in sorted(set(allowed) - found):
         problems.append("DOMAIN_OBJECT_ALLOWED lists %s %s (%s), which the scan no longer finds" % key)
@@ -2122,6 +2208,106 @@ public class Plain {
         self.assertEqual([("Session", "dpc"), ("Session", "untyped"), ("Session", "declared"), ("Session", "made"),
                           ("Session::getDpc", "return"), ("Session::make", "return")],
                          [(s[2], s[3]) for s in sites])
+
+    def test_domain_object_routes(self):
+        # rule 6: public functions, a static method of a class whose constructors declare the domain, a value that
+        # contains a domain object, a method that passes one to a method that a subclass can override, and
+        # create_object() with a literal class name (qore#9125)
+        bases = {"Dbg": {"DebugProgram"}, "Gated": set(), "Pass": set(), "PassBase": set(), "Pass2": {"PassBase"}}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+    static Dbg make() {
+        return new Dbg();
+    }
+}
+public namespace N {
+    public object sub create_dbg(*hash<auto> opts) {
+        return new Dbg();
+    }
+    public object sub create_dbg_dom() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+    object sub create_dbg_private() {
+        return new Dbg();
+    }
+    public hash<auto> sub dbg_hash() {
+        Dbg d();
+        return {"d": d};
+    }
+    public list<auto> sub dbg_list() {
+        auto d = new Dbg();
+        return (1, d);
+    }
+    public auto sub dbg_ternary(bool b) {
+        Dbg d();
+        return b ? d : NOTHING;
+    }
+    public object sub dbg_dynamic() {
+        return create_object("N::Dbg", 1);
+    }
+    public int sub dbg_id() {
+        Dbg d();
+        return d.getId();
+    }
+    public object sub other_dynamic() {
+        return create_object("Mutex");
+    }
+}
+public class Gated {
+    constructor() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+    }
+    static Dbg make() {
+        return new Dbg();
+    }
+    Dbg get() {
+        return new Dbg();
+    }
+}
+public class Pass {
+    run() {
+        Dbg d();
+        handle(d);
+        keep(d);
+        stay(d);
+        fixed(d);
+    }
+    handle(Dbg x) {
+    }
+    private:internal keep(Dbg x) {
+    }
+    static stay(Dbg x) {
+    }
+    final fixed(Dbg x) {
+    }
+}
+public class PassBase {
+    hook(auto x) {
+    }
+}
+public class Pass2 inherits PassBase {
+    go() {
+        hook(new Dbg());
+    }
+    go2() {
+        hook(1);
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, {"Gated"})
+        # a function that declares the domain or is not public, a method of a class of the domain (whose static
+        # methods are checked at run time), a normal method of a class whose constructors declare the domain, a
+        # call on the object, a create_object() of another class, and a method that a subclass cannot override do
+        # not count
+        self.assertEqual([("create_dbg", "return"), ("dbg_hash", "return"),
+                          ("dbg_list", "return"), ("dbg_ternary", "return"), ("dbg_dynamic", "return"),
+                          ("Gated::make", "return"), ("Pass::run", "arg:handle"), ("Pass2::go", "arg:hook")],
+                         [(s[2], s[3]) for s in sites])
+        self.assertEqual(["returns an object of Dbg", "returns a value that contains an object of Dbg",
+                          "returns a value that contains an object of Dbg",
+                          "returns a value that contains an object of Dbg", "returns an object of Dbg",
+                          "returns an object of Dbg", "passes an object of Dbg to handle(), which a subclass can "
+                          "override", "passes an object of Dbg to hook(), which a subclass can override"],
+                         [s[4] for s in sites])
 
     def test_domain_object_allowed_stale(self):
         with mock.patch(__name__ + ".qore_sources", return_value=[]):

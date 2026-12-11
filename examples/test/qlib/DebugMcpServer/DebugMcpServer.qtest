@@ -350,11 +350,35 @@ class S inherits DebugMcpLocalSession {
     }
 
     #! a local session is a debugger of every Program of the process (qore#9125): code restricted from EMBEDDED_LOGIC
-    #! and code without PO_ALLOW_DEBUGGER cannot create one, also not dynamically or through a subclass, and code that
-    #! is given one cannot read its debugger
+    #! and code without PO_ALLOW_DEBUGGER cannot create one directly, dynamically or as a subclass of the session, and
+    #! code that is given one cannot read its debugger member
+    /** Not covered here, as it is not refused: code without PO_ALLOW_DEBUGGER (and not restricted from
+        EMBEDDED_LOGIC) still gets a session through module code that creates one for it, such as a subclass of
+        DebugMcpServer that calls launchTool(), since a caller's missing PO_ALLOW_DEBUGGER is not checked through module
+        code; code restricted from EMBEDDED_LOGIC is refused there too.  A session that other code gives is a full
+        debugger through its public methods (see DebugMcpLocalSession)
+    */
     sessionDomainTest() {
         const string Code = "%requires DebugMcpServer
+%requires Logger
+%requires HttpServerUtil
 class S inherits DebugMcpLocalSession {
+}
+Logger sub make_logger() {
+    Logger l();
+    l.setLevel(\"ERROR\");
+    return l;
+}
+class Srv inherits DebugMcpServer {
+    constructor() : DebugMcpServer(make_logger(), new PermissiveAuthenticator()) {
+    }
+    auto go() {
+        return launchTool({\"script\": \"none.q\"});
+    }
+}
+auto sub server() {
+    Srv s();
+    return s.go();
 }
 auto sub dynamic() {
     object o = create_object(\"DebugMcpServer::DebugMcpLocalSession\");
@@ -384,6 +408,11 @@ auto sub t() {
             c.parse(Code, "dynamic");
             assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("dynamic",), i.key + ": dynamic");
             assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("subclass",), i.key + ": subclass");
+            if (i.value.dom == "EMBEDDED_LOGIC") {
+                # module code that creates a session for the caller: refused to code restricted from embedded logic
+                # (a caller's missing PO_ALLOW_DEBUGGER is not checked through module code; see above)
+                assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("server",), i.key + ": server");
+            }
 
             # a session that other code gives it: its debugger is private
             Program given(PO_NEW_STYLE | i.value.po);

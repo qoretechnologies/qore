@@ -41,7 +41,7 @@
 %requires Util
 
 module QUnit {
-    version = "0.5.3";
+    version = "0.5.2";
     desc = "User module for unit testing with dependency injection support";
     author = "Zdenek Behan <zdenek.behan@qoretechnologies.com>";
     url = "http://qore.org";
@@ -219,14 +219,6 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 /** @page qunit_relnotes Release Notes
 
 
-    @section qunit_v0_5_3 Version 0.5.3
-    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
-      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
-      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-    - @ref QUnit::DependencyInjectedTest "DependencyInjectedTest", which parses and runs a test script, cannot be
-      created by code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
-      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-
     @section qunit_v0_5_2 Version 0.5.2
     - @ref QUnit::Test::getEnv() "Test::getEnv()" gives no values of the host's environment, the \c QUNIT_* options
       of the environment are not used, and the JUnit report names \c localhost instead of the hostname, for code
@@ -288,6 +280,12 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
     - the summary of the plain formats lists the test cases that failed or ended with an error, with the failed
       assertion or the exception and where it was raised (see @ref unittestformats;
       <a href="https://github.com/qoretechnologies/qore/issues/3134">issue 3134</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - @ref QUnit::DependencyInjectedTest "DependencyInjectedTest", which parses and runs a test script, cannot be
+      created by code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @section qunit_v0_4_3 Version 0.4.3
     - added constructors for use with languages that don't support lvalue references (ex: %Python)

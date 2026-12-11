@@ -67,6 +67,12 @@ public class DebugMcpProgramControl inherits DebugProgramControl::DebugProgramCo
 #! A debug session of a DebugMcpServer that launches a script in the process of the server
 /** One program is debugged at a time; its output is given in the reports of the session instead of being written to
     stdout and stderr, which are captured while the session exists (see DebugProgramControl::captureOutput())
+
+    A session is a debugger of every Program of the process: code restricted from embedded logic or not allowed the
+    debugger cannot create one (see constructor()), but a session that other code gives it is a full debugger
+    capability, as its public methods (doCommandImpl(), and DebugMcpSession::execute(), evaluate() and
+    getVariables()) reach every Program of the process with the rights of the session; do not give a session to code
+    that may not debug the Programs of the process (qore#9125)
 */
 public class DebugMcpLocalSession inherits DebugMcpSession {
     public {
@@ -102,7 +108,9 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     #! Creates the session
     /** The session is a debugger of every Program of the process (its commands read and change their data, as
         launch() runs a script), so code restricted from the \c DEBUGGER or \c EMBEDDED_LOGIC functional domain cannot
-        create it, also not through a subclass (qore#9125)
+        create it, directly, dynamically or as a subclass of the session; module code that creates a session for its
+        caller is refused to a caller restricted from \c EMBEDDED_LOGIC, but not to one that is only not allowed the
+        debugger (\c PO_ALLOW_DEBUGGER), which is not checked through module code (qore#9125)
     */
     constructor(*Logger::LoggerInterface logger) [dom=DEBUGGER,EMBEDDED_LOGIC] : DebugMcpSession(logger) {
         dpc = new DebugMcpProgramControl(self, logger);
