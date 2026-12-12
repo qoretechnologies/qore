@@ -1689,7 +1689,8 @@ public hashdecl HttpListenerOptionInfo {
 
         Set to \c False to disable automatic QUIC listener creation for this listener.
 
-        @note Requires TLS (cert + key). Has no effect without TLS.
+        @note Requires TLS (\c cert and \c key, or their locations in \c cert_loc and \c key_loc). Has no effect
+        without TLS.
 
         @since HttpServer 1.6
     */
