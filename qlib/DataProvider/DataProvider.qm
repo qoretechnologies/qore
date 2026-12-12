@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.15";
+    version = "3.16";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1872,6 +1872,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_16 DataProvider v3.16
+    - the data provider modules configured in the environment are read when the module is loaded, and a forked
+      process is detected with @ref Qore::get_fork_generation() "get_fork_generation()", so that the module
+      reads no external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+
     @section dataprovider_v3_15 DataProvider v3.15
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
       host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
@@ -1904,10 +1910,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       and
       @ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()")
       (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
-    - the data provider modules configured in the environment are read when the module is loaded, and a forked
-      process is detected with @ref Qore::get_fork_generation() "get_fork_generation()", so that the module
-      reads no external information for code that may not read external information
-      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy

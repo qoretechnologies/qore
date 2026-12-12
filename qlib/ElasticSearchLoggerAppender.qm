@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.1";
+    version = "1.2";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -204,6 +204,10 @@ module ElasticSearchLoggerAppender {
     \c exception and \c host), so that a constant field can never replace event data.
 
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv12 v1.2
+    - the host name is added to a log event only for code that may read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @subsection elasticsearchloggerappenderv11 v1.1
     - initial release

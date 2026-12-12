@@ -32,7 +32,7 @@
 %requires json
 
 module GcpAuth {
-    version = "1.1";
+    version = "1.2";
     desc = "GCP service-account JWT-bearer and Application Default Credentials "
         "token broker for Vertex AI, GCP Vision, GCP Document AI, etc.; "
         "credential files are read as FileLocationHandler locations";
@@ -146,6 +146,10 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
     @endcode
 
     @section gcpauthrelnotes Release Notes
+
+    @subsection gcpauth_v1_2 GcpAuth v1.2
+    - for code that may not read external information, the implicit credentials are off and
+      \c QORE_GCP_ADC_DISABLED is not read (see @ref GcpAuth::adcDisabled() "adcDisabled()") (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @subsection gcpauth_v1_1 GcpAuth v1.1
     - initial release

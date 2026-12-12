@@ -41,7 +41,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -476,6 +476,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
 
+    @section httputil1_8 HttpServerUtil 1.8
+    - the debugging switch of the environment is read when the module is loaded, so that the module reads no
+      external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+
     @section httputil1_7 HttpServerUtil 1.7
     - the server modules enter each frame around a handler's code with a
       @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify for itself with
@@ -510,9 +515,6 @@ class MyHandler inherits AbstractHttpRequestHandler {
       request context that it is given alone (its own \c raw_path), as before; added
       @ref HttpServer::AbstractHttpRequestHandler::withholdQueryOriginArguments() "AbstractHttpRequestHandler::withholdQueryOriginArguments()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
-    - the debugging switch of the environment is read when the module is loaded, so that the module reads no
-      external information for code that may not read external information
-      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section httputil1_6 HttpServerUtil 1.6
     - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()

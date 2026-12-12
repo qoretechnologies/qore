@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -288,11 +288,7 @@ if (inspection.diagnostics.truncated) {
 /** @page providerindexutil_relnotes Release Notes
 
 
-    @section providerindexutil_v1_4 ProviderIndexUtil v1.4
-    - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses code
-      that a sandbox governs (\c PROVIDER-INDEX-REGISTRATION-DENIED), and the module checks return @ref False for
-      it (see @ref sandbox_process_wide_registries;
-      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    @section providerindexutil_v1_5 ProviderIndexUtil v1.5
     - the configured index directory is read from the environment when the module is loaded (and set with
       @ref ProviderIndexUtil::ProviderIndexUtil::setEnvironmentVariable() "setEnvironmentVariable()"), the
       temporary files of the index have random names, and errors name the user and group IDs only for code
@@ -305,6 +301,12 @@ if (inspection.diagnostics.truncated) {
     - @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir() "hasConfiguredIndexDir()" raises
       \c INVALID-FUNCTION-ACCESS for code that may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+
+    @section providerindexutil_v1_4 ProviderIndexUtil v1.4
+    - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses code
+      that a sandbox governs (\c PROVIDER-INDEX-REGISTRATION-DENIED), and the module checks return @ref False for
+      it (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section providerindexutil_v1_3 ProviderIndexUtil v1.3
     - added @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()",
