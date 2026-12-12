@@ -2096,14 +2096,29 @@ authenticate();
     without an @ref sandbox_isolation_domains "isolation domain"), code that acts for it, code of a %Program restricted
     without a sandbox, and library code that acts for code restricted with
     @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO".  It sees:
-    - its own thread;
+    - its own thread (in @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()", all frames of the
+      own thread are kept, with call-site locations owned by non-visible %Programs redacted to \c <builtin>:-1;
+      redacted frames report the visible compiled code %Program's ID or omit \c programid for non-visible host frames
+      so host %Program IDs are not exposed);
     - the threads that code of its own tenant started (with the \c background operator,
       @ref Qore::call_async() "call_async()" and the other functions that start a thread for their caller), from the
-      time their TID is returned; a thread that serves every caller, such as a worker of a
+      time their TID is returned; in @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()", frames
+      are classified by the %Program that compiled their code (including methods of imported or inherited host
+      classes), frames compiled by host, trusted-build, external, or other-tenant %Programs are stripped from those
+      threads, and call-site locations are kept only when both the recorded call-site %Program and the next outer
+      frame's compiled code owner belong to the tenant (otherwise redacted to \c <builtin>:-1); a thread that serves
+      every caller, such as a worker of a
       @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
-    - a thread that runs code of its own %Program at the time (a thread of the host that calls into the tenant's code,
-      for example), whose call stack it gets with the frames of that code only, without those of the code that
-      called it or that it calls.
+    - a thread that runs code compiled by its own %Program at the time (a thread of the host that calls into the
+      tenant's code, for example), whose call stack it gets with the frames compiled by that %Program only (with
+      call-site locations redacted to \c <builtin>:-1 unless both the recorded call-site %Program and the next outer
+      frame's compiled code owner are that %Program), without those of the code that called it or that it calls.
+
+    Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (including through a lent host %Program)
+    receives this same restricted call-stack view in
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" (without altering
+    @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()", or
+    @ref Qore::thread_join() "thread_join()").
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request

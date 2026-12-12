@@ -953,7 +953,7 @@ DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVa
     so the entry, and the thread exit handler that it runs, are left before the provenance, and the budget frames of the
     thread are left in the reverse order of their entry, also when a constructor exits with a C++ exception
 */
-class CodeEvaluationHelper : public QoreStackLocation, private QoreSandboxProvenanceHelper,
+class CodeEvaluationHelper : public QoreInternalStackLocation, private QoreSandboxProvenanceHelper,
         public ProgramThreadCountContextHelper {
 public:
     using ProgramThreadCountContextHelper::set;
@@ -1256,6 +1256,12 @@ public:
 
     DLLLOCAL virtual const AbstractStatement* getStatement() const override {
         return stmt;
+    }
+
+    //! Returns the Program that compiled/executes the called code (the entered Program for cross-Program calls,
+    //! or the caller's Program for same-Program / builtin calls; qore#9219).
+    DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        return exec_pgm ? exec_pgm : pgm;
     }
 
     //! Returns the method / function name only without any class
