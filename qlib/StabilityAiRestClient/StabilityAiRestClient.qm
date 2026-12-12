@@ -490,10 +490,12 @@ public class StabilityAiImageGenerator inherits QoreMediaUtils::AbstractImageGen
             throw "MEDIA-CONFIG-ERROR",
                 "ImageGeneratorConfig.api_key is required for the Stability AI backend";
         }
+        # the TLS client options of the configuration; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
         hash<auto> client_options = {
             "apikey": config.api_key,
             "url":    config.url ?? StabilityAiRestClient::DefaultUrl,
-        };
+        } + HttpClientIo::http_client_tls_client_options(config.tls_options);
         defaults = config.provider_options ?? {};
         if (defaults.hasKey("organization")) { client_options.organization = remove defaults.organization; }
         rest = new StabilityAiRestClientIo(client_options);

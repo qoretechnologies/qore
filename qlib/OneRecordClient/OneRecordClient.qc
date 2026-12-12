@@ -105,9 +105,24 @@ public class OneRecordClient {
         *date token_expiry;
     }
 
+    private:internal {
+        #! The connection manager of the requests to another origin, created at the first one (qore#9130)
+        *HttpClientIo::HttpClientConnectionManager other_mgr;
+
+        #! Protects \c other_mgr
+        Mutex other_lck();
+    }
+
     #! Creates the OneRecordClient with the given URL and options
     /** @param url the URL of the ONE Record server
-        @param opts optional client options
+        @param opts optional client options; the TLS client options (the \c ssl_* members and \c accept_all_certs
+        of @ref OneRecordClient::OneRecordClientOptions "OneRecordClientOptions") apply to the origin of
+        \a url: a request to another origin (an OAuth 2.0 token endpoint, a notification endpoint, or a redirect)
+        verifies its server with the trust options only, without the verification opt-out, the pinned certificate
+        and the client certificate; the client certificate and key are read when the client is created (qore#9130)
+
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not its
+        value
 
         @since json 1.12
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is
@@ -130,11 +145,13 @@ public class OneRecordClient {
         client_secret = opts.clientSecret;
         bearer_token = opts.bearerToken;
 
-        mgr = new HttpClientIo::HttpClientConnectionManager(
-            <HttpClientIo::HttpClientConnectionManagerOptions>{
+        # the TLS client options of the caller, checked; the client certificate and key are read now (qore#9130)
+        hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts =
+            cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>({
                 "connect_timeout": connect_timeout,
                 "request_timeout": timeout,
-            });
+            } + ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts));
+        mgr = new HttpClientIo::HttpClientConnectionManager(mgr_opts);
     }
 
     #! Destroys the client
@@ -158,6 +175,10 @@ public class OneRecordClient {
     #! Closes the client connection
     close() {
         mgr.closeAll();
+        AutoLock al(other_lck);
+        if (other_mgr) {
+            other_mgr.closeAll();
+        }
     }
 
     # ========================================================================
@@ -427,7 +448,7 @@ public class OneRecordClient {
             "Content-Type": MimeTypeOneRecord,
             "Accept": MimeTypeOneRecord,
         };
-        hash<auto> resp = mgr.request(notification_url, "POST",
+        hash<auto> resp = getManager(notification_url).request(notification_url, "POST",
             parse_url(notification_url).path ?? "/", push_headers, body, timeout);
         if (resp.status_code < 200 || resp.status_code >= 300) {
             throw "ONE-RECORD-HTTP-ERROR",
@@ -535,6 +556,22 @@ public class OneRecordClient {
         }
     }
 
+    #! Returns the connection manager of a request to the given URL
+    /** The verification opt-out, the pinned certificate and the client certificate of the client apply only to the
+        origin of its URL: a request to another origin is made with a copy of the client's connection manager that
+        verifies its server with the trust options of the client only (qore#9124, qore#9130)
+    */
+    private:internal HttpClientIo::HttpClientConnectionManager getManager(string target) {
+        if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, target)) {
+            return mgr;
+        }
+        AutoLock al(other_lck);
+        if (!other_mgr) {
+            other_mgr = mgr.copyForOtherOrigin({});
+        }
+        return other_mgr;
+    }
+
     #! Returns authentication headers
     private hash<auto> getAuthHeaders() {
         *string token = getAccessToken();
@@ -590,7 +627,7 @@ public class OneRecordClient {
         };
         # the token request, with the client secret, does not follow redirects, which would send it again to the
         # target of the redirect
-        hash<auto> resp = mgr.request(token_endpoint, "POST",
+        hash<auto> resp = getManager(token_endpoint).request(token_endpoint, "POST",
             parse_url(token_endpoint).path ?? "/", auth_headers, auth_body, timeout, True,
             <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
 

@@ -457,6 +457,24 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 "desc": "A pre-built AwsRestClientIo to use; when provided, "
                     "the credential options above are ignored",
             },
+            "tls_options": <DataProviderOptionInfo>{
+                "display_name": "TLS options",
+                "short_desc": "The TLS client options of the REST client that the data provider creates",
+                "type": AbstractDataProviderTypeMap."*hash",
+                "desc": "The TLS client options of the REST client that the data provider creates when no `restclient` "
+                    "is given: "
+                    "`ssl_verify_cert`, `ssl_verify_mode`, `accept_all_certs`, `ssl_ca_file`, `ssl_ca_path`, "
+                    "`ssl_trust_store`, `ssl_pinned_cert`, `ssl_cert_path`, `ssl_cert_data`, `ssl_cert_der`, "
+                    "`ssl_key_path`, `ssl_key_data`, `ssl_key_der` and `ssl_key_password` (see "
+                    "`HttpClientIo::HttpClientTlsOptions`); other keys are ignored, and an option with a value of "
+                    "the wrong type raises `HTTPCLIENT-OPTION-ERROR`, which names the option but not its value.  "
+                    "The settings apply to the origin of the runtime URL: the control-plane client, a request to "
+                    "another origin (ex: a redirect) and the credential requests verify their server with the trust "
+                    "options only; without a verification setting, the server's TLS certificate and host name are "
+                    "verified "
+                    "as the process-wide TLS verification mode says, which verifies them by default",
+                "sensitive": True,
+            },
         };
 
         #! IO errors for REST retries
@@ -508,7 +526,9 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
             throw "CONSTRUCTOR-ERROR",
                 "BedrockDataProvider requires 'aws_region' when no 'restclient' is supplied";
         }
-        hash<auto> opts = {
+        # the options have values of different types (ex: aws_imds_disabled, the TLS options), so the hash must
+        # not take the narrow type of the literal
+        hash<auto!> opts = {
             "url": copts.runtime_url
                 ?? "https://" + sprintf(DefaultRuntimeHostPattern, copts.aws_region),
             "aws_region": copts.aws_region,
@@ -525,7 +545,9 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
         if (copts.control_url.val()) {
             opts.bedrock_control_url = copts.control_url;
         }
-        rest = new BedrockEndpointRestClientIo(opts);
+        # the TLS client options of the tls_options option; the server's TLS certificate and host name are verified
+        # unless they opt out; the control-plane client takes them for its origin (qore#9130)
+        rest = new BedrockEndpointRestClientIo(opts + HttpClientIo::http_client_tls_client_options(copts.tls_options));
     }
 
     #! Returns the REST client

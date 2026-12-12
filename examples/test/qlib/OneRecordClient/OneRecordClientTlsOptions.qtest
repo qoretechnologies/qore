@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  OneRecordClient created its connection manager from its timeouts alone, and the ONE Record connection gave it its
+    timeouts alone, so that a private CA, a trust store, a pinned certificate, a verification mode or a client
+    certificate could not be given (qore#9130).  The client now takes the TLS client options of
+    HttpClientIo::HttpClientTlsOptions by their standard names, for the origin of its URL: its requests to another
+    origin (an OAuth 2.0 token endpoint, a notification endpoint) verify their server with the trust options only.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires ConnectionProvider
+%requires OneRecordClient
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class OneRecordClientTlsOptionsTest
+
+#! Answers a token request with a token, and every other request with a JSON object
+class OneRecordHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (cx.url.path =~ /token$/) {
+            return makeResponse(200, make_json({"access_token": "test-token", "expires_in": 3600}),
+                {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("OneRecordClientTlsOptionsTest", "1.0") {
+        addTestCase("client", \client());
+        addTestCase("connection", \connection());
+        addTestCase("other origins", \otherOrigins());
+        addTestCase("option value types", \valueTypes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OneRecordHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static info(OneRecordClient c) {
+        hash<auto> body = c.getServerInfo().body;
+        if (body.ok !== True) {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", body);
+        }
+    }
+
+    private matrix(string label, code make, bool connection = False) {
+        TlsClientOptionsMatrix m(self, s, label, sub (string url, hash<auto> opts) {
+            OneRecordClientTlsOptionsTest::info(make(url, opts));
+        });
+        # a connection checks the types of its options itself
+        m.invalid_err = connection ? "OPTION-ERROR" : "HTTPCLIENT-OPTION-ERROR";
+        # a connection has no ssl_verify_mode option
+        m.verify_mode = !connection;
+        m.connection = connection;
+        m.run();
+    }
+
+    client() {
+        checkPki();
+        matrix("OneRecordClient", OneRecordClient sub (string url, hash<auto> opts) {
+            return new OneRecordClient(url, cast<hash<OneRecordClientOptions>>(opts));
+        });
+        # the client of a token endpoint of the client's origin has the client's TLS options
+        matrix("OneRecordClient with a token endpoint", OneRecordClient sub (string url, hash<auto> opts) {
+            return new OneRecordClient(url, cast<hash<OneRecordClientOptions>>({"tokenEndpoint": url + "/token",
+                "clientId": "id", "clientSecret": "secret"} + opts));
+        });
+    }
+
+    connection() {
+        checkPki();
+        matrix("OneRecordConnection", OneRecordClient sub (string url, hash<auto> opts) {
+            OneRecordConnection conn("test", "test", replace(url, "https://", "onerecords://"), {}, opts);
+            return conn.get(False);
+        }, True);
+    }
+
+    #! The verification opt-out, the pin and the client certificate apply to the origin of the client's URL only: a
+    #! token or notification endpoint of another origin is verified with the trust options only
+    otherOrigins() {
+        checkPki();
+        string other = s.getOtherUrl();
+        # the trust options apply to another origin
+        OneRecordClient c(s.url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+            "tokenEndpoint": other + "/token", "clientId": "id", "clientSecret": "secret"});
+        OneRecordClientTlsOptionsTest::info(c);
+        c.sendNotification(other + "/notify", {"n": 1});
+        # a pin of another certificate is not checked at another origin, which is verified with the trust options
+        c = new OneRecordClient(s.url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+            "ssl_pinned_cert": s.pki.other_cert});
+        c.sendNotification(other + "/notify", {"n": 1});
+        refused("the pin of another certificate at the client's origin", sub () {
+            c.sendNotification(s.url + "/notify", {"n": 1});
+        });
+        foreach hash<auto> opts in ({"ssl_verify_cert": False}, {"ssl_verify_mode": SSL_VERIFY_NONE},
+                {"accept_all_certs": True}, {"ssl_pinned_cert": s.pki.localhost_cert}) {
+            string what = opts.firstKey();
+            # the opt-out or the pin works at the client's origin, without trust options
+            c = new OneRecordClient(s.url, cast<hash<OneRecordClientOptions>>(opts));
+            OneRecordClientTlsOptionsTest::info(c);
+            c.sendNotification(s.url + "/notify", {"n": 1});
+            # and not at another origin
+            refused(what + ": notification endpoint of another origin", sub () {
+                c.sendNotification(other + "/notify", {"n": 1});
+            });
+            c = new OneRecordClient(s.url, cast<hash<OneRecordClientOptions>>({"tokenEndpoint": other + "/token",
+                "clientId": "id", "clientSecret": "secret"} + opts));
+            refused(what + ": token endpoint of another origin", sub () {
+                OneRecordClientTlsOptionsTest::info(c);
+            });
+        }
+        # the client certificate is not presented to another origin
+        c = new OneRecordClient(s.mtls_url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+            "ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file});
+        OneRecordClientTlsOptionsTest::info(c);
+        refused("the client certificate is not presented to another origin",
+            sub () { c.sendNotification(s.mtls_h3_url + "/notify", {"n": 1}); });
+    }
+
+    private refused(string what, code call) {
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("(?i)certificate|verif|ssl|tls|handshake|alert|pinned", sprintf("%s: %s", ex.err, ex.desc),
+                what + ": refused in the TLS handshake");
+        }
+        assertFalse(reached, what + ": accepted");
+    }
+
+    #! The other options still work, and TLS options of the wrong type are refused with the option's name, without
+    #! the value
+    valueTypes() {
+        foreach auto v in (NOTHING, True, 1) {
+            assertEq("https://127.0.0.1:1", new OneRecordClient("https://127.0.0.1:1", <OneRecordClientOptions>{
+                "connect_timeout": 1000, "timeout": 1000, "ssl_verify_cert": v, "ssl_ca_file": NOTHING}).getUrl());
+        }
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_verify_mode": "1"},
+                {"ssl_key_password": 1}, {"ssl_trust_store": {}}) {
+            string opt = tls.firstKey();
+            bool reached = False;
+            try {
+                new OneRecordClient("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>(tls));
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = sprintf("%s: %s", ex.err, ex.desc);
+                assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                assertRegex(opt, msg, opt + ": named");
+                assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+            }
+            assertFalse(reached, opt + ": accepted");
+        }
+    }
+}
