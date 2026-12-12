@@ -26,9 +26,20 @@ class I18nFailClosedTest inherits QUnit::Test {
         addTestCase("a provider source of a required module that fails stops the source-tree check",
             \inventoryFailure());
         addTestCase("a good module is checked as before", \goodModule());
-        addTestCase("an unrelated failing provider warns but does not abort the checked owner (qore#9250)", \unrelatedFailureWarnsAndContinues());
-        addTestCase("a failing dependency of the checked owner still aborts the check (qore#9250)", \dependencyFailureAborts());
-        addTestCase("a missing or empty owner still fails closed (qore#9250)", \missingOwnerFails());
+        addTestCase("an unrelated failing provider warns but does not abort the checked owner (qore#9250)",
+            \unrelatedFailureWarnsAndContinues());
+        addTestCase("a failing dependency of the checked owner still aborts the check (qore#9250)",
+            \dependencyFailureAborts());
+        addTestCase("a missing or empty owner still fails closed (qore#9250)",
+            \missingOwnerFails());
+        addTestCase("an unknown or unloaded module context fails closed (qore#9250)",
+            \unknownOriginFailsClosed());
+        addTestCase("an unrelated module failing on a checked owner's app fails closed (qore#9250)",
+            \appOwnerFallbackFailsClosed());
+        addTestCase("a failing attached child module of the checked owner aborts the check (qore#9250)",
+            \childModuleDependencyFailureAborts());
+        addTestCase("rekey-source-tree seeds the closure from all checked owners including errored ones (qore#9250)",
+            \rekeyOwnerErrorSeedsClosure());
         set_return_value(main());
     }
 
@@ -40,7 +51,7 @@ class I18nFailClosedTest inherits QUnit::Test {
     }
 
     #! runs the tool; returns its exit status, with its standard output and error in @p output
-    private int runI18nTool(string args, reference<string> output) {
+    private int runI18nTool(string args, reference<string> output, *hash<string, string> extra_env) {
         string root = sourceRoot();
         *string build = QoreBuildTree::build_dir();
         list<string> module_path = (root + DirSep + "qlib", get_script_dir());
@@ -56,6 +67,9 @@ class I18nFailClosedTest inherits QUnit::Test {
             shellQuote(module_path.join(PathSep)), shellQuote(mode_path));
         if (exists build) {
             env += " LD_LIBRARY_PATH=" + shellQuote(ENV.LD_LIBRARY_PATH ?? build);
+        }
+        foreach hash<auto> kv in ((extra_env ?? {}).pairIterator()) {
+            env += sprintf(" %s=%s", kv.key, shellQuote(kv.value));
         }
         int rc;
         output = backquote(sprintf("%s %s %s -l I18nExecModeProbe %s -C %s 2>&1", env,
@@ -243,6 +257,17 @@ class I18nFailClosedTest inherits QUnit::Test {
             assertTrue((glob(ext_dir.path + DirSep + "*") ?? ()).size() > 0,
                 sprintf("extraction wrote catalogs despite unrelated %s failure", fx.mod));
         }
+
+        # --update-source-tree and --rekey-source-tree also warn and continue on an unrelated failure
+        foreach string mode in (("--update-source-tree", "--rekey-source-tree")) {
+            string out;
+            int rc = runI18nTool(sprintf("%s -o %s --owner PresentationRekeyOwner --module I18nFailingDeferredOwner",
+                mode, shellQuote(tree_dir.path + DirSep + "qlib")), \out);
+            assertEq(0, rc, sprintf("%s ignores unrelated failure: %s", mode, out));
+            assertRegex("WARNING: unrelated provider registration failure\\(s\\) ignored for owner\\(s\\) "
+                "PresentationRekeyOwner:.*QoreTestI18nFailingDeferred.*FILE-OPEN2-ERROR", out,
+                sprintf("%s warns about unrelated failure: %s", mode, out));
+        }
     }
 
     dependencyFailureAborts() {
@@ -287,6 +312,95 @@ class I18nFailClosedTest inherits QUnit::Test {
         rc = runI18nTool(sprintf("-o %s --owner I18nNoSuchOwnerModule9250", shellQuote(dir.path)), \out);
         assertEq(1, rc, "nonexistent owner module fails: " + out);
         assertRegex("LOAD-MODULE-ERROR", out, out);
+    }
+
+    unknownOriginFailsClosed() {
+        TmpDir tree_dir("i18n-unknown-ctx-");
+        string owner_i18n = join_paths(tree_dir.path, "qlib", "PresentationRekeyOwner", "i18n");
+        mkdir(owner_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(owner_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+
+        foreach hash<auto> tc in ((
+                {"mode": "bare", "label": "unloaded bare module name", "ctx_re": "NoSuchModule9250"},
+                {"mode": "bare-qc", "label": "bare .qc filename (PO_NO_EXTERNAL_INFO)", "ctx_re": "UnloadedSplitFile\\.qc"},
+                {"mode": "empty", "label": "empty module_context", "ctx_re": ""},
+                {"mode": "unmapped-path", "label": "unmapped path module_context",
+                    "ctx_re": "/nonexistent/path/unloaded\\.qm"},
+            )) {
+            string out;
+            int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner "
+                "--module I18nUnknownContextFailure", shellQuote(tree_dir.path + DirSep + "qlib")),
+                \out, {"QORE_I18N_TEST_UNKNOWN_CTX": tc.mode});
+            assertEq(1, rc, sprintf("%s must fail closed: %s", tc.label, out));
+            assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+                "were loaded: QoreTestI18nUnknownCtx \\(" + tc.ctx_re + "\\): UNKNOWN-CTX-ERROR", out,
+                sprintf("%s reports DATA-PROVIDER-I18N-ERROR: %s", tc.label, out));
+            assertFalse(out =~ /WARNING: unrelated/, sprintf("%s must not downgrade to WARNING: %s", tc.label, out));
+        }
+    }
+
+    appOwnerFallbackFailsClosed() {
+        TmpDir tree_dir("i18n-app-fallback-");
+        string owner_i18n = join_paths(tree_dir.path, "qlib", "PresentationRekeyOwner", "i18n");
+        mkdir(owner_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(owner_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+
+        string out;
+        int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner "
+            "--module I18nAppActionContributorFail", shellQuote(tree_dir.path + DirSep + "qlib")), \out);
+        assertEq(1, rc, "action failure targeting checked owner's app must fail closed: " + out);
+        assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+            "were loaded: QoreTestRekeyProvider/contributed-action \\(I18nAppActionContributorFail\\): "
+            "ACTION-CONTRIB-ERROR", out, out);
+        assertFalse(out =~ /WARNING: unrelated/, "app-owner fallback failure must not downgrade to WARNING: " + out);
+    }
+
+    childModuleDependencyFailureAborts() {
+        TmpDir dir("i18n-child-dep-fail-");
+        string tree = makeTree(dir, "I18nGoodOwnerWithChildDep", "QoreTestI18nGoodWithChildDep");
+        string out;
+        int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner I18nGoodOwnerWithChildDep",
+            shellQuote(tree)), \out);
+        assertEq(1, rc, "check fails when an attached child module of the checked owner fails: " + out);
+        assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+            "were loaded: QoreTestI18nFailingDeferred \\(", out, out);
+        checkFailure(out, "child-module check-source-tree");
+        assertFalse(out =~ /WARNING: unrelated/, "child-module failure must not downgrade to WARNING: " + out);
+    }
+
+    rekeyOwnerErrorSeedsClosure() {
+        TmpDir dir("i18n-rekey-seed-");
+        # Seed a good owner alongside the errored owner so owner_catalogs is non-empty while
+        # I18nRekeyErrorWithFail lands in owner_errors (absent from owner_catalogs)
+        string good_i18n = join_paths(dir.path, "qlib", "PresentationRekeyOwner", "i18n");
+        mkdir(good_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(good_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+
+        string tree = makeTree(dir, "I18nRekeyErrorWithFail", "QoreTestI18nRekeyErrorWithFail");
+        # Create canonical <Owner>/<Owner>.qm markers so --rekey-source-tree infers both owners
+        foreach string owner in (("PresentationRekeyOwner", "I18nRekeyErrorWithFail")) {
+            File f();
+            f.open2(join_paths(tree, owner, owner + ".qm"), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("# canonical owner marker\n");
+            f.close();
+        }
+        string root = join_paths(tree, "I18nRekeyErrorWithFail", "i18n",
+            "data-provider." + make_base64_url_string("QoreTestI18nRekeyErrorWithFail"), "root.json");
+        string out;
+        int rc = runI18nTool(sprintf("--rekey-source-tree -o %s", shellQuote(tree)), \out);
+        assertEq(1, rc, "rekey fails closed with rc=1 when errored owner's dependency failed: " + out);
+        assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+            "were loaded: QoreTestI18nFailingDeferred \\(", out, out);
+        checkFailure(out, "rekey owner_errors seed");
+        assertFalse(out =~ /WARNING: unrelated/, "errored owner's dependency failure must not warn: " + out);
+        assertEq("{\"schema_version\": 1, \"locales\": {\"root\": {\"messages\": {}}}}\n",
+            ReadOnlyFile::readTextFile(root), "rekey writes nothing on registration failure");
     }
 
 }

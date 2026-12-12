@@ -33,8 +33,12 @@ and an owner module that has catalogs (or, when catalogs are extracted, that
 the original error, and the exit status is 1, before any catalog is compared or
 written: the catalogs of such a module are not reported as orphaned or stale.
 When checking or extracting specific owner modules, failures from unrelated
-modules that none of the checked owners depend on are reported as warnings on
-standard error instead of aborting the check.
+modules outside the static dependency closure (\fB%requires\fR, reexports, and
+\fB%try\-child\-module\fR) of the checked owners are reported as warnings on
+standard error instead of aborting the check.  A dependency loaded only at run
+time with \fBload_module()\fR is not part of that static closure and counts as
+unrelated; a failure whose module origin cannot be resolved to a loaded module
+always fails closed.
 .SH OPTIONS
 .TP
 .BR \-o ", " \-\-output =\fIdirectory\fP

@@ -813,8 +813,9 @@ class QoreDataProviderI18nCmd {
                 }
             }
             # the provider modules registered what they own, before any catalog is re-keyed (qore#7788); an owner
-            # whose extraction was refused is reported with its domains
-            checkProviderRegistrations(owner_catalogs, (map {$1.owner: True}, roots));
+            # whose extraction was refused is reported with its domains; seed the closure from all checked owners
+            # (including any in owner_errors)
+            checkProviderRegistrations(owner_catalogs, (map {$1.owner: True}, roots), NOTHING, owner_modules);
         }
 
         # path -> the catalog to write there
@@ -1260,25 +1261,33 @@ class QoreDataProviderI18nCmd {
         failures of the inventory providers (DataProviderActionCatalog::getDiscoveryInventoryFailures(), with the
         module that registered the provider) are therefore checked as the initialization failures are.
 
+        When @p owner_catalogs is given, failures from unrelated modules outside the static dependency closure
+        (\c %requires, reexports, and \c %try-child-module) of the checked owners (and not targeting any app owned by
+        those modules) are reported as warnings on stderr rather than aborting the run (qore#9250).  A dependency
+        loaded only at run time with \c load_module() is not recorded in that static closure and counts as unrelated;
+        a failure whose module origin cannot be resolved to a loaded module always fails closed.
+
         @param owner_catalogs the catalogs that each owner module contributes, by owner module; an owner whose
         catalogs could not be extracted is not in it (its error is reported with its domains)
         @param required_owners the owner modules that must contribute: those with catalogs in the tree, or, when
         catalogs are extracted, those that --owner names; an owner found only by its source registers what it
         registers when it is loaded, which can be nothing
         @param apps the apps whose failures are checked; all if not given
+        @param checked_owners optional set of all owner modules being checked (including any that errored during
+        catalog extraction and are absent from @p owner_catalogs)
 
         @throw DATA-PROVIDER-I18N-ERROR an owner module registered no providers, or a registration failed
     */
     private checkProviderRegistrations(*hash<string, hash<string, hash<auto>>> owner_catalogs,
-            *hash<string, bool> required_owners, *list<string> apps) {
+            *hash<string, bool> required_owners, *list<string> apps, *hash<string, bool> checked_owners) {
         # each failure: what failed, the module that registered it, if known, and the original error
-        list<hash<auto>> failures = map (
+        list<hash<auto>> failures = map <auto>{
             "what": $1.app + ($1.action ? "/" + $1.action : ""),
             "app": $1.app,
             "module_context": $1.module_context,
             "error": $1.error,
             "description": $1.description,
-        ), DataProviderActionCatalog::getInitializationFailures(apps);
+        }, DataProviderActionCatalog::getInitializationFailures(apps);
         # an inventory provider can stand for any app, also one of the selected apps
         foreach hash<DataProviderDiscoveryFailureInfo> failure in (
                 DataProviderActionCatalog::getDiscoveryInventoryFailures()) {
@@ -1293,7 +1302,7 @@ class QoreDataProviderI18nCmd {
                     }
                 }
             }
-            failures += {
+            failures += <auto>{
                 "what": "discovery inventory source " + failure.identity,
                 "module_context": failure.module_context,
                 "error": failure.error,
@@ -1303,9 +1312,13 @@ class QoreDataProviderI18nCmd {
 
         list<hash<auto>> relevant_failures = ();
         list<hash<auto>> unrelated_failures = ();
+        hash<string, bool> seed_owners = {};
         if (exists owner_catalogs) {
             hash<string, hash<auto>> loaded = get_module_hash();
-            hash<string, bool> relevant_modules = ownerDependencyClosure(keys owner_catalogs, loaded);
+            seed_owners = (map {$1: True}, keys owner_catalogs)
+                + (required_owners ?? {})
+                + (checked_owners ?? {});
+            hash<string, bool> relevant_modules = ownerDependencyClosure(keys seed_owners, loaded);
             foreach hash<auto> f in (failures) {
                 *string mod = resolveFailureModule(f.module_context, loaded);
                 f.resolved_module = mod;
@@ -1349,12 +1362,12 @@ class QoreDataProviderI18nCmd {
         }
         if (unrelated_failures) {
             stderr.printf("%s unrelated provider registration failure(s) ignored for owner(s) %s: %s\n",
-                color.warning("WARNING:"), sort(keys owner_catalogs).join(", "),
+                color.warning("WARNING:"), sort(keys seed_owners).join(", "),
                 formatFailures(unrelated_failures));
         }
     }
 
-    #! Returns the transitive dependency closure of @p owners using get_module_hash()
+    #! Returns the transitive static dependency closure of @p owners using get_module_hash()
     private static hash<string, bool> ownerDependencyClosure(list<string> owners,
             hash<string, hash<auto>> loaded) {
         hash<string, bool> closure = {};
@@ -1366,7 +1379,11 @@ class QoreDataProviderI18nCmd {
             }
             closure{mod} = True;
             if (*hash<auto> info = loaded{mod}) {
-                foreach string dep in ((info."required-modules" ?? ()) + (info."reexported-modules" ?? ())) {
+                list<string> deps = (info."required-modules" ?? ()) + (info."reexported-modules" ?? ());
+                if (info."child-modules".typeCode() == NT_HASH) {
+                    deps += keys info."child-modules";
+                }
+                foreach string dep in (deps) {
                     if (!closure{dep}) {
                         queue += dep;
                     }
@@ -1415,9 +1432,6 @@ class QoreDataProviderI18nCmd {
         string parent = basename(dirname(ctx));
         if (parent.val() && exists loaded{parent}) {
             return parent;
-        }
-        if (ctx.find("/") < 0 && ctx.find("\\") < 0) {
-            return base;
         }
         return NOTHING;
     }
