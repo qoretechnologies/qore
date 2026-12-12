@@ -174,12 +174,170 @@ class DrainLogAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Minimal loopback UDP relay between an HTTP/3 client and server that can drop all subsequent
+#! datagrams on demand so the server's response is never delivered or acknowledged (qore#9042).
+class UdpDropProxy {
+    private {
+        Socket client_sock();
+        Socket server_sock();
+        int proxy_port;
+        int server_port;
+        Mutex lck();
+        bool dropping = False;
+        bool stopping = False;
+        int dropped_from_server = 0;
+        Counter running(1);
+    }
+
+    constructor(int server_port) {
+        self.server_port = server_port;
+        # reuseaddr must be False for UDP port 0 so parallel tests never share an ephemeral port
+        client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        proxy_port = client_sock.getSocketInfo().port;
+        server_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        background run();
+    }
+
+    int getPort() {
+        return proxy_port;
+    }
+
+    setDrop(bool d) {
+        AutoLock al(lck);
+        dropping = d;
+    }
+
+    int getDroppedFromServer() {
+        AutoLock al(lck);
+        return dropped_from_server;
+    }
+
+    stop() {
+        {
+            AutoLock al(lck);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        # Wake the poll loop immediately with a 1-byte UDP datagram
+        try {
+            Socket wake();
+            wake.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+            sendDatagram(wake, "127.0.0.1", proxy_port, binary("x"));
+            wake.close();
+        } catch () {
+        }
+        running.waitForZero(10s);
+        try {
+            client_sock.close();
+        } catch () {
+        }
+        try {
+            server_sock.close();
+        } catch () {
+        }
+    }
+
+    private static *hash<auto> recvDatagram(Socket sock) {
+        AbstractPollOperation op = sock.startPollRecvFrom();
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                list<hash<SocketPollInfo>> ready = Socket::poll((pi,), 100);
+                if (!ready) {
+                    return NOTHING;
+                }
+            }
+        }
+        return op.getOutput();
+    }
+
+    private static sendDatagram(Socket sock, string host, int port, binary data) {
+        AbstractPollOperation op = sock.startPollSendTo(host, port, data);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), 1000);
+            }
+        }
+    }
+
+    private run() {
+        on_exit running.dec();
+        *string client_host;
+        *int client_port;
+        list<hash<SocketPollInfo>> poll_list = (
+            <SocketPollInfo>{"events": SOCK_POLLIN, "socket": client_sock},
+            <SocketPollInfo>{"events": SOCK_POLLIN, "socket": server_sock},
+        );
+        while (True) {
+            {
+                AutoLock al(lck);
+                if (stopping) {
+                    return;
+                }
+            }
+            list<hash<SocketPollInfo>> ready;
+            try {
+                ready = Socket::poll(poll_list, 100);
+            } catch () {
+                return;
+            }
+            foreach hash<SocketPollInfo> r in (ready) {
+                bool is_stopping;
+                bool is_dropping;
+                {
+                    AutoLock al(lck);
+                    is_stopping = stopping;
+                    is_dropping = dropping;
+                }
+                if (is_stopping) {
+                    return;
+                }
+                if (r.socket == client_sock) {
+                    *hash<auto> pkt = recvDatagram(client_sock);
+                    if (!pkt) {
+                        continue;
+                    }
+                    if (!client_port) {
+                        client_host = pkt.address;
+                        client_port = pkt.port;
+                    }
+                    if (!is_dropping) {
+                        try {
+                            sendDatagram(server_sock, "127.0.0.1", server_port, pkt.data);
+                        } catch () {
+                        }
+                    }
+                } else if (r.socket == server_sock) {
+                    *hash<auto> pkt = recvDatagram(server_sock);
+                    if (!pkt) {
+                        continue;
+                    }
+                    if (is_dropping) {
+                        AutoLock al(lck);
+                        ++dropped_from_server;
+                    } else if (client_port) {
+                        try {
+                            sendDatagram(client_sock, client_host, client_port, pkt.data);
+                        } catch () {
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 class HttpServerH3StopDrainTest inherits QUnit::Test {
     constructor() : Test("HttpServerH3StopDrainTest", "1.0") {
         addTestCase("stop() answers an HTTP/3 request in progress and ends when the session closes",
             \testInFlightRequestFinishes());
         addTestCase("stop() closes an HTTP/3 session only once its last response has been acknowledged (qore#9042)",
             \testUnsentResponseDelivered());
+        addTestCase("stop() is bounded by drain_timeout when an HTTP/3 response is never acknowledged (qore#9042)",
+            \testUnacknowledgedResponseBoundedByDrainTimeout());
         set_return_value(main());
     }
 
@@ -204,6 +362,87 @@ class HttpServerH3StopDrainTest inherits QUnit::Test {
         hash<auto> resp = runInFlightRequest("block-no-body", True);
         assertEq(204, resp.status_code, sprintf("the request in progress is answered: %y", resp));
         assertEq(NOTHING, resp.body, "the response has no body");
+    }
+
+    #! Verifies that an HTTP/3 response the client never acknowledges keeps stop() waiting only until drain_timeout
+    #! (kills mutant M4: removing the waitDrain timeout bound), and closes the listener/session once the timeout expires.
+    #! Uses UdpDropProxy to drop all datagrams after the drain starts so it works deterministically on both Debug and
+    #! Release builds with zero sleeps.
+    testUnacknowledgedResponseBoundedByDrainTimeout() {
+        DrainHandler handler();
+        DrainLogAppender appender();
+        Logger logger("h3-stop-drain-bound-test", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        timeout drain_timeout = 2s;
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "drain_timeout": drain_timeout,
+        });
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": "h3",
+            "logger": new Logger("h3-stop-drain-bound-client", LoggerLevel::getLevelError()),
+            "request_timeout": 15s,
+            "connect_timeout": 10s,
+        });
+        *UdpDropProxy proxy;
+        Counter client_done(1);
+        Counter stopped(1);
+        on_exit {
+            handler.releaseAll();
+            mgr.closeAll();
+            if (proxy) {
+                proxy.stop();
+            }
+            server.stopImmediate();
+            client_done.waitForZero(10s);
+            stopped.waitForZero(10s);
+        }
+        server.setHandler("drain", "", NOTHING, handler);
+        server.setDefaultHandler("drain", handler);
+        server.waitForAsyncIo();
+        int port = server.addQuicListener(<HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        }).port;
+        proxy = new UdpDropProxy(port);
+        string url = "https://127.0.0.1:" + proxy.getPort();
+
+        background sub () {
+            on_exit client_done.dec();
+            try {
+                mgr.request(url, "GET", "/block-no-body");
+            } catch () {
+                # Expected: all datagrams are dropped once the drain starts and the server closes after drain_timeout
+            }
+        }();
+        assertEq("block-no-body", handler.entered.get(30s), "premise: the request reaches the handler via UDP proxy");
+
+        int stop_start_us = clock_get_monotonic_us();
+        background sub () {
+            on_exit stopped.dec();
+            server.stop();
+        }();
+        appender.waitFor("drain started");
+        assertEq(1, stopped.getCount(), "premise: stop() waits for the request in progress");
+
+        # Drop all UDP datagrams in both directions after releasing the handler so the 204 response is never
+        # delivered or acknowledged by the client
+        proxy.setDrop(True);
+        handler.releaseAll();
+
+        # stop() must return once drain_timeout (2s) elapses, not hang forever (kills mutant M4)
+        assertEq(0, stopped.waitForZero(10s),
+            "stop() must return bounded by drain_timeout when response is never acknowledged (kills M4)");
+        int elapsed_ms = (clock_get_monotonic_us() - stop_start_us) / 1000;
+        assertGt(0, proxy.getDroppedFromServer(),
+            "premise: server transmitted response datagrams that were dropped and never acknowledged");
+        assertTrue(appender.seen("did not finish"),
+            sprintf("drain must time out waiting for unacknowledged response (elapsed=%d ms)", elapsed_ms));
+        assertGe(1500, elapsed_ms,
+            sprintf("stop() must wait for drain_timeout before force-closing (elapsed=%d ms)", elapsed_ms));
+        assertEq(0, server.getListenerCount(), "all listeners/sessions are closed after stop() returns");
+        assertTrue(server.getListeners().empty(), "getListeners() is empty after stop() returns");
     }
 
     #! Runs a request that is in progress when stop() starts its drain, releases it, and returns its response
