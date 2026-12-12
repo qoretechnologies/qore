@@ -980,12 +980,19 @@ public namespace %s {
         # with their contents still to be read: h holds the tenant's object, which is not marked
         assertTrue(call_function("dbg_registered_pending", h), "pending");
         assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is not marked");
-        # the tenant's own change of h reads it on demand with the tests of a governed registration: the tenant's
-        # object is not marked, the change is refused, and h stays pending
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", k, 1));
-        assertEq(0, h.n);
+        # the tenant's own change of plain data of h is judged by the rules of a registered object only: h is not
+        # read for it, and stays pending (qore#8153)
+        assertEq("\"changed\"", p.callFunction("set_n", k, 1));
+        assertEq(1, h.n);
         assertTrue(call_function("dbg_registered_pending", h), "still pending");
         assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is still not marked");
+        # the tenant's object that h holds is not dropped: neither for plain data (the drop rule) nor for an object
+        # of the tenant
+        object tobj = h.v;
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign", k, 2), "a drop for plain data");
+        assertTrue(h.v == tobj, "the tenant's object is not replaced by plain data");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", k));
+        assertTrue(h.v == tobj, "the tenant's object is not replaced by another one");
         # the tenant cannot attach h to another registered object, as what it holds is not marked
         string k2 = key("mark-race-other");
         registerIn(p, k2, "host_holder");
@@ -1646,7 +1653,7 @@ string sub weak_swap(string key) {
         HostHolder parent = p.getGlobalVariable("kept"){c};
         # once the walk before the store has marked the first object of the value, and before it reads it, the tenant
         # attaches an object of its own to the last object of the value, which is not marked yet; the first object is
-        # marked with its contents pending, so the tenant's change of its data reads it on demand first
+        # marked with its contents pending, and the tenant changes its data
         string attached;
         string parent_data;
         host_set_contents_hook(bool sub (object o) {
@@ -1660,11 +1667,10 @@ string sub weak_swap(string key) {
         h.v = parent;
         host_set_contents_hook();
         assertEq("\"changed\"", attached, "the last object is not marked when the tenant attaches to it");
-        # the first object is pending in the window: the tenant's change of its data reads it on demand first, with
-        # the tests of a governed registration, which refuse the tenant's object that the chain holds now: the change
-        # is refused, and nothing is marked by it
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", parent_data, "the first object is read on demand in the window");
-        assertEq(0, parent.n);
+        # the first object is pending in the window: the tenant's change of its data is judged by the rules of a
+        # registered object only, and the object is not read for it (qore#8153)
+        assertEq("\"changed\"", parent_data, "the first object is not read in the window");
+        assertEq(5, parent.n);
         # once the host's walk has marked the chain, the change is made
         assertEq("\"changed\"", p.callFunction("set_n", c, 6), "the first object is done after the walk");
         assertEq(6, parent.n);

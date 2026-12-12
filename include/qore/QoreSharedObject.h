@@ -256,10 +256,11 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
     - code under an isolation domain: refused; restricted code is refused a change of an object that is also shared
       (\c SHARED-OBJECT-ERROR, the shared-object rule)
 
-    For code that a sandbox governs, an object (or an object value of the change) whose contents a marking walk left
-    to be read (one that failed, or that still runs) is read first, with a walk that the caller's sandbox limits stop;
-    the change is refused only if that walk cannot finish.  Call it first, with no lock held that such a walk can wait
-    for (it waits for the locks of the objects that it reads).
+    For code that a sandbox governs, an object value of the change whose contents a marking walk left to be read (one
+    that failed, or that still runs) is read first, with a walk that the caller's sandbox limits stop; the change is
+    refused if that walk cannot finish.  The object \a obj itself is not read in that case: the change is judged by
+    the rules above, as for any registered object.  Call it first, with no lock held that such a walk can wait for
+    (it waits for the locks of the objects that it reads).
 
     It fails closed: a change is refused if the governing sandbox cannot be resolved.  An update scope
     (qore_update_shared_object()) is only for a shared object: a registered object that is not shared gets none, and

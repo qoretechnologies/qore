@@ -26,10 +26,11 @@ class HostBox {
     }
 }
 
-#! an object of the host with a value and a number
+#! an object of the host with two values and a number
 class HostHolder {
     public {
         auto v;
+        auto w;
         int n = 0;
     }
 
@@ -126,8 +127,19 @@ class HostDtorFlag {
     }
 }
 
+#! an object of the host whose destructor throws
+class HostThrowingDtor {
+    destructor() {
+        throw "HOST-DTOR-ERROR", "the destructor of a host object";
+    }
+}
+
 #! a filter of the host
 class HostFilter inherits LoggerFilter {
+    public {
+        auto v;
+    }
+
     int eval(LoggerEvent event) {
         return NEUTRAL;
     }
@@ -317,6 +329,76 @@ string sub set_level(object l) {
     return run(sub () { l.setLevel('DEBUG'); });
 }
 
+#! the tenant pushes a value to a queue; returns the error and its description if refused
+string sub push_desc(Queue q, auto v) {
+    try {
+        q.push(v);
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+#! the tenant copies a member of the object that it kept to another member of it
+string sub copy_member(string key, string from, string to) {
+    return run(sub () { kept{key}{to} = kept{key}{from}; });
+}
+
+#! the tenant merges a hash into the object that it kept
+string sub merge_kept(string key, hash<auto> h) {
+    return run(sub () { kept{key} += h; });
+}
+
+#! an object of the tenant with a number
+class TNum {
+    public {
+        int n = 9;
+    }
+}
+
+#! the tenant merges an object of its own into the object that it kept
+string sub merge_object_kept(string key) {
+    return run(sub () { kept{key} += new TNum(); });
+}
+
+#! the tenant makes a change of the object that it kept
+string sub op_kept(string key, string op, *object r) {
+    return run(sub () {
+        object o = kept{key};
+        switch (op) {
+            case 'push': push o.v, 1; break;
+            case 'unshift': unshift o.v, 1; break;
+            case 'splice': splice o.v, 0, 1; break;
+            case 'extract': extract o.v, 0, 1; break;
+            case 'pop': pop o.v; break;
+            case 'remove': remove o.v; break;
+            case 'delete': delete o.v; break;
+            case 'plus-equals': o.v += (2,); break;
+            case 'index-write': o.v[1] = 1; break;
+            case 'key-add': o.w.k2 = 1; break;
+            case 'key-replace': o.w.k = 1; break;
+            case 'int-plus-equals': o.n += 1; break;
+            case 'reference': { reference<int> rn = \\o.n; rn = 30; break; }
+            case 'replace-registered': o.v = r; break;
+        }
+    });
+}
+
+#! the tenant calls a C++ member-write API (the code of a call reference) for the object that it kept
+string sub cpp_write_kept(string key, code c, string member, auto v) {
+    return run(sub () { c(kept{key}, member, v, \"setValue\"); });
+}
+
+#! the tenant adds a filter to an appender; returns the error and its description if refused
+string sub add_filter(object a, object f) {
+    try {
+        a.addFilter(f);
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 int sub decision_of(code c) {
     return c();
 }
@@ -363,8 +445,15 @@ int sub decision_of(code c) {
             \fileRemoveRegisteredMeanwhileTest());
         addTestCase("a logger whose values cannot be read now, or whose lock Qore code holds", \loggerBusyTest());
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
-        addModeCases("a governed assignment of a member of an object that a failed store marked",
+        addModeCases("a governed assignment or merge of an object that a failed store marked",
             \pendingMemberAssignTest());
+        addModeCases("the computed and element changes of an object that a failed store marked",
+            \pendingTargetOpsTest());
+        addModeCases("a C++ API store of governed code into an object that a failed store marked",
+            \pendingCppApiStoreTest());
+        addModeCases("an exception of the release of what the read on demand kept refuses the change",
+            \walkReleaseExceptionTest());
+        addModeCases("a governed change of a pending appender stores a pending filter again", \pendingFilterStoreTest());
         addModeCases("the checked read of a pending object follows the object of a callback",
             \pendingBoundCallbackTest());
         addModeCases("a governed change of an object that a failed host store left pending, holding the tenant's "
@@ -508,11 +597,25 @@ int sub decision_of(code c) {
         on_exit host_set_contents_hook();
         assertThrows("SANDBOX-REGISTRATION-ERROR", "HostHolder.*cannot be read now", sub () { h.v = parent; });
         assertEq(1, h.v, "the member keeps its value");
-        # mid was marked before it was read: it stays marked, and the tenant cannot change it; the object that it
+        # mid was marked before it was read: it stays marked, with its contents still to be read; the object that it
         # holds is in no registered graph, and the tenant can still change it
         assertTrue(SandboxManager::isRegisteredObject(mid), "over-marked");
+        assertTrue(call_function("dbg_registered_pending", mid), "pending");
         assertFalse(SandboxManager::isRegisteredObject(child), "not reached");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", "mid", 1), "the object marked");
+        # the tenant's change of mid is judged by the rules of a registered object only, and mid is not read for it
+        # (qore#8153): plain data is stored, while it cannot be read
+        assertEq("changed", p.callFunction("set_n", "mid", 1), "plain data in the object marked");
+        assertEq(1, mid.n);
+        assertTrue(call_function("dbg_registered_pending", mid), "still pending");
+        # the object that mid holds is not dropped, nor copied to another member, as it is not marked
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_v", "mid", 1), "a drop");
+        assertTrue(mid.v == child);
+        # the refusal says that the object changed is the one whose contents are still to be read
+        assertRegex("the object of class 'HostHolder' that is changed is itself registered with contents that are "
+            "not all marked", p.callFunction("set_desc", "mid", "v", 1), "the note of the refusal");
+        assertTrue(mid.v == child);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("copy_member", "mid", "v", "w"), "a copy");
+        assertNothing(mid.w);
         assertEq("changed", p.callFunction("attach_own", ck), "an object below it");
         # the object marked holds objects that are not marked: the tenant cannot attach it to a registered object
         HostHolder other();
@@ -528,6 +631,7 @@ int sub decision_of(code c) {
         assertTrue(SandboxManager::isRegisteredObject(child.v), "what the tenant attached before the store");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("attach_own", ck), "registered");
         assertEq("changed", p.callFunction("set_n", "mid", 7), "mid is done");
+        assertFalse(call_function("dbg_registered_pending", mid), "done");
     }
 
     governedBudgetTest() {
@@ -883,9 +987,12 @@ int sub decision_of(code c) {
         # a governed push to the queue is checked as for a registered queue
         assertEq("changed", p.callFunction("push_to", q, 2), "plain data");
         assertEq(1, q.size());
-        # a governed change of the logger reads it on demand first, and is then checked as for a registered logger
-        assertEq("changed", p.callFunction("set_level", lg), "the logger read on demand");
+        # a governed change of the logger is checked as for a registered logger; the logger is not read for it
+        # (qore#8153)
+        assertTrue(call_function("dbg_registered_pending", lg), "the logger is pending");
+        assertEq("changed", p.callFunction("set_level", lg), "the pending logger");
         assertEq(LoggerLevel::DEBUG, lg.getLevel().getValue());
+        assertTrue(call_function("dbg_registered_pending", lg), "the logger is still pending");
         # an object that is still pending is not attached
         assertFalse(SandboxManager::isRegisteredObject(below), "not reached");
         p.callFunction("keep", "hb", hb);
@@ -1116,8 +1223,15 @@ int sub decision_of(code c) {
             call_function("dbg_registration_skip_in_any_walk", lifted);
             on_exit call_function("dbg_registration_skip_in_any_walk", False);
 %endif
-            # a governed change of hobj reads it on demand with the checked walk (completePendingForGoverned())
+            # a governed change of hobj does not read it (qore#8153)
             assertEq("changed", p.callFunction("set_n", "hobj", 5), label);
+            assertTrue(call_function("dbg_registered_pending", hobj), label + ": not read for a change of it");
+            assertFalse(SandboxManager::isRegisteredObject(target), label + ": not reached by a change of it");
+            # a governed push of hobj to a registered queue reads it with the checked walk
+            # (completePendingForGoverned())
+            Queue rq = registeredQueue("pending-cb-queue-" + (lifted ? "lifted" : "checked"));
+            assertEq("changed", p.callFunction("push_to", rq, hobj), label);
+            assertEq(1, rq.size(), label);
             assertFalse(call_function("dbg_registered_pending", hobj), label + ": read on demand");
             assertEq(!lifted, SandboxManager::isRegisteredObject(target), label + ": the bound object");
         }
@@ -1147,11 +1261,212 @@ int sub decision_of(code c) {
         });
         assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
         assertTrue(call_function("dbg_registered_pending", hobj), "pending");
-        # a governed assignment of a member of hobj reads it on demand first, with its lock released, and is then
-        # checked as a change of a registered object
+        # a governed assignment of a member of hobj is checked as a change of a registered object; hobj is not read
+        # for it, and stays pending (qore#8153)
         assertEq("changed", p.callFunction("set_n", "hobj", 5));
         assertEq(5, hobj.n);
-        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+        assertTrue(call_function("dbg_registered_pending", hobj), "not read for a change of it");
+        # a merge too
+        assertEq("changed", p.callFunction("merge_kept", "hobj", {"n": 6, "w": "x"}));
+        assertEq(6, hobj.n);
+        assertEq("x", hobj.w);
+        assertTrue(call_function("dbg_registered_pending", hobj), "not read for a merge into it");
+    }
+
+    #! the computed and element changes of governed code of a pending object that holds objects that are not marked
+    #! are judged by the rules of a registered object; the object is not read for them (qore#8153)
+    pendingTargetOpsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder hobj();
+        HostBox child();
+        HostBox child2();
+        # untyped containers, so that the changes of the tenant are judged by the rules, not by the element type
+        list<auto> l = ();
+        push l, child;
+        hobj.v = l;
+        hash<auto> h = {};
+        h.k = child2;
+        hobj.w = h;
+        p.callFunction("keep", "ops", hobj);
+        makePending(hobj, "pending-ops");
+        # the objects that hobj holds are marked by the failed walk, and not read
+        assertTrue(call_function("dbg_registered_pending", child), "child: pending");
+        assertTrue(call_function("dbg_registered_pending", child2), "child2: pending");
+        # each change that stores an object whose contents are still to be read again, or drops it, is refused
+        foreach string op in (("push", "unshift", "splice", "extract", "pop", "remove", "delete", "plus-equals",
+                "index-write", "key-add", "key-replace")) {
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("op_kept", "ops", op), op);
+            assertEq(1, hobj.v.size(), op);
+            assertTrue(hobj.v[0] == child, op);
+            assertTrue(hobj.w.k == child2, op);
+            assertEq(("k",), keys hobj.w, op);
+            assertTrue(call_function("dbg_registered_pending", hobj), op + ": still pending");
+        }
+        # changes of plain data are made
+        assertEq("changed", p.callFunction("op_kept", "ops", "int-plus-equals"));
+        assertEq(1, hobj.n);
+        assertEq("changed", p.callFunction("op_kept", "ops", "reference"));
+        assertEq(30, hobj.n);
+        assertEq("changed", p.callFunction("merge_kept", "ops", {"n": 9}), "a merge of plain data");
+        assertEq(9, hobj.n);
+        # a merge of another object's members is refused, as for every registered object: its values are not known
+        # when it is checked
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_object_kept", "ops"), "an object merge");
+        assertEq(9, hobj.n);
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending after the changes of plain data");
+        assertTrue(call_function("dbg_registered_pending", child), "child: still pending");
+        # a registered object replaces the list that holds the pending object, which is then held no more
+        HostBox r();
+        set_app_registry(key("pending-ops-r"), r);
+        assertEq("changed", p.callFunction("op_kept", "ops", "replace-registered", r));
+        assertTrue(hobj.v == r);
+        assertTrue(call_function("dbg_registered_pending", child), "dropped, not read");
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending at the end");
+    }
+
+    #! a governed change of a pending appender stores its filters again (qore_registered_object_mark_store()): a
+    #! pending filter is read then with the checked walk, while the appender is not read (qore#8153)
+    pendingFilterStoreTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        foreach bool refused in ((False, True)) {
+            string label = refused ? "refused" : "read";
+            LoggerAppenderFile aq("pending-filter-" + label, new LoggerLayoutPattern("%m"), "/dev/null");
+            HostFilter f1();
+            f1.v = refused ? p.callFunction("tenant_closure") : 1;
+            aq.addFilter(f1);
+            makePending(f1, "pending-filter-" + label);
+            makePending(aq, "pending-appender-" + label);
+            assertTrue(call_function("dbg_registered_pending", f1), label + ": the filter is pending");
+            HostFilter f2();
+            set_app_registry(key("pending-filter-new-" + label), f2);
+            string rv = p.callFunction("add_filter", aq, f2);
+            bool f2_added = (select aq.getFilters(), $1 == f2).size() > 0;
+            if (refused) {
+                assertRegex("^SANDBOX-REGISTRATION-ERROR: .*'LoggerAppenderFile' with an object of class "
+                    "'HostFilter' that is registered, but whose contents could not all be read.*closure", rv, label);
+                assertTrue(call_function("dbg_registered_pending", f1), label + ": the filter is still pending");
+                assertFalse(f2_added, label + ": the new filter is not added");
+            } else {
+                assertEq("changed", rv, label);
+                assertFalse(call_function("dbg_registered_pending", f1), label + ": the filter is read");
+                assertTrue(f2_added, label + ": the new filter is added");
+            }
+            assertTrue(call_function("dbg_registered_pending", aq), label + ": the appender is not read");
+        }
+    }
+
+    #! a store of governed code through the C++ member-write API into a pending object is judged by the rules of a
+    #! registered object; the object is not read for it, and stays pending (qore#8153)
+    pendingCppApiStoreTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder hobj();
+        HostBox child();
+        list<auto> l = ();
+        push l, child;
+        hobj.v = l;
+        p.callFunction("keep", "cpp", hobj);
+        makePending(hobj, "pending-cpp");
+        assertTrue(call_function("dbg_registered_pending", child), "child: pending");
+        code w = \Qore::CppApiTest::MemberAccessorProbe::cppWrite();
+        # plain data is stored; the object is not read
+        assertEq("changed", p.callFunction("cpp_write_kept", "cpp", w, "n", 5));
+        assertEq(5, hobj.n);
+        assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
+        assertTrue(call_function("dbg_registered_pending", child), "child: still pending");
+        # the list that holds the pending object is not replaced by plain data (the drop rule)
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("cpp_write_kept", "cpp", w, "v", 1));
+        assertTrue(hobj.v[0] == child);
+        # nor is the pending object stored again in another member
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("cpp_write_kept", "cpp", w, "w", child));
+        assertNothing(hobj.w);
+        # it is refused without being read
+        assertTrue(call_function("dbg_registered_pending", child), "child: not read for the refused store");
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending at the end");
+    }
+
+    walkReleaseExceptionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder hobj();
+        hobj.v = new HostThrowingDtor();
+        p.callFunction("keep", "release", hobj);
+        # hobj is marked by a host store, and cannot be read then: it is left pending, and the object that it holds
+        # is not marked
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("pending-release"), h);
+        host_set_contents_hook(bool sub (object o) { return o == hobj; });
+        on_exit host_set_contents_hook();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "cannot be read now", sub () { h.v = hobj; });
+        host_set_contents_hook();
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending");
+        assertFalse(SandboxManager::isRegisteredObject(hobj.v), "the object that it holds is not marked");
+        Queue rq = registeredQueue("release-queue");
+        # the walk that reads hobj for the tenant's push keeps a reference to the object that hobj holds; the host
+        # drops its own reference when the walk reaches the object, so that the walk releases the last one, and the
+        # destructor throws: the walk read everything, but the change is refused with the exception
+        bool dropped;
+        *hash<ExceptionInfo> drop_err;
+        # the host drops its reference in a thread that it started before the tenant's call (a thread started in the
+        # call would act for the tenant): the hook signals it, and waits until it is done
+        Queue go();
+        Counter done(1);
+        code dropper = sub () {
+            on_exit done.dec();
+            if (!go.get()) {
+                return;
+            }
+            try {
+                hobj.v = NOTHING;
+            } catch (hash<ExceptionInfo> ex) {
+                drop_err = ex;
+            }
+        };
+        background dropper();
+        # the thread ends in any case
+        on_exit {
+            go.push(False);
+            done.waitForZero();
+        }
+        host_set_contents_hook(bool sub (object o) {
+            if (!dropped && o instanceof HostThrowingDtor) {
+                dropped = True;
+                go.push(True);
+                done.waitForZero();
+            }
+            return False;
+        });
+        string rv = p.callFunction("push_to", rq, hobj);
+        host_set_contents_hook();
+        assertTrue(dropped, "the host dropped its reference during the walk");
+        assertNothing(drop_err, drop_err ? sprintf("%s: %s", drop_err.err, drop_err.desc) : "");
+        assertNothing(hobj.v, "the host's reference is dropped");
+        assertEq("error: HOST-DTOR-ERROR", rv);
+        assertEq(0, rq.size(), "the change is not made");
+        # hobj was read in full: the next push is made
+        assertFalse(call_function("dbg_registered_pending", hobj), "read");
+        assertEq("changed", p.callFunction("push_to", rq, hobj));
+        assertEq(1, rq.size());
+        assertTrue(rq.get() == hobj);
+    }
+
+    #! a registered queue of the host, empty
+    private Queue registeredQueue(string name) {
+        Queue rq();
+        set_app_registry(key(name), rq);
+        assertTrue(SandboxManager::isRegisteredObject(rq), name);
+        return rq;
     }
 
     #! makes \a hobj registered with its contents still to be read: a store of host code that reaches it fails for a
@@ -1175,16 +1490,21 @@ int sub decision_of(code c) {
         assertTrue(call_function("dbg_registered_pending", hobj), name + ": pending");
     }
 
-    #! a pending host object that holds \a v: the tenant's change of it is refused with a description that matches
-    #! \a regex, and the object stays pending
+    #! a pending host object that holds \a v: the tenant's change of plain data of it is made, and it is not read
+    #! for it (qore#8153); the tenant's push of it to a registered queue reads it with the checked walk, which
+    #! refuses it with a description that matches \a regex, and the object stays pending
     private checkedRefusal(Program p, string name, auto v, string regex) {
         HostHolder hobj();
         hobj.v = v;
         p.callFunction("keep", name, hobj);
         makePending(hobj, name);
-        string rv = p.callFunction("set_desc", name, "n", 5);
+        assertEq("changed", p.callFunction("set_desc", name, "n", 5), name);
+        assertEq(5, hobj.n, name);
+        assertTrue(call_function("dbg_registered_pending", hobj), name + ": not read for a change of it");
+        Queue rq = registeredQueue(name + "-queue");
+        string rv = p.callFunction("push_desc", rq, hobj);
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*" + regex, rv, name);
-        assertEq(0, hobj.n, name);
+        assertEq(0, rq.size(), name);
         assertTrue(call_function("dbg_registered_pending", hobj), name + ": still pending");
     }
 
@@ -1211,8 +1531,15 @@ int sub decision_of(code c) {
         hobj.v = t;
         makePending(hobj, "checked-self-holder");
         assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is pending");
+        # plain data in it: judged by the rules only (qore#8153)
+        assertEq("changed", p.callFunction("set_desc", "checked-self", "v", 1));
+        assertTrue(call_function("dbg_registered_pending", t), "not read for a change of it");
+        # the checked walk refuses it
+        Queue rq = registeredQueue("checked-self-queue");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'TBox'",
-            p.callFunction("set_desc", "checked-self", "v", 1));
+            p.callFunction("push_desc", rq, t));
+        assertEq(0, rq.size());
+        assertTrue(call_function("dbg_registered_pending", t), "still pending");
     }
 
     checkedReadCountTest() {
@@ -1231,8 +1558,10 @@ int sub decision_of(code c) {
         hobj.v = map new HostBox(), xrange(450000);
         p.callFunction("keep", "checked-count", hobj);
         makePending(hobj, "checked-count");
-        assertEq("changed", p.callFunction("set_desc", "checked-count", "n", 5));
-        assertEq(5, hobj.n);
+        Queue rq = registeredQueue("checked-count-queue");
+        assertEq("changed", p.callFunction("push_desc", rq, hobj));
+        assertEq(1, rq.size());
+        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
     }
 
     checkedReadQueueHeldTest() {
@@ -1249,6 +1578,7 @@ int sub decision_of(code c) {
         hobj.v = (q, x);
         p.callFunction("keep", "queue-held", hobj);
         makePending(hobj, "queue-held");
+        Queue rq = registeredQueue("queue-held-queue");
         # once the read on demand has checked the queue's contents, the host pops the object from the queue: the walk's
         # copy of the contents keeps it until the walk ends
         *bool dtor_at_x;
@@ -1260,7 +1590,7 @@ int sub decision_of(code c) {
             return False;
         });
         on_exit host_set_contents_hook();
-        assertEq("changed", p.callFunction("set_desc", "queue-held", "n", 5));
+        assertEq("changed", p.callFunction("push_desc", rq, hobj));
         host_set_contents_hook();
         assertFalse(dtor_at_x, "not destroyed while the walk runs");
         assertTrue(host_dtor_flag, "destroyed once the walk ended");
@@ -1292,7 +1622,9 @@ int sub decision_of(code c) {
         hobj.v = q;
         p.callFunction("keep", "checked-bound-one", hobj);
         makePending(hobj, "checked-bound-one");
-        assertEq("changed", p.callFunction("set_desc", "checked-bound-one", "n", 5));
+        Queue rq = registeredQueue("checked-bound-one-queue");
+        assertEq("changed", p.callFunction("push_desc", rq, hobj));
+        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
     }
 
     pendingTenantObjectTest() {
@@ -1322,12 +1654,24 @@ int sub decision_of(code c) {
         assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
         assertTrue(call_function("dbg_registered_pending", hobj), "pending");
         assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is pending");
-        # the tenant's change of hobj reads it on demand with the tests of a governed registration, which refuse the
-        # tenant's object: the change is refused, and neither object is made done by it
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", "pto", 5));
-        assertEq(0, hobj.n);
+        # the tenant's change of plain data of hobj is judged by the rules only, and neither object is read for it
+        # (qore#8153)
+        assertEq("changed", p.callFunction("set_n", "pto", 5));
+        assertEq(5, hobj.n);
         assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
         assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is still pending");
+        # the tenant's object that hobj holds is neither dropped nor copied
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_v", "pto", 1));
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("copy_member", "pto", "v", "w"));
+        assertTrue(hobj.v == t);
+        assertNothing(hobj.w);
+        # its push to a registered queue reads it with the tests of a governed registration, which refuse the
+        # tenant's object: the push is refused, and neither object is made done by it
+        Queue rq = registeredQueue("pending-tenant-object-queue");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("push_to", rq, hobj));
+        assertEq(0, rq.size());
+        assertTrue(call_function("dbg_registered_pending", hobj), "still pending after the push");
+        assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is still pending after the push");
         # so the tenant cannot attach hobj to a registered object
         string rk = key("pending-tenant-object-r2");
         HostHolder r2();
@@ -1340,8 +1684,8 @@ int sub decision_of(code c) {
         r.v = hobj;
         assertFalse(call_function("dbg_registered_pending", hobj), "done");
         assertFalse(call_function("dbg_registered_pending", t), "read by the host's store");
-        assertEq("changed", p.callFunction("set_n", "pto", 5));
-        assertEq(5, hobj.n);
+        assertEq("changed", p.callFunction("set_n", "pto", 6));
+        assertEq(6, hobj.n);
     }
 
     cyclicWaitTest() {
@@ -1443,43 +1787,16 @@ int sub decision_of(code c) {
         });
         assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
         assertTrue(call_function("dbg_registered_pending", hobj), "pending");
-        # the governed assignment releases the object's lock to read it on demand, and takes it again
+        # the governed assignment is checked with the object's lock held; the object is not read for it (qore#8153)
         assertEq("changed", p.callFunction("set_n", "hobj", 5));
         assertEq(5, hobj.n);
-        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+        assertTrue(call_function("dbg_registered_pending", hobj), "not read for a change of it");
         assertTrue(hobj.self_ref == hobj, "the cycle is intact");
-
-        # the same while every reference to the object but those of its cycle and the write's own is released during
-        # the read on demand: released after the lvalue's locks, it collects the recursive set with no lock of it held
-        {
-            HostCycle c();
-            p.callFunction("keep", "c2", c);
-            cyc_holder = c;
-            *hash<ExceptionInfo> err2;
-            call_function("Qore::Logger::dbg_logger_values_busy", lg, sub () {
-                runInThread(sub () {
-                    try {
-                        h.v = (c, lg);
-                    } catch (hash<ExceptionInfo> ex) {
-                        err2 = ex;
-                    }
-                });
-            });
-            assertEq("SANDBOX-REGISTRATION-ERROR", err2.err);
-            assertTrue(call_function("dbg_registered_pending", c), "pending");
-        }
-        host_set_contents_hook(bool sub (object o) {
-            if (cyc_holder && o == cyc_holder) {
-                remove cyc_holder;
-                p.callFunction("forget", "c2");
-            }
-            return False;
-        });
-        on_exit host_set_contents_hook();
-        assertEq("changed", p.callFunction("set_n", "c2", 6));
-        host_set_contents_hook();
-        assertNothing(cyc_holder);
-        assertNothing(p.getGlobalVariable("kept").c2);
+        # its push to a registered queue reads it, with no lock of it held
+        Queue rq = registeredQueue("cyclic-pending-queue");
+        assertEq("changed", p.callFunction("push_to", rq, hobj));
+        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+        assertTrue(hobj.self_ref == hobj, "the cycle is still intact");
     }
 
     lastReferenceTest() {
