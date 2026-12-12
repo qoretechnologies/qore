@@ -378,6 +378,7 @@ BigCommerceRestClient bc({
     private setStore(string store_hash) {
         string new_url = BigCommerceRestClientBase::getStoreUrl(getURL(), store_hash);
         if (new_url != getURL()) {
+            # login-url: configured origin - the store hash is put into the path of the client's own URL
             setURL(new_url);
         }
         # update the saved constructor options, so that a copy made with copyWithUrl() uses the same store

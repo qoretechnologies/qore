@@ -1,0 +1,216 @@
+# the APIs of the EMBEDDED_LOGIC functional domain and the exempted methods of its classes (qore#9125), read by
+# program-embedded-logic-worker.q and checked against the qpp sources by
+# examples/test/runner/test_program_state_domains.py: a method that is added to the domain or exempted from it needs
+# one line here
+#
+# <kind> <class or -> <method or function> [<arguments>]
+#
+# kind: method (an instance method), abstract (an abstract method, which the object of the host implements), static
+# (a static method), ctor (a constructor, named "constructor"), func (a function, whose class is "-"), exempt (an
+# instance method that is exempted from the domain), static-exempt (an exempted static method); the arguments are
+# Qore code: "o" is a hash of objects that the host gives (pc: a ProgramControl of a Program of the host, pgm: a
+# Program of the host, bp: a Breakpoint, q: a Queue, tz: a TimeZone, sm: a SandboxManager, po: a ParseOptions
+# object, obj: an object, bin: serialized data, dbt: a DataBreakpointTarget); r1, r2 and r3 are local variables for
+# reference arguments
+
+method Program parse "int sub pf() { return 1; }", "l"
+method Program parsePending "int sub pf() { return 1; }", "l"
+method Program parseCommit
+method Program parseCommit 0
+method Program setParseDiagnosticsCollected True
+method Program parseDiagnosticsCollected
+method Program getParseDiagnostics
+method Program parseRollback
+method Program callFunction "f"
+method Program callFunctionArgs "f", ()
+method Program callStaticMethod "C", "m"
+method Program callStaticMethodArgs "C", "m", ()
+method Program existsFunction "f"
+method Program run
+method Program skipPendingStatements
+method Program importFunction "f"
+method Program importFunction "f", "f2", False
+method Program importGlobalVariable "g"
+method Program importGlobalVariable "g", "g2"
+method Program importClass "C"
+method Program importHashDecl "H"
+method Program getUserFunctionList
+method Program setParseOptions PO_NO_NETWORK
+method Program setParseOptions o.po
+method Program applySourceDefaults "/nonexistent-9125/x.q"
+method Program disableParseOptions PO_NO_NETWORK
+method Program disableParseOptions o.po
+method Program replaceParseOptions PO_NEW_STYLE
+method Program setScriptPath "/nonexistent-9125/x.q"
+method Program lockOptions
+method Program getGlobalVariable "g"
+method Program setTimeZoneRegion "UTC"
+method Program setTimeZoneUTCOffset 3600
+method Program setTimeZone o.tz
+method Program deserialize o.bin
+method Program deserialize "x"
+method Program deserialize o.info
+method Program serialize 1
+method Program serializeToData 1
+method Program setTempDir
+method Program setSandboxManager o.sm
+method Program getSandboxManager
+method Program setExecMode EM_AST
+method Program define "D9125", 1
+method Program undefine "D9125"
+method Program isDefined "D9125"
+method Program getDefine "D9125"
+method Program getAllDefines
+method Program loadModule "NoSuchModule9125"
+method Program loadModuleWarn "NoSuchModule9125"
+method Program loadUserModuleWithProgram "NoSuchModule9125", o.pgm
+method Program loadUserModuleWithProgramWarn "NoSuchModule9125", o.pgm
+method Program loadApplyToUserModule "NoSuchModule9125"
+method Program loadApplyToUserModuleWarn "NoSuchModule9125"
+method Program loadApplyToPrivateUserModule "NoSuchModule9125"
+method Program loadApplyToPrivateUserModuleWarn "NoSuchModule9125"
+method Program importSystemClasses
+method Program importSystemHashDecls
+method Program importSystemConstants
+method Program importSystemFunctions
+method Program importSystemApi
+method Program setThreadInit
+method Program setThreadEntryHandler
+method Program subscribeThreadEvents o.q
+method Program unsubscribeThreadEvents 0
+method Program getGlobalVars
+method Program setGlobalVarValue "g", 2
+method Program getThreadVars
+method Program setThreadVarValue "tv", 1
+method Program findFunctionVariants "f"
+method Program waitForThreads 0
+method Program waitForThread -1, 0
+method Program cancelThread -1
+method Program cancelThreads
+method Program getProgram
+method Program issueModuleCmd "NoSuchModule9125", "x"
+method Program getCallReference "f"
+method Program getExpression "1", "e"
+method Program setJitOptimizationLevel 1
+method Program saveObject o.obj
+method Program clearObject o.obj
+method Program checkObjectCache o.obj
+method Program clearObjectCache
+method Program clearObjectCache now_us()
+method Program objectCacheSize
+ctor Program constructor PO_NEW_STYLE
+ctor Program constructor o.po
+
+exempt Program getParseOptions
+exempt Program getFullParseOptions
+exempt Program getParseOptionStringList
+exempt Program getScriptDir
+exempt Program getScriptName
+exempt Program getScriptPath
+exempt Program getTimeZone
+exempt Program getTempDir
+exempt Program getExecMode
+exempt Program getProgramId
+exempt Program getThreadList
+exempt Program getThreadCount
+exempt Program getFeatureList
+exempt Program getCapabilityMask
+exempt Program getJitOptimizationLevel
+static-exempt Program getCallerCapabilityMask
+static-exempt Program issueModuleCmd "NoSuchModule9125", "x"
+static-exempt Program getCapabilityMask
+static-exempt Program hasParseOption "new-style"
+static-exempt Program getFullParseOptions
+static-exempt Program getAllDefines
+static-exempt Program getJitOptimizationLevel
+static-exempt Program setJitOptimizationLevel 1
+
+ctor Expression constructor o.pgm, "1", "e"
+exempt Expression eval
+
+method ProgramControl createEvalProgram
+method ProgramControl getParseOptions
+method ProgramControl getScriptDir
+method ProgramControl getScriptName
+method ProgramControl getScriptPath
+method ProgramControl getTimeZone
+method ProgramControl isDefined "D9125"
+method ProgramControl getDefine "D9125"
+method ProgramControl getAllDefines
+method ProgramControl getProgramId
+method ProgramControl getThreadList
+method ProgramControl cancelThread -1
+method ProgramControl existsFunction "f"
+method ProgramControl getGlobalVariable "g"
+method ProgramControl getGlobalVars
+method ProgramControl setGlobalVarValue "g", 2
+method ProgramControl assignBreakpoint o.bp
+method ProgramControl deleteAllBreakpoints
+method ProgramControl getBreakpoints
+method ProgramControl getTopLevelLocalVars
+method ProgramControl getStatementIdInfo 1
+method ProgramControl getStatementIds
+method ProgramControl findStatementId "x", 1
+method ProgramControl findStatementIds "x", 1
+method ProgramControl getStepInTargets 1
+method ProgramControl findFunctionStatementId "f"
+method ProgramControl findFunctionVariants "f"
+method ProgramControl getSourceLabels
+method ProgramControl getSourceFileNames
+static ProgramControl resolveProgramId 1
+static ProgramControl getProgram
+static ProgramControl getAllPrograms
+ctor ProgramControl constructor
+
+method DebugProgram waitForTerminationAndClear
+method DebugProgram getInterruptedCount
+method DebugProgram addProgram o.pc
+method DebugProgram removeProgram o.pc
+method DebugProgram getAllPrograms
+abstract DebugProgram onAttach o.pc, \r1, \r2
+abstract DebugProgram onDetach o.pc, \r1, \r2
+abstract DebugProgram onStep o.pc, 1, 1, NOTHING, \r1, \r2, \r3
+abstract DebugProgram onFunctionEnter o.pc, 1, \r1, \r2
+abstract DebugProgram onFunctionExit o.pc, 1, \r1, \r2, \r3
+abstract DebugProgram onException o.pc, 1, {}, \r1, \r2, \r3
+abstract DebugProgram onExit o.pc, 1, \r1, \r2, \r3
+method DebugProgram onDataBreakpoint o.pc, 1, (), \r1, \r2
+method DebugProgram onDataBreakpointExpired o.pc, ()
+method DebugProgram onDataBreakpointForeignChange o.pc, 1, ()
+method DebugProgram addDataBreakpoint o.pc, o.dbt
+method DebugProgram checkDataBreakpoint o.pc, o.dbt
+method DebugProgram removeDataBreakpoint o.pc, 1
+method DebugProgram setDataBreakpointEnabled o.pc, 1, True
+method DebugProgram getDataBreakpoints o.pc
+method DebugProgram attachThread o.pc, -1
+method DebugProgram onRunExit o.pc, 1, \r1, \r2, \r3
+method DebugProgram onWarning o.pc, "E", "d", {}
+method DebugProgram jumpThread o.pc, -1, 1
+method DebugProgram getJumpTargets o.pc, -1, "f", 1
+method DebugProgram breakProgramThread o.pc, -1
+method DebugProgram setProgramTerminating o.pc
+method DebugProgram breakProgram o.pc
+ctor DebugProgram constructor
+
+method Breakpoint setEnabled True
+method Breakpoint getEnabled
+method Breakpoint setPolicy 0
+method Breakpoint getPolicy
+method Breakpoint assignProgram o.pc
+method Breakpoint unassignProgram
+method Breakpoint getProgram
+method Breakpoint assignStatement 1
+method Breakpoint unassignStatement 1
+method Breakpoint getStatementIds
+method Breakpoint getThreadIds
+method Breakpoint setThreadIds (1,)
+method Breakpoint addThreadId 1
+method Breakpoint removeThreadId 1
+method Breakpoint isThreadId 1
+method Breakpoint clearThreadIds
+method Breakpoint getBreakpointId
+static Breakpoint resolveBreakpointId 1
+ctor Breakpoint constructor
+
+func - parse "int sub pf() { return 1; }", "l"
+func - load_user_module_with_program "NoSuchModule9125", o.pgm

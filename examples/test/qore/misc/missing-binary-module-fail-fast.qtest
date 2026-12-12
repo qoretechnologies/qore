@@ -1,0 +1,1844 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class MissingBinaryModuleFailFastTest
+
+class MissingBinaryModuleFailFastTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+    }
+
+    constructor() : Test("MissingBinaryModuleFailFastTest", "1.0") {
+        tmp = new TmpDir("qore-missing-mod-8988-");
+        addTestCase("flat diamond DAG with missing binary module fails fast", \flatDiamondTest());
+        addTestCase("separated module diamond DAG with missing binary module fails fast", \separatedDiamondTest());
+        addTestCase("multiple top-level %requires sharing failed DAG fail fast", \multipleTopLevelRequiresTest());
+        addTestCase("%try-module then %append-module-path succeeds (cache invalidated)", \tryModuleThenPathChangeTest());
+        addTestCase("new Program::parse() sees newly created module (cache scoped to parse)", \newParseSeesNewModuleTest());
+        addTestCase("version constraint mismatch does not block satisfied constraint", \versionConstraintKeyTest());
+        addTestCase("B1: sandboxed caller policy denial does not poison trusted load (P9)",
+            \sandboxPolicyDenialIsolationTest());
+        addTestCase("B1: sandbox-chosen init exception is not replayed unmarked to trusted code (P9b)",
+            \sandboxChosenExceptionIsolationTest());
+        addTestCase("S1: init-failed module preserves prior-attempt LOAD-MODULE-ERROR identity",
+            \initFailedErrorIdentityTest());
+        addTestCase("S1: multi-parse-error leaf preserves full exception chain on replay",
+            \multiParseErrorChainTest());
+        addTestCase("S2: cross-thread module registration invalidates active cache (P45x)",
+            \crossThreadInvalidationTest());
+        addTestCase("S3: PO_NO_EXTERNAL_PROCESS and SandboxManager target key fields isolate failures",
+            \poAndSandboxKeyIsolationTest());
+        addTestCase("B1: restricted non-sandboxed caller failure does not poison trusted load",
+            \restrictedNonSandboxedCallerIsolationTest());
+        addTestCase("B1': cross-thread MLS_FAILED from restricted/sandboxed thread is not cached (px3/px4)",
+            \crossThreadFailedLoadNotCachedTest());
+        addTestCase("S1: allowlist refuses caching FILESYSTEM-ACCESS-DENIED under same key (m6/m15)",
+            \allowlistPreventsCachingPolicyDenialTest());
+        addTestCase("S2: caller sandbox identity and script_dir key fields isolate failures (m1/m5)",
+            \callerSandboxAndScriptDirKeyIsolationTest());
+        addTestCase("B1 (fu3): user-thrown exception with allowlisted code is not cached (pu2)",
+            \userThrownExceptionNotCachedTest());
+        addTestCase("S2 (fu3): policy refusals are never cached across load contexts (pdc)",
+            \policyRefusalNotCachedTest());
+        addTestCase("S4 (fu3): mixed exception chain with non-allowlisted second error is not cached (M6)",
+            \mixedChainNonAllowlistedNotCachedTest());
+        addTestCase("B1 (seat 1): user object arg destructor is never released under QMM.mutex (pb3)",
+            \userObjectDestructorUnderMutexTest());
+        addTestCase("B2 (seat 1): cross-Program duplicate class MODULE-LOAD-ERROR is not cached (pa)",
+            \crossProgramDuplicateClassNotCachedTest());
+        addTestCase("B2 (fu4): non-domain target parse option (PO_NO_SUBROUTINE_DEFS) does not poison unrestricted target (k1)",
+            \targetParseOptionNoCrossProgramReplayTest());
+        addTestCase("B3 (fu4): user-code-raised system exceptions (nested parse & rethrow) are not cached (u3)",
+            \userCodeSystemExceptionNotCachedTest());
+        addTestCase("S2 (fu4): policy refusal flag propagates to enclosing module load (MQ/M7)",
+            \policyRefusalPropagationTest());
+        addTestCase("B1/B2 (fu5): deterministic constant parse errors in diamond DAG stay memoized (pdag)",
+            \constantParseErrorDiamondMemoizedTest());
+        addTestCase("B1/B2 (fu5): class static variable user-code failures are not cached (pu4 sv)",
+            \staticVarUserCodeFailureNotCachedTest());
+        addTestCase("S1/S2 (fu5): user-code failure flag propagates to enclosing module load (UCQ/NOUPROP)",
+            \nestedUserCodeFailurePropagationTest());
+        addTestCase("S1 (fu5): PO_ENABLE_DEBUG isolates parse failures in cache key (pdbg2)",
+            \debugParseOptionKeyIsolationTest());
+        addTestCase("B1 (fu6): reexport-marked class and hashdecl imports isolate cache key (p_reexport_ns)",
+            \reexportImportKeyIsolationTest());
+        addTestCase("S1 (fu6): set_module_parse_option_mask() invalidates failure cache (p_mask)",
+            \parseOptionMaskInvalidationTest());
+        addTestCase("S1 (fu6): module registered during failing load prevents caching (M_GEN)",
+            \midLoadGenBumpNotCachedTest());
+        addTestCase("B1 (fu7): child Program inheriting reexport-marked class/hashdecl isolates cache key (p_inh)",
+            \inheritedReexportKeyIsolationTest());
+        addTestCase("B1 (fu7): module export of reexport-marked class/hashdecl isolates cache key (pB_export)",
+            \moduleExportReexportKeyIsolationTest());
+        addTestCase("S1 (fu7): nested module inheriting reexport-marked import isolates cache key (p_nest)",
+            \nestedModuleReexportKeyIsolationTest());
+        addTestCase("S2 (fu7): distinct hashdecls with same name isolate cache key via instance_serial (p_hdid)",
+            \hashdeclIdentityReexportKeyIsolationTest());
+        set_return_value(main());
+    }
+
+    private string buildFlatDiamond(string subdir, int depth, string missing_mod) {
+        string dir = tmp.path + "/" + subdir;
+        mkdir(dir);
+        for (int i = 0; i < depth; ++i) {
+            string code = sprintf("%%modern\nmodule Flat%s_%d {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%%requires Flat%s_%d\n", subdir, i, subdir, i + 1);
+            if (i + 2 <= depth) {
+                code += sprintf("%%requires Flat%s_%d\n", subdir, i + 2);
+            }
+            File f();
+            f.open2(sprintf("%s/Flat%s_%d.qm", dir, subdir, i), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(code);
+        }
+        {
+            string leaf = sprintf("%%modern\nmodule Flat%s_%d {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%%requires %s\n", subdir, depth, missing_mod);
+            File f();
+            f.open2(sprintf("%s/Flat%s_%d.qm", dir, subdir, depth), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(leaf);
+        }
+        return dir;
+    }
+
+    private string buildSeparatedDiamond(string subdir, int depth, string missing_mod) {
+        string dir = tmp.path + "/" + subdir;
+        mkdir(dir);
+        for (int i = 0; i <= depth; ++i) {
+            string mname = sprintf("Sep%s_%d", subdir, i);
+            string mdir = dir + "/" + mname;
+            mkdir(mdir);
+            string code = sprintf("%%modern\nmodule %s {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n", mname);
+            if (i < depth) {
+                code += sprintf("%%requires Sep%s_%d\n", subdir, i + 1);
+                if (i + 2 <= depth) {
+                    code += sprintf("%%requires Sep%s_%d\n", subdir, i + 2);
+                }
+            } else {
+                code += sprintf("%%requires %s\n", missing_mod);
+            }
+            File f();
+            f.open2(sprintf("%s/%s.qm", mdir, mname), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(code);
+            File fc();
+            fc.open2(sprintf("%s/%sHelper.qc", mdir, mname), O_CREAT | O_WRONLY | O_TRUNC);
+            fc.write(sprintf("public class %sHelper {}\n", mname));
+        }
+        return dir;
+    }
+
+    flatDiamondTest() {
+        # Depth 18 has Fibonacci(19) = 4,181 paths through the leaf; without memoization
+        # this re-parses the leaf 4,181 times.
+        string dir = buildFlatDiamond("d1", 18, "nonexistent_binary_mod_8988_flat");
+%ifdef QoreDebug
+        dbg_reset_module_load_attempts();
+%endif
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n%%requires Flatd1_0\n", dir);
+        bool caught = False;
+        try {
+            p.parse(src, "flat-diamond");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertRegex("nonexistent_binary_mod_8988_flat", ex.desc);
+        }
+        assertTrue(caught);
+%ifdef QoreDebug
+        assertEq(1, dbg_get_module_load_attempts("nonexistent_binary_mod_8988_flat"),
+            "missing leaf attempted exactly once in flat diamond");
+        assertEq(1, dbg_get_module_load_attempts("Flatd1_18"),
+            "leaf user module attempted exactly once in flat diamond");
+        assertEq(1, dbg_get_module_load_attempts("Flatd1_10"),
+            "mid user module attempted exactly once in flat diamond");
+%endif
+    }
+
+    separatedDiamondTest() {
+        string dir = buildSeparatedDiamond("s1", 16, "nonexistent_binary_mod_8988_sep");
+%ifdef QoreDebug
+        dbg_reset_module_load_attempts();
+%endif
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n%%requires Seps1_0\n", dir);
+        bool caught = False;
+        try {
+            p.parse(src, "sep-diamond");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertRegex("nonexistent_binary_mod_8988_sep", ex.desc);
+        }
+        assertTrue(caught);
+%ifdef QoreDebug
+        assertEq(1, dbg_get_module_load_attempts("nonexistent_binary_mod_8988_sep"),
+            "missing leaf attempted exactly once in separated diamond");
+        assertEq(1, dbg_get_module_load_attempts("Seps1_16"),
+            "leaf separated module attempted exactly once");
+%endif
+    }
+
+    multipleTopLevelRequiresTest() {
+        string dir = buildFlatDiamond("m1", 18, "nonexistent_binary_mod_8988_multi");
+%ifdef QoreDebug
+        dbg_reset_module_load_attempts();
+%endif
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n", dir);
+        for (int i = 0; i < 10; ++i) {
+            src += sprintf("%%requires Flatm1_%d\n", i);
+        }
+        bool caught = False;
+        try {
+            p.parse(src, "multi-top-level");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err);
+            assertRegex("nonexistent_binary_mod_8988_multi", ex.desc);
+        }
+        assertTrue(caught);
+%ifdef QoreDebug
+        assertEq(1, dbg_get_module_load_attempts("nonexistent_binary_mod_8988_multi"),
+            "missing leaf attempted exactly once across 10 top-level %requires");
+%endif
+    }
+
+    tryModuleThenPathChangeTest() {
+        string dir = tmp.path + "/late";
+        mkdir(dir);
+        {
+            File f();
+            f.open2(dir + "/LateMod8988.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule LateMod8988 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public int sub late_val_8988() { return 42; }\n");
+        }
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%try-module LateMod8988\n"
+            "%%define FirstMissing\n"
+            "%%endtry\n"
+            "%%append-module-path \"%s\"\n"
+            "%%requires LateMod8988\n"
+            "int sub run_it() { return late_val_8988(); }\n"
+            "bool sub was_missing() {\n"
+            "%%ifdef FirstMissing\n"
+            "    return True;\n"
+            "%%else\n"
+            "    return False;\n"
+            "%%endif\n"
+            "}\n", dir);
+        p.parse(src, "try-then-append");
+        assertTrue(p.callFunction("was_missing"));
+        assertEq(42, p.callFunction("run_it"));
+    }
+
+    newParseSeesNewModuleTest() {
+        string dir = tmp.path + "/created";
+        mkdir(dir);
+        {
+            Program p1(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            bool caught = False;
+            try {
+                p1.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires CreatedLater8988\n", dir), "p1");
+            } catch (hash<ExceptionInfo> ex) {
+                caught = True;
+                assertEq("LOAD-MODULE-ERROR", ex.err);
+            }
+            assertTrue(caught);
+        }
+        {
+            File f();
+            f.open2(dir + "/CreatedLater8988.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule CreatedLater8988 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public int sub created_val_8988() { return 99; }\n");
+        }
+        {
+            Program p2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p2.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires CreatedLater8988\n"
+                "int sub run_it() { return created_val_8988(); }\n", dir), "p2");
+            assertEq(99, p2.callFunction("run_it"));
+        }
+    }
+
+    versionConstraintKeyTest() {
+        string dir = tmp.path + "/ver";
+        mkdir(dir);
+        {
+            File f();
+            f.open2(dir + "/VerMod8988.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule VerMod8988 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test\";\n"
+                "    author = \"test\";\n"
+                "    url = \"http://example.com\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public int sub ver_val_8988() { return 7; }\n");
+        }
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        string src = sprintf("%%prepend-module-path \"%s\"\n"
+            "%%try-module VerMod8988 >= 2.0\n"
+            "%%define VerTooHigh\n"
+            "%%endtry\n"
+            "%%requires VerMod8988 >= 1.0\n"
+            "int sub run_it() { return ver_val_8988(); }\n"
+            "bool sub was_too_high() {\n"
+            "%%ifdef VerTooHigh\n"
+            "    return True;\n"
+            "%%else\n"
+            "    return False;\n"
+            "%%endif\n"
+            "}\n", dir);
+        p.parse(src, "version-key");
+        assertTrue(p.callFunction("was_too_high"));
+        assertEq(7, p.callFunction("run_it"));
+    }
+
+    private writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    sandboxPolicyDenialIsolationTest() {
+        # B1 P9: inside one load session (Hold9.qm's init), sandboxed code calls tp.loadModule(X9.qm) on a
+        # trusted Program and gets FILESYSTEM-ACCESS-DENIED from its own policy; then trusted code loads X9.qm
+        # on tp and MUST succeed (sandboxed caller's denial must not poison trusted loads).
+        string dir = tmp.path + "/p9";
+        string other = dir + "/other";
+        mkdir(dir);
+        mkdir(other);
+        writeFile(other + "/X9_8988.qm",
+            "%modern\nmodule X9_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub x9_val() { return 9; }\n");
+        writeFile(dir + "/Hold9_8988.qm", sprintf(
+            "%%modern\nmodule Hold9_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES\";\n"
+            "    init = sub () {\n"
+            "        Program tp(PO_NEW_STYLE);\n"
+            "        Program s(PO_NEW_STYLE);\n"
+            "        SandboxManager sm();\n"
+            "        s.setSandboxManager(sm);\n"
+            "        s.parse('string sub f(Program p) { try { p.loadModule(\"%s/X9_8988.qm\"); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }', 's');\n"
+            "        string r1 = s.callFunction('f', tp);\n"
+            "        if (r1 != 'FILESYSTEM-ACCESS-DENIED') { throw 'P9-SETUP-ERROR', sprintf('expected FILESYSTEM-ACCESS-DENIED, got %%y', r1); }\n"
+            "        tp.loadModule('%s/X9_8988.qm');\n"
+            "        tp.parse('int sub check() { return x9_val(); }', 'tp');\n"
+            "        if (tp.callFunction('check') != 9) { throw 'P9-CHECK-ERR', 'unexpected x9_val'; }\n"
+            "    };\n"
+            "}\n", other, other));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/Hold9_8988.qm\nbool sub ok() { return True; }\n", dir), "p9-main");
+        assertTrue(main_p.callFunction("ok"), "trusted load after sandboxed policy denial succeeded");
+    }
+
+    sandboxChosenExceptionIsolationTest() {
+        # B1 P9b: sandboxed caller loads Evil9_8988.qm whose init throws sandbox-chosen text; trusted code then
+        # loads Evil9_8988.qm in the same session and MUST get Qore's own LOAD-MODULE-ERROR refusal, NOT the
+        # unmarked sandbox-chosen exception text.
+        string dir = tmp.path + "/p9b";
+        string other = dir + "/other";
+        mkdir(dir);
+        mkdir(other);
+        writeFile(other + "/Evil9_8988.qm",
+            "%modern\nmodule Evil9_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { throw \"EVIL-CHOSEN\", \"text chosen by sandboxed code\"; };\n"
+            "}\n");
+        writeFile(dir + "/Hold9b_8988.qm", sprintf(
+            "%%modern\nmodule Hold9b_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES\";\n"
+            "    init = sub () {\n"
+            "        Program tp(PO_NEW_STYLE);\n"
+            "        Program s(PO_NEW_STYLE);\n"
+            "        SandboxManager sm();\n"
+            "        sm.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        s.setSandboxManager(sm);\n"
+            "        s.parse('string sub f(Program p) { try { p.loadModule(\"%s/Evil9_8988.qm\"); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }', 's');\n"
+            "        string r1 = s.callFunction('f', tp);\n"
+            "        if (r1 != 'EVIL-CHOSEN') { throw 'P9B-SETUP-ERROR', sprintf('expected EVIL-CHOSEN, got %%y', r1); }\n"
+            "        tp.loadModule('%s/Evil9_8988.qm');\n"
+            "    };\n"
+            "}\n", other, other, other));
+        Program main_p(PO_NEW_STYLE);
+        bool threw = False;
+        try {
+            main_p.parse(sprintf("%%requires %s/Hold9b_8988.qm\n", dir), "p9b-main");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("LOAD-MODULE-ERROR", ex.err, "trusted load must get LOAD-MODULE-ERROR, not EVIL-CHOSEN");
+            assertRegex("cannot use module 'Evil9_8988'", ex.desc);
+        }
+        assertTrue(threw, "expected LOAD-MODULE-ERROR on trusted load of tenant-chosen module");
+    }
+
+    initFailedErrorIdentityTest() {
+        # S1: a leaf module whose init throws must report LOAD-MODULE-ERROR ("initialization failed on a prior
+        # attempt") with arg == module name on the second load in the same session, NOT replay the original
+        # LEAF-INIT exception.
+        string dir = tmp.path + "/initfail";
+        mkdir(dir);
+        writeFile(dir + "/LeafInit8988.qm",
+            "%modern\nmodule LeafInit8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { throw \"LEAF-INIT\", \"leaf init boom\"; };\n"
+            "}\n");
+        writeFile(dir + "/MidAInit8988.qm",
+            "%modern\nmodule MidAInit8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%requires LeafInit8988\n");
+        writeFile(dir + "/MidBInit8988.qm",
+            "%modern\nmodule MidBInit8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%requires LeafInit8988\n");
+        Program main_p(PO_NEW_STYLE);
+        bool threw = False;
+        bool saw_leaf_init = False;
+        bool saw_prior_attempt = False;
+        try {
+            main_p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires MidAInit8988\n%%requires MidBInit8988\n",
+                dir), "initfail-main");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            *hash<ExceptionInfo> cur = ex;
+            while (cur) {
+                if (cur.err == "LEAF-INIT") {
+                    saw_leaf_init = True;
+                } else if (cur.err == "LOAD-MODULE-ERROR"
+                        && cur.arg == "LeafInit8988"
+                        && cur.desc =~ /initialization failed on a prior attempt/) {
+                    saw_prior_attempt = True;
+                }
+                cur = cur.next;
+            }
+        }
+        assertTrue(threw);
+        assertTrue(saw_leaf_init, "first branch reported original LEAF-INIT");
+        assertTrue(saw_prior_attempt, "second branch reported LOAD-MODULE-ERROR (prior attempt, arg=LeafInit8988)");
+    }
+
+    multiParseErrorChainTest() {
+        # S1: a leaf module with two parse errors must replay ALL chained exceptions, not just the first.
+        string dir = tmp.path + "/multierr";
+        mkdir(dir);
+        writeFile(dir + "/LeafMulti8988.qm",
+            "%modern\nmodule LeafMulti8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "int sub f1() { return \"not_an_int\"; }\n"
+            "int sub f2() { return undeclared_var_8988; }\n");
+        writeFile(dir + "/MidA8988.qm",
+            "%modern\nmodule MidA8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%requires LeafMulti8988\n");
+        writeFile(dir + "/MidB8988.qm",
+            "%modern\nmodule MidB8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%requires LeafMulti8988\n");
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        bool threw = False;
+        int parse_type_errs = 0;
+        int parse_excs = 0;
+        try {
+            p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires MidA8988\n%%requires MidB8988\n", dir),
+                "multi-err");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            *hash<ExceptionInfo> cur = ex;
+            while (cur) {
+                if (cur.err == "PARSE-TYPE-ERROR") {
+                    ++parse_type_errs;
+                } else if (cur.err == "PARSE-EXCEPTION" && cur.desc =~ /undeclared_var_8988/) {
+                    ++parse_excs;
+                }
+                cur = cur.next;
+            }
+        }
+        assertTrue(threw);
+        assertGe(2, parse_type_errs, "PARSE-TYPE-ERROR preserved on both diamond branches");
+        assertGe(2, parse_excs, "second parse error (undeclared_var_8988) preserved on both diamond branches");
+    }
+
+    crossThreadInvalidationTest() {
+        # S2 (P45x): another (trusted) thread registers a module while a parse/load session is active on this
+        # thread; the global generation counter must invalidate this thread's cache immediately.
+        string dir = tmp.path + "/xthread";
+        string moddir = dir + "/mods";
+        mkdir(dir);
+        mkdir(moddir);
+        string fifo_req = dir + "/req.fifo";
+        string fifo_ack = dir + "/ack.fifo";
+        assertEq(0, mkfifo(fifo_req));
+        assertEq(0, mkfifo(fifo_ack));
+        File req_f();
+        req_f.open2(fifo_req, O_RDWR);
+        on_exit req_f.close();
+        File ack_f();
+        ack_f.open2(fifo_ack, O_RDWR);
+        on_exit ack_f.close();
+
+        writeFile(moddir + "/CrossThreadMod8988.qm",
+            "%modern\nmodule CrossThreadMod8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub xthread_val() { return 123; }\n");
+        writeFile(dir + "/HoldXThread8988.qm", sprintf(
+            "%%modern\nmodule HoldXThread8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        Program c1(PO_NEW_STYLE);\n"
+            "        c1.parse(\"%%try-module CrossThreadMod8988\\n%%define M1\\n%%endtry\\nbool sub m() {\\n%%ifdef M1\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n\", 'c1');\n"
+            "        if (!c1.callFunction('m')) { throw 'SETUP-ERR', 'c1 should see CrossThreadMod8988 missing'; }\n"
+            "        { File wf(); wf.open2('%s', O_WRONLY); wf.write(binary('r')); }\n"
+            "        { File rf(); rf.open2('%s', O_RDONLY); rf.readBinary(1); }\n"
+            "        Program c2(PO_NEW_STYLE);\n"
+            "        c2.parse(\"%%requires CrossThreadMod8988\\nint sub v() { return xthread_val(); }\\n\", 'c2');\n"
+            "        if (c2.callFunction('v') != 123) { throw 'XTHREAD-BAD-VAL', 'unexpected xthread_val'; }\n"
+            "    };\n"
+            "}\n", fifo_req, fifo_ack));
+
+        Counter bg_done(1);
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit bg_done.dec();
+            try {
+                req_f.readBinary(1);
+                Program reg(PO_NEW_STYLE);
+                reg.loadModule(moddir + "/CrossThreadMod8988.qm");
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+            ack_f.write(binary("a"));
+        }();
+
+        Program main_p(PO_NEW_STYLE);
+        try {
+            main_p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires HoldXThread8988\nint sub ok() { return 123; }\n", dir), "xthread-main");
+        } catch (hash<ExceptionInfo> ex) {
+            # Unblock background thread if HoldXThread8988 failed before writing to fifo_req
+            req_f.write(binary("x"));
+            bg_done.waitForZero();
+            rethrow;
+        }
+        bg_done.waitForZero();
+        assertNothing(bg_ex, "background module registration succeeded");
+        assertEq(123, main_p.callFunction("ok"), "cross-thread registration invalidated active cache");
+    }
+
+    poAndSandboxKeyIsolationTest() {
+        # S2: verify target Program PO and SandboxManager isolation with cacheable error codes
+        # (PARSE-EXCEPTION and LOAD-MODULE-ERROR) within a single parse session.
+        # Note: in Program::loadModule(), ProgramRuntimeParseContextHelper switches getProgram() to the target
+        # Program, so caller_* key fields also separate these cases; target po_restrictions and own/creator_sm_id
+        # provide defence in depth for entry points where ctx_pgm != getProgram() (loadProviderModule, loadModuleForReexport).
+        string dir = tmp.path + "/keyiso";
+        string moddir = dir + "/mods";
+        mkdir(dir);
+        mkdir(moddir);
+        writeFile(moddir + "/KeyIsoPo8988.qm",
+            "%modern\nmodule KeyIsoPo8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EXTERNAL_PROCESS\";\n"
+            "}\n"
+            "public int sub key_po_val() { system(\"true\"); return 1; }\n");
+        writeFile(moddir + "/KeyIsoSm8988.qm",
+            "%modern\nmodule KeyIsoSm8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub key_sm_val() { return 2; }\n");
+        writeFile(dir + "/HoldKeyIso8988.qm", sprintf(
+            "%%modern\nmodule HoldKeyIso8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM,EXTERNAL_PROCESS\";\n"
+            "    init = sub () {\n"
+            "        # 1. PO_NO_EXTERNAL_PROCESS target fails with cacheable PARSE-EXCEPTION, unrestricted succeeds\n"
+            "        Program pr(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);\n"
+            "        string pr_err = '';\n"
+            "        try { pr.loadModule('%s/KeyIsoPo8988.qm'); } catch (hash<ExceptionInfo> ex) { pr_err = ex.err; }\n"
+            "        if (pr_err != 'PARSE-EXCEPTION') { throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION, got %%y', pr_err); }\n"
+            "        Program pu(PO_NEW_STYLE);\n"
+            "        pu.loadModule('%s/KeyIsoPo8988.qm');\n"
+            "        # 2. Tenant-chosen module owned by sm_owner: target ps1 (sm_other) fails with cacheable\n"
+            "        #    LOAD-MODULE-ERROR, then target ps2 (sm_owner) succeeds.\n"
+            "        SandboxManager sm_owner();\n"
+            "        sm_owner.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program p_owner(PO_NEW_STYLE);\n"
+            "        p_owner.setSandboxManager(sm_owner);\n"
+            "        p_owner.loadModule('%s/KeyIsoSm8988.qm');\n"
+            "        SandboxManager sm_other();\n"
+            "        sm_other.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program ps1(PO_NEW_STYLE);\n"
+            "        ps1.setSandboxManager(sm_other);\n"
+            "        string ps1_err = '';\n"
+            "        try { ps1.loadModule('KeyIsoSm8988'); } catch (hash<ExceptionInfo> ex) { ps1_err = ex.err; }\n"
+            "        if (ps1_err != 'LOAD-MODULE-ERROR') { throw 'SETUP-ERR', sprintf('expected LOAD-MODULE-ERROR, got %%y', ps1_err); }\n"
+            "        Program ps2(PO_NEW_STYLE);\n"
+            "        ps2.setSandboxManager(sm_owner);\n"
+            "        ps2.loadModule('KeyIsoSm8988');\n"
+            "        ps2.parse('int sub f() { return key_sm_val(); }', 'ps2');\n"
+            "        if (ps2.callFunction('f') != 2) { throw 'CHECK-ERR', 'unexpected key_sm_val'; }\n"
+            "    };\n"
+            "}\n", moddir, moddir, moddir, moddir, moddir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldKeyIso8988.qm\nint sub ok() { return 2; }\n", dir), "keyiso-main");
+        assertEq(2, main_p.callFunction("ok"), "PO and SandboxManager target key fields isolated failures");
+    }
+
+    restrictedNonSandboxedCallerIsolationTest() {
+        # B1: a restricted (non-sandboxed) caller with PO_NO_EXTERNAL_PROCESS calling tp.loadModule() on a
+        # trusted Program fails with PARSE-EXCEPTION (cacheable); trusted code then calling tp.loadModule()
+        # for the same module in the same session MUST succeed (kills m2).
+        string dir = tmp.path + "/restr_caller";
+        string other = dir + "/other";
+        mkdir(dir);
+        mkdir(other);
+        writeFile(other + "/ProcMod8988.qm",
+            "%modern\nmodule ProcMod8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EXTERNAL_PROCESS\";\n"
+            "}\n"
+            "public int sub proc_val_8988() { system(\"true\"); return 77; }\n");
+        writeFile(dir + "/HoldRestr8988.qm", sprintf(
+            "%%modern\nmodule HoldRestr8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM,EXTERNAL_PROCESS\";\n"
+            "    init = sub () {\n"
+            "        Program tp(PO_NEW_STYLE);\n"
+            "        Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);\n"
+            "        r.parse('string sub f(Program p) { try { p.loadModule(\"%s/ProcMod8988.qm\"); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }', 'r');\n"
+            "        string r1 = r.callFunction('f', tp);\n"
+            "        if (r1 == 'ok') { throw 'SETUP-ERR', 'PO_NO_EXTERNAL_PROCESS caller should fail to load EXTERNAL_PROCESS module'; }\n"
+            "        tp.loadModule('%s/ProcMod8988.qm');\n"
+            "        tp.parse('int sub check() { return proc_val_8988(); }', 'tp');\n"
+            "        if (tp.callFunction('check') != 77) { throw 'CHECK-ERR', 'unexpected proc_val_8988'; }\n"
+            "    };\n"
+            "}\n", other, other));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires HoldRestr8988\nint sub ok() { return 77; }\n", dir),
+            "restr-caller-main");
+        assertEq(77, main_p.callFunction("ok"), "trusted load after restricted non-sandboxed caller failure succeeded");
+    }
+
+    crossThreadFailedLoadNotCachedTest() {
+        # B1' (px3/px4): When thread A (restricted or sandboxed) fails to load M9 and waiting trusted thread B
+        # observes MLS_FAILED inside %try-module, thread B MUST NOT cache thread A's failure under B's own key;
+        # the immediately following %requires M9 in the same parse of B must succeed.
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires Debug build (dbg_module_load_hold/waiters/release)");
+        }
+        foreach bool with_sandbox in (False, True) {
+            string tag = with_sandbox ? "px4" : "px3";
+            string dir = tmp.path + "/" + tag;
+            mkdir(dir);
+            string h_name = "H9_" + tag + "_8988";
+            string m_name = "M9_" + tag + "_8988";
+            writeFile(dir + "/" + h_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "public int sub h9_%s() { system(\"true\"); return 9; }\n", h_name, tag));
+            writeFile(dir + "/" + m_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "%%requires %s/%s.qm\n"
+                "public int sub m9_%s() { return h9_%s(); }\n", m_name, dir, h_name, tag, tag));
+
+            assertTrue(call_function("dbg_module_load_hold", h_name), tag + ": hold registered");
+            on_exit call_function("dbg_module_load_release", h_name);
+            Counter done(2);
+            string ra = "unset";
+            string rb = "unset";
+            background sub () {
+                on_exit done.dec();
+                Program xa(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+                if (with_sandbox) {
+                    SandboxManager sm();
+                    sm.addFilesystemAllowedPath(dir, QSEC_READ);
+                    xa.setSandboxManager(sm);
+                }
+                try {
+                    xa.loadModule(dir + "/" + m_name + ".qm");
+                    ra = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    ra = ex.err + ": " + ex.desc;
+                }
+            }();
+            call_function("dbg_module_load_waiters", h_name, 1, 20000);
+            background sub () {
+                on_exit done.dec();
+                Program pb(PO_NEW_STYLE);
+                try {
+                    pb.parse(sprintf(
+                        "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                        "%%requires %s/%s.qm\n"
+                        "int sub g() { return m9_%s(); }\n"
+                        "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                        dir, m_name, dir, m_name, tag), "pb-" + tag);
+                    rb = sprintf("ok g=%d miss=%y", pb.callFunction("g"), pb.callFunction("miss"));
+                } catch (hash<ExceptionInfo> ex) {
+                    rb = ex.err + ": " + ex.desc;
+                }
+            }();
+            call_function("dbg_module_load_waiters", m_name, 1, 20000);
+            call_function("dbg_module_load_release", h_name);
+            done.waitForZero();
+            assertRegex("PARSE-EXCEPTION", ra, tag + ": restricted/sandboxed thread A failed as expected");
+            assertEq("ok g=9 miss=True", rb, tag + ": trusted thread B did not cache A's MLS_FAILED");
+        }
+
+        # S1 (pn1): nested propagation (kills M3). Trusted thread B loads N9 -> M9 -> H9, where M9 fails in
+        # restricted thread A; MLS_FAILED must propagate to N9 so N9 is not cached in B's session.
+        {
+            string dir = tmp.path + "/pn1";
+            mkdir(dir);
+            string h_name = "H9_pn1_8988";
+            string m_name = "M9_pn1_8988";
+            string n_name = "N9_pn1_8988";
+            writeFile(dir + "/" + h_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "public int sub h9_pn1() { system(\"true\"); return 9; }\n", h_name));
+            writeFile(dir + "/" + m_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "%%requires %s/%s.qm\n"
+                "public int sub m9_pn1() { return h9_pn1(); }\n", m_name, dir, h_name));
+            writeFile(dir + "/" + n_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "%%requires %s/%s.qm\n"
+                "public int sub n9_pn1() { return m9_pn1(); }\n", n_name, dir, m_name));
+
+            assertTrue(call_function("dbg_module_load_hold", h_name), "pn1: hold armed");
+            on_exit call_function("dbg_module_load_release", h_name);
+            string ra = "unset";
+            string rb = "unset";
+            Counter done(2);
+            background sub () {
+                on_exit done.dec();
+                Program x(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+                try {
+                    x.loadModule(dir + "/" + m_name + ".qm");
+                    ra = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    ra = ex.err + ": " + ex.desc;
+                }
+            }();
+            call_function("dbg_module_load_waiters", h_name, 1, 20000);
+            background sub () {
+                on_exit done.dec();
+                Program pb(PO_NEW_STYLE);
+                try {
+                    pb.parse(sprintf(
+                        "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                        "%%requires %s/%s.qm\n"
+                        "int sub g() { return n9_pn1(); }\n"
+                        "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                        dir, n_name, dir, n_name), "pb-pn1");
+                    rb = sprintf("ok g=%d miss=%y", pb.callFunction("g"), pb.callFunction("miss"));
+                } catch (hash<ExceptionInfo> ex) {
+                    rb = ex.err + ": " + ex.desc;
+                }
+            }();
+            call_function("dbg_module_load_waiters", m_name, 1, 20000);
+            call_function("dbg_module_load_release", h_name);
+            done.waitForZero();
+            assertRegex("PARSE-EXCEPTION", ra, "pn1: restricted thread A failed as expected");
+            assertEq("ok g=9 miss=True", rb, "pn1: trusted thread B did not cache enclosing N9 after A's MLS_FAILED");
+        }
+    }
+
+    allowlistPreventsCachingPolicyDenialTest() {
+        # S1: Under the EXACT SAME Program and SandboxManager (identical ModuleLoadFailKey), a
+        # FILESYSTEM-ACCESS-DENIED failure must NOT be cached; once the SandboxManager allows the path
+        # within the same active parse session, the second load succeeds (kills m6 and m15).
+        string dir = tmp.path + "/allowlist";
+        string dir_b = dir + "/b";
+        mkdir(dir);
+        mkdir(dir_b);
+        writeFile(dir_b + "/AllowTarget8988.qm",
+            "%modern\nmodule AllowTarget8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub allow_val_8988() { return 42; }\n");
+        writeFile(dir + "/HoldAllow8988.qm", sprintf(
+            "%%modern\nmodule HoldAllow8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        Program p(PO_NEW_STYLE);\n"
+            "        SandboxManager sm();\n"
+            "        p.setSandboxManager(sm);\n"
+            "        string err1 = '';\n"
+            "        try { p.loadModule('%s/AllowTarget8988.qm'); } catch (hash<ExceptionInfo> ex) { err1 = ex.err; }\n"
+            "        if (err1 != 'FILESYSTEM-ACCESS-DENIED') { throw 'SETUP-ERR', sprintf('expected FILESYSTEM-ACCESS-DENIED, got %%y', err1); }\n"
+            "        # Grant access on the SAME SandboxManager (same sandbox_id -> identical ModuleLoadFailKey)\n"
+            "        sm.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        p.loadModule('%s/AllowTarget8988.qm');\n"
+            "        p.parse('int sub v() { return allow_val_8988(); }', 'p-allow');\n"
+            "        if (p.callFunction('v') != 42) { throw 'CHECK-ERR', 'unexpected allow_val_8988'; }\n"
+            "    };\n"
+            "}\n", dir_b, dir_b, dir_b));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldAllow8988.qm\nint sub ok() { return 42; }\n", dir), "allow-main");
+        assertEq(42, main_p.callFunction("ok"), "FILESYSTEM-ACCESS-DENIED was not cached under same key");
+    }
+
+    callerSandboxAndScriptDirKeyIsolationTest() {
+        # S2: kill m1 (caller sandbox identity) and m5 (script_dir).
+        string dir = tmp.path + "/m1m5";
+        string moddir = dir + "/mods";
+        string sdir1 = dir + "/sdir1";
+        string sdir2 = dir + "/sdir2";
+        mkdir(dir);
+        mkdir(moddir);
+        mkdir(sdir1);
+        mkdir(sdir2);
+        writeFile(moddir + "/CallerSbMod8988.qm",
+            "%modern\nmodule CallerSbMod8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub caller_sb_val() { return 31; }\n");
+        writeFile(sdir2 + "/RelMod8988.qm",
+            "%modern\nmodule RelMod8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub rel_mod_val() { return 32; }\n");
+        writeFile(dir + "/HoldM1M5_8988.qm", sprintf(
+            "%%modern\nmodule HoldM1M5_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        # 1. Tenant-chosen module owned by sm_owner: two sandboxed callers (both PO_NEW_STYLE,\n"
+            "        #    caller_untrusted=true, caller_may_load_native=false) call tp.loadModule('CallerSbMod8988')\n"
+            "        #    on the SAME unrestricted target tp.  csb1 (sm_other) fails with cacheable LOAD-MODULE-ERROR;\n"
+            "        #    csb2 (sm_owner) succeeds -> only m1's caller-sandbox identity fields separate them (kills m1).\n"
+            "        SandboxManager sm_owner();\n"
+            "        sm_owner.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program p_owner(PO_NEW_STYLE);\n"
+            "        p_owner.setSandboxManager(sm_owner);\n"
+            "        p_owner.loadModule('%s/CallerSbMod8988.qm');\n"
+            "        Program tp(PO_NEW_STYLE);\n"
+            "        tp.setSandboxManager(sm_owner);\n"
+            "        SandboxManager sm_other();\n"
+            "        sm_other.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        Program csb1(PO_NEW_STYLE);\n"
+            "        csb1.setSandboxManager(sm_other);\n"
+            "        csb1.parse('string sub f(Program p) { try { p.loadModule(\"CallerSbMod8988\"); return \"ok\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }', 'csb1');\n"
+            "        string r1 = csb1.callFunction('f', tp);\n"
+            "        if (r1 != 'LOAD-MODULE-ERROR') { throw 'SETUP-ERR', sprintf('expected LOAD-MODULE-ERROR, got %%y', r1); }\n"
+            "        Program csb2(PO_NEW_STYLE);\n"
+            "        csb2.setSandboxManager(sm_owner);\n"
+            "        csb2.parse('string sub f(Program p) { p.loadModule(\"CallerSbMod8988\"); return \"ok\"; }', 'csb2');\n"
+            "        string r2 = csb2.callFunction('f', tp);\n"
+            "        if (r2 != 'ok') { throw 'CHECK-ERR', sprintf('csb2 load failed: %%y', r2); }\n"
+            "        tp.parse('int sub v1() { return caller_sb_val(); }', 'tp-v1');\n"
+            "        if (tp.callFunction('v1') != 31) { throw 'CHECK-ERR', 'unexpected caller_sb_val'; }\n"
+            "        # 2. Same relative spec './RelMod8988.qm' in two Programs with different script_dir (kills m5).\n"
+            "        Program p1(PO_NEW_STYLE);\n"
+            "        p1.setScriptPath('%s/a.q');\n"
+            "        string e1 = '';\n"
+            "        try { p1.parse(\"%%requires ./RelMod8988.qm\\n\", '%s/a.q'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "        if (e1 != 'LOAD-MODULE-ERROR') { throw 'SETUP-ERR', sprintf('expected LOAD-MODULE-ERROR for sdir1, got %%y', e1); }\n"
+            "        Program p2(PO_NEW_STYLE);\n"
+            "        p2.setScriptPath('%s/b.q');\n"
+            "        p2.parse(\"%%requires ./RelMod8988.qm\\nint sub v2() { return rel_mod_val(); }\\n\", '%s/b.q');\n"
+            "        if (p2.callFunction('v2') != 32) { throw 'CHECK-ERR', 'unexpected rel_mod_val'; }\n"
+            "    };\n"
+            "}\n", moddir, moddir, moddir, sdir1, sdir1, sdir2, sdir2));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldM1M5_8988.qm\nint sub ok() { return 63; }\n", dir), "m1m5-main");
+        assertEq(63, main_p.callFunction("ok"), "caller sandbox identity and script_dir isolated failures");
+    }
+
+    userThrownExceptionNotCachedTest() {
+        # B1 (pu2): a user-thrown exception (CT_USER) with an allowlisted code (e.g. PARSE-EXCEPTION) raised
+        # during a module's constant initializer must NOT be cached (kills M_USER).
+        string dir = tmp.path + "/pu2";
+        mkdir(dir);
+        string ready = dir + "/ready";
+        writeFile(dir + "/UserTransient8988.qm", sprintf(
+            "%%modern\nmodule UserTransient8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"FILESYSTEM\";\n"
+            "}\n"
+            "int sub f_pu2() {\n"
+            "    if (!is_file(%y)) {\n"
+            "        File fh();\n"
+            "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "        fh.write(\"1\");\n"
+            "        throw \"PARSE-EXCEPTION\", \"user-thrown transient failure\";\n"
+            "    }\n"
+            "    return 1;\n"
+            "}\n"
+            "public const C_PU2 = f_pu2();\n"
+            "public int sub u_pu2() { return C_PU2; }\n", ready, ready));
+        Program mp(PO_NEW_STYLE);
+        mp.parse(sprintf(
+            "%%try-module %s/UserTransient8988.qm\n%%define MISS\n%%endtry\n"
+            "%%requires %s/UserTransient8988.qm\n"
+            "int sub g() { return u_pu2(); }\n"
+            "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+            dir, dir), "pu2-main");
+        assertTrue(mp.callFunction("miss"), "pu2: first %try-module caught user-thrown PARSE-EXCEPTION");
+        assertEq(1, mp.callFunction("g"), "pu2: second %requires re-ran module and succeeded");
+    }
+
+    policyRefusalNotCachedTest() {
+        # S2 (pdc): policy refusals (checkShadowingLoad / mayUseTenantModule / not library code / native code)
+        # must NEVER be cached; a directive refusal in r must not be replayed for trusted r2.loadModule()
+        # (kills M_POLICY). Uses a shadowing copy of library module 'Mime' (already in the process-wide module path).
+        string dir = tmp.path + "/pdc";
+        string udir = dir + "/u";
+        mkdir(dir);
+        mkdir(udir);
+        writeFile(udir + "/Mime.qm",
+            "%modern\nmodule Mime { version = \"1.0\"; desc = \"tenant copy\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub mime_pdc_val() { return 2; }\n");
+        writeFile(dir + "/HoldPdc8988.qm", sprintf(
+            "%%modern\nmodule HoldPdc8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS;\n"
+            "        Program r(po);\n"
+            "        string d1 = '';\n"
+            "        string e1 = '';\n"
+            "        try { r.parse(\"%%requires %s/Mime.qm\\n\", 'r'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; d1 = ex.desc; }\n"
+            "        if (e1 != 'LOAD-MODULE-ERROR' || d1.find('parse directive of its own') < 0) {\n"
+            "            throw 'SETUP-ERR', sprintf('expected directive refusal, got %%s: %%s', e1, d1);\n"
+            "        }\n"
+            "        Program r2(po);\n"
+            "        string d2 = '';\n"
+            "        string e2 = '';\n"
+            "        try { r2.loadModule('%s/Mime.qm'); } catch (hash<ExceptionInfo> ex) { e2 = ex.err; d2 = ex.desc; }\n"
+            "        if (e2 != 'LOAD-MODULE-ERROR' || d2.find('outside the module path') < 0) {\n"
+            "            throw 'CHECK-ERR', sprintf('expected loader outside-module-path refusal, got %%s: %%s', e2, d2);\n"
+            "        }\n"
+            "    };\n"
+            "}\n", udir, udir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldPdc8988.qm\nint sub ok() { return 1; }\n", dir), "pdc-main");
+        assertEq(1, main_p.callFunction("ok"), "pdc: directive policy refusal was not replayed for trusted loadModule");
+    }
+
+    mixedChainNonAllowlistedNotCachedTest() {
+        # S4 (M6): exception chain whose HEAD is allowlisted (PARSE-EXCEPTION) followed by a non-allowlisted
+        # exception (FILESYSTEM-ACCESS-DENIED) must NOT be cached (kills M6: chain walk stopping after head).
+        string dir = tmp.path + "/m6";
+        string dir_a = dir + "/a";
+        string dir_b = dir + "/b";
+        mkdir(dir);
+        mkdir(dir_a);
+        mkdir(dir_b);
+        writeFile(dir_a + "/ParseErrM6_8988.qm",
+            "%modern\nmodule ParseErrM6_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub bad_m6() { return undeclared_sym_m6_8988; }\n");
+        writeFile(dir_b + "/DeniedM6_8988.qm",
+            "%modern\nmodule DeniedM6_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public const DEN_M6 = 1;\n");
+        writeFile(dir_a + "/MixedChainM6_8988.qm", sprintf(
+            "%%modern\nmodule MixedChainM6_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/ParseErrM6_8988.qm\n"
+            "%%requires %s/DeniedM6_8988.qm\n", dir_a, dir_b));
+        writeFile(dir + "/HoldM6_8988.qm", sprintf(
+            "%%modern\nmodule HoldM6_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        Program p(PO_NEW_STYLE);\n"
+            "        SandboxManager sm();\n"
+            "        sm.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        p.setSandboxManager(sm);\n"
+            "        *hash<ExceptionInfo> ex1;\n"
+            "        try { p.loadModule('%s/MixedChainM6_8988.qm'); } catch (hash<ExceptionInfo> ex) { ex1 = ex; }\n"
+            "        if (!ex1 || ex1.err != 'PARSE-EXCEPTION') {\n"
+            "            throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION head, got %%y', ex1.err);\n"
+            "        }\n"
+            "        bool has_fs1 = False;\n"
+            "        for (*hash<ExceptionInfo> c = ex1.next; c; c = c.next) {\n"
+            "            if (c.err == 'FILESYSTEM-ACCESS-DENIED') { has_fs1 = True; }\n"
+            "        }\n"
+            "        if (!has_fs1) {\n"
+            "            throw 'SETUP-ERR', 'expected FILESYSTEM-ACCESS-DENIED after PARSE-EXCEPTION head';\n"
+            "        }\n"
+            "        # Grant read access to dir_b on the SAME SandboxManager (identical key): reload must NOT replay\n"
+            "        # the stale FILESYSTEM-ACCESS-DENIED (only PARSE-EXCEPTION remains).\n"
+            "        sm.addFilesystemAllowedPath('%s', QSEC_READ);\n"
+            "        *hash<ExceptionInfo> ex2;\n"
+            "        try { p.loadModule('%s/MixedChainM6_8988.qm'); } catch (hash<ExceptionInfo> ex) { ex2 = ex; }\n"
+            "        if (!ex2 || ex2.err != 'PARSE-EXCEPTION') {\n"
+            "            throw 'CHECK-ERR', sprintf('expected PARSE-EXCEPTION on reload, got %%y', ex2.err);\n"
+            "        }\n"
+            "        for (*hash<ExceptionInfo> c = ex2; c; c = c.next) {\n"
+            "            if (c.err == 'FILESYSTEM-ACCESS-DENIED') {\n"
+            "                throw 'CHECK-ERR', 'stale FILESYSTEM-ACCESS-DENIED was replayed from cache (M6)';\n"
+            "            }\n"
+            "        }\n"
+            "    };\n"
+            "}\n", dir_a, dir_a, dir_b, dir_a));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldM6_8988.qm\nint sub ok() { return 1; }\n", dir), "m6-main");
+        assertEq(1, main_p.callFunction("ok"), "M6: mixed chain with non-allowlisted second error was not cached");
+    }
+
+    userObjectDestructorUnderMutexTest() {
+        # Seat 1 B1 (pb3): a module constant initializer throws allowlisted "PARSE-EXCEPTION" with a Qore object
+        # arg whose destructor calls get_module_hash() (taking QMM.mutex).  Caching it and later invalidating
+        # the cache inside loadModuleIntern() under QMM.mutex would abort in Debug / deadlock in Release.
+        string dir = tmp.path + "/pb3";
+        mkdir(dir);
+        writeFile(dir + "/Y_pb3_8988.qm",
+            "%modern\nmodule Y_pb3_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public class DyPb3_8988 { destructor() { get_module_hash(); } }\n");
+        writeFile(dir + "/X_pb3_8988.qm", sprintf(
+            "%%modern\nmodule X_pb3_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/Y_pb3_8988.qm\n"
+            "int sub f_pb3() { throw \"PARSE-EXCEPTION\", \"boom\", new DyPb3_8988(); }\n"
+            "public const C_PB3 = f_pb3();\n", dir));
+        writeFile(dir + "/Z_pb3_8988.qm",
+            "%modern\nmodule Z_pb3_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub z_pb3_val() { return 11; }\n");
+        writeFile(dir + "/W_pb3_8988.qm",
+            "%modern\nmodule W_pb3_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub w_pb3_val() { return 12; }\n");
+        Program mp(PO_NEW_STYLE);
+        # Pre-load Y so Z advances cache generation and W triggers syncGen() under QMM.mutex (kills unfixed base)
+        mp.parse(sprintf(
+            "%%requires %s/Y_pb3_8988.qm\n"
+            "%%try-module %s/X_pb3_8988.qm\n%%define MISS\n%%endtry\n"
+            "%%requires %s/Z_pb3_8988.qm\n"
+            "%%requires %s/W_pb3_8988.qm\n"
+            "int sub g() { return z_pb3_val() + w_pb3_val(); }\n", dir, dir, dir, dir), "pb3-main");
+        assertEq(23, mp.callFunction("g"), "pb3: object destructor did not run under QMM.mutex");
+    }
+
+    crossProgramDuplicateClassNotCachedTest() {
+        # Seat 1 B2 (pa): MODULE-LOAD-ERROR ('duplicate class') depends on the target Program's own declarations
+        # and must NOT be cached and replayed to another Program in the same parse/load session (kills M_MOD_LOAD_ERR).
+        string dir = tmp.path + "/pa";
+        mkdir(dir);
+        string mod_path = dir + "/ModPa8988.qm";
+        writeFile(mod_path,
+            "%modern\nmodule ModPa8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public class DupClsPa8988 { public int m() { return 55; } }\n");
+        # Pre-load ModPa8988 from trusted context before HoldPa8988's active load session so pa.loadModule()
+        # hits the already-registered import phase with unchanged cache generation (directly killing M_MOD_LOAD_ERR).
+        Program pre(PO_NEW_STYLE);
+        pre.loadModule(mod_path);
+        writeFile(dir + "/HoldPa8988.qm", sprintf(
+            "%%modern\nmodule HoldPa8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        Program pa(PO_NEW_STYLE);\n"
+            "        pa.parse('class DupClsPa8988 {}', 'pa-dup');\n"
+            "        string err_a = '';\n"
+            "        try { pa.loadModule(%y); } catch (hash<ExceptionInfo> ex) { err_a = ex.err; }\n"
+            "        if (err_a != 'MODULE-LOAD-ERROR') {\n"
+            "            throw 'SETUP-ERR', sprintf('expected MODULE-LOAD-ERROR in pa, got %%y', err_a);\n"
+            "        }\n"
+            "        Program pb(PO_NEW_STYLE);\n"
+            "        pb.loadModule(%y);\n"
+            "        pb.parse('int sub f() { DupClsPa8988 o(); return o.m(); }', 'pb-ok');\n"
+            "        if (pb.callFunction('f') != 55) { throw 'CHECK-ERR', 'unexpected DupClsPa8988::m()'; }\n"
+            "    };\n"
+            "}\n", mod_path, mod_path));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldPa8988.qm\nint sub ok() { return 55; }\n", dir), "pa-main");
+        assertEq(55, main_p.callFunction("ok"), "pa: cross-Program duplicate class MODULE-LOAD-ERROR was not cached");
+    }
+
+    targetParseOptionNoCrossProgramReplayTest() {
+        # B2 (fu4, probe k1): non-domain target parse options (e.g. PO_NO_SUBROUTINE_DEFS) are inherited by
+        # non-library modules and determine whether they parse; a failure in a restricted target Program must
+        # NOT be replayed into an unrestricted target Program in the same session.
+        string dir = tmp.path + "/k1";
+        mkdir(dir);
+        string km_path = dir + "/KM8988.qm";
+        writeFile(km_path,
+            "%modern\nmodule KM8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub km_val_8988() { return 77; }\n");
+        writeFile(dir + "/HoldK1_8988.qm", sprintf(
+            "%%modern\nmodule HoldK1_8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        Program t1(PO_NEW_STYLE | PO_NO_SUBROUTINE_DEFS);\n"
+            "        string e1 = '';\n"
+            "        try { t1.loadModule(%y); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "        if (e1 != 'PARSE-EXCEPTION') {\n"
+            "            throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION in t1, got %%y', e1);\n"
+            "        }\n"
+            "        Program t2(PO_NEW_STYLE);\n"
+            "        t2.loadModule(%y);\n"
+            "        t2.parse('int sub f() { return km_val_8988(); }', 't2-ok');\n"
+            "        if (t2.callFunction('f') != 77) { throw 'CHECK-ERR', 'unexpected km_val_8988()'; }\n"
+            "    };\n"
+            "}\n", km_path, km_path));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldK1_8988.qm\nint sub ok() { return 77; }\n", dir), "k1-main");
+        assertEq(77, main_p.callFunction("ok"), "k1: PO_NO_SUBROUTINE_DEFS failure did not poison unrestricted target");
+    }
+
+    userCodeSystemExceptionNotCachedTest() {
+        # B3 (fu4, probe u3/pu3): a transient failure raised by user code inside a module's constant initializer
+        # must NOT be cached even when it surfaces as a System exception (nested Program::parse() of bad text,
+        # or catching and rethrowing that system exception).
+        foreach string mode in ("plain", "rethrow") {
+            string dir = tmp.path + "/u3_" + mode;
+            mkdir(dir);
+            string ready = dir + "/ready";
+            string mod_name = "UserSysTransient_" + mode + "_8988";
+            string bad_body = (mode == "plain")
+                ? "Program p(PO_NEW_STYLE); p.parse(\"int x = ;\", \"bad\");"
+                : "try { Program p(PO_NEW_STYLE); p.parse(\"int x = ;\", \"bad\"); } catch (hash<ExceptionInfo> ex) { rethrow; }";
+            writeFile(dir + "/" + mod_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+                "    domains = \"FILESYSTEM,EMBEDDED_LOGIC\";\n"
+                "}\n"
+                "int sub f_u3_%s() {\n"
+                "    if (!is_file(%y)) {\n"
+                "        File fh();\n"
+                "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+                "        fh.write(\"1\");\n"
+                "        %s\n"
+                "    }\n"
+                "    return 9;\n"
+                "}\n"
+                "public const C_U3_%s = f_u3_%s();\n"
+                "public int sub u3_val_%s() { return C_U3_%s; }\n",
+                mod_name, mode, ready, ready, bad_body, mode, mode, mode, mode));
+            Program mp(PO_NEW_STYLE);
+            mp.parse(sprintf(
+                "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                "%%requires %s/%s.qm\n"
+                "int sub g() { return u3_val_%s(); }\n"
+                "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                dir, mod_name, dir, mod_name, mode), "u3-" + mode);
+            assertTrue(mp.callFunction("miss"), sprintf("u3 (%s): first %%try-module caught system exception", mode));
+            assertEq(9, mp.callFunction("g"), sprintf("u3 (%s): second %%requires re-ran module and succeeded", mode));
+        }
+    }
+
+    policyRefusalPropagationTest() {
+        # S2 (fu4, kills MQ/M7): when an enclosing module fails because its nested dependency hit a policy
+        # refusal (checkShadowingLoad), the policy flag must propagate to the enclosing load so the enclosing
+        # load's failure is not cached either.
+        string dir = tmp.path + "/mq";
+        string udir = dir + "/u";
+        mkdir(dir);
+        mkdir(udir);
+        writeFile(udir + "/Mime.qm",
+            "%modern\nmodule Mime { version = \"1.0\"; desc = \"shadow\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n");
+        writeFile(dir + "/OuterMq8988.qm", sprintf(
+            "%%modern\nmodule OuterMq8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/Mime.qm\n", udir));
+        writeFile(dir + "/HoldMq8988.qm", sprintf(
+            "%%modern\nmodule HoldMq8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS;\n"
+            "        Program r1(po);\n"
+            "        string e1 = '';\n"
+            "        string d1 = '';\n"
+            "        try { r1.parse(\"%%requires %s/OuterMq8988.qm\\n\", 'r1'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; d1 = ex.desc; }\n"
+            "        if (e1 != 'LOAD-MODULE-ERROR' || d1.find('parse directive of its own') < 0) {\n"
+            "            throw 'SETUP-ERR', sprintf('expected directive refusal via OuterMq8988, got %%s: %%s', e1, d1);\n"
+            "        }\n"
+            "        # Replace OuterMq8988.qm in place (no module-path/gen bump).  Because the nested policy\n"
+            "        # refusal propagated out of OuterMq8988's load frame, OuterMq8988 was NOT cached and r2\n"
+            "        # with the exact same PO must reload it and succeed.\n"
+            "        File fh();\n"
+            "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "        fh.write(\"%%modern\\nmodule OuterMq8988 { version = \\\"1.0\\\"; desc = \\\"t\\\"; author = \\\"t\\\"; url = \\\"http://x\\\"; license = \\\"MIT\\\"; }\\npublic int sub outer_mq_ok() { return 42; }\\n\");\n"
+            "        fh.close();\n"
+            "        Program r2(po);\n"
+            "        r2.parse(\"%%requires %s/OuterMq8988.qm\\nint sub f() { return outer_mq_ok(); }\\n\", 'r2');\n"
+            "        if (r2.callFunction('f') != 42) {\n"
+            "            throw 'CHECK-ERR', 'expected OuterMq8988 reload to return 42';\n"
+            "        }\n"
+            "    };\n"
+            "}\n", dir, dir + "/OuterMq8988.qm", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldMq8988.qm\nint sub ok() { return 1; }\n", dir), "mq-main");
+        assertEq(1, main_p.callFunction("ok"), "MQ/M7: policy refusal propagated to enclosing OuterMq8988 load");
+    }
+
+    constantParseErrorDiamondMemoizedTest() {
+        # B1/B2 (fu5, kills parseInit mark regression): a depth-10 diamond DAG whose leaf has a deterministic
+        # constant parse/type error (no user code executed) must remain memoized to 1 leaf attempt, not 2^10 = 1024.
+        list<hash<auto>> cases = (
+            {
+                "tag": "constfn",
+                "leaf_body": "public const LC_CFN = no_such_function_pdag_8988();\n",
+                "expected_err": "PARSE-EXCEPTION",
+            },
+            {
+                "tag": "ctype",
+                "leaf_body": "public const int LC_CTYPE = \"str\";\n",
+                "expected_err": "PARSE-TYPE-ERROR",
+            },
+        );
+        int depth = 10;
+        foreach hash<auto> c in (cases) {
+            string dir = tmp.path + "/pdag_" + c.tag;
+            mkdir(dir);
+            string leaf_name = "PdagLeaf_" + c.tag;
+            writeFile(dir + "/" + leaf_name + ".qm", sprintf(
+                "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n%s",
+                leaf_name, c.leaf_body));
+            for (int i = depth - 1; i >= 0; --i) {
+                string next_mod = (i == depth - 1) ? leaf_name : sprintf("PdagM_%s_%d", c.tag, i + 1);
+                string a_name = sprintf("PdagA_%s_%d", c.tag, i);
+                string b_name = sprintf("PdagB_%s_%d", c.tag, i);
+                string m_name = sprintf("PdagM_%s_%d", c.tag, i);
+                writeFile(dir + "/" + a_name + ".qm", sprintf(
+                    "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                    "%%requires %s\n", a_name, next_mod));
+                writeFile(dir + "/" + b_name + ".qm", sprintf(
+                    "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                    "%%requires %s\n", b_name, next_mod));
+                writeFile(dir + "/" + m_name + ".qm", sprintf(
+                    "%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                    "%%requires %s\n%%requires %s\n", m_name, a_name, b_name));
+            }
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_reset_module_load_attempts");
+            }
+            Program p(PO_NEW_STYLE);
+            string err = "";
+            try {
+                p.parse(sprintf("%%append-module-path %s\n%%requires PdagM_%s_0\n", dir, c.tag), "pdag-" + c.tag);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq(c.expected_err, err, sprintf("pdag (%s): expected %s", c.tag, c.expected_err));
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                int leaf_attempts = call_function("dbg_get_module_load_attempts", leaf_name);
+                assertEq(1, leaf_attempts, sprintf("pdag (%s): leaf must be attempted exactly once (memoized)", c.tag));
+            }
+        }
+    }
+
+    staticVarUserCodeFailureNotCachedTest() {
+        # B1/B2 (fu5, pu4 sv): a transient failure raised by user code in a class static variable initializer
+        # (plain nested Program::parse(), catch+rethrow, or user throw with allowlisted code) must never be cached.
+        string dir = tmp.path + "/pu4sv";
+        mkdir(dir);
+        foreach string mode in (("plain", "rethrow", "throw")) {
+            string mod_name = "U3Sv8988_" + mode;
+            string ready = dir + "/ready_" + mode;
+            string bad_body;
+            if (mode == "plain") {
+                bad_body = "Program bad(PO_NEW_STYLE); bad.parse(\"int x = (\", \"bad\");";
+            } else if (mode == "rethrow") {
+                bad_body = "try { Program bad(PO_NEW_STYLE); bad.parse(\"int x = (\", \"bad\"); } catch () { rethrow; }";
+            } else {
+                bad_body = "throw \"PARSE-EXCEPTION\", \"user static var throw\";";
+            }
+            writeFile(dir + "/" + mod_name + ".qm", sprintf(
+                "%%modern\n"
+                "module %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "int sub f_sv_%s() {\n"
+                "    if (!is_file(%y)) {\n"
+                "        File fh();\n"
+                "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+                "        fh.write(\"1\");\n"
+                "        fh.close();\n"
+                "        %s\n"
+                "    }\n"
+                "    return 9;\n"
+                "}\n"
+                "public class KU3Sv_%s {\n"
+                "    public {\n"
+                "        static int x = f_sv_%s();\n"
+                "    }\n"
+                "}\n"
+                "public int sub sv_val_%s() { return KU3Sv_%s::x; }\n",
+                mod_name, mode, ready, ready, bad_body, mode, mode, mode, mode));
+            Program mp(PO_NEW_STYLE);
+            mp.parse(sprintf(
+                "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                "%%requires %s/%s.qm\n"
+                "int sub g() { return sv_val_%s(); }\n"
+                "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                dir, mod_name, dir, mod_name, mode), "pu4sv-" + mode);
+            assertTrue(mp.callFunction("miss"), sprintf("pu4 sv (%s): first %%try-module caught initializer failure", mode));
+            assertEq(9, mp.callFunction("g"), sprintf("pu4 sv (%s): second %%requires re-ran module and succeeded", mode));
+        }
+    }
+
+    nestedUserCodeFailurePropagationTest() {
+        # S1/S2 (fu5, kills UCQ/NOUPROP): when Outer requires Inner and Inner fails due to user code in a
+        # constant or static var initializer, the user-code flag must propagate to Outer so Outer is not cached.
+        string dir = tmp.path + "/ucq";
+        mkdir(dir);
+        foreach string kind in (("const", "static")) {
+            string inner_name = "InnerUcq8988_" + kind;
+            string outer_name = "OuterUcq8988_" + kind;
+            string ready = dir + "/ready_" + kind;
+            string decl = (kind == "const")
+                ? sprintf("public const C_UCQ_%s = f_ucq_%s();\npublic int sub inner_ucq_%s() { return C_UCQ_%s; }\n",
+                    kind, kind, kind, kind)
+                : sprintf("public class KUcq_%s { public { static int x = f_ucq_%s(); } }\npublic int sub inner_ucq_%s() { return KUcq_%s::x; }\n",
+                    kind, kind, kind, kind);
+            writeFile(dir + "/" + inner_name + ".qm", sprintf(
+                "%%modern\n"
+                "module %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "int sub f_ucq_%s() {\n"
+                "    if (!is_file(%y)) {\n"
+                "        File fh();\n"
+                "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+                "        fh.write(\"1\");\n"
+                "        fh.close();\n"
+                "        Program bad(PO_NEW_STYLE);\n"
+                "        bad.parse(\"int x = (\", \"bad\");\n"
+                "    }\n"
+                "    return 7;\n"
+                "}\n%s",
+                inner_name, kind, ready, ready, decl));
+            writeFile(dir + "/" + outer_name + ".qm", sprintf(
+                "%%modern\n"
+                "module %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+                "%%requires %s/%s.qm\n"
+                "public int sub outer_ucq_%s() { return inner_ucq_%s(); }\n",
+                outer_name, dir, inner_name, kind, kind));
+            Program mp(PO_NEW_STYLE);
+            mp.parse(sprintf(
+                "%%try-module %s/%s.qm\n%%define MISS\n%%endtry\n"
+                "%%requires %s/%s.qm\n"
+                "int sub g() { return outer_ucq_%s(); }\n"
+                "bool sub miss() {\n%%ifdef MISS\nreturn True;\n%%else\nreturn False;\n%%endif\n}\n",
+                dir, outer_name, dir, outer_name, kind), "ucq-" + kind);
+            assertTrue(mp.callFunction("miss"), sprintf("UCQ (%s): first %%try-module caught nested user-code failure", kind));
+            assertEq(7, mp.callFunction("g"), sprintf("UCQ (%s): second %%requires reloaded Outer and succeeded", kind));
+        }
+    }
+
+    debugParseOptionKeyIsolationTest() {
+        # S1 (fu5, pdbg2): PO_ENABLE_DEBUG changes whether @debug/@assert blocks are parsed, so a parse failure
+        # under PO_ENABLE_DEBUG must not be replayed to a non-debug target Program in the same load session.
+        if (!(get_parse_options() & PO_ENABLE_DEBUG)) {
+            testSkip("requires --enable-debug");
+        }
+        string dir = tmp.path + "/pdbg2";
+        mkdir(dir);
+        writeFile(dir + "/KDbg8988.qm",
+            "%modern\n"
+            "module KDbg8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub kdbg_ok() {\n"
+            "    @debug { no_such_function_pdbg_8988(); }\n"
+            "    return 5;\n"
+            "}\n");
+        writeFile(dir + "/HoldDbg8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldDbg8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        Program t1(PO_NEW_STYLE | PO_ENABLE_DEBUG);\n"
+            "        string e1 = '';\n"
+            "        try { t1.parse(\"%%requires %s/KDbg8988.qm\\n\", 't1'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "        if (e1 != 'PARSE-EXCEPTION') {\n"
+            "            throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION under PO_ENABLE_DEBUG, got %%s', e1);\n"
+            "        }\n"
+            "        Program t2(PO_NEW_STYLE);\n"
+            "        t2.disableParseOptions(PO_ENABLE_DEBUG);\n"
+            "        if (t2.getParseOptions() & PO_ENABLE_DEBUG) {\n"
+            "            throw 'SETUP-ERR', 'expected t2 to have PO_ENABLE_DEBUG disabled';\n"
+            "        }\n"
+            "        t2.parse(\"%%requires %s/KDbg8988.qm\\nint sub f() { return kdbg_ok(); }\\n\", 't2');\n"
+            "        if (t2.callFunction('f') != 5) {\n"
+            "            throw 'CHECK-ERR', 'expected non-debug t2 load of KDbg8988 to return 5';\n"
+            "        }\n"
+            "    };\n"
+            "}\n", dir, dir));
+        Program main_p(PO_NEW_STYLE | PO_ENABLE_DEBUG);
+        main_p.parse(sprintf("%%requires %s/HoldDbg8988.qm\nint sub ok() { return 1; }\n", dir), "pdbg2-main");
+        assertEq(1, main_p.callFunction("ok"), "pdbg2: PO_ENABLE_DEBUG failure did not poison non-debug target");
+    }
+
+    reexportImportKeyIsolationTest() {
+        # B1 (fu6, p_reexport_ns): target Program's reexport-marked class and hashdecl imports (inherited by
+        # module Programs via inheritParseImports()) must be part of ModuleLoadFailKey so a failure in p1
+        # (without the reexport import) is never replayed to p2 (with importClass/importHashDecl reexport=True).
+        string dir = tmp.path + "/reexport";
+        mkdir(dir);
+
+        # Source module defining NsRx::FooRx class and NsRx::HdRx hashdecl
+        writeFile(dir + "/SrcRx8988.qm",
+            "%modern\n"
+            "module SrcRx8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public namespace NsRx {\n"
+            "    public class FooRx { public { int v = 42; } }\n"
+            "    public hashdecl HdRx { int v = 99; }\n"
+            "}\n");
+
+        # Module using NsRx::FooRx without requiring SrcRx8988
+        writeFile(dir + "/MRxCls8988.qm",
+            "%modern\n"
+            "module MRxCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_foo_rx() { NsRx::FooRx f(); return f.v; }\n");
+
+        # Module using NsRx::HdRx without requiring SrcRx8988
+        writeFile(dir + "/MRxHd8988.qm",
+            "%modern\n"
+            "module MRxHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_hd_rx() { hash<NsRx::HdRx> h(); return h.v; }\n");
+
+        # Control: p2 alone with importClass(reexport=True) loads its own copy MRxCtrl8988 cleanly
+        writeFile(dir + "/MRxCtrl8988.qm",
+            "%modern\n"
+            "module MRxCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_foo_ctrl() { NsRx::FooRx f(); return f.v; }\n");
+        {
+            Program ctrl_host(PO_NEW_STYLE);
+            ctrl_host.parse(sprintf(
+                "%%requires %s/SrcRx8988.qm\n"
+                "hash<auto> sub run_ctrl() {\n"
+                "    Program p2(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS);\n"
+                "    p2.importClass('NsRx::FooRx', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    p2.parse(\"%%try-module %s/MRxCtrl8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\nint sub val() { return use_foo_ctrl(); }\\n\", 'rx-ctrl-cls');\n"
+                "    return {'miss': p2.callFunction('miss'), 'val': p2.callFunction('val')};\n"
+                "}\n", dir, dir), "rx-ctrl-host");
+            hash<auto> res = ctrl_host.callFunction("run_ctrl");
+            assertFalse(res.miss, "p_reexport_ns control (class): p2 alone loads MRxCtrl8988");
+            assertEq(42, res.val, "p_reexport_ns control (class): value 42");
+        }
+
+        # Run p1 and p2 inside an active load_module() QoreModuleLoadFailCacheScope while executing the callback
+        # in main_p's unrestricted Program so importClass/importHashDecl(reexport=True) is permitted.
+        writeFile(dir + "/RxHook8988.qm",
+            "%modern\n"
+            "module RxHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code rx_cb;\n");
+        writeFile(dir + "/HoldRx8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldRx8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { rx_cb(); };\n"
+            "}\n"
+            "%%requires %s/RxHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/SrcRx8988.qm\n"
+            "%%requires %s/RxHook8988.qm\n"
+            "int sub ok() {\n"
+            "    rx_cb = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS;\n"
+            "        # Class reexport case\n"
+            "        Program p1c(po);\n"
+            "        p1c.parse(\"%%try-module %s/MRxCls8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n\", 'p1c');\n"
+            "        if (!p1c.callFunction('miss')) { throw 'SETUP-ERR', 'expected p1c to miss MRxCls8988'; }\n"
+            "        Program p2c(po);\n"
+            "        p2c.importClass('NsRx::FooRx', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "        p2c.parse(\"%%try-module %s/MRxCls8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\nint sub val() { return use_foo_rx(); }\\n\", 'p2c');\n"
+            "        if (p2c.callFunction('miss')) { throw 'CHECK-ERR', 'p2c replayed stale MRxCls8988 failure from p1c'; }\n"
+            "        if (p2c.callFunction('val') != 42) { throw 'CHECK-ERR', 'expected p2c val == 42'; }\n"
+            "        # Hashdecl reexport case\n"
+            "        Program p1h(po);\n"
+            "        p1h.parse(\"%%try-module %s/MRxHd8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n\", 'p1h');\n"
+            "        if (!p1h.callFunction('miss')) { throw 'SETUP-ERR', 'expected p1h to miss MRxHd8988'; }\n"
+            "        Program p2h(po);\n"
+            "        p2h.importHashDecl('NsRx::HdRx', NOTHING, True);\n"
+            "        p2h.parse(\"%%try-module %s/MRxHd8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\nint sub val() { return use_hd_rx(); }\\n\", 'p2h');\n"
+            "        if (p2h.callFunction('miss')) { throw 'CHECK-ERR', 'p2h replayed stale MRxHd8988 failure from p1h'; }\n"
+            "        if (p2h.callFunction('val') != 99) { throw 'CHECK-ERR', 'expected p2h val == 99'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldRx8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir, dir, dir, dir), "rx-main");
+        assertEq(1, main_p.callFunction("ok"), "p_reexport_ns: reexport class & hashdecl imports isolated from p1 failure");
+    }
+
+    parseOptionMaskInvalidationTest() {
+        # S1 (fu6, p_mask): set_module_parse_option_mask() changes global module restrictions and must bump the
+        # failure-cache generation so failures under the old mask are not replayed after the mask is cleared.
+        string dir = tmp.path + "/pmask";
+        mkdir(dir);
+        writeFile(dir + "/LMk8988.qm",
+            "%modern\n"
+            "module LMk8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public bool sub lmk_ok() { return is_file(\"/\"); }\n");
+        writeFile(dir + "/HoldMask8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldMask8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,PROCESS_CONTROL\";\n"
+            "    init = sub () {\n"
+            "        on_exit set_module_parse_option_mask(0, 0);\n"
+            "        set_module_parse_option_mask(0, PO_NO_FILESYSTEM);\n"
+            "        Program p1(PO_NEW_STYLE);\n"
+            "        p1.parse(\"%%try-module %s/LMk8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n\", 'p1');\n"
+            "        if (!p1.callFunction('miss')) { throw 'SETUP-ERR', 'expected p1 to miss LMk8988 under PO_NO_FILESYSTEM mask'; }\n"
+            "        set_module_parse_option_mask(0, 0);\n"
+            "        Program p2(PO_NEW_STYLE);\n"
+            "        p2.parse(\"%%try-module %s/LMk8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\nbool sub run_ok() { lmk_ok(); return True; }\\n\", 'p2');\n"
+            "        if (p2.callFunction('miss')) { throw 'CHECK-ERR', 'p2 replayed stale LMk8988 failure after mask cleared'; }\n"
+            "        if (!p2.callFunction('run_ok')) { throw 'CHECK-ERR', 'expected LMk8988::lmk_ok() to succeed'; }\n"
+            "    };\n"
+            "}\n", dir, dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldMask8988.qm\nint sub ok() { return 1; }\n", dir), "pmask-main");
+        assertEq(1, main_p.callFunction("ok"), "p_mask: set_module_parse_option_mask() invalidated stale cached failure");
+    }
+
+    midLoadGenBumpNotCachedTest() {
+        # S1 (fu6, kills M_GEN): if another module is registered (bumping the global cache generation) during a
+        # failing module load, the failing load must not be stored into the cache.
+        string dir = tmp.path + "/mgen";
+        mkdir(dir);
+        writeFile(dir + "/HelperGen8988.qm",
+            "%modern\n"
+            "module HelperGen8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub helper_gen_ok() { return 1; }\n");
+        writeFile(dir + "/ModGen8988.qm", sprintf(
+            "%%modern\n"
+            "module ModGen8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/HelperGen8988.qm\n"
+            "int sub broken() { return (;\n", dir));
+        writeFile(dir + "/HoldGen8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldGen8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM\";\n"
+            "    init = sub () {\n"
+            "        Program p1(PO_NEW_STYLE);\n"
+            "        string e1 = '';\n"
+            "        try { p1.parse(\"%%requires %s/ModGen8988.qm\\n\", 'p1'); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "        if (e1 != 'PARSE-EXCEPTION') {\n"
+            "            throw 'SETUP-ERR', sprintf('expected PARSE-EXCEPTION from ModGen8988, got %%s', e1);\n"
+            "        }\n"
+            "        # Overwrite ModGen8988.qm in place (no module-path/gen bump).  Because HelperGen8988 was\n"
+            "        # registered during p1's failing load, ModGen8988's failure must not have been cached.\n"
+            "        File fh();\n"
+            "        fh.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "        fh.write(\"%%modern\\nmodule ModGen8988 { version = \\\"1.0\\\"; desc = \\\"t\\\"; author = \\\"t\\\"; url = \\\"http://x\\\"; license = \\\"MIT\\\"; }\\npublic int sub mod_gen_ok() { return 77; }\\n\");\n"
+            "        fh.close();\n"
+            "        Program p2(PO_NEW_STYLE);\n"
+            "        p2.parse(\"%%requires %s/ModGen8988.qm\\nint sub f() { return mod_gen_ok(); }\\n\", 'p2');\n"
+            "        if (p2.callFunction('f') != 77) { throw 'CHECK-ERR', 'expected ModGen8988 reload to return 77'; }\n"
+            "    };\n"
+            "}\n", dir, dir + "/ModGen8988.qm", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldGen8988.qm\nint sub ok() { return 1; }\n", dir), "mgen-main");
+        assertEq(1, main_p.callFunction("ok"), "M_GEN: mid-load module registration prevented caching stale failure");
+    }
+
+    inheritedReexportKeyIsolationTest() {
+        # B1 (fu7, p_inh): a child Program created without PO_NO_INHERIT_USER_CLASSES/_HASHDECLS inherits its parent's
+        # reexport-marked classes and hashdecls via RootNS copy without calling importClass/importHashDecl itself.
+        # Always computing getReexportImportSignature() from the root indexes keeps the child's cache key in sync.
+        string dir = tmp.path + "/pinh";
+        mkdir(dir);
+        writeFile(dir + "/MIxCls8988.qm",
+            "%modern\n"
+            "module MIxCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_cls() { NsIx8988::FooIx f(); return f.v(); }\n");
+        writeFile(dir + "/MIxCtrl8988.qm",
+            "%modern\n"
+            "module MIxCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_ctrl() { NsIx8988::FooIx f(); return f.v(); }\n");
+        writeFile(dir + "/MIxHd8988.qm",
+            "%modern\n"
+            "module MIxHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_hd() { hash<NsIx8988::HdIx> h(); return h.x; }\n");
+        writeFile(dir + "/MIxCtrlHd8988.qm",
+            "%modern\n"
+            "module MIxCtrlHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_ix_ctrl_hd() { hash<NsIx8988::HdIx> h(); return h.x; }\n");
+
+        # Positive controls: child Programs inheriting reexport-marked FooIx / HdIx load dependent modules alone
+        {
+            Program ctrl_host(PO_NEW_STYLE);
+            ctrl_host.parse(sprintf(
+                "public namespace NsIx8988 {\n"
+                "    public class FooIx { public int v() { return 42; } }\n"
+                "    public hashdecl HdIx { int x = 99; }\n"
+                "}\n"
+                "list<int> sub run_ctrl() {\n"
+                "    Program pc(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+                "    pc.importClass('NsIx8988::FooIx', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    pc.parse(\"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxCtrl8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_ctrl();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\", 'pc');\n"
+                "    Program ph(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+                "    ph.importHashDecl('NsIx8988::HdIx', NOTHING, True);\n"
+                "    ph.parse(\"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxCtrlHd8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_ctrl_hd();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\", 'ph');\n"
+                "    return (pc.callFunction('mk'), ph.callFunction('mk'));\n"
+                "}\n", dir, dir), "pinh-ctrl");
+            assertEq((42, 99), ctrl_host.callFunction("run_ctrl"),
+                "p_inh control: children inheriting reexport-marked FooIx / HdIx load dependent modules alone");
+        }
+
+        writeFile(dir + "/InhHook8988.qm",
+            "%modern\n"
+            "module InhHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code inh_cb;\n");
+        writeFile(dir + "/HoldInh8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldInh8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { inh_cb(); };\n"
+            "}\n"
+            "%%requires %s/InhHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/InhHook8988.qm\n"
+            "public namespace NsIx8988 {\n"
+            "    public class FooIx { public int v() { return 42; } }\n"
+            "    public hashdecl HdIx { int x = 99; }\n"
+            "}\n"
+            "int sub ok() {\n"
+            "    inh_cb = sub () {\n"
+            "        # Class inheritance case: c0 fails (no FooIx), then c inherits reexport-marked FooIx from p2\n"
+            "        string mk_cls = \"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxCls8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_cls();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\";\n"
+            "        Program p0c(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+            "        p0c.parse(mk_cls, 'p0c');\n"
+            "        if (p0c.callFunction('mk') != -1) { throw 'SETUP-ERR', 'expected c0 to miss MIxCls8988'; }\n"
+            "        Program p2c(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+            "        p2c.importClass('NsIx8988::FooIx', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "        p2c.parse(mk_cls, 'p2c');\n"
+            "        if (p2c.callFunction('mk') != 42) { throw 'CHECK-ERR', 'child c replayed stale MIxCls8988 failure from c0'; }\n"
+            "        # Hashdecl inheritance case: c0h fails (no HdIx), then ch inherits reexport-marked HdIx from p2h\n"
+            "        string mk_hd = \"int sub mk() { Program c(PO_NEW_STYLE); c.parse('%%try-module %s/MIxHd8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_ix_hd();\\n%%endif\\n}\\n', 'c'); return c.callFunction('val'); }\\n\";\n"
+            "        Program p0h(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        p0h.parse(mk_hd, 'p0h');\n"
+            "        if (p0h.callFunction('mk') != -1) { throw 'SETUP-ERR', 'expected c0h to miss MIxHd8988'; }\n"
+            "        Program p2h(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        p2h.importHashDecl('NsIx8988::HdIx', NOTHING, True);\n"
+            "        p2h.parse(mk_hd, 'p2h');\n"
+            "        if (p2h.callFunction('mk') != 99) { throw 'CHECK-ERR', 'child ch replayed stale MIxHd8988 failure from c0h'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldInh8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir), "pinh-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_inh: child Program inheriting reexport-marked class/hashdecl does not replay stale failure");
+    }
+
+    moduleExportReexportKeyIsolationTest() {
+        # B1 (fu7, pB_export): when a Program %requires a module whose own Program inherited reexport-marked
+        # classes/hashdecls (Route B: module export), those declarations enter the requiring Program's root index
+        # via namespace merge without calling importClass/importHashDecl on it.  Always computing
+        # getReexportImportSignature() from the root indexes keeps the failure-cache key in sync.
+        string dir = tmp.path + "/pexp";
+        mkdir(dir);
+        writeFile(dir + "/MidExp8988.qm",
+            "%modern\n"
+            "module MidExp8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub mid_exp_ping() { return 1; }\n");
+        writeFile(dir + "/MExpCls8988.qm",
+            "%modern\n"
+            "module MExpCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_cls() { NsExp8988::FooExp f(); return f.v(); }\n");
+        writeFile(dir + "/MExpHd8988.qm",
+            "%modern\n"
+            "module MExpHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_hd() { hash<NsExp8988::HdExp> h(); return h.x; }\n");
+        writeFile(dir + "/MExpCtrlCls8988.qm",
+            "%modern\n"
+            "module MExpCtrlCls8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_ctrl_cls() { NsExp8988::FooExp f(); return f.v(); }\n");
+        writeFile(dir + "/MExpCtrlHd8988.qm",
+            "%modern\n"
+            "module MExpCtrlHd8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_exp_ctrl_hd() { hash<NsExp8988::HdExp> h(); return h.x; }\n");
+
+        # Load MidExp8988 from a Program holding public reexport-marked FooExp and HdExp so MidExp8988 exports them;
+        # keep seed_host alive for the duration of the test so FooExp::v() can run in its declaring Program
+        Program seed_host(PO_NEW_STYLE);
+        seed_host.parse(sprintf(
+            "public namespace NsExp8988 {\n"
+            "    public class FooExp { public int v() { return 66; } }\n"
+            "    public hashdecl HdExp { int x = 88; }\n"
+            "}\n"
+            "int sub seed_mid() {\n"
+            "    Program ps(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "    ps.importClass('NsExp8988::FooExp', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "    ps.importHashDecl('NsExp8988::HdExp', NOTHING, True);\n"
+            "    ps.parse(\"%%requires %s/MidExp8988.qm\\nint sub ping() { return mid_exp_ping(); }\\n\", 'ps');\n"
+            "    return ps.callFunction('ping');\n"
+            "}\n", dir), "pexp-seed");
+        assertEq(1, seed_host.callFunction("seed_mid"),
+            "pB_export setup: MidExp8988 loaded with reexport-marked FooExp and HdExp");
+
+        # Positive control: isolated p3 requiring MidExp8988 alone loads MExpCtrlCls8988 and MExpCtrlHd8988
+        {
+            Program p3c(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS);
+            p3c.parse(sprintf(
+                "%%requires %s/MidExp8988.qm\n"
+                "%%try-module %s/MExpCtrlCls8988.qm\n%%define MISS_C\n%%endtry\n"
+                "%%try-module %s/MExpCtrlHd8988.qm\n%%define MISS_H\n%%endtry\n"
+                "list<int> sub vals() {\n"
+                "    int c = \n%%ifdef MISS_C\n-1\n%%else\nuse_exp_ctrl_cls()\n%%endif\n;\n"
+                "    int h = \n%%ifdef MISS_H\n-1\n%%else\nuse_exp_ctrl_hd()\n%%endif\n;\n"
+                "    return (c, h);\n"
+                "}\n", dir, dir, dir), "pexp-ctrl");
+            assertEq((66, 88), p3c.callFunction("vals"),
+                "pB_export control: Program receiving FooExp/HdExp via MidExp8988 loads dependent modules alone");
+        }
+
+        writeFile(dir + "/ExpHook8988.qm",
+            "%modern\n"
+            "module ExpHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code exp_cb;\n");
+        writeFile(dir + "/HoldExp8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldExp8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { exp_cb(); };\n"
+            "}\n"
+            "%%requires %s/ExpHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/ExpHook8988.qm\n"
+            "int sub ok() {\n"
+            "    exp_cb = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS;\n"
+            "        Program p1(po);\n"
+            "        p1.parse(\"%%try-module %s/MExpCls8988.qm\\n%%define MISS_C\\n%%endtry\\n%%try-module %s/MExpHd8988.qm\\n%%define MISS_H\\n%%endtry\\nlist<bool> sub misses() { return (\\n%%ifdef MISS_C\\nTrue\\n%%else\\nFalse\\n%%endif\\n, \\n%%ifdef MISS_H\\nTrue\\n%%else\\nFalse\\n%%endif\\n); }\\n\", 'p1');\n"
+            "        if (p1.callFunction('misses') != (True, True)) { throw 'SETUP-ERR', 'expected p1 to miss MExpCls8988 and MExpHd8988'; }\n"
+            "        Program p3(po);\n"
+            "        p3.parse(\"%%requires %s/MidExp8988.qm\\n%%try-module %s/MExpCls8988.qm\\n%%define MISS_C\\n%%endtry\\n%%try-module %s/MExpHd8988.qm\\n%%define MISS_H\\n%%endtry\\nlist<int> sub vals() { return (\\n%%ifdef MISS_C\\n-1\\n%%else\\nuse_exp_cls()\\n%%endif\\n, \\n%%ifdef MISS_H\\n-1\\n%%else\\nuse_exp_hd()\\n%%endif\\n); }\\n\", 'p3');\n"
+            "        if (p3.callFunction('vals') != (66, 88)) { throw 'CHECK-ERR', 'p3 replayed stale MExpCls8988/MExpHd8988 failure from p1'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldExp8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir, dir, dir, dir), "pexp-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "pB_export: Program receiving reexport-marked class/hashdecl via module export does not replay stale failure");
+    }
+
+    nestedModuleReexportKeyIsolationTest() {
+        # S1 (fu7, p_nest, kills FLAGINH): when p2 imports a reexport-marked class and loads module A2n whose own
+        # Program receives the import via inheritParseImports(), A2n's nested %requires of MRn must not replay p1's
+        # stale failure of MRn.
+        string dir = tmp.path + "/pnest";
+        mkdir(dir);
+        writeFile(dir + "/SrcNest8988.qm",
+            "%modern\n"
+            "module SrcNest8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public namespace NsNest8988 {\n"
+            "    public class FooNest { public int v() { return 55; } }\n"
+            "}\n");
+        writeFile(dir + "/MRn8988.qm",
+            "%modern\n"
+            "module MRn8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_nest() { NsNest8988::FooNest f(); return f.v(); }\n");
+        writeFile(dir + "/A1n8988.qm", sprintf(
+            "%%modern\n"
+            "module A1n8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/MRn8988.qm\n"
+            "public int sub a1n_val() { return use_nest(); }\n", dir));
+        writeFile(dir + "/A2n8988.qm", sprintf(
+            "%%modern\n"
+            "module A2n8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/MRn8988.qm\n"
+            "public int sub a2n_val() { return use_nest(); }\n", dir));
+        writeFile(dir + "/MRnCtrl8988.qm",
+            "%modern\n"
+            "module MRnCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_nest_ctrl() { NsNest8988::FooNest f(); return f.v(); }\n");
+        writeFile(dir + "/A2nCtrl8988.qm", sprintf(
+            "%%modern\n"
+            "module A2nCtrl8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "%%requires %s/MRnCtrl8988.qm\n"
+            "public int sub a2n_ctrl_val() { return use_nest_ctrl(); }\n", dir));
+
+        # Positive control: p2 alone loads A2nCtrl8988 -> MRnCtrl8988
+        {
+            Program ctrl_host(PO_NEW_STYLE);
+            ctrl_host.parse(sprintf(
+                "%%requires %s/SrcNest8988.qm\n"
+                "int sub run_ctrl() {\n"
+                "    Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);\n"
+                "    p.importClass('NsNest8988::FooNest', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+                "    p.parse(\"%%requires %s/A2nCtrl8988.qm\\nint sub val() { return a2n_ctrl_val(); }\\n\", 'p');\n"
+                "    return p.callFunction('val');\n"
+                "}\n", dir, dir), "pnest-ctrl");
+            assertEq(55, ctrl_host.callFunction("run_ctrl"),
+                "p_nest control: nested module A2nCtrl8988 loads MRnCtrl8988 with inherited reexport import");
+        }
+
+        writeFile(dir + "/NestHook8988.qm",
+            "%modern\n"
+            "module NestHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code nest_cb;\n");
+        writeFile(dir + "/HoldNest8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldNest8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { nest_cb(); };\n"
+            "}\n"
+            "%%requires %s/NestHook8988.qm\n", dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/SrcNest8988.qm\n"
+            "%%requires %s/NestHook8988.qm\n"
+            "int sub ok() {\n"
+            "    nest_cb = sub () {\n"
+            "        int po = PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES;\n"
+            "        Program p1(po);\n"
+            "        p1.parse(\"%%try-module %s/A1n8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n\", 'p1');\n"
+            "        if (!p1.callFunction('miss')) { throw 'SETUP-ERR', 'expected p1 to miss A1n8988/MRn8988'; }\n"
+            "        Program p2(po);\n"
+            "        p2.importClass('NsNest8988::FooNest', NOTHING, NOTHING, CSP_UNCHANGED, True);\n"
+            "        p2.parse(\"%%try-module %s/A2n8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\nint sub val() { return a2n_val(); }\\n\", 'p2');\n"
+            "        if (p2.callFunction('miss')) { throw 'CHECK-ERR', 'p2/A2n8988 replayed stale MRn8988 failure from p1'; }\n"
+            "        if (p2.callFunction('val') != 55) { throw 'CHECK-ERR', 'expected p2 a2n_val() == 55'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldNest8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir, dir), "pnest-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_nest: nested module A2n inheriting reexport import via inheritParseImports does not replay stale failure");
+    }
+
+    hashdeclIdentityReexportKeyIsolationTest() {
+        # S2 (fu7, p_hdid, kills HDID): two distinct hashdecls with the same namespace+name have different
+        # instance_serial values; a failure under the first must not replay when the second is reexported.
+        string dir = tmp.path + "/phdid";
+        mkdir(dir);
+        writeFile(dir + "/MHdid8988.qm",
+            "%modern\n"
+            "module MHdid8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub use_hdid() { hash<NsHdid8988::ItemHd> h = <NsHdid8988::ItemHd>{\"x\": 77}; return h.x; }\n");
+        writeFile(dir + "/HdidHook8988.qm",
+            "%modern\n"
+            "module HdidHook8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public our *code hdid_cb;\n");
+        writeFile(dir + "/HoldHdid8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldHdid8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    init = sub () { hdid_cb(); };\n"
+            "}\n"
+            "%%requires %s/HdidHook8988.qm\n", dir));
+
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf(
+            "%%requires %s/HdidHook8988.qm\n"
+            "int sub ok() {\n"
+            "    hdid_cb = sub () {\n"
+            "        # src_bad defines NsHdid8988::ItemHd without field 'x' -> MHdid8988 fails to parse\n"
+            "        Program src_bad(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        src_bad.parse(\""
+            "public namespace NsHdid8988 { public hashdecl ItemHd { int a = 1; } }\\n"
+            "bool sub run_bad() {\\n"
+            "    Program p1(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\\n"
+            "    p1.importHashDecl('NsHdid8988::ItemHd', NOTHING, True);\\n"
+            "    p1.parse('%%try-module %s/MHdid8988.qm\\n%%define MISS\\n%%endtry\\nbool sub miss() {\\n%%ifdef MISS\\nreturn True;\\n%%else\\nreturn False;\\n%%endif\\n}\\n', 'p1');\\n"
+            "    return p1.callFunction('miss');\\n"
+            "}\\n\", 'src_bad');\n"
+            "        if (!src_bad.callFunction('run_bad')) { throw 'SETUP-ERR', 'expected p1 (bad ItemHd) to miss MHdid8988'; }\n"
+            "        # src_good defines a distinct NsHdid8988::ItemHd with field 'x' -> MHdid8988 must succeed\n"
+            "        Program src_good(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\n"
+            "        src_good.parse(\""
+            "public namespace NsHdid8988 { public hashdecl ItemHd { int x = 77; } }\\n"
+            "int sub run_good() {\\n"
+            "    Program p2(PO_NEW_STYLE | PO_NO_INHERIT_USER_HASHDECLS);\\n"
+            "    p2.importHashDecl('NsHdid8988::ItemHd', NOTHING, True);\\n"
+            "    p2.parse('%%try-module %s/MHdid8988.qm\\n%%define MISS\\n%%endtry\\nint sub val() {\\n%%ifdef MISS\\nreturn -1;\\n%%else\\nreturn use_hdid();\\n%%endif\\n}\\n', 'p2');\\n"
+            "    return p2.callFunction('val');\\n"
+            "}\\n\", 'src_good');\n"
+            "        if (src_good.callFunction('run_good') != 77) { throw 'CHECK-ERR', 'p2 (good ItemHd) replayed stale MHdid8988 failure from p1'; }\n"
+            "    };\n"
+            "    load_module('%s/HoldHdid8988.qm');\n"
+            "    return 1;\n"
+            "}\n", dir, dir, dir, dir), "phdid-main");
+        assertEq(1, main_p.callFunction("ok"),
+            "p_hdid: distinct hashdecl with same name is isolated via instance_serial");
+    }
+}

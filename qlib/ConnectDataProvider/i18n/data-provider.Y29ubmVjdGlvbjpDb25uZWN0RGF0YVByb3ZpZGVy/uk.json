@@ -48,8 +48,8 @@
           "message": "Кодувальник серіалізації"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "Приймати всі серверні сертифікати TLS без перевірки (тільки для тестування; за замовчуванням: True)"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "Приймати всі серверні сертифікати TLS без перевірки (тільки для тестування; за замовчуванням сервер перевіряється)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
           "source": "Accept all certs",

@@ -454,6 +454,10 @@ module HuggingFaceDataProvider {
 
     To use this module, use \c "%requires HuggingFaceDataProvider" in your code.
 
+    The client of the Inference API, another server than the Hub's, takes the TLS options of the Hub client for its
+    URL (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"): its trust options, without
+    its pinned certificate and without a verification opt-out, which apply only to the Hub's origin.
+
     @section HuggingFaceDataProviderRelnotes Release Notes
 
     @subsection HuggingFaceDataProviderv1_0 HuggingFaceDataProvider v1.0

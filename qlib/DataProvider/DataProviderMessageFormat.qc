@@ -263,7 +263,7 @@ public class DataProviderMessageFormat {
         }
         *AbstractDataProviderType type = opt.hasKey("type") ? opt.type : NOTHING;
         if (!type && opt.hasKey("type_info")) {
-            type = AbstractDataProviderType::get(opt.type_info);
+            type = Priv::get_data_type(opt.type_info);
         }
         for (int i = 0; i < parts.size(); ++i) {
             string required_role = i + 1 == parts.size() ? role : "container";

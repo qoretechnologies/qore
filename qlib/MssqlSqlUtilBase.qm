@@ -28,6 +28,9 @@
 # requires the SqlUtil module
 %requires SqlUtil >= 1.5
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 # requires the Util module
 %requires Util >= 1.0
 
@@ -186,6 +189,10 @@ hash<auto> desc = {
     schema alignment.
 
     @subsection MssqlSqlUtilBasev11 MssqlSqlUtilBase v1.1
+    - the public static helpers \c MssqlDatabase::tryExecArgs() and \c MssqlDatabase::tryExecRaw() refuse the SQL
+      text of code whose sandbox refuses it with \c DB-SANDBOX-ERROR unless their immediate caller is library code,
+      and \c getSqlName() of @ref MssqlSqlUtilBase::MssqlTable "MssqlTable" is final (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - the select of a create-as-select is generated with the table in its \c into clause, so a value or a quoted name
@@ -277,6 +284,25 @@ hash<auto> desc = {
       its schema and its own name
     - table comments are created, read and aligned on SQL Server, as the \c MS_Description extended property of the
       table; Sybase has none (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
+    - the index option errors
+      (@ref MssqlSqlUtilBase::MssqlTable::checkIndexOptions() "MssqlTable::checkIndexOptions()")
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns error of an upsert describes a column name that is not valid in its encoding instead of
+      giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
+      \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors for a sequence, index, trigger, table or partition name, a partition bound, an index partition key
+      or a date truncation format describe a string that is not valid in its encoding instead of giving its invalid
+      bytes; such a date truncation format or partition key raises the error of an unknown one, and such a partition
+      bound the error of a bound that is not contiguous (a UTF-16 string raised \c ENCODING-CONVERSION-ERROR); also a
+      valid partition bound that cannot be converted to the encoding of an existing bound (a bound with a character
+      that ISO-8859-1 cannot hold, beside an ISO-8859-1 bound) is no longer compared with an error: it is not one of
+      the existing boundaries, so a split at it raises that \c PARTITION-ERROR instead of
+      \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection MssqlSqlUtilBasev10 MssqlSqlUtilBase v1.0
     - initial release
@@ -582,10 +608,14 @@ public class MssqlIndex inherits SqlUtil::AbstractIndex {
         }
 
         bool aligned = opt.mssql_partition_scheme && opt.mssql_partition_column
-            && (!unique || !opt.mssql_partition_key || columns.hasKey(opt.mssql_partition_key));
+            && (!unique || !opt.mssql_partition_key
+                || (!DataProvider::AbstractDataProvider::isEncodingInvalid(opt.mssql_partition_key)
+                && columns.hasKey(opt.mssql_partition_key)));
         if (unique && opt.mssql_partition_scheme && !aligned && method && method.lwr() == "clustered") {
-            throw "OPTION-ERROR", sprintf("unique clustered index %y on partitioned table %y must include "
-                "partition column %y", name, table_name, opt.mssql_partition_key);
+            # the index name is valid here: mssql_get_sql_identifier() above raises for one that is not
+            throw "OPTION-ERROR", sprintf("unique clustered index %y on partitioned table %s must include "
+                "partition column %s", name, DataProvider::AbstractDataProvider::getErrorName(table_name),
+                DataProvider::AbstractDataProvider::getErrorValue(opt.mssql_partition_key));
         }
         if (aligned) {
             sql += sprintf(" on %s (%s)", opt.mssql_partition_scheme, opt.mssql_partition_column);
@@ -1331,8 +1361,8 @@ public class MssqlSequence inherits SqlUtil::AbstractSequence {
     #! checks a cache value and returns it
     private static *int checkCache(string name, *softint cache) {
         if (cache < 0) {
-            throw "SEQUENCE-ERROR", sprintf("sequence %y: the cache value %d is negative; give 0 for no cache, or the "
-                "number of values cached", name, cache);
+            throw "SEQUENCE-ERROR", sprintf("sequence %s: the cache value %d is negative; give 0 for no cache, or the "
+                "number of values cached", DataProvider::AbstractDataProvider::getErrorName(name), cache);
         }
         return cache;
     }
@@ -1403,8 +1433,9 @@ public class MssqlTrigger inherits SqlUtil::AbstractTrigger {
     */
     softlist getCreateSql(string table_name, *hash opt) {
         if (unreadable) {
-            throw "TRIGGER-ERROR", sprintf("the definition of trigger %y of table %y cannot be read (an encrypted "
-                "trigger), so it cannot be created", name, table_name);
+            throw "TRIGGER-ERROR", sprintf("the definition of trigger %s of table %s cannot be read (an encrypted "
+                "trigger), so it cannot be created", DataProvider::AbstractDataProvider::getErrorName(name),
+                DataProvider::AbstractDataProvider::getErrorName(table_name));
         }
         return sprintf("create trigger %s %s", mssql_get_sql_identifier(name), src);
     }
@@ -2023,8 +2054,8 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     */
     private bool rebuildIndexImpl(string name, *hash options) {
         if (!options.table_name.val()) {
-            throw "REBUILD-INDEX-ERROR", sprintf("cannot rebuild index %y: SQL Server names an index by its table, "
-                "which the \"table_name\" option gives", name);
+            throw "REBUILD-INDEX-ERROR", sprintf("cannot rebuild index %s: SQL Server names an index by its table, "
+                "which the \"table_name\" option gives", DataProvider::AbstractDataProvider::getErrorName(name));
         }
         # the index and the table are identifiers; they cannot be bind values, as they were, nor could the table be
         # given, as no option was accepted
@@ -2086,7 +2117,17 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! tries to execute a command so that if an error occurs the current transaction status is not lost
+    /** @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and the immediate caller
+        is not library code (see @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()")
+    */
     static auto tryExecArgs(AbstractDatasource ds, string sql, *softlist<auto> args) {
+        # the SQL text of the caller: refused to code whose sandbox refuses SQL text, as by the core, unless the
+        # immediate caller is library code (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(NOTHING, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         ds.exec("save tran " + mssql_TempSavepoint);
 
         auto rv;
@@ -2101,7 +2142,17 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! tries to execute a command so that if an error occurs the current transaction status is not lost
+    /** @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and the immediate caller
+        is not library code (see @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()")
+    */
     static auto tryExecRaw(AbstractDatasource ds, string sql) {
+        # the SQL text of the caller: refused to code whose sandbox refuses SQL text, as by the core, unless the
+        # immediate caller is library code (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(NOTHING, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         ds.exec("save tran " + mssql_TempSavepoint);
 
         auto rv;
@@ -2691,8 +2742,9 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             COP_SEQ_CURRVAL: (
                 "nocolumn": True,
                 "code": string sub (*string cve, hash arg) {
-                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this "
-                        "database does not support this operation", arg.seq);
+                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                        "database does not support this operation",
+                        DataProvider::AbstractDataProvider::getErrorName(arg.seq));
                 }
             ),
             COP_LENGTH: (
@@ -2702,8 +2754,10 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             ),
             COP_TRUNC_DATE: (
                 "code": string sub(string arg1, auto arg) {
-                    if (!MssqlTruncDate.hasKey(arg)) {
-                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %n: allowed: %n", arg,
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(arg) || !MssqlTruncDate.hasKey(arg)) {
+                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %n",
+                            DataProvider::AbstractDataProvider::isEncodingInvalid(arg)
+                            ? DataProvider::AbstractDataProvider::getErrorValue(arg) : sprintf("%n", arg),
                             MssqlTruncDate.keys());
                     }
                     string cmd = MssqlTruncDate{arg};
@@ -2754,8 +2808,9 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             COP_SEQ_CURRVAL: (
                 "nocolumn": True,
                 "code": string sub (*string cve, string arg) {
-                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this "
-                        "database does not support this operation", arg);
+                    throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                        "database does not support this operation",
+                        DataProvider::AbstractDataProvider::getErrorName(arg));
                 }
             ),
         );
@@ -2835,7 +2890,8 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -2920,7 +2976,7 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return mssql_get_sql_identifier(name);
@@ -3837,13 +3893,20 @@ tc.constraint_name, c1.ordinal_position", schema, name);
         value is not a number, a boolean, a keyword or a number of minutes
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
-        if (exists opt.method && (opt.method.typeCode() != NT_STRING || !MssqlIndexMethods{opt.method.lwr()})) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: %y is not an index method; expecting one of: %y", iname,
-                opt.method, keys MssqlIndexMethods);
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
+        if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
+                || !MssqlIndexMethods{opt.method.lwr()})) {
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: %s is not an index method; expecting one of: %y", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method), keys MssqlIndexMethods);
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the index option %y is not a name", iname, i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the index option %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             switch (i.value.typeCode()) {
                 case NT_INT:
@@ -3853,12 +3916,16 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                     break;
                 case NT_STRING:
                     # ON, OFF, NONE, ROW, PAGE, ..., a number, or a number of minutes (COMPRESSION_DELAY)
-                    if (regex(i.value, "\\A(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?: (?i:minutes?))?)\\z")) {
+                    # a string that is not valid in its encoding is refused before the match, which would raise
+                    if (!DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                            && regex(i.value, "\\A(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?: (?i:minutes?))?)\\z")) {
                         break;
                     }
                 default:
-                    throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %y of the index option %y is not a "
-                        "number, a boolean, a keyword or a number of minutes", iname, i.value, i.key);
+                    throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the index option %s is not a "
+                        "number, a boolean, a keyword or a number of minutes", name,
+                        DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
@@ -4279,7 +4346,8 @@ tc.constraint_name, c1.ordinal_position", schema, name);
     private hash<PartitionInfo> resolveMssqlPartitionInfoUnlocked(string partition_name) {
         *hash<PartitionInfo> info = getPartitionByNameUnlocked(partition_name);
         if (!info) {
-            throw "PARTITION-ERROR", sprintf("%s: partition %y does not exist", getDesc(), partition_name);
+            throw "PARTITION-ERROR", sprintf("%s: partition %s does not exist", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(partition_name));
         }
         return info;
     }
@@ -4410,9 +4478,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
 
         for (int i = 1; i < plist.size(); ++i) {
             if (plist[i].bound_from != prev_to) {
-                throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %y is not contiguous with the previous "
-                    "partition; expected lower bound %y, got %y", getDesc(), plist[i].name, prev_to,
-                    plist[i].bound_from);
+                throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %s is not contiguous with the previous "
+                    "partition; expected lower bound %s, got %s", getDesc(),
+                    exists plist[i].name ? DataProvider::AbstractDataProvider::getErrorName(plist[i].name) : "null",
+                    DataProvider::AbstractDataProvider::getErrorValue(prev_to),
+                    DataProvider::AbstractDataProvider::getErrorValue(plist[i].bound_from));
             }
             prev_to = plist[i].bound_to;
             boundaries += prev_to;
@@ -4422,10 +4492,10 @@ tc.constraint_name, c1.ordinal_position", schema, name);
 
     private bool mssqlPartitionBoundaryExistsUnlocked(auto value) {
         foreach hash<PartitionInfo> pi in (getPartitionsUnlocked().iterator()) {
-            if (exists pi.bound_from && pi.bound_from == value) {
+            if (exists pi.bound_from && DataProvider::AbstractDataProvider::isAllowedValue(value, pi.bound_from)) {
                 return True;
             }
-            if (exists pi.bound_to && pi.bound_to == value) {
+            if (exists pi.bound_to && DataProvider::AbstractDataProvider::isAllowedValue(value, pi.bound_to)) {
                 return True;
             }
         }
@@ -4442,8 +4512,11 @@ tc.constraint_name, c1.ordinal_position", schema, name);
             return spec.bound_from;
         }
 
-        throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %y must be contiguous with the existing "
-            "partition boundaries; got %y to %y", getDesc(), spec.name, spec.bound_from, spec.bound_to);
+        throw "PARTITION-ERROR", sprintf("%s: SQL Server partition %s must be contiguous with the existing "
+            "partition boundaries; got %s to %s", getDesc(),
+            exists spec.name ? DataProvider::AbstractDataProvider::getErrorName(spec.name) : "null",
+            DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from),
+            DataProvider::AbstractDataProvider::getErrorValue(spec.bound_to));
     }
 
     private string getMssqlPartitionFunctionNameUnlocked() {
@@ -4618,10 +4691,17 @@ tc.constraint_name, c1.ordinal_position", schema, name);
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of "
                     "output column", rh.key.type());
 
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *MssqlColumn c = columns{rh.key};
-            if (!c)
+            if (!c) {
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" option (valid "
                     "columns: %y)", name, rh.key, columns.keys());
+            }
             # a column given more than once is returned once, in the place of its first mention
             if (!inlist(rh.key, l)) {
                 l += rh.key;

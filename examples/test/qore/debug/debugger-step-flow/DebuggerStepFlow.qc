@@ -1,17 +1,12 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
-%requires QUnit
 %requires ../../../TestInterpreter.qm
 %requires ../../../ExecModeHarness.qm
 
-%exec-class DebuggerStepFlowTest
-
+#! The cases of the DebuggerStepFlow-<n>.qtest tests: each runs one part of them, so that each takes a short time,
+#! and together they run every case (see addPartCase())
 #! A debugger that requests a flow at a step event gets the flow of the AST interpreter in a call that starts while it
 #! is attached, in every execution mode, and in a frame that was running when it attached, the flow documented for the
 #! tier of the frame (debugger_running_code)
@@ -57,7 +52,7 @@
     return facts (that its value is not NOTHING, or of a type) there, unless the callee's declared return type
     requires a value, where the return raises the error of a missing return value (#6201).
 */
-class DebuggerStepFlowTest inherits QUnit::Test {
+public class DebuggerStepFlowBase inherits QUnit::Test {
     public {
         #! the requests and the result, the values logged and the step events of the AST interpreter
         /** - \c function: the function of StepFlowTarget.q called
@@ -613,6 +608,8 @@ class DebuggerStepFlowTest inherits QUnit::Test {
     }
 
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
         string qore_bin;
         #! the lines of the tags of StepFlowTarget.q
         hash<string, int> tags;
@@ -620,18 +617,31 @@ class DebuggerStepFlowTest inherits QUnit::Test {
         hash<string, string> no_request;
     }
 
-    constructor() : QUnit::Test("DebuggerStepFlow", "1.0", \ARGV) {
+    #! creates the test and runs its part of the cases
+    /** @param name the name of the test
+        @param part the part of the cases that it runs: each part takes a similar time under ThreadSanitizer, where
+        the whole set took most of the time limit of a test (issue #9227)
+    */
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         tags = getTags();
-        addTestCase("a return at a step event", \testReturn());
-        addTestCase("a break at a step event", \testBreak());
-        addTestCase("a continue at a step event", \testContinue());
-        addTestCase("a request in a handler and the requests of a return", \testHandler());
-        addTestCase("a return in a callee whose return facts its native caller relies on", \testReturnFacts());
-        addTestCase("the events of the handlers run by an exception after a debugger attached", \testNoRequest());
-        addTestCase("the calls of each kind that a frame makes after it attached a debugger", \testCallPaths());
-        addTestCase("a debugger attached by another thread while a loop runs", \testSpin());
+        addPartCase(1, "a return at a step event", \testReturn());
+        addPartCase(2, "a break at a step event", \testBreak());
+        addPartCase(4, "a continue at a step event", \testContinue());
+        addPartCase(3, "a request in a handler and the requests of a return", \testHandler());
+        addPartCase(4, "a return in a callee whose return facts its native caller relies on", \testReturnFacts());
+        addPartCase(2, "the events of the handlers run by an exception after a debugger attached", \testNoRequest());
+        addPartCase(3, "the calls of each kind that a frame makes after it attached a debugger", \testCallPaths());
+        addPartCase(1, "a debugger attached by another thread while a loop runs", \testSpin());
         set_return_value(main());
+    }
+
+    #! adds a test case if it is in the part of the cases that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     #! returns the 1-based line numbers of the lines of StepFlowTarget.q tagged "### <tag>"

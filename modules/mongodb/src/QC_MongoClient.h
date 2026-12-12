@@ -49,13 +49,11 @@ DLLLOCAL QoreClass* initMongoClientClass(QoreNamespace& ns);
 class QoreMongoClient : public AbstractPrivateData {
 public:
     //! Create a MongoDB client from a URI string
+    /** @throw std::bad_alloc if memory cannot be allocated: the guards of init() free what it created, and the call of
+        the constructor raises MEMORY-ALLOCATION-ERROR (qore#7466)
+    */
     DLLLOCAL QoreMongoClient(const char* uri_string, ExceptionSink* xsink) {
-        try {
-            init(uri_string, xsink);
-        } catch (std::bad_alloc&) {
-            // the guards of init() freed what it had created
-            xsink->outOfMemory();
-        }
+        init(uri_string, xsink);
     }
 
     //! Destructor
@@ -122,9 +120,9 @@ public:
         if (!uri) {
             return nullptr;
         }
-        // the URI given to the constructor, which was checked and converted to UTF-8; its credentials are not given
-        // (qoretechnologies/qore#8944)
-        return new QoreStringNode(QoreMongoErrorMask::maskUri(mongoc_uri_get_string(uri)), QCS_UTF8);
+        // the URI as the driver read it, with its credentials replaced: made from the driver's parse, so that a text
+        // that the driver reads as a credential is never given, however it was written (qoretechnologies/qore#8944)
+        return new QoreStringNode(QoreMongoErrorMask::maskParsedUri(uri), QCS_UTF8);
     }
 
     //! Returns the mask of the driver's error texts
@@ -161,7 +159,10 @@ private:
         // passed on is masked with the URI's mask (qoretechnologies/qore#8944).  A mask of the URI as given is
         // registered before the driver parses it, so that the credentials in the warnings it logs while it parses are
         // masked too; the warnings can also give other values of the URI (such as an unsupported option value),
-        // which are not credentials and are not masked in log messages
+        // which are not credentials and are not masked in log messages.  For a URI whose text is ambiguous
+        // (QoreMongoErrorMask::isAmbiguousText(): a part of its password can be read as any part of it), no text of
+        // the driver is given: not in the error of its parsing nor in any other error of the client, and no log
+        // message of the driver while the client exists, from before the driver parses it
         mask = std::make_shared<const QoreMongoErrorMask>(uri_string, nullptr);
         qore_mongo_register_error_mask(mask);
         bson_error_t error;

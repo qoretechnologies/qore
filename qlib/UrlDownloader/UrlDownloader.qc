@@ -442,8 +442,9 @@ public class UrlDownloader {
         if (opts.user) {
             hdrs.Authorization = "Basic " + make_base64_string(opts.user);
         } else if (exists info.username) {
-            hdrs.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", decode_url(info.username),
-                decode_url(info.password ?? "")));
+            # the user information of a URL is percent-decoded with the rules of HTTPClient (qore#9200)
+            hdrs.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", decode_url_userinfo(info.username),
+                decode_url_userinfo(info.password, True) ?? ""));
         }
         if (opts.headers) {
             hdrs += opts.headers;

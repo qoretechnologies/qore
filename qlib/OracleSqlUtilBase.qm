@@ -28,6 +28,9 @@
 # requires the SqlUtil module
 %requires(reexport) SqlUtil >= 1.9
 
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
+
 # requires the Util module
 %requires Util >= 1.0
 
@@ -409,6 +412,10 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - @ref OracleSqlUtilBase::OracleDatabase "OracleDatabase" reimplements the private method \c getTableImpl() of
+      @ref SqlUtil::AbstractDatabase "AbstractDatabase" instead of
+      @ref SqlUtil::AbstractDatabase::getTable() "getTable()", which is final, so that a table that it gives belongs to
+      the database object's owner (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
       as Oracle does not have a shared row lock clause (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
@@ -546,6 +553,21 @@ hash schema = (
       (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
     - the views of a schema description are aligned, with their comments (see @ref schema_views)
       (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
+    - the index option errors
+      (@ref OracleSqlUtilBase::OracleTable::checkIndexOptions() "OracleTable::checkIndexOptions()")
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns error of an upsert describes a column name that is not valid in its encoding instead of
+      giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
+      \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors for a sequence, package, materialized view, temporary table, index or partition name, a partition
+      bound or a date truncation format describe a string that is not valid in its encoding instead of giving its
+      invalid bytes; such a date truncation format or constraint index raises the error of an unknown one (a UTF-16
+      string raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section oracle16 OracleSqlUtilBase v1.6
     - fixed a bug in the IN operator
@@ -1789,8 +1811,8 @@ public class OracleSequence inherits SqlUtil::AbstractSequence {
     #! checks a cache value: Oracle caches at least 2 values or none
     private static checkCache(string name, int cache) {
         if (cache < 0 || cache == 1) {
-            throw "SEQUENCE-ERROR", sprintf("sequence %y: Oracle caches at least 2 sequence values, or none with a "
-                "cache of 0; got a cache of %d", name, cache);
+            throw "SEQUENCE-ERROR", sprintf("sequence %s: Oracle caches at least 2 sequence values, or none with a "
+                "cache of 0; got a cache of %d", DataProvider::AbstractDataProvider::getErrorName(name), cache);
         }
     }
 
@@ -2355,15 +2377,12 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return OracleDatabaseOptions;
     }
 
-    #! Returns the named table, honoring the database's base_tables_only option
-    /** @copydetails SqlUtil::AbstractDatabase::getTable()
+    #! Returns an object of the named table for getTable(), honoring the database's base_tables_only option
+    /** @since OracleSqlUtilBase 1.7
     */
-    *AbstractTable getTable(string name) {
-        if (!opts.base_tables_only) {
-            return AbstractDatabase::getTable(name);
-        }
-        AbstractTable t = AbstractTable::getTable(ds, name, {"base_tables_only": True});
-        return t.checkExistence() ? t : NOTHING;
+    private AbstractTable getTableImpl(string name) {
+        return AbstractTable::getTable(ds, name, {"datasource_of": self}
+            + (opts.base_tables_only ? {"base_tables_only": True} : NOTHING));
     }
 
     #! returns a name as an SQL identifier for Oracle
@@ -2528,7 +2547,8 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     private OraclePackage makePackageFromDescription(string name, hash ph, *hash opts) {
         validateOptionsIntern("PACKAGE-DESCRIPTION-ERROR", OraclePackageDescriptionOptions, \ph);
         if (!ph.src)
-            throw "PACKAGE-DESCRIPTION-ERROR", sprintf("package %y: description hash has no 'src' key (keys: %y)", name, ph.keys());
+            throw "PACKAGE-DESCRIPTION-ERROR", sprintf("package %s: description hash has no 'src' key (keys: %y)",
+                DataProvider::AbstractDataProvider::getErrorName(name), ph.keys());
 
         checkSource("package", name, \ph.src);
         if (ph.body)
@@ -2549,7 +2569,8 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     private OracleMaterializedView makeMaterializedViewFromDescription(string name, hash mvh, *hash opts) {
         validateOptionsIntern("MATERIALIZEDVIEW-DESCRIPTION-ERROR", OracleMaterializedViewDescriptionOptions, \mvh);
         if (!mvh.src)
-            throw "MATERIALIZEDVIEW-DESCRIPTION-ERROR", sprintf("materialized view %y: description hash has no 'src' key (keys: %y)", name, mvh.keys());
+            throw "MATERIALIZEDVIEW-DESCRIPTION-ERROR", sprintf("materialized view %s: description hash has no "
+                "'src' key (keys: %y)", DataProvider::AbstractDataProvider::getErrorName(name), mvh.keys());
 
         return new OracleMaterializedView(name, mvh.src, mvh.logging, mvh.use_index, mvh.tablespace);
     }
@@ -2895,9 +2916,11 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         # runtime temporary tables require Oracle 18c+ private temporary tables
         int major = oracle_get_server_major_version(ds);
         if (major < 18) {
-            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y at runtime: the Oracle server "
+            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %s at runtime: the Oracle server "
                 "(major version %d) does not support private temporary tables (Oracle 18c or later is required); "
-                "use a pre-created global temporary table with the \"precreated\" option instead", name, major);
+                "use a pre-created global temporary table with the \"precreated\" option instead",
+                DataProvider::AbstractDataProvider::getErrorName(name),
+                major);
         }
         return name =~ /^ora\$ptt_/i ? name : "ora$ptt_" + name;
     }
@@ -3564,10 +3587,13 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                     "return_type": AbstractDataProviderTypeMap."date",
                 },
                 "code": string sub(reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    *string str = OracleTruncDate{args[1]};
-                    if (!str && !OracleTruncDate.hasKey(args[1])) {
-                        throw "TRUNC-DATE-ERROR", sprintf("unknown date truncation format argument %y; "
-                            "supported date format arguments: %y", args[1], keys OracleTruncDate);
+                    bool invalid = DataProvider::AbstractDataProvider::isEncodingInvalid(args[1]);
+                    *string str = invalid ? NOTHING : OracleTruncDate{args[1]};
+                    if (!str && (invalid || !OracleTruncDate.hasKey(args[1]))) {
+                        throw "TRUNC-DATE-ERROR", sprintf("unknown date truncation format argument %s; "
+                            "supported date format arguments: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(args[1]),
+                            keys OracleTruncDate);
                     }
                     string exp0 = info.table.getExpressionArg(\info, role, args[0],
                         AbstractDataProviderTypeMap."date");
@@ -4109,9 +4135,9 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             ),
             COP_TRUNC_DATE: (
                 "code": string sub(string arg1, auto arg) {
-                    if (!OracleTruncDate.hasKey(arg)) {
-                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %y: allowed: %y", arg,
-                            OracleTruncDate.keys());
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(arg) || !OracleTruncDate.hasKey(arg)) {
+                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(arg), OracleTruncDate.keys());
                     }
                     # seconds are not part of TRUNC() in oracle
                     if (exists OracleTruncDate{arg}) {
@@ -4478,7 +4504,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         @since OracleSqlUtilBase 1.7 a schema or table name that is not an ordinary name is quoted in upper case
     */
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return oracle_get_sql_identifier(name);
@@ -5516,7 +5542,8 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
     */
     private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
         if (lockedPage(info.query_hash)) {
-            sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias, getColumnSqlName(describe().keys()[0]));
+            sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias,
+                getColumnSqlName(describeForLibrary().keys()[0]));
             return;
         }
         doForUpdate(\sql);
@@ -6114,10 +6141,10 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private OracleIndex getConstraintIndex(string cname, hash<auto> ch, string iname, *string requested_scope) {
-        Indexes all_indexes = getIndexes();
-        if (!all_indexes.hasKey(iname)) {
-            throw "CONSTRAINT-OPTION-ERROR", sprintf("Oracle constraint %y references unknown index %y", cname,
-                iname);
+        Indexes all_indexes = getIndexesForLibrary();
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !all_indexes.hasKey(iname)) {
+            throw "CONSTRAINT-OPTION-ERROR", sprintf("Oracle constraint %y references unknown index %s", cname,
+                DataProvider::AbstractDataProvider::getErrorName(iname));
         }
 
         OracleIndex ix = cast<OracleIndex>(all_indexes{iname});
@@ -6155,22 +6182,30 @@ group by p.index_name", schema.upr(), name.upr());
         a domain index parameter name is not a name, or its value is not a scalar value
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
         if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: the index method %y is not bitmap, btree, normal, reverse "
-                "or the name of a domain indextype", iname, opt.method);
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
+                "or the name of a domain indextype", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the domain index parameter %y is not a name", iname,
-                    i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the domain index parameter %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             # a value is one word: one with a space would add other parameters to the parameters string
             if (!exists i.value || i.value.typeCode() == NT_HASH || i.value.typeCode() == NT_LIST
-                    || i.value.typeCode() == NT_OBJECT || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %y of the domain index parameter %y is not "
-                    "one word", iname, i.value, i.key);
+                    || i.value.typeCode() == NT_OBJECT || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                    || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the domain index parameter %s is not "
+                    "one word", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
@@ -6961,7 +6996,8 @@ group by p.index_name", schema.upr(), name.upr());
     private hash<PartitionInfo> resolveOraclePartitionInfoUnlocked(string partition_name) {
         *hash<PartitionInfo> info = getPartitionByNameUnlocked(partition_name);
         if (!info) {
-            throw "PARTITION-ERROR", sprintf("%s: partition %y does not exist", getDesc(), partition_name);
+            throw "PARTITION-ERROR", sprintf("%s: partition %s does not exist", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(partition_name));
         }
         return info;
     }
@@ -6986,13 +7022,14 @@ group by p.index_name", schema.upr(), name.upr());
             # Oracle's first RANGE partition starts at MINVALUE.  A finite typed lower bound would describe a
             # logical range that Oracle does not physically create.
             if (exists spec.bound_from) {
-                throw err, sprintf("%s: first Oracle range partition %y cannot declare finite lower bound %y; "
-                    "use a native %y expression so its physical lower bound is MINVALUE", getDesc(), spec.name,
-                    spec.bound_from, "bound_sql");
+                throw err, sprintf("%s: first Oracle range partition %s cannot declare finite lower bound %s; "
+                    "use a native %y expression so its physical lower bound is MINVALUE", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(spec.name),
+                    DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from), "bound_sql");
             }
             if (exists spec.bound_from_sql && !(spec.bound_from_sql =~ /^\s*minvalue(?:\s*,\s*minvalue)*\s*$/i)) {
-                throw err, sprintf("%s: first Oracle range partition %y must start at MINVALUE, got %y", getDesc(),
-                    spec.name, spec.bound_from_sql);
+                throw err, sprintf("%s: first Oracle range partition %s must start at MINVALUE, got %y", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(spec.name), spec.bound_from_sql);
             }
             return;
         }
@@ -7009,12 +7046,13 @@ group by p.index_name", schema.upr(), name.upr());
                 }
             }
             if (!exists preceding) {
-                throw err, sprintf("%s: cannot compare lower bound for Oracle partition %y with existing partition "
-                    "metadata", getDesc(), spec.name);
+                throw err, sprintf("%s: cannot compare lower bound for Oracle partition %s with existing partition "
+                    "metadata", getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name));
             }
             if (spec.bound_from != preceding) {
-                throw err, sprintf("%s: Oracle partition %y must start at the preceding upper bound %y; got %y",
-                    getDesc(), spec.name, preceding, spec.bound_from);
+                throw err, sprintf("%s: Oracle partition %s must start at the preceding upper bound %y; got %s",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name), preceding,
+                    DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from));
             }
             return;
         }
@@ -7023,20 +7061,22 @@ group by p.index_name", schema.upr(), name.upr());
             *string preceding_sql = getLastOraclePartitionUpperSqlUnlocked(ph);
             string requested_sql = spec.bound_from_sql;
             if (!preceding_sql) {
-                throw err, sprintf("%s: cannot resolve the preceding Oracle partition upper SQL bound for %y",
-                    getDesc(), spec.name);
+                throw err, sprintf("%s: cannot resolve the preceding Oracle partition upper SQL bound for %s",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name));
             }
             trim preceding_sql;
             trim requested_sql;
             if (requested_sql != preceding_sql) {
-                throw err, sprintf("%s: Oracle partition %y must start at preceding upper SQL bound %y; got %y",
-                    getDesc(), spec.name, preceding_sql, requested_sql);
+                throw err, sprintf("%s: Oracle partition %s must start at preceding upper SQL bound %y; got %y",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name), preceding_sql,
+                    requested_sql);
             }
             return;
         }
 
-        throw err, sprintf("%s: cannot add Oracle partition %y with %y after existing partitions because the "
-            "logical lower bound cannot be verified", getDesc(), spec.name, "bound_sql");
+        throw err, sprintf("%s: cannot add Oracle partition %s with %y after existing partitions because the "
+            "logical lower bound cannot be verified", getDesc(),
+            DataProvider::AbstractDataProvider::getErrorName(spec.name), "bound_sql");
     }
 
     private *auto getOraclePartitionTypedUpperBoundUnlocked(hash<PartitionInfo> pi) {
@@ -7122,8 +7162,10 @@ group by p.index_name", schema.upr(), name.upr());
         }
         foreach hash<PartitionInfo> pi in (getPartitionsUnlocked().iterator()) {
             if (pi.is_default) {
-                throw "PARTITION-ERROR", sprintf("%s: cannot add partition %y after catch-all partition %y; "
-                    "split the catch-all partition explicitly", getDesc(), spec.name, pi.name);
+                throw "PARTITION-ERROR", sprintf("%s: cannot add partition %s after catch-all partition %s; "
+                    "split the catch-all partition explicitly", getDesc(),
+                    exists spec.name ? DataProvider::AbstractDataProvider::getErrorName(spec.name) : "null",
+                    DataProvider::AbstractDataProvider::getErrorName(pi.name));
             }
         }
     }
@@ -7330,7 +7372,8 @@ group by p.index_name", schema.upr(), name.upr());
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -7514,6 +7557,12 @@ group by p.index_name", schema.upr(), name.upr());
             if (!rh.key.val() || rh.key.typeCode() != NT_STRING)
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of output column", rh.key.type());
 
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *OracleColumn c = columns{rh.key};
             if (!c)
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" clause (valid columns: %y)", name, rh.key, columns.keys());

@@ -57,12 +57,26 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         const STATE_ERROR = "error";
     }
 
-    private {
+    private:internal {
         #! The WebSocketConnection for frame dispatch (untyped to avoid circular dependency)
+        /** only this class sets it, so that no subclass can pair a connection of its own with a frame that can pass
+            (qore#9079)
+        */
         auto wsc;
 
         #! The WebSocketHandler for logging (untyped to avoid circular dependency)
         auto handler;
+
+        #! The connection and the handler that the frames are dispatched to and whether a server module set them
+        /** Set by @ref setConnection() as one value (keys \c wsc, \c handler and \c server), so that a frame reads the
+            connection, the handler and the flag that belong together; the handler can verify the frames of its
+            messages only if \c server is set (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker", qore#9079);
+            only this class sets it
+        */
+        *hash<auto> frame_target;
+    }
+
+    private {
 
         #! Counter to signal when the connection closes
         *Counter done;
@@ -142,6 +156,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             (see @ref abortDrain()) or because its completion context is gone (see @ref onPollComplete(), qore#8484)
         */
         bool connection_failed;
+
     }
 
     #! Creates the poll operation
@@ -165,13 +180,31 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
 
         @param wsc the WebSocket connection object
         @param handler the WebSocket handler for logging and extension access
+        @param server_verified whether the
+        @ref HttpServer::HttpWebSocketPollOperationHandle "HttpWebSocketPollOperationHandle" that forwards the call
+        verified that its own immediate caller is the library code of one of the HTTP server modules; counted only if
+        the immediate caller of this method is the library code of the \c HttpServerUtil module, which defines the
+        handle
+
+        @note the code of a message runs in a server frame of the handler (see
+        @ref HttpServer::ServerFrameMarker "ServerFrameMarker") whose marker can pass only if the handle calls this
+        method with \a server_verified set, which it does only for a handle that a server module created, called from
+        the library code of one of the HTTP server modules
+        (@ref HttpServer::ServerFrameMarker::ServerModules "ServerFrameMarker::ServerModules") for the connection
+        whose start the server granted; for a connection that other code sets, directly, through a handle that it
+        creates or through the server's handle, the handler's save gets a marker that never passes
     */
-    public setConnection(auto wsc, auto handler) {
+    public setConnection(auto wsc, auto handler, bool server_verified = False) {
+        # only a connection that a server module sets through the HttpServerUtil handle, which checks its own caller
+        # and the server's grant, can have frames that the handler verifies (qore#9079)
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        bool server_caller = server_verified && caller && caller.library && caller.module == "HttpServerUtil";
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
         AutoLock al(dispatch_mutex);
         self.wsc = wsc;
         self.handler = handler;
+        frame_target = {"wsc": wsc, "handler": handler, "server": server_caller};
 
         # Process any frames that arrived before the connection was set.
         # The I/O thread may dispatch onPollComplete before setConnection
@@ -888,6 +921,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # Clear references to prevent further dispatch
             wsc = NOTHING;
             handler = NOTHING;
+            frame_target = NOTHING;
             # Signal the handler thread to wake up and run cleanup, or schedule the done callback — exactly once
             # across onComplete()/forceClose()/setDone()/setDoneCallback()
             if ((exists done || exists done_callback) && !done_signaled) {
@@ -930,7 +964,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
     }
 
     #! Processes a single frame from the C++ recv_queue
-    private processServerFrame(hash<auto> frame) {
+    private:internal processServerFrame(hash<auto> frame) {
         string frame_type = frame.type;
 
         # Close — queue the close echo from the Qore side (after all data
@@ -1048,19 +1082,35 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # wrap, gotMessage() runs with no service context and code paths
             # that need it (e.g. UserApi::getConfigItemValue() returning NOTHING)
             # fail silently.
+            # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+            # the frame uses one connection and one handler, read with its flag, for the save, the message and the
+            # restore, also when setConnection() runs meanwhile
+            *hash<auto> target = frame_target;
+            auto frame_wsc = target.wsc;
+            auto frame_handler = target.handler;
             *hash<auto> tld_save;
-            if (exists handler) {
-                tld_save = call_object_method(handler, "saveThreadLocalData");
+            *ServerFrameMarker tld_marker;
+            # a handler of another class (one that only implements the methods) is called as before, without a marker
+            bool tld_other;
+            if (frame_handler instanceof AbstractHttpRequestHandler) {
+                tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
+            } else if (exists frame_handler) {
+                tld_save = call_object_method(frame_handler, "saveThreadLocalData");
+                tld_other = True;
             }
-            on_exit if (exists handler) {
-                call_object_method(handler, "restoreThreadLocalData", tld_save);
+            on_exit if (tld_marker) {
+                cast<AbstractHttpRequestHandler>(frame_handler).restoreThreadLocalData(tld_marker, tld_save);
+            } else if (tld_other) {
+                call_object_method(frame_handler, "restoreThreadLocalData", tld_save);
             }
             # the per-message hook runs first; an exception from it propagates to the frame loop, which logs it and
             # drops the message without closing the connection, as for gotMessage()
-            if (exists handler) {
-                call_object_method(handler, "messageReceived", wsc, msg);
+            if (exists frame_handler) {
+                call_object_method(frame_handler, "messageReceived", frame_wsc, msg);
             }
-            wsc.gotMessage(msg);
+            if (exists frame_wsc) {
+                frame_wsc.gotMessage(msg);
+            }
         }
     }
 }

@@ -834,17 +834,39 @@ static int check_background_creator(const ResolvedCallReferenceNodeIntern* r, Ex
     return po && (*po & QoreParseOptions(QDOM_THREAD_CONTROL)) ? qore_check_background_direct_call(xsink) : 0;
 }
 
+//! returns the context that a reference created now by the code of \a pgm, the thread's current Program, records as
+//! its creator's (see ResolvedCallReferenceNodeIntern::captureCreatorParseOptions())
+/** One decision on the code creating the reference (runtime_caller_code_program()), which the creator keeps
+    (QoreCallRefCreatorOptions::code): a call of a builtin call reference that runs in \a pgm is relieved with the
+    domains that it read (qore_get_variant_denied_domains_intern(), qore#8553, qore#9013), and the creator's options
+    are relieved with them for module code that runs with its module's override.  A reference that module code creates
+    while it runs with the restrictions of a sandboxed caller runs with the permissions of that code, which uses the
+    domains that its module declares; a reference that the caller's code creates to the module's code is not relieved
+    (see qore_relieve_running_module_code_declared_domains()); the Program running the code is tested, not the Program
+    of the reference, which is the object's for a method reference.  The options before the relief are kept for the
+    restriction classes of uncontrolled APIs, which a class that the module declares does not lift (qore#7832)
+*/
+static QoreCallRefCreatorOptions qore_current_creator(ThreadData* td, const QoreProgram* pgm) {
+    QoreCallRefCreatorOptions rv;
+    rv.class_po = runtime_get_effective_parse_options_for(td, pgm);
+    rv.code = runtime_caller_code_program(td, pgm);
+    rv.po = pgm && runtime_get_module_call_program(td) == pgm
+        ? qore_relieve_module_declared_domains(rv.class_po, &rv.code)
+        : rv.class_po;
+    return rv;
+}
+
 //! returns the effective parse options that a reference created now by the code of \a pgm, the thread's current
-//! Program, records as its creator's (see ResolvedCallReferenceNodeIntern::captureCreatorParseOptions())
+//! Program, records as its creator's (QoreCallRefCreatorOptions::po and class_po, as qore_current_creator() gives
+//! them), without the decision on the code (QoreCallRefCreatorOptions::code is not set)
+/** For the fast-path predicate (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()), which compares the options
+    with QoreCallRefCreatorOptions::operator==() and the decision on the code itself, only when the creator's decision
+    read domains; the code is decided here only if it can relieve the options
+    (qore_relieve_running_module_code_declared_domains())
+*/
 static QoreCallRefCreatorOptions qore_current_creator_parse_options(ThreadData* td, const QoreProgram* pgm) {
     QoreCallRefCreatorOptions rv;
     rv.class_po = runtime_get_effective_parse_options_for(td, pgm);
-    // a reference that module code creates while it runs with the restrictions of a sandboxed caller runs with the
-    // permissions of that code, which uses the domains that its module declares; a reference that the caller's code
-    // creates to the module's code is not relieved (see qore_relieve_running_module_code_declared_domains()); the
-    // Program running the code is tested, not the Program of the reference, which is the object's for a method
-    // reference.  The options before the relief are kept for the restriction classes of uncontrolled APIs, which a
-    // class that the module declares does not lift (qore#7832)
     rv.po = qore_relieve_running_module_code_declared_domains(rv.class_po, td, pgm);
     return rv;
 }
@@ -852,7 +874,7 @@ static QoreCallRefCreatorOptions qore_current_creator_parse_options(ThreadData* 
 void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
     ThreadData* td = qore_get_thread_data();
     const QoreProgram* pgm = runtime_get_program(td);
-    creator = qore_current_creator_parse_options(td, pgm);
+    creator = qore_current_creator(td, pgm);
     has_creator_po = true;
     creator_non_module = pgm && !qore_program_is_module_inline(pgm);
     creator_library = qore_creating_code_is_library_code(td, pgm);
@@ -890,11 +912,24 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, co
     if (!has_creator_po) {
         return true;
     }
-    // and library code that calls a reference that other code created marks the frame of the call
-    // (QoreCallReferenceCallHelper, qore#9172)
-    return creator_non_module == (pgm && !qore_program_is_module_inline(pgm))
-        && (creator_library || creator_non_module || !qore_program_is_library_module(pgm))
-        && creator == qore_current_creator_parse_options(td, pgm);
+    // the same kind of Program, the same options, and not library code that calls a reference that other code
+    // created, whose call marks its frame (QoreCallReferenceCallHelper, qore#9172)
+    if (creator_non_module != (pgm && !qore_program_is_module_inline(pgm))
+        || (!creator_library && !creator_non_module && qore_program_is_library_module(pgm))
+        || !(creator == qore_current_creator_parse_options(td, pgm))) {
+        return false;
+    }
+    // the decision on the creating code is part of the creator context only if it read domains: the call of a
+    // builtin call reference that runs in the Program of the creating code is relieved with them
+    // (qore_get_variant_denied_domains_intern(), qore#9013), and they are only read with a Program.  A decision
+    // without domains (nearly all references) relieves nothing, so the generic path relieves a call only as the
+    // decision on its calling code does, as the fast path does; otherwise the decision on the code running now must
+    // be the creator's: the same code, which read the same domains
+    if (!creator.code.dom) [[likely]] {
+        return true;
+    }
+    const QoreCallerCode code = runtime_caller_code_program(td, pgm);
+    return creator.code.pgm == code.pgm && creator.code.dom == code.dom;
 }
 
 int ResolvedCallReferenceNodeIntern::checkBackgroundCreator(ExceptionSink* xsink) const {
@@ -1359,6 +1394,8 @@ int ParseSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext
         parse_error(*loc, "reference to object member '%s' when not in an object context", method.c_str());
         return -1;
     }
+    // a reference to a method of the object needs an object (qore#8987)
+    QoreParseObjectUseRecorder::parseUse();
 
     assert(!method.empty());
     qore_class_private* class_ctx = qore_class_private::get(
@@ -2650,6 +2687,8 @@ int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& par
                 }
                 // a reference allows the call that naming the method would
                 int err = check_call_reference_domain(loc, parse_context, m);
+                // a reference to a method of the object needs an object (qore#8987)
+                QoreParseObjectUseRecorder::parseUse();
                 val = new ParseSelfMethodReferenceNode(loc, m);
                 delete this;
                 return err;
@@ -3277,6 +3316,11 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
                 ? import_priv->parseFindAnyMethodStaticFirst(scope->getIdentifier(), class_ctx)
                 : import_priv->parseFindStaticMethod(scope->getIdentifier(), class_ctx);
         }
+        // a reference to a normal method of a class of the object that is declared in another source is bound to
+        // the object as when the class is not deferred; a method that is not found yet counts as one (qore#8987)
+        if (parse_context.oflag && (!import_method || !import_method->isStatic())) {
+            QoreParseObjectUseRecorder::parseUse();
+        }
         std::string method_path = deferred_source_receiver_path;
         method_path += "::";
         method_path += scope->getIdentifier();
@@ -3479,6 +3523,8 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         }
         val = new LocalStaticMethodCallReferenceNode(loc, qm, ref_cls);
     } else {
+        // a reference to a normal method is bound to the object (qore#8987)
+        QoreParseObjectUseRecorder::parseUse();
         LocalMethodCallReferenceNode* mref = new LocalMethodCallReferenceNode(loc, qm);
         val = mref;
         // a normal method of a parent class found for a class whose abstract methods, once resolved, can give it a

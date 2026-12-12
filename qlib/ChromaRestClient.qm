@@ -74,9 +74,12 @@ module ChromaRestClient {
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section ChromaRestClientRelnotes Release Notes
 
@@ -235,6 +238,11 @@ public namespace QoreRagUtils {
     - \c options.database (optional): Chroma database (default \c default_database)
     - \c options.api_key (optional): Bearer token for hosted/proxied Chroma
     - \c options.dimension (optional): expected vector dimension
+    - \c options.restclient_options (optional): options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
 */
 public class ChromaVectorStore inherits AbstractVectorStore {
     public {
@@ -509,6 +517,9 @@ public class ChromaVectorStore inherits AbstractVectorStore {
                 if (config.options.api_key.val()) {
                     opts.apikey = config.options.api_key;
                 }
+                # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+                # verified unless they opt out (qore#9124)
+                opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
                 rest_client = new ChromaRestClient::ChromaRestClientIo(opts);
             }
         }

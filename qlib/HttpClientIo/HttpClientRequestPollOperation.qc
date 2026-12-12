@@ -737,7 +737,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     checkDeadline();
                     self_signaled = False;
                     string origin = rf.getOrigin();
-                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked);
+                    # the server of a target of another origin is verified whatever the opt-out of the manager
+                    # (qore#9124)
+                    bool verify_tls = mgr.verifiesRedirectTarget(rf);
+                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked,
+                        verify_tls);
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
                         # the connection closed synchronously; the next step counts the failure
@@ -757,7 +761,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     try {
                         # the operation's deadline bounds the acquisition too (#6429); checkDeadline() above raised
                         # the timeout if it has passed
-                        stream = mgr.acquireStream(origin, NOTHING, getDeadlineWaitMs());
+                        stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
                         # the stream's wait for its connection ends at the operation's deadline as well
                         stream.setRequestDeadline(getDeadlineUs());
                         # the cookie jar supplies the cookies for each target

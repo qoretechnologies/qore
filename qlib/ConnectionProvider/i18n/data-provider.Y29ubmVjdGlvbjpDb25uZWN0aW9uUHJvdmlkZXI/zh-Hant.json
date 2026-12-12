@@ -295,6 +295,30 @@
           "source": "Additional credential-bearing header names",
           "message": "其他攜帶憑證的標頭名稱"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
+          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "包含一個或多個 PEM 格式 CA 憑證的檔案路徑；若有設定，伺服器的憑證會以這些 CA 憑證驗證，而不是以系統的預設 CA 憑證驗證"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
+          "source": "CA certificate file",
+          "message": "CA 憑證檔案"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.short_desc": {
+          "source": "A file with the CA certificates that the server is verified against",
+          "message": "包含用來驗證伺服器之 CA 憑證的檔案"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.desc": {
+          "source": "The path of a directory with CA certificates in PEM format named by the hash of their subject names; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "包含以主體名稱雜湊命名之 PEM 格式 CA 憑證的目錄路徑；若有設定，伺服器的憑證會以這些 CA 憑證驗證，而不是以系統的預設 CA 憑證驗證"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.display_name": {
+          "source": "CA certificate directory",
+          "message": "CA 憑證目錄"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.short_desc": {
+          "source": "A directory with the CA certificates that the server is verified against",
+          "message": "包含用來驗證伺服器之 CA 憑證的目錄"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "X.509 憑證資料，格式為 PEM（字串）或 DER（二進位）；若設定此選項，則 `ssl_cert_path` 將被忽略"
@@ -366,6 +390,18 @@
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
           "source": "The certificate pinned for the server",
           "message": "為伺服器固定的憑證"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.desc": {
+          "source": "An `SSLTrustStore` object: the server's certificate is verified against its CA certificates instead of the CA certificate files and the default CA certificates of the system; it implies `ssl_verify_cert` unless that option is `False`",
+          "message": "`SSLTrustStore` 物件：伺服器的憑證會以其 CA 憑證驗證，而不是以 CA 憑證檔案和系統的預設 CA 憑證驗證；除非 `ssl_verify_cert` 選項為 `False`，否則即表示 `ssl_verify_cert`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.display_name": {
+          "source": "Trust store",
+          "message": "信任存放區"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.short_desc": {
+          "source": "An in-memory trust store that the server is verified against",
+          "message": "用來驗證伺服器的記憶體內信任存放區"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",

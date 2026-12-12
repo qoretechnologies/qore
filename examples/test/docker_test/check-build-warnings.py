@@ -348,8 +348,10 @@ def macos_trace_log(body, job_status):
         elif building and line == "=== Running Tests ===":
             break
         elif building and job_status == "failed" and re.fullmatch(
-                r"the build failed \(exit code [1-9]\d*\): .+", line):
-            # ci-build-log.sh emits this after tee has drained the compiler output.
+                r"the build (?:failed \(exit code [1-9]\d*\)|did not end normally \(it wrote no exit status\)"
+                r"|log is incomplete \(tee exit [1-9]\d*\)): .+", line):
+            # ci-build-log.sh emits one of these after tee has drained the compiler output (a failed build, a build
+            # that wrote no exit status, a build whose log file tee could not write: the trace has its output).
             break
         elif (building and before_compile
               and (WARNING_RE.match(line) or re.match(r"^\[\s*\d+(?:%|/\d+)\] Building ", line))):

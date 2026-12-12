@@ -75,7 +75,8 @@ public class PineconeAdminDataProvider inherits RestSchemaActionSetDataProvider 
     private static AbstractRestClient getRest(hash<auto> options) {
         foreach string name in (keys options) {
             if (!ConstructorOptions.hasKey(name)) {
-                throw "CONSTRUCTOR-ERROR", sprintf("unknown Pinecone Admin option %y", name);
+                throw "CONSTRUCTOR-ERROR", sprintf("unknown Pinecone Admin option %s",
+                    DataProvider::AbstractDataProvider::getErrorName(name));
             }
         }
         foreach string name in (("oauth2_client_id", "oauth2_client_secret")) {

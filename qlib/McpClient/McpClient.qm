@@ -31,7 +31,7 @@
 %requires DataProvider
 %requires HttpClientIo
 %requires HttpClientStreamingIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 

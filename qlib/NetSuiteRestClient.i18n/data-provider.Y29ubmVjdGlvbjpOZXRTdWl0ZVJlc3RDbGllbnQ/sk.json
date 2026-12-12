@@ -35,6 +35,18 @@
           "source": "The logout / deauthorize URL for OAuth2 tokens",
           "message": "Odhlásenie / zrušenie oprávnenia URL pre OAuth2 tokeny"
         },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.desc": {
+          "source": "The NetSuite account ID that a login response gave (set automatically after a login); the URL of the account is another origin than the URL of the connection: the TLS options of the connection that apply only to its origin (a verification opt-out, a pinned certificate) are not used for it; ignored with `account_id`",
+          "message": "ID účtu NetSuite, ktoré vrátila odpoveď na prihlásenie (nastavuje sa automaticky po prihlásení); URL účtu je iný pôvod než URL pripojenia: možnosti TLS pripojenia, ktoré platia len pre jeho pôvod (vypnutie overovania, pripnutý certifikát), sa preň nepoužívajú; ignoruje sa s `account_id`"
+        },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.display_name": {
+          "source": "NetSuite login account ID",
+          "message": "ID prihlasovacieho účtu NetSuite"
+        },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.short_desc": {
+          "source": "The NetSuite account ID that a login response gave",
+          "message": "ID účtu NetSuite, ktoré vrátila odpoveď na prihlásenie"
+        },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Oracle NetSuite REST API",
           "message": "Spojenie s REST API Oracle NetSuite"

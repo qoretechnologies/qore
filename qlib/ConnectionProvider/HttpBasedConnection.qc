@@ -272,8 +272,9 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         rv += headers;
         if (!(map 1, keys rv, $1.lwr() == "authorization")) {
             hash<UrlInfo> u = parse_url(url);
-            *string username = u.username;
-            *string password = u.password;
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            *string username = decode_url_userinfo(u.username);
+            *string password = decode_url_userinfo(u.password, True);
             if (!username.val() && !password.val()) {
                 username = http_opts.username;
                 password = http_opts.password;
@@ -783,14 +784,8 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
             *hash<auto> headers, *Logger::LoggerInterface logger) {
         # the module's code starts the request only for code that may use the network (qore#6954)
         checkCallerClientDomains(DOM_NETWORK);
-        try {
-            return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
-                getPingHeaders() + headers, logger);
-        } catch (hash<ExceptionInfo> ex) {
-            # as getImpl(): a file that the operation reads is refused by the calling code's policy (qore#9177)
-            checkCallerFileRefusal(ex);
-            rethrow;
-        }
+        return new HttpRequestPollOperation(real_url, method, path, body, getPingHttpOpts(),
+            getPingHeaders() + headers, logger);
     }
 
     #! Returns True if the client that get() creates is bound to the connection's creator (qore#7262)

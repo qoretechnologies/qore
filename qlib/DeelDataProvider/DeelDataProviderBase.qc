@@ -50,7 +50,11 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 "short_desc": "Options for creating a DeelRestClientIo",
                 "type": AbstractDataProviderType::get(AutoHashType),
                 "desc": "Options for creating a `DeelRestClientIo` object if one is not provided "
-                    "directly",
+                    "directly: `apikey`, `url`, `proxy`, `timeout`, `connect_timeout`, `http_version`, "
+                    "`max_redirects`, `headers` and the TLS client options of `HttpClientIo::HttpClientTlsOptions` "
+                    "(the CA certificates, a trust store, a pinned certificate and a client certificate); an option "
+                    "that turns the verification of the server's TLS certificate off (`ssl_verify_cert` false, "
+                    "`accept_all_certs` true, an `ssl_verify_mode` without `SSL_VERIFY_PEER`) is refused",
             },
         };
     }
@@ -84,13 +88,14 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
         if (copts.deelrestclient) {
             rest = copts.deelrestclient;
         } else {
-            # Only pass known-safe options to the REST client to prevent callers from
-            # disabling TLS verification or injecting unexpected configuration
+            # Only pass known-safe options to the REST client to prevent callers from injecting unexpected
+            # configuration; the TLS client options are passed on, but an option that turns the verification of the
+            # server off is refused (qore#9124)
             hash<auto> all_client_opts = copts.deelrestclient_options ?? {};
             hash<auto> client_opts = all_client_opts{
                 "apikey", "url", "proxy", "timeout", "connect_timeout",
                 "http_version", "max_redirects", "headers",
-            };
+            } + HttpClientIo::http_client_tls_client_options(all_client_opts, False, "CONSTRUCTOR-ERROR");
             rest = new DeelRestClient::DeelRestClientIo(client_opts);
         }
     }

@@ -317,9 +317,10 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
                 RestClient::rest_credential_tls_options({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": on,
                     "ssl_pinned_cert": pin}), sprintf("for_url, ssl_verify_cert %y", on));
         }
-        # a false value, also the strings "false" and "no", is an opt-out, which is never given to the exchange
+        # a false value, also the strings "false" and "no", is an opt-out, which is never given to the exchange: it
+        # applies only to the client's own origin, so the exchange is verified (qore#9124)
         foreach auto off in ((False, 0, "0", "false", "no")) {
-            assertEq({"ssl_ca_file": "/ca.pem"},
+            assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True},
                 RestClient::rest_credential_tls_options({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": off}),
                 sprintf("ssl_verify_cert %y", off));
             # ... while a pin always turns it on, as rest_tls_options_for_url() does for a pinned client's other
@@ -357,8 +358,15 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         assertEq({"ssl_verify_cert": True}, RestClient::rest_credential_tls_options({"ssl_verify_mode":
             SSL_VERIFY_NONE, "accept_all_certs": True, "ssl_pinned_cert": pin,
             "ssl_cert_data": TestCertificates::CertPem, "ssl_key_data": TestCertificates::KeyPem}));
-        assertEq(NOTHING, RestClient::rest_credential_tls_options({"ssl_verify_mode": SSL_VERIFY_NONE,
-            "accept_all_certs": True, "ssl_cert_data": TestCertificates::CertPem,
+        # the opt-outs turn verification on too: they apply only to the client's own origin (qore#9124)
+        assertEq({"ssl_verify_cert": True}, RestClient::rest_credential_tls_options({"ssl_verify_mode":
+            SSL_VERIFY_NONE, "accept_all_certs": True, "ssl_cert_data": TestCertificates::CertPem,
+            "ssl_key_data": TestCertificates::KeyPem}));
+        assertEq({"ssl_verify_cert": True}, RestClient::rest_credential_tls_options({"accept_all_certs": True}));
+        assertEq({"ssl_verify_cert": True},
+            RestClient::rest_credential_tls_options({"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT}));
+        # a client certificate alone gives nothing: the exchange follows the process-wide mode
+        assertEq(NOTHING, RestClient::rest_credential_tls_options({"ssl_cert_data": TestCertificates::CertPem,
             "ssl_key_data": TestCertificates::KeyPem}));
     }
 
@@ -379,8 +387,12 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         SSLCertificate pin(TestCertificates::CertPem);
         assertEq(("verified", "", "", ""), rest_credential_request_tls("https", {"ssl_pinned_cert": pin,
             "ssl_cert_data": TestCertificates::CertPem}, "ERR").key);
-        assertEq(("unverified", "", "", ""), rest_credential_request_tls("https", {"ssl_verify_cert": False,
-            "accept_all_certs": True}, "ERR").key);
+        # an opt-out is not taken and applies only to the client's own origin: the request is verified under the
+        # Tolerant process-wide mode too (qore#9124)
+        assertEq(<RestCredentialRequestTls>{"tls": {"ssl_verify_cert": True}, "key": ("verified", "", "", "")},
+            rest_credential_request_tls("https", {"ssl_verify_cert": False, "accept_all_certs": True}, "ERR"));
+        assertEq(("unverified", "", "", ""), rest_credential_request_tls("https",
+            {"ssl_cert_data": TestCertificates::CertPem}, "ERR").key);
         # a trust store by its identity
         SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
         assertEq(("unverified", "store:" + store.getId(), "", ""),
@@ -403,8 +415,9 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, probe.entraTls());
         probe = new AzureClientProbe(opts + {"ssl_ca_path": "/ca", "ssl_verify_mode": SSL_VERIFY_PEER});
         assertEq({"ssl_ca_path": "/ca", "ssl_verify_cert": True}, probe.entraTls());
+        # an opt-out applies only to the client's own origin: the exchange is verified (qore#9124)
         probe = new AzureClientProbe(opts + {"ssl_ca_file": "/ca.pem", "ssl_verify_cert": False});
-        assertEq({"ssl_ca_file": "/ca.pem"}, probe.entraTls());
+        assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, probe.entraTls());
     }
 
     signedUrlTest() {
@@ -415,10 +428,11 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         assertEq(True, opts.ssl_verify_cert);
         # the IAM client, whose requests carry the bearer token, does not follow redirects (qore#9035)
         assertEq(0, opts.max_redirects);
-        # an opt-out is not taken
+        # an opt-out is not taken: it applies only to the client's own origin, so the IAM client verifies its server
+        # (qore#9124)
         su = new SignedUrlProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": "/ca.pem",
             "ssl_verify_cert": False}});
-        assertEq(NOTHING, su.iam().getConstructorOptions().ssl_verify_cert);
+        assertEq(True, su.iam().getConstructorOptions().ssl_verify_cert);
         # ... also from the TLS options of a REST client object given by the caller
         su = new SignedUrlProbe({"gcp_project_id": "p", "restclient":
             new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({"ssl_ca_path": "/ca",
@@ -720,10 +734,11 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
                 "Tolerant, pin with an opt-out");
             checkCredentialEndpoint(f, cred_unknown, {"ssl_verify_mode": SSL_VERIFY_PEER}, False,
                 "Tolerant, ssl_verify_mode");
-            # a client without a pin or a setting that turns verification on follows the process-wide mode, which
-            # accepts the endpoint under Tolerant
+            # a client without a verification setting or a pin follows the process-wide mode, which accepts the
+            # endpoint under Tolerant
             checkCredentialEndpoint(f, cred_unknown, NOTHING, True, "Tolerant, no TLS options");
-            checkCredentialEndpoint(f, cred_unknown, {"ssl_verify_cert": False}, True, "Tolerant, opt-out");
+            # an opt-out applies only to the client's own origin: the endpoint is verified (qore#9124)
+            checkCredentialEndpoint(f, cred_unknown, {"ssl_verify_cert": False}, False, "Tolerant, opt-out");
             # the trust options of the client are used: the endpoint of the test CA is accepted with them
             checkCredentialEndpoint(f, cred_trusted, {"ssl_ca_file": pki.ca_file, "ssl_pinned_cert": pin}, True,
                 "Tolerant, pin and the trust of the test CA");

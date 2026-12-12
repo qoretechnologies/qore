@@ -238,7 +238,8 @@ public class RegexSubstTest inherits QUnit::Test {
         assertEq("", r.subst(""));
         assertEq("none", r.subst("none"));
         assertEq("", regex_subst("éé", "é", "", RE_Global));
-        assertThrows("REGEX-SUBST-ERROR", \regex_subst(), ("éé", "^", "X", RE_Global));
+        # ^ matches once, at the start (qore#8957)
+        assertEq("Xéé", regex_subst("éé", "^", "X", RE_Global));
     }
 
     private subjectValidationTest() {

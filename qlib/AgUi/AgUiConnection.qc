@@ -110,7 +110,8 @@ public class AgUiHttpAgent {
     #! Creates the agent runner
     /** @param url the agent endpoint URL
         @param opts options for the underlying
-            @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
+            @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", and the TLS client options
+            of @ref Qore::HTTPClient "HTTPClient" (see makeManagerOptions())
         @param headers additional headers to send with every run
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is
         constructed, so the code that constructs it must be allowed to create one: code restricted from the \c NETWORK
@@ -130,11 +131,18 @@ public class AgUiHttpAgent {
     #! Selects the options the connection manager understands
     /** A connection carries options for the connection layer too (monitoring, ping policy,
         tags), and the manager's option hashdecl rejects any key it does not declare, so the
-        set is filtered rather than passed through wholesale.
+        set is filtered rather than passed through wholesale.  The TLS client options by the names of
+        @ref Qore::HTTPClient "HTTPClient" (@ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", such as
+        \c ssl_verify_cert, \c ssl_pinned_cert, \c ssl_cert_path and \c ssl_key_path) are converted with
+        @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
+        "HttpConnection::getAsyncTlsManagerOptions()" (qore#9124).
 
         @param opts the caller's options
 
         @return the subset the connection manager accepts
+
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not its
+        value
     */
     private static hash<HttpClientIo::HttpClientConnectionManagerOptions> makeManagerOptions(
             *hash<auto> opts) {
@@ -145,6 +153,9 @@ public class AgUiHttpAgent {
             }
             rv{i.key} = i.value;
         }
+        # the TLS client options by the names of HTTPClient, which a connection gives: verification, CA
+        # certificates, trust store, pinned certificate and client certificate and key (qore#9124)
+        rv += ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);
         return rv;
     }
 

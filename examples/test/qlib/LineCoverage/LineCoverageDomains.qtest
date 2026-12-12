@@ -1,0 +1,102 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# LineCoverage: create_recorder() is refused to code restricted from the domains of a debugger (qore#9125)
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the host's ProgramControl, which it gives the children
+%allow-debugger
+# the children have only the options that they are given
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+# loaded by the host before any child is created, so that each child's own %requires imports it whether the module
+# is loaded from its source or from its qmod
+%requires LineCoverage
+
+%exec-class LineCoverageDomainsTest
+
+#! a global of the host, which a refused child cannot reach through a recorder
+our int HostGlobal;
+
+#! a function of the host, which a child is given as a call reference
+int sub host_f() {
+    return ++HostGlobal;
+}
+
+class LineCoverageDomainsTest inherits QUnit::Test {
+    private {
+        #! the code of a child: it is given the host's ProgramControl and a call reference to a host function
+        const string ChildCode = "%requires LineCoverage
+our bool attached = False;
+our *list<auto> hits;
+auto sub dynamic() {
+    return call_function(\"LineCoverage::create_recorder\");
+}
+auto sub attach(hash<auto> host) {
+    object r = call_function(\"LineCoverage::create_recorder\");
+    r.start(host.pc);
+    attached = True;
+    host.hf();
+    hits = r.snapshot().lines;
+    r.stop(host.pc);
+    return r;
+}
+";
+    }
+
+    constructor() : QUnit::Test("LineCoverageDomains", "1.0", \ARGV) {
+        addTestCase("create_recorder() is refused to code restricted from the domains of a debugger",
+            \recorderDomainTest());
+        set_return_value(main());
+    }
+
+    #! create_recorder() creates a debugger (a DebugProgram) for its caller, so it declares the domains of one: a
+    #! child restricted from EMBEDDED_LOGIC, or not allowed the debugger, cannot call it, directly or dynamically, and
+    #! so cannot attach a recorder to the Program whose ProgramControl it is given
+    recorderDomainTest() {
+        HostGlobal = 7;
+        hash<auto> host = {"pc": ProgramControl::getProgram(), "hf": \host_f()};
+        # the domain that each caller is refused
+        hash<string, hash<auto>> callers = {
+            "embedded logic": {"po": PO_NO_EMBEDDED_LOGIC | PO_ALLOW_DEBUGGER, "dom": "EMBEDDED_LOGIC"},
+            "no debugger": {"po": 0, "dom": "DEBUGGER"},
+            "neither": {"po": PO_NO_EMBEDDED_LOGIC, "dom": "(DEBUGGER|EMBEDDED_LOGIC)"},
+        };
+        foreach hash<auto> i in (callers.pairIterator()) {
+            string err = sprintf("create_recorder\\(.*functional domain: %s", i.value.dom);
+            Program typed(PO_NEW_STYLE | i.value.po);
+            assertThrows("PARSE-EXCEPTION", err, \typed.parse(), ("%requires LineCoverage
+auto sub t() {
+    return LineCoverage::create_recorder();
+}", "typed"), i.key + ": typed");
+
+            Program c(PO_NEW_STYLE | i.value.po);
+            c.parse(ChildCode, "child");
+            # initializes its globals
+            c.run();
+            assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("dynamic",), i.key + ": dynamic");
+            assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("attach", host), i.key + ": attach");
+            # no recorder was attached to the host
+            assertFalse(c.getGlobalVariable("attached"), i.key + ": not attached");
+            assertNothing(c.getGlobalVariable("hits"), i.key + ": no lines of the host");
+        }
+        assertEq(7, HostGlobal);
+
+        # code allowed the debugger and embedded logic gets a recorder that reads the lines of the host that ran
+        Program ok(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        ok.parse(ChildCode, "child");
+        ok.run();
+        object r = ok.callFunction("attach", host);
+        assertEq("Recorder", r.className());
+        assertTrue(ok.getGlobalVariable("attached"));
+        assertEq(8, HostGlobal);
+        *list<auto> hits = ok.getGlobalVariable("hits");
+        # the line of host_f() that ran
+        assertTrue(elements (map $1, hits, $1.file =~ /LineCoverageDomains\.qtest$/ && $1.hit_count > 0) > 0,
+            "the recorder read the lines of the host that ran");
+    }
+}

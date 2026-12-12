@@ -513,7 +513,7 @@ public:
     }
 
     //! returns true if the right operand can change a value that the left operand gave, so that the left operand's
-    //! value is held with a reference of its own (QoreOperandEvalHolder; qore#7722)
+    //! value is held with a reference of its own (QoreLeftOperandEvalHolder; qore#7722, qore#8997)
     /** Any right operand that is evaluated can, except the read of a variable: an assignment, a change operator or a
         call can be nested in any expression (in an argument of a call to a function that has no effect itself, or in
         an element of a list), so the test is not whether the operand has an effect

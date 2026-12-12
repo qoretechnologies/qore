@@ -1,0 +1,19 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include DebuggerStepFlow.qc
+
+%exec-class DebuggerStepFlowPart3
+
+#! runs part 3 of 4 of the cases of DebuggerStepFlowBase: requests in handlers, the calls of each kind after an attach
+class DebuggerStepFlowPart3 inherits DebuggerStepFlowBase {
+    constructor() : DebuggerStepFlowBase("DebuggerStepFlowPart3", 3) {
+    }
+}

@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ReexportRootNamespaceTest
+
+class RootReexportClass {
+    string get() {
+        return "class";
+    }
+}
+
+hashdecl RootReexportHash {
+    string val = "hash";
+}
+
+#! a class or hashdecl of the root namespace that is imported for re-export reaches the Program of a module that is loaded
+#! afterwards (qore#9246)
+/** The module's Program inherits the re-exported imports into the namespace of the same path: for the root namespace,
+    that is its own root namespace.
+*/
+class ReexportRootNamespaceTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("reexport-root-ns-");
+        int seq = 0;
+    }
+
+    constructor() : QUnit::Test("ReexportRootNamespace", "1.0") {
+        addTestCase("class", \classTest());
+        addTestCase("hashdecl", \hashDeclTest());
+        set_return_value(main());
+    }
+
+    classTest() {
+        foreach int po in (0, PO_NO_INHERIT_USER_CLASSES) {
+            Program p(PO_NEW_STYLE | po);
+            p.importClass("RootReexportClass", NOTHING, False, CSP_UNCHANGED, True);
+            # the module uses the class in its own Program
+            string mod = loadModule(p, "(new RootReexportClass()).get()",
+                "Class::forName(\"RootReexportClass\").getPathName()");
+            # in the root namespace of the module's Program (a path with no namespace), not in another namespace that its
+            # lookups search
+            p.parse(sprintf("string sub t() { return (new RootReexportClass()).get() + \":\" + %s::get() + \":\" "
+                "+ %s::path(); }", mod, mod), "t");
+            assertEq("class:class:RootReexportClass", p.callFunction("t"), sprintf("po %d", po));
+        }
+    }
+
+    hashDeclTest() {
+        foreach int po in (0, PO_NO_INHERIT_USER_HASHDECLS) {
+            Program p(PO_NEW_STYLE | po);
+            p.importHashDecl("RootReexportHash", NOTHING, True);
+            # the module uses the hashdecl in its own Program
+            string mod = loadModule(p, "(new hash<RootReexportHash>()).val",
+                "TypedHash::forName(\"RootReexportHash\").getPathName()");
+            # in the root namespace of the module's Program (a path with no namespace), not in another namespace that its
+            # lookups search
+            p.parse(sprintf("string sub t() { return (new hash<RootReexportHash>()).val + \":\" + %s::get() + \":\" "
+                "+ %s::path(); }", mod, mod), "t");
+            assertEq("hash:hash:RootReexportHash", p.callFunction("t"), sprintf("po %d", po));
+        }
+    }
+
+    #! writes and loads a source module of its own, whose Program inherits the re-exported imports of \a p
+    private string loadModule(Program p, string expr, string path_expr) {
+        string name = sprintf("ReexportRoot9246M%d", ++seq);
+        string path = join_paths(tmp.path, name + ".qm");
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%new-style
+%%require-types
+%%strict-args
+%%strong-encapsulation
+%%requires reflection
+module %s {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public string sub get() {
+        return %s;
+    }
+
+    public string sub path() {
+        return %s;
+    }
+}
+", name, name, expr, path_expr));
+        f.close();
+        p.loadModule(path);
+        return name;
+    }
+}

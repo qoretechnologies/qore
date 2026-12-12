@@ -908,8 +908,14 @@ const RE_Ungreedy = PCRE2_UNGREEDY;
 */
 const RE_DollarEndOnly = PCRE2_DOLLAR_ENDONLY;
 
-//! anchors the pattern; the pattern is forced to match only at the start of the subject string, equivalent to prefixing with \c ^
-/** @since %Qore 3.0
+//! anchors the pattern; the pattern is forced to match only at the position where the search for a match starts
+/** For a single match, this is the start of the subject string, which is equivalent to prefixing the pattern with
+    \c ^ (without @ref RE_MultiLine).  In a global match (@ref RE_Global, and the functions that find every match),
+    each match must start at the end of the previous one, as with \c \\G, so the matches are consecutive and end
+    after an empty match: <tt>"aab".regexExtract("(a?)", RE_Global | RE_Anchored)</tt> gives
+    <tt>("a", "a", "")</tt> (see @ref qore_regex_global_matches)
+
+    @since %Qore 3.0
 */
 const RE_Anchored = PCRE2_ANCHORED;
 
@@ -2321,7 +2327,6 @@ string result = regex_subst("abc 123 def 456", "\\d+", string sub (hash<RegexMat
     @throw REGEX-OPTION-ERROR invalid option flag
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
-    @throw REGEX-SUBST-ERROR infinite recursion detected with global substitution on empty pattern
     @throw INVALID-ENCODING \a str is not valid in its encoding: a string that is not valid UTF-8 cannot be matched, and
     is not returned unchanged
 

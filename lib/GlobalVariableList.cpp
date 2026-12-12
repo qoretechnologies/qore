@@ -5,7 +5,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2025 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -40,29 +40,15 @@ GlobalVariableList::GlobalVariableList(const GlobalVariableList& old, const Qore
     if ((po & PO_NO_INHERIT_GLOBAL_VARS))
         return;
 
-    // the destructor does not run if the constructor throws: the references added are released here
-    try {
-        map_var_t::iterator last = vmap.begin();
-        for (map_var_t::const_iterator i = old.vmap.begin(), e = old.vmap.end(); i != e; ++i) {
-            //printd(5, "GlobalVariableList::GlobalVariableList() this: %p v: %p '%s' pub: %d\n", this, i->second,
-            //    i->second->getName(), i->second->isPublic());
-            // all global variables are inherited for a debugger, except thread-local ones, such as the local
-            // variables of the top-level code, whose values are those of each thread
-            if (!i->second->isPublic() && (!q_inherit_all_user_code || i->second->isThreadLocal())) {
-                continue;
-            }
-            // the reference holds a reference to the variable, which is released with it if it cannot be added
-            Var* v = new Var(const_cast<Var*>(i->second));
-            try {
-                last = vmap.insert(last, map_var_t::value_type(v->getName(), v));
-            } catch (...) {
-                v->deref(nullptr);
-                throw;
-            }
-        }
-    } catch (...) {
-        reset();
-        throw;
+    map_var_t::iterator last = vmap.begin();
+    for (map_var_t::const_iterator i = old.vmap.begin(), e = old.vmap.end(); i != e; ++i) {
+        //printd(5, "GlobalVariableList::GlobalVariableList() this: %p v: %p '%s' pub: %d\n", this, i->second, i->second->getName(), i->second->isPublic());
+        // all global variables are inherited for a debugger, except thread-local ones, such as the local variables
+        // of the top-level code, whose values are those of each thread
+        if (!i->second->isPublic() && (!q_inherit_all_user_code || i->second->isThreadLocal()))
+            continue;
+        Var* v = new Var(const_cast<Var*>(i->second));
+        last = vmap.insert(last, map_var_t::value_type(v->getName(), v));
     }
 }
 

@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 (QUIC) client poll operation reading the peer's CONNECTION_CLOSE over UDP
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#9267: a read pass of the poll operation of an HTTP/3 client connection reads its socket, sends what it has to
+# send, and reads once more before it waits for the socket.  A CONNECTION_CLOSE (or a stateless reset) processed by
+# that second read was not checked for: the datagram was consumed, so no event followed it, and the client saw the
+# close only when a timer of the connection expired, which on an idle connection is its idle timeout (about 37
+# seconds in CI).  The server here is a raw QUIC socket whose accept operation the test drives on a thread of its own,
+# never on an I/O thread of the asynchronous I/O controller, so that the debug hold points can order the close
+# deterministically: the drain of the server is held before it sends the CONNECTION_CLOSE, a request wakes the client,
+# whose read pass is held after its send, and the server sends the close before the read pass goes on.  The next step
+# of the client's operation is held then, so that a close noticed only by a later step is never reported; the bounds
+# only report a hang.  The case skips in builds without the debug hold points.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientH3CloseAfterSendTest
+
+class HttpClientH3CloseAfterSendTest inherits QUnit::Test {
+    public {
+        #! the bound of each wait: it only reports a hang
+        const HangTimeout = 30s;
+    }
+
+    constructor() : Test("HttpClientH3CloseAfterSendTest", "1.0") {
+        addTestCase("a CONNECTION_CLOSE read by the read after the send of a read pass ends the connection in that "
+            "pass", \closeAfterSendTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_http_hold_clear");
+        }
+    }
+
+    closeAfterSendTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+
+        # the server: a raw QUIC socket whose accept operation this test drives
+        Socket srv();
+        srv.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        int port = srv.getSocketInfo().port;
+        AbstractPollOperation accept_op = srv.startPollQuicAccept();
+
+        # the end of the driver's first phase is signalled with a TCP connection, whose server end the driver polls
+        # with the QUIC socket
+        Socket wake_listener();
+        wake_listener.bindINET("127.0.0.1", "0");
+        wake_listener.listen();
+        Socket wake_client();
+        wake_client.connectINET("127.0.0.1", wake_listener.getSocketInfo().port, HangTimeout);
+        Socket wake = wake_listener.accept(HangTimeout);
+
+        # the driver's results
+        Queue driver();
+        # a held thread is released if the test fails before it releases it
+        Counter close_release(1);
+        Counter read_release(1);
+        Counter next_release(1);
+        on_exit {
+            foreach Counter c in ((close_release, read_release, next_release)) {
+                if (c.getCount()) {
+                    c.dec();
+                }
+            }
+            call_function("dbg_http_hold_clear");
+        }
+
+        # the server answers the client's handshake until it is woken
+        background sub () {
+            try {
+                while (*hash<SocketPollInfo> pi = accept_op.continuePoll()) {
+                    list<hash<SocketPollInfo>> ready = Socket::poll((pi, <SocketPollInfo>{
+                        "socket": wake,
+                        "events": SOCK_POLLIN,
+                    }), HangTimeout);
+                    if (select ready, $1.socket == wake) {
+                        driver.push("woken");
+                        return;
+                    }
+                }
+                driver.push("the accept operation ended");
+            } catch (hash<ExceptionInfo> ex) {
+                driver.push(ex.err + ": " + ex.desc);
+            }
+        }();
+
+        HTTPClient hc({
+            "url": "https://127.0.0.1:" + port,
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "timeout": HangTimeout,
+            "connect_timeout": 10s,
+        });
+        hc.setErrorPassthru(True);
+        on_exit hc.disconnect();
+        # the connection has no request: the drain closes it at once
+        hc.connect();
+        wake_client.send("x");
+        assertEq("woken", driver.get(HangTimeout), "the server answered the handshake");
+
+        # the server drains its session, and is held before it sends the CONNECTION_CLOSE
+        Counter close_held(1);
+        call_function("dbg_http_hold_at", "h3-drain-close", close_held, close_release);
+        # a read pass of the client found the connection closed
+        Counter closed(1);
+        call_function("dbg_http_hold_at", "h3-read-closed", closed, new Counter(0));
+        srv.drainHttpConnection();
+        background sub () {
+            try {
+                while (*hash<SocketPollInfo> pi = accept_op.continuePoll()) {
+                    Socket::poll((pi,), HangTimeout);
+                }
+                driver.push("drained");
+            } catch (hash<ExceptionInfo> ex) {
+                driver.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq(0, close_held.waitForZero(HangTimeout), "the drain is about to close the session");
+
+        # a request wakes the client, whose read pass is held after it sent the request
+        Counter read_held(1);
+        call_function("dbg_http_hold_at", "h3-fast-read", read_held, read_release);
+        Queue result();
+        background sub () {
+            try {
+                result.push(hc.send(NOTHING, "GET", "/next"));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err});
+            }
+        }();
+        assertEq(0, read_held.waitForZero(HangTimeout), "the client's read pass sent the request");
+
+        # the server sends the CONNECTION_CLOSE; its operation ends with the drain
+        close_release.dec();
+        assertEq("drained", driver.get(HangTimeout), "the server sent the CONNECTION_CLOSE");
+        assertEq(1, closed.getCount(), "the client has not read the CONNECTION_CLOSE yet");
+
+        # the read after the send of the held pass reads the CONNECTION_CLOSE; the next step of a poll operation is
+        # held, so that only that pass can find the close: a later step of the client's operation would be held
+        # before it, and the close would not be found (the step held can also be one of the connection on which the
+        # request is sent again once the close is found)
+        Counter next_held(1);
+        call_function("dbg_http_hold_at", "continue-poll", next_held, next_release);
+        read_release.dec();
+        assertEq(0, closed.waitForZero(HangTimeout), "the pass that read the CONNECTION_CLOSE ends the connection");
+        next_release.dec();
+
+        # the server is gone: the request fails
+        hash<auto> res = result.get(HangTimeout);
+        assertEq(Type::String, res.err.type(), sprintf("the request fails: %y", res));
+    }
+}

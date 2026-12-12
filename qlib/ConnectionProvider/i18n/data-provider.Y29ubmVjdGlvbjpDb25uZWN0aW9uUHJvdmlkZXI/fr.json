@@ -295,6 +295,30 @@
           "source": "Additional credential-bearing header names",
           "message": "Noms d'en-têtes supplémentaires contenant des identifiants"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
+          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "Le chemin d'un fichier contenant un ou plusieurs certificats CA au format PEM ; s'il est défini, le certificat du serveur est vérifié par rapport à ces certificats CA au lieu des certificats CA par défaut du système"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
+          "source": "CA certificate file",
+          "message": "Fichier de certificats CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.short_desc": {
+          "source": "A file with the CA certificates that the server is verified against",
+          "message": "Un fichier contenant les certificats CA par rapport auxquels le serveur est vérifié"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.desc": {
+          "source": "The path of a directory with CA certificates in PEM format named by the hash of their subject names; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "Le chemin d'un répertoire contenant des certificats CA au format PEM nommés d'après le hachage de leurs noms de sujet ; s'il est défini, le certificat du serveur est vérifié par rapport à ces certificats CA au lieu des certificats CA par défaut du système"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.display_name": {
+          "source": "CA certificate directory",
+          "message": "Répertoire de certificats CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.short_desc": {
+          "source": "A directory with the CA certificates that the server is verified against",
+          "message": "Un répertoire contenant les certificats CA par rapport auxquels le serveur est vérifié"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "Les données du certificat X.509 au format PEM (chaîne) ou au format DER (binaire) ; si cette option est définie, `ssl_cert_path` est ignorée"
@@ -366,6 +390,18 @@
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
           "source": "The certificate pinned for the server",
           "message": "Le certificat épinglé pour le serveur"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.desc": {
+          "source": "An `SSLTrustStore` object: the server's certificate is verified against its CA certificates instead of the CA certificate files and the default CA certificates of the system; it implies `ssl_verify_cert` unless that option is `False`",
+          "message": "Un objet `SSLTrustStore` : le certificat du serveur est vérifié par rapport à ses certificats CA au lieu des fichiers de certificats CA et des certificats CA par défaut du système ; il implique `ssl_verify_cert` sauf si cette option vaut `False`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.display_name": {
+          "source": "Trust store",
+          "message": "Magasin de confiance"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.short_desc": {
+          "source": "An in-memory trust store that the server is verified against",
+          "message": "Un magasin de confiance en mémoire par rapport auquel le serveur est vérifié"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",

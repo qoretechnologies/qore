@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the REST client of the Deel data provider
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The REST client that the Deel data provider creates from its deelrestclient_options takes a selection of them
+    that refuses a verification opt-out; it also dropped the CA certificates, the trust store, the pinned certificate
+    and the client certificate (qore#9124).  They are now passed on, and an option that turns the verification of the
+    server off is still refused, with the option's name.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires DeelDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class DeelDataProviderTlsOptionsTest
+
+class DeelTlsHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"data": {"id": "c1"}}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class DeelDataProviderTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("DeelDataProvider TLS client options", "1.0") {
+        addTestCase("deelrestclient_options", \options());
+        addTestCase("verification opt-out refused", \optOutRefused());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new DeelTlsHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static call(string url, hash<auto> opts) {
+        DeelDataProvider::DeelDataProvider provider({
+            "deelrestclient_options": opts + {"url": url + "/rest/v2", "apikey": "test-token"},
+        });
+        # a refused handshake is not retried with the provider's backoff
+        hash<auto> rv = DataProviderRetryUtil::runWithoutRetries(hash<auto> sub () {
+            return provider.doGet("contracts/c1");
+        });
+        if (rv.data.id != "c1") {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", rv);
+        }
+    }
+
+    #! the CA certificates, the trust store, the pinned certificate and the client certificate are passed on
+    options() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "DeelDataProvider", \DeelDataProviderTlsOptionsTest::call());
+        m.invalid_err = "CONSTRUCTOR-ERROR";
+        m.run();
+    }
+
+    #! an option that turns the verification of the server off is refused with the option's name, also with trust
+    optOutRefused() {
+        checkPki();
+        foreach hash<auto> i in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE},
+                {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT, "ssl_ca_file": s.pki.ca_file}) {
+            string opt = (keys i)[0];
+            assertThrows("CONSTRUCTOR-ERROR", opt + ".*turns the verification", \call(), (s.url, i), opt);
+        }
+        # the verification with trust is accepted
+        call(s.url, {"ssl_verify_cert": True, "ssl_verify_mode": SSL_VERIFY_PEER, "ssl_ca_file": s.pki.ca_file});
+    }
+}

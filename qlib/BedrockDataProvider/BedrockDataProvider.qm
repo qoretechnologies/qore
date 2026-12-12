@@ -123,15 +123,17 @@ module BedrockDataProvider {
     profiles; missing, null, empty, union, list, and document values are passed through as given. Control-plane
     and runtime calls are sent to the regional endpoint of the connection's AWS region with the same SigV4
     credentials. A certificate pinned with \c ssl_pinned_cert for the runtime endpoint (by the client or by its
-    shared connection manager) is not applied to the control-plane endpoint, which is another server: control-plane
-    calls then use a copy of the runtime's connection manager, with its proxy, timeouts, limits, redirect and other
-    settings, without the pin and the verification opt-outs given with it, which rely on the pin; they are always
+    shared connection manager), or a verification opt-out of the runtime's connection manager (\c accept_all_certs
+    or a \c ssl_verify_mode without \c SSL_VERIFY_PEER), is not applied to the control-plane endpoint, which is
+    another server: control-plane calls then use a copy of the runtime's connection manager, with its proxy,
+    timeouts, limits, redirect and other settings, without the pin and without a verification opt-out; they are always
     verified, whatever the process-wide TLS verification mode, with the trust options of the runtime's connection
     manager or, when it has none, with those of the client, else with the system's CA certificates (see the TLS
     verification section of the BedrockRestClient module). The copy is made once, when the routing client is created,
     by the code that creates it; code that may not copy the runtime's connection manager, such as code that a sandbox
     restricts or that is restricted from the network and that the client was lent to, creates a routing client whose
-    control-plane calls are checked with the runtime's manager instead. The close() method of the routing client
+    control-plane calls are checked with the runtime's manager instead when it pins a certificate, and cannot create
+    one when it does not verify its server (\c PERMISSION-DENIED). The close() method of the routing client
     closes the idle connections of the control plane without shutting its connection manager down. The logger
     and the URL path mask set on the routing client apply to its control-plane calls too. Action names and
     descriptions are provided in English, Czech, German, Spanish, French, Italian, Japanese, Korean, Polish, Slovak,

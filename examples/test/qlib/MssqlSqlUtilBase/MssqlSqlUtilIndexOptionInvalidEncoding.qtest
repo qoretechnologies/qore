@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires MssqlSqlUtilBase
+
+%exec-class MssqlSqlUtilIndexOptionInvalidEncodingTest
+
+#! The index option errors of MssqlTable for a value that is not valid in its encoding (qore#9006)
+/** A value that is a list holding a string that is not valid in its encoding was written with "%y", which put the
+    invalid bytes of a UTF-8 string in the message and raised ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone
+    surrogate; a bare string that is not valid in its encoding raised INVALID-ENCODING (invalid UTF-8) or
+    ENCODING-CONVERSION-ERROR (UTF-16) in the check before the message, which raised neither the intended error nor a
+    message that is valid text
+*/
+class MssqlSqlUtilIndexOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Desc = "a list that holds a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("MssqlSqlUtilIndexOptionInvalidEncoding", "1.0") {
+        addTestCase("index option values", \indexOptionValues());
+        set_return_value(main());
+    }
+
+    indexOptionValues() {
+        foreach string str in (invalidStrings()) {
+            checkException("INDEX-OPTION-ERROR", "method " + str.encoding(), getError(sub () {
+                MssqlTable::checkIndexOptions("i", {"method": (str,)});
+            }), "^index \"i\": a list that holds a string that is not valid in its encoding is not an index method; expecting one of: ");
+            checkException("INDEX-OPTION-ERROR", "with value " + str.encoding(), getError(sub () {
+                MssqlTable::checkIndexOptions("i", {"with": {"x": (str,)}});
+            }), "^index \"i\": the value a list that holds a string that is not valid in its encoding of the index option \"x\" is not a number, a boolean");
+            # a bare string that is not valid in its encoding
+            checkException("INDEX-OPTION-ERROR", "bare method " + str.encoding(), getError(sub () {
+                MssqlTable::checkIndexOptions("i", {"method": str});
+            }), "^index \"i\": a string that is not valid in its encoding is not an index method; expecting one of: ");
+            checkException("INDEX-OPTION-ERROR", "bare with value " + str.encoding(), getError(sub () {
+                MssqlTable::checkIndexOptions("i", {"with": {"x": str}});
+            }), "^index \"i\": the value a string that is not valid in its encoding of the index option \"x\" is not a number, a boolean");
+        }
+        # an option name that is not valid in its encoding (a hash key is UTF-8): the match of the name raised
+        # INVALID-ENCODING before the error, and the name was written with "%y"
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("INDEX-OPTION-ERROR", "with key", getError(sub () {
+            MssqlTable::checkIndexOptions("i", {"with": {key: 1}});
+        }), "^index \"i\": the index option a name that is not valid in its encoding is not a name$");
+        # an index name that is not valid in its encoding was written with "%y"
+        foreach string str in (invalidStrings()) {
+            checkException("INDEX-OPTION-ERROR", "index name " + str.encoding(), getError(sub () {
+                MssqlTable::checkIndexOptions(str, {"method": 1});
+            }), "^index a name that is not valid in its encoding: 1 is not an index method; expecting one of: ");
+        }
+        # valid values are accepted as before
+        MssqlTable::checkIndexOptions("i", {"method": "CLUSTERED", "with": {"x": "ON", "y": "5 minutes"}});
+        assertTrue(True, "valid options");
+        checkException("INDEX-OPTION-ERROR", "method valid", getError(sub () {
+            MssqlTable::checkIndexOptions("i", {"method": "zz"});
+        }), "^index \"i\": \"zz\" is not an index method; expecting one of: ");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

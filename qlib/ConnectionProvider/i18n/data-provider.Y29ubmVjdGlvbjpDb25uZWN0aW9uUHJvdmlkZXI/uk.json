@@ -295,6 +295,30 @@
           "source": "Additional credential-bearing header names",
           "message": "Імена додаткових заголовків з обліковими даними"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
+          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "Шлях до файлу з одним або кількома сертифікатами CA у форматі PEM; якщо його задано, сертифікат сервера перевіряється за цими сертифікатами CA замість типових сертифікатів CA системи"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
+          "source": "CA certificate file",
+          "message": "Файл сертифікатів CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.short_desc": {
+          "source": "A file with the CA certificates that the server is verified against",
+          "message": "Файл із сертифікатами CA, за якими перевіряється сервер"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.desc": {
+          "source": "The path of a directory with CA certificates in PEM format named by the hash of their subject names; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "Шлях до каталогу із сертифікатами CA у форматі PEM, названими за хешем їхніх імен суб'єктів; якщо його задано, сертифікат сервера перевіряється за цими сертифікатами CA замість типових сертифікатів CA системи"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.display_name": {
+          "source": "CA certificate directory",
+          "message": "Каталог сертифікатів CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.short_desc": {
+          "source": "A directory with the CA certificates that the server is verified against",
+          "message": "Каталог із сертифікатами CA, за якими перевіряється сервер"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "Дані сертифіката X.509 у форматі PEM (рядок) або DER (бінарні дані); якщо цей параметр встановлено, то `ssl_cert_path` ігнорується"
@@ -366,6 +390,18 @@
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
           "source": "The certificate pinned for the server",
           "message": "Сертифікат, закріплений для сервера"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.desc": {
+          "source": "An `SSLTrustStore` object: the server's certificate is verified against its CA certificates instead of the CA certificate files and the default CA certificates of the system; it implies `ssl_verify_cert` unless that option is `False`",
+          "message": "Об'єкт `SSLTrustStore`: сертифікат сервера перевіряється за його сертифікатами CA замість файлів сертифікатів CA і типових сертифікатів CA системи; він означає `ssl_verify_cert`, якщо цей параметр не має значення `False`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.display_name": {
+          "source": "Trust store",
+          "message": "Сховище довірених сертифікатів"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.short_desc": {
+          "source": "An in-memory trust store that the server is verified against",
+          "message": "Сховище довірених сертифікатів у пам'яті, за яким перевіряється сервер"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",

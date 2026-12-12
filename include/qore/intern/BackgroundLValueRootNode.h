@@ -108,6 +108,7 @@ protected:
     //! a background lvalue root read as a value is the value that the thread took
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
         needs_deref = false;
+        qore_clear_weak_object_borrow();
         return value;
     }
 

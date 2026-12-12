@@ -24,8 +24,8 @@
           "message": "Accept all TLS certificates"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "Accept all server TLS certificates without validation (for testing only; default: True)"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.Y29kZWM.display_name": {
           "source": "Codec",

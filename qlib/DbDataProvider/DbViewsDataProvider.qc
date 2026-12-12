@@ -63,12 +63,13 @@ public class DbViewsDataProvider inherits DbDataProviderBase {
 
     #! Returns the data provider name
     string getName() {
-        return db.getDatasourceDesc();
+        return getDatabaseObject().getDatasourceDesc();
     }
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("Read-only data providers for the views of database `%s`", db.getDatasourceDesc());
+        return sprintf("Read-only data providers for the views of database `%s`",
+            getDatabaseObject().getDatasourceDesc());
     }
 
     #! Returns @ref False; the children only read, so they do not need transaction management
@@ -98,7 +99,7 @@ public class DbViewsDataProvider inherits DbDataProviderBase {
     /** @return the names of the views in the database
     */
     private *list<string> getChildProviderNamesImpl() {
-        return db.listViews();
+        return getDatabaseObject().listViews();
     }
 
     #! Returns the given child provider or @ref nothing if the given child is unknown
@@ -111,7 +112,9 @@ public class DbViewsDataProvider inherits DbDataProviderBase {
             if (!inlist(name, getChildProviderNamesImpl())) {
                 return;
             }
-            return makeChild(AbstractTable::getTable(db.getDatasource(), name), name);
+            # the view belongs to the owner of the database object, as a table of a database object does (qore#8977)
+            AbstractDatabase d = getDatabaseObject();
+            return makeChild(AbstractTable::getTable(d.getDatasource(), name, {"datasource_of": d}), name);
         } catch (hash<ExceptionInfo> ex) {
             rethrow "CHILD-PROVIDER-ERROR", sprintf("view %y cannot be acquired from %y: %s: %s", name, getName(),
                 ex.err, ex.desc), ex.arg;
@@ -120,7 +123,7 @@ public class DbViewsDataProvider inherits DbDataProviderBase {
 
     #! Returns the child provider for the given table object
     private AbstractDataProvider makeChild(AbstractTable table, string name) {
-        return new DbViewDataProvider(db, table, logger, name);
+        return new DbViewDataProvider(getDatabaseObject(), table, logger, name);
     }
 
     #! Returns data provider static info
@@ -168,7 +171,7 @@ public class DbMaterializedViewsDataProvider inherits DbViewsDataProvider {
     #! Returns the data provider description
     *string getDesc() {
         return sprintf("Read-only data providers for the materialized views of database `%s`",
-            db.getDatasourceDesc());
+            getDatabaseObject().getDatasourceDesc());
     }
 
     #! Returns the summary info of the child provider for the given relation
@@ -189,12 +192,12 @@ public class DbMaterializedViewsDataProvider inherits DbViewsDataProvider {
     /** @return the names of the materialized views in the database; empty if the database does not support them
     */
     private *list<string> getChildProviderNamesImpl() {
-        return db.supportsMaterializedViews() ? db.listMaterializedViews() : ();
+        return getDatabaseObject().supportsMaterializedViews() ? getDatabaseObject().listMaterializedViews() : ();
     }
 
     #! Returns the child provider for the given table object
     private AbstractDataProvider makeChild(AbstractTable table, string name) {
-        return new DbMaterializedViewDataProvider(db, table, logger, name);
+        return new DbMaterializedViewDataProvider(getDatabaseObject(), table, logger, name);
     }
 
     #! Returns data provider static info

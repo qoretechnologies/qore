@@ -674,6 +674,7 @@ public:
 
         if (type == QV_Node) {
             needs_deref = false;
+            qore_clear_weak_object_borrow();
             return QoreValue(v.n);
         }
 

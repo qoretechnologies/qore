@@ -36,7 +36,7 @@
 %requires Util
 %requires(reexport) Logger
 %requires Mime
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.14
 %requires AsyncApi >= 1.0
 
 %requires json
@@ -89,6 +89,10 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
 
     @subsection serversenteventhandler_v1_2_0 Version 1.2.0
+    - the \c SERVERSENTEVENTHANDLER-OPTION-ERROR for an unknown option and the errors of an unsupported
+      serialization of @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge" describe an option name
+      or a value that is not valid in its encoding instead of giving its invalid bytes; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - fixed the character encoding of event streams: events are always sent in UTF-8, the encoding of an event stream,
       with \c charset=utf-8 in the \c Content-Type, whatever the \c Accept-Charset of the request; before, an event
       was sent in the encoding of the connection's socket, and an HTTP/1.x stream whose event could not be converted

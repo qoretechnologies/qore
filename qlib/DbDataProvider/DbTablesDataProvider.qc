@@ -93,13 +93,13 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
 
     #! Returns the data provider name
     string getName() {
-        return db.getDatasourceDesc();
+        return getDatabaseObject().getDatasourceDesc();
     }
 
     #! Returns the data provider description
     *string getDesc() {
         return sprintf("Data provider for database `%s`; use the search API with the `sql` and `args` arguments to "
-            "execute record-based queries", db.getDatasourceDesc());
+            "execute record-based queries", getDatabaseObject().getDatasourceDesc());
     }
 
     #! Return data provider summary info
@@ -119,7 +119,7 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
     /** @return a list of child data provider names, if any
     */
     private *list<string> getChildProviderNamesImpl() {
-        return db.listTables();
+        return getDatabaseObject().listTables();
     }
 
     #! Returns the given child provider or @ref nothing if the given child is unknown
@@ -132,7 +132,7 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
     private *AbstractDataProvider getChildProviderImpl(string name) {
         *AbstractTable table;
         try {
-            table = db.getTable(name);
+            table = getDatabaseObject().getTable(name);
             if (!table) {
                 return;
             }
@@ -158,7 +158,7 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
     private AbstractDataProvider createChildProviderImpl(string name, hash<string, AbstractDataField> fields,
             *hash<auto> child_create_options) {
         hash<auto> table_desc = makeTableDesc(name, fields, child_create_options);
-        AbstractTable table = db.makeTable(name, table_desc);
+        AbstractTable table = getDatabaseObject().makeTable(name, table_desc);
         DbTableTransactionHelper th(table);
         th.create();
         info("DbDataProvider %y DDL: %s", name, table.getCreateSqlString());
@@ -172,7 +172,7 @@ public class DbTablesDataProvider inherits DbDataProviderBase {
         @throw DELETE-CHILD-PROVIDER-ERROR error dropping the child data provider
     */
     private deleteChildProviderImpl(string name, *hash<auto> child_delete_options) {
-        *AbstractTable t = db.getTable(name);
+        *AbstractTable t = getDatabaseObject().getTable(name);
         if (!t) {
             throw "NO-CHILD", sprintf("%s has no child %y", getName(), name);
         }

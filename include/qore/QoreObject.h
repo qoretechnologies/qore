@@ -323,6 +323,62 @@ public:
     */
     DLLEXPORT void setPrivate(qore_classid_t key, AbstractPrivateData* pd);
 
+    //! runs the constructors of the base classes of the object for the builtin constructor that constructs it
+    /** Called by a builtin constructor of a class made with QoreClass::setConstructorRunsBaseClassConstructors(),
+        which constructs this object in the calling thread, exactly once: runs the constructors of all the base
+        classes of the class that have not run yet, as the constructors of the base classes of any class run before
+        its constructor, giving \a args to the constructor of the base class \a base (its variant is chosen at run
+        time from the arguments, as for a call of the constructor), as the base class argument list of a constructor
+        of a %Qore class does (<tt>: Base(args)</tt>); the other base classes are constructed without arguments.
+
+        @param base the base class (direct or indirect) of the class whose constructor is running that gets \a args,
+        or \c nullptr if no base class gets arguments
+        @param args the arguments of the constructor of \a base (the list is not consumed; can be \c nullptr)
+        @param xsink if an exception is raised, it is raised here, and the construction of the object must fail: the
+        constructor returns without doing anything more
+
+        @return 0 for success, -1 if an exception was raised
+
+        @throw BASE-CLASS-CONSTRUCTOR-ERROR raised in the following cases:
+        - the calling thread is not running a builtin constructor of a class made with
+          QoreClass::setConstructorRunsBaseClassConstructors() (ex: it is called outside of such a constructor or in
+          another thread)
+        - the innermost such constructor that the calling thread is running constructs another object: the
+          constructor of such a class that constructs this object cannot make the call while it runs another such
+          constructor (ex: the constructor of another object of such a class that it constructs)
+        - it has already been called for the construction of this object by the constructor
+        - \a base is not a base class of the class whose constructor is running
+        - \a args are given (a non-empty list) for a base class without a constructor
+        - \a base is a virtual base class of the class (QoreClass::addBuiltinVirtualBaseClass()), which shares the
+          private data of the class and takes no arguments
+        - \a base has already been constructed or given arguments for the object: a constructor of a %Qore subclass
+          gave \a base arguments in its base class argument list (<tt>: Base(args)</tt>), a base class that
+          constructed \a base ran first, or the private data of \a base has been set
+
+        Any other class of the object (a %Qore base class of the class or of one of its subclasses, for example) that
+        gives \a base arguments in the base class argument list of its constructor after this call raises
+        \c BASE-CLASS-CONSTRUCTOR-ERROR when its constructor runs: the arguments of a base class are given once for
+        an object.
+
+        Any exception that the constructor of a base class raises is raised here too.
+
+        The variant of the constructor of \a base is chosen at run time: its access is checked as for the
+        constructor of the class (as for the base class argument list of a %Qore subclass), and its functional
+        domains as for the code that calls this method (normally the code that constructs the object; when a
+        callback of another %Program makes the call, that %Program).
+
+        @note if the builtin constructor returns without an exception and without calling this method, or after this
+        method failed (if it cleared the exception), a \c BASE-CLASS-CONSTRUCTOR-ERROR exception is raised and the
+        construction fails
+
+        @see
+        - QoreClass::setConstructorRunsBaseClassConstructors()
+        - the feature macro \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int execBaseClassConstructors(const QoreClass* base, const QoreListNode* args, ExceptionSink* xsink);
+
     //! returns the private data corresponding to the class ID passed with an incremented reference count, caller owns the reference
     /**
         @param key the class ID of the class to get the private data for

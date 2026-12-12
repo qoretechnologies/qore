@@ -1,0 +1,696 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - AOT .qmod loading and bounded replay of failed module dependency loads
+
+/*  AOTFailedDependencyParseBound.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires Util
+
+%exec-class AOTFailedDependencyParseBoundTest
+
+#! Regression test for qore#9179: bounded replay in #8988's per-parse module-load failure cache
+class AOTFailedDependencyParseBoundTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        string env_prefix;
+    }
+
+    constructor() : QUnit::Test("AOTFailedDependencyParseBoundTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        if (qore_bin =~ /\//) {
+            qore_bin = normalize_dir(qore_bin);
+        }
+        libqore_dir = normalize_dir(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        env_prefix = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s",
+            libqore_dir, libqore_dir, libqore_dir);
+
+        addTestCase("depth-10 AOT diamond DAG with broken separated dependency has bounded work and exceptions",
+            \testAotDiamondDagDepth10Bound());
+        addTestCase("stacked diamond ladder (depth-16 source and depth-12 AOT) stays bounded outside 21-entry cap",
+            \testStackedDiamondLadderBound());
+        addTestCase("bounded replay keeps full exception chain on first replay and short summary thereafter",
+            \testBoundedReplayFirstFullThenShort());
+        addTestCase("short replay after %try-module keeps cause and location (B2)",
+            \testTryModuleSwallowedPreservesCauseAndLocation());
+        addTestCase("first and subsequent replays preserve missing-module arg for binary fallback (qore#7004, S2)",
+            \testFirstReplayPreservesBinaryFallbackArg());
+        addTestCase("fixing a broken separated module on disk succeeds in a subsequent parse",
+            \testDiskEditRecoveryAcrossParses());
+        addTestCase("prepend-module-path inside the same parse invalidates prior missing-dep failure",
+            \testPrependModulePathInvalidation());
+        addTestCase("mid-parse module registration invalidates prior missing-dep failure",
+            \testMidParseModuleRegistrationInvalidation());
+        addTestCase("restricted Program AOT failure does not poison trusted Program in same parse",
+            \testBinaryRestrictedProgramDoesNotPoisonTrusted());
+        addTestCase("copyBounded allocation failure in %requires does not leak or corrupt error (B1/S2)",
+            \testCopyBoundedAllocFailureNoLeak());
+        addTestCase("copyBounded suppression note location and 2nd-replay suffix in sandboxed Program (S3)",
+            \testCopyBoundedSuppressionNoteLocationAndSuffix());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+    }
+
+    private writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(content);
+    }
+
+    private compileModule(string mod_dir, string qm_path, string qmod_path) {
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m -O0 -o %s %s 2>&1",
+            env_prefix, mod_dir, qcc_bin, qmod_path, qm_path), \rc);
+        assertEq(0, rc, sprintf("qcc failed for %s: %s", qm_path, out));
+    }
+
+    private createSeparatedBase(string mod_dir, string name, string body_expr) {
+        string base_dir = mod_dir + "/" + name;
+        mkdir(base_dir);
+        writeFile(base_dir + "/" + name + ".qm", sprintf(
+            "%%modern\nmodule %s {\n    version = \"1.0\";\n    desc = \"base\";\n"
+            "    author = \"Qore\";\n    license = \"MIT\";\n}\n", name));
+        writeFile(base_dir + "/" + name + ".qc", sprintf(
+            "public namespace %s {\n    public int sub base_fn() { return %s; }\n}\n", name, body_expr));
+    }
+
+    testAotDiamondDagDepth10Bound() {
+        TmpDir td("qore-9179-dag10-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+
+        string base_name = "DagBase9179_d10";
+        createSeparatedBase(mod_dir, base_name, "1");
+
+        # Build a depth-10 dense DAG of AOT .qmod modules: DagM_i requires base and DagM_1..DagM_{i-1}.
+        # Without memoization, DagM10 triggers O(2^10) = 1024+ load attempts and 1024+ exceptions;
+        # with #8988's cache + #9179's bounded replay, load attempts are strictly linear and total
+        # reported exceptions stay well below 250.
+        int depth = 10;
+        for (int i = 1; i <= depth; ++i) {
+            string mname = sprintf("DagM%d_9179_d10", i);
+            string reqs = sprintf("%%requires %s\n", base_name);
+            for (int j = 1; j < i; ++j) {
+                reqs += sprintf("%%requires DagM%d_9179_d10\n", j);
+            }
+            string src = sprintf(
+                "%%modern\n%smodule %s {\n    version = \"1.0\";\n    desc = \"m\";\n"
+                "    author = \"Qore\";\n    license = \"MIT\";\n}\n"
+                "public namespace %s {\n    public int sub fn() { return %s::base_fn(); }\n}\n",
+                reqs, mname, mname, base_name);
+            string qm_path = mod_dir + "/" + mname + ".qm";
+            writeFile(qm_path, src);
+            compileModule(mod_dir, qm_path, mod_dir + "/" + mname + ".qmod");
+        }
+
+        # Introduce a parse error into the separated base module
+        writeFile(mod_dir + "/" + base_name + "/" + base_name + ".qc", sprintf(
+            "public namespace %s {\n    public int sub base_fn() { return unknown_broken_symbol_9179(); }\n}\n",
+            base_name));
+
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_reset_module_load_attempts");
+        }
+
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> caught;
+        try {
+            p.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%requires DagM%d_9179_d10\n", mod_dir, depth),
+                "dag10-test");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "depth-10 AOT diamond with broken base must fail");
+
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            int base_attempts = call_function("dbg_get_module_load_attempts", base_name);
+            # At most a small constant number of distinct key contexts (AOT .qmod load vs .qm fallback),
+            # never O(2^10) = 1024+ uncached attempts.
+            assertLe(4, base_attempts, sprintf("broken base module attempts must be O(1), got %d", base_attempts));
+            int total_attempts = base_attempts;
+            for (int i = 1; i <= depth; ++i) {
+                string mname = sprintf("DagM%d_9179_d10", i);
+                int a = call_function("dbg_get_module_load_attempts", mname);
+                assertEq(1, a, sprintf("module %s must be attempted once, got %d", mname, a));
+                total_attempts += a;
+            }
+            assertLe(depth + 4, total_attempts, "total load attempts across depth-10 DAG must be strictly linear");
+        }
+
+        int total_excs = 0;
+        int orig_hits = 0;
+        int short_hits = 0;
+        *hash<ExceptionInfo> cur = caught;
+        while (cur) {
+            ++total_excs;
+            if (cur.err == "PARSE-EXCEPTION" && cur.desc =~ /unknown_broken_symbol_9179/) {
+                ++orig_hits;
+            }
+            if (cur.desc =~ /failed earlier in this load/) {
+                ++short_hits;
+            }
+            cur = cur.next;
+        }
+        assertGe(1, orig_hits, "original PARSE-EXCEPTION from broken base must be preserved");
+        assertGe(1, short_hits, "bounded replay must emit short 'failed earlier in this load' errors");
+        # Without bounded replay, depth-10 dense DAG emits >= 1024 chained exceptions
+        assertLt(250, total_excs, sprintf("total chained exceptions must be bounded (< 250), got %d", total_excs));
+    }
+
+    testStackedDiamondLadderBound() {
+        # B1 / S1: stacked diamonds (a_k, b_k each require a_{k-1} and b_{k-1}).
+        # Every node is hit twice (original + 1st replay); without capping stored chains per entry,
+        # each level doubles the exception chain (2^16 = 65536 on source, >13000 on AOT depth 12).
+        # Run in a child qore with QORE_EXCEPTION_REPORT_LIMIT=1000000 to measure the full chain
+        # outside makeExceptionObject()'s 21-entry cap.
+        if (qore_bin !~ /\/qore$/) {
+            testSkip("skipping subprocess ladder bound check under wrapper (valgrind, etc.)");
+            return;
+        }
+
+        # 1. Source ladder, depth 16
+        {
+            TmpDir td("qore-9179-lad-src-");
+            string mod_dir = td.path + "/mods";
+            mkdir(mod_dir);
+            createSeparatedBase(mod_dir, "LadBaseSrc9179", "unknown_lad_src_9179()");
+            int depth = 16;
+            for (int k = 1; k <= depth; ++k) {
+                string reqs = (k == 1)
+                    ? "%requires LadBaseSrc9179\n"
+                    : sprintf("%%requires LadA%d_9179\n%%requires LadB%d_9179\n", k - 1, k - 1);
+                foreach string side in ("A", "B") {
+                    string mname = sprintf("Lad%s%d_9179", side, k);
+                    writeFile(mod_dir + "/" + mname + ".qm", sprintf(
+                        "%%modern\n%smodule %s { version = \"1.0\"; desc = \"l\"; author = \"t\"; license = \"MIT\"; }\n",
+                        reqs, mname));
+                }
+            }
+            string runner = td.path + "/run_lad_src.qr";
+            writeFile(runner, sprintf("%%modern\n%%prepend-module-path %y\n%%requires LadA%d_9179\n%%requires LadB%d_9179\n",
+                mod_dir, depth, depth));
+            int rc;
+            string out = backquote(sprintf("%s QORE_EXCEPTION_REPORT_LIMIT=1000000 %s %s 2>&1",
+                env_prefix, qore_bin, runner), \rc);
+            assertNeq(0, rc, "depth-16 source ladder must fail");
+            int exc_lines = (out =~ x/(PARSE-EXCEPTION:)/g).size();
+            assertGe(1, exc_lines, "source ladder must report at least one PARSE-EXCEPTION");
+            assertLe(700, exc_lines,
+                sprintf("depth-16 source ladder exception count must stay bounded O(nodes*K) (<= 700, vs 65536 unfixed), got %d", exc_lines));
+        }
+
+        # 2. AOT .qmod ladder, depth 12
+        {
+            TmpDir td("qore-9179-lad-aot-");
+            string mod_dir = td.path + "/mods";
+            mkdir(mod_dir);
+            createSeparatedBase(mod_dir, "LadBaseAot9179", "1");
+            int depth = 12;
+            for (int k = 1; k <= depth; ++k) {
+                string reqs = (k == 1)
+                    ? "%requires LadBaseAot9179\n"
+                    : sprintf("%%requires LadAotA%d_9179\n%%requires LadAotB%d_9179\n", k - 1, k - 1);
+                foreach string side in ("A", "B") {
+                    string mname = sprintf("LadAot%s%d_9179", side, k);
+                    string qm_path = mod_dir + "/" + mname + ".qm";
+                    writeFile(qm_path, sprintf(
+                        "%%modern\n%smodule %s { version = \"1.0\"; desc = \"l\"; author = \"t\"; license = \"MIT\"; }\n",
+                        reqs, mname));
+                    compileModule(mod_dir, qm_path, mod_dir + "/" + mname + ".qmod");
+                }
+            }
+            writeFile(mod_dir + "/LadBaseAot9179/LadBaseAot9179.qc",
+                "public namespace LadBaseAot9179 {\n    public int sub base_fn() { return unknown_lad_aot_9179(); }\n}\n");
+            string runner = td.path + "/run_lad_aot.qr";
+            writeFile(runner, sprintf("%%modern\n%%prepend-module-path %y\n%%requires LadAotA%d_9179\n%%requires LadAotB%d_9179\n",
+                mod_dir, depth, depth));
+            int rc;
+            string out = backquote(sprintf("%s QORE_EXCEPTION_REPORT_LIMIT=1000000 %s %s 2>&1",
+                env_prefix, qore_bin, runner), \rc);
+            assertNeq(0, rc, "depth-12 AOT ladder must fail");
+            int exc_lines = (out =~ x/(PARSE-EXCEPTION:)/g).size();
+            assertGe(1, exc_lines, "AOT ladder must report at least one PARSE-EXCEPTION");
+            assertLe(700, exc_lines,
+                sprintf("depth-12 AOT ladder exception count must stay bounded O(nodes*K) (<= 700, actual ~662, vs 13060 unfixed), got %d", exc_lines));
+        }
+    }
+
+    testTryModuleSwallowedPreservesCauseAndLocation() {
+        # B2: when %try-module swallows the original load + 1st replay, a subsequent %requires
+        # hits the short form and must still preserve the original cause and file:line location.
+        TmpDir td("qore-9179-trymod-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+        string mod_path = mod_dir + "/SwallowMod9179.qm";
+        writeFile(mod_path,
+            "%modern\n"
+            "module SwallowMod9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public sub f1() { no_such_fn_9179(); }\n"
+            "public sub f2() { int x = undeclared_x_9179; }\n");
+
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> caught;
+        try {
+            p.parse(sprintf(
+                "%%modern\n"
+                "%%try-module %s\n%%endtry\n"
+                "%%try-module %s\n%%endtry\n"
+                "%%requires %s\n", mod_path, mod_path, mod_path), "swallow-test");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "3rd load after two %try-module blocks must fail");
+        assertEq("PARSE-EXCEPTION", caught.err);
+        assertRegex("failed earlier in this load", caught.desc, "short form must include earlier-failure suffix");
+        assertTrue(caught.desc =~ /no_such_fn_9179|undeclared_x_9179/,
+            sprintf("short form must preserve original parse error cause, got: %s", caught.desc));
+        assertRegex("SwallowMod9179\\.qm", caught.file,
+            sprintf("short form must preserve original file location, got: %y", caught.file));
+        assertGe(3, caught.line, sprintf("short form must preserve original line >= 3, got: %y", caught.line));
+    }
+
+    testBoundedReplayFirstFullThenShort() {
+        TmpDir td("qore-9179-replay-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+
+        # Leaf module with TWO distinct parse errors (PARSE-TYPE-ERROR + PARSE-EXCEPTION)
+        writeFile(mod_dir + "/LeafMulti9179.qm",
+            "%modern\nmodule LeafMulti9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public int sub bad_type_9179() { return \"not-an-int\"; }\n"
+            "public sub bad_var_9179() { int x = undeclared_var_9179; }\n");
+        for (int i = 1; i <= 4; ++i) {
+            writeFile(sprintf("%s/Sib%d_9179.qm", mod_dir, i), sprintf(
+                "%%modern\nmodule Sib%d_9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+                "%%requires LeafMulti9179\n", i));
+        }
+
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        *hash<ExceptionInfo> caught;
+        try {
+            p.parse(sprintf(
+                "%%modern\n%%prepend-module-path %y\n"
+                "%%requires Sib1_9179\n"
+                "%%requires Sib2_9179\n"
+                "%%requires Sib3_9179\n"
+                "%%requires Sib4_9179\n", mod_dir), "bounded-replay-test");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "4-sibling load of multi-error leaf must fail");
+
+        int type_errs = 0;
+        int undecl_errs = 0;
+        int short_errs = 0;
+        *string head_err_code = caught.err;
+        *string tail_err_code;
+        list<string> short_err_codes = ();
+        *hash<ExceptionInfo> cur = caught;
+        while (cur) {
+            if (cur.desc =~ /failed earlier in this load/) {
+                ++short_errs;
+                push short_err_codes, cur.err;
+            } else {
+                if (cur.err == "PARSE-TYPE-ERROR") {
+                    ++type_errs;
+                } else if (cur.err == "PARSE-EXCEPTION" && cur.desc =~ /undeclared_var_9179/) {
+                    ++undecl_errs;
+                }
+                if (type_errs + undecl_errs == 2 && !exists tail_err_code) {
+                    tail_err_code = cur.err;
+                }
+            }
+            cur = cur.next;
+        }
+        # Sib1 = original load (full chain: 2 errors); Sib2 = 1st replay (full chain: 2 errors);
+        # Sib3 & Sib4 = 2nd & 3rd replays (1 short error each; kills M10 alternating full/short).
+        assertNeq(head_err_code, tail_err_code, "fixture must have distinct head and tail error codes (for M9)");
+        assertEq(2, type_errs, "original + 1st replay preserve PARSE-TYPE-ERROR (2nd+ replays use short form)");
+        assertEq(2, undecl_errs, "original + 1st replay preserve second chained error (2nd+ replays do not duplicate)");
+        assertEq(2, short_errs, "3rd and 4th loads emit one short 'failed earlier in this load' error each (kills M10)");
+        foreach string sc in (short_err_codes) {
+            assertEq(head_err_code, sc, "short replay must preserve HEAD error code, not tail (kills M9)");
+        }
+
+        # Verify PO_NO_EXTERNAL_INFO redacts directory paths on the 2nd+ short replay too
+        string secret_path = mod_dir + "/LeafMulti9179.qm";
+        Program p_redact(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        *hash<ExceptionInfo> rcaught;
+        try {
+            p_redact.parse(sprintf(
+                "%%modern\n"
+                "%%try-module %s\n%%endtry\n"
+                "%%try-module %s\n%%endtry\n"
+                "%%requires %s\n", secret_path, secret_path, secret_path), "redact-short-replay");
+        } catch (hash<ExceptionInfo> ex) {
+            rcaught = ex;
+        }
+        assertTrue(exists rcaught, "3rd load under PO_NO_EXTERNAL_INFO must fail");
+        assertRegex("failed earlier in this load", rcaught.desc);
+        assertFalse(rcaught.desc.find(mod_dir) >= 0,
+            sprintf("PO_NO_EXTERNAL_INFO must redact directory path in short replay, got: %s", rcaught.desc));
+    }
+
+    testFirstReplayPreservesBinaryFallbackArg() {
+        TmpDir td("qore-9179-arg-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+
+        # Compile an AOT module that depends on a separated helper, then remove the helper so
+        # loading the AOT module hits missing-module LOAD-MODULE-ERROR with arg == helper name
+        # (consumed by qore_binary_load_error_missing_module(), qore#7004).
+        string dep_name = "MissingDep9179_arg";
+        createSeparatedBase(mod_dir, dep_name, "42");
+        string mod_a_qm = mod_dir + "/AotFallbackA9179.qm";
+        writeFile(mod_a_qm, sprintf(
+            "%%modern\n%%requires %s\n"
+            "module AotFallbackA9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public int sub fn_a() { return %s::base_fn(); }\n", dep_name, dep_name));
+        compileModule(mod_dir, mod_a_qm, mod_dir + "/AotFallbackA9179.qmod");
+
+        # Remove the dependency so both %try-module and %requires fail on missing dep
+        unlink(mod_dir + "/" + dep_name + "/" + dep_name + ".qc");
+        unlink(mod_dir + "/" + dep_name + "/" + dep_name + ".qm");
+        rmdir(mod_dir + "/" + dep_name);
+
+        # 1. Direct %try-module + %requires on missing dep: 1st replay preserves arg == dep_name
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> caught;
+        try {
+            p.parse(sprintf(
+                "%%modern\n%%prepend-module-path %y\n"
+                "%%try-module %s\n"
+                "%%endtry\n"
+                "%%requires %s\n", mod_dir, dep_name, dep_name), "arg-replay-test");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "second load of missing dep must fail");
+        assertEq("LOAD-MODULE-ERROR", caught.err);
+        assertEq(dep_name, caught.arg, "first replay must preserve exception arg (qore#7004)");
+
+        # 2. AOT .qmod depending on the same missing dep: %try-module twice + %requires hits the
+        #    short form on the 3rd load (2nd replay) and must STILL preserve arg == dep_name (S2 / qore#7004).
+        Program p2(PO_NEW_STYLE);
+        *hash<ExceptionInfo> caught2;
+        try {
+            p2.parse(sprintf(
+                "%%modern\n%%prepend-module-path %y\n"
+                "%%try-module AotFallbackA9179\n"
+                "%%endtry\n"
+                "%%try-module AotFallbackA9179\n"
+                "%%endtry\n"
+                "%%requires AotFallbackA9179\n", mod_dir), "aot-arg-replay-test");
+        } catch (hash<ExceptionInfo> ex) {
+            caught2 = ex;
+        }
+        assertTrue(exists caught2, "third load (2nd replay) of AOT module with missing dep must fail");
+        assertEq("LOAD-MODULE-ERROR", caught2.err);
+        assertRegex("failed earlier in this load", caught2.desc);
+        assertEq(dep_name, caught2.arg, "2nd replay (short form) of AOT missing-dep failure must preserve arg (qore#7004, S2)");
+    }
+
+    testDiskEditRecoveryAcrossParses() {
+        TmpDir td("qore-9179-recovery-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+
+        string base_name = "RecoverBase9179";
+        createSeparatedBase(mod_dir, base_name, "unknown_broken_recover_9179()");
+
+        Program p1(PO_NEW_STYLE);
+        bool failed = False;
+        try {
+            p1.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%requires %s\n", mod_dir, base_name), "rec-1");
+        } catch (hash<ExceptionInfo> ex) {
+            failed = True;
+            assertEq("PARSE-EXCEPTION", ex.err);
+        }
+        assertTrue(failed, "broken separated module must fail on first parse");
+
+        # Fix the broken file on disk; a subsequent parse must succeed (cache scoped to parse)
+        writeFile(mod_dir + "/" + base_name + "/" + base_name + ".qc", sprintf(
+            "public namespace %s {\n    public int sub base_fn() { return 99; }\n}\n", base_name));
+
+        Program p2(PO_NEW_STYLE);
+        p2.parse(sprintf(
+            "%%modern\n%%prepend-module-path %y\n%%requires %s\npublic int sub run() { return %s::base_fn(); }\n",
+            mod_dir, base_name, base_name), "rec-2");
+        assertEq(99, p2.callFunction("run"));
+    }
+
+    testPrependModulePathInvalidation() {
+        TmpDir td("qore-9179-path-");
+        string dir_a = td.path + "/a";
+        string dir_b = td.path + "/b";
+        mkdir(dir_a);
+        mkdir(dir_b);
+
+        # OuterX9179 is in dir_a and requires DepY9179 which is only in dir_b.
+        # First %try-module OuterX9179 fails because DepY9179 is not in path;
+        # after %prepend-module-path dir_b, %requires OuterX9179 must succeed in the same parse.
+        writeFile(dir_a + "/OuterX9179.qm",
+            "%modern\n%requires DepY9179\n"
+            "module OuterX9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public int sub outer_x_val() { return dep_y_val() + 1; }\n");
+        writeFile(dir_b + "/DepY9179.qm",
+            "%modern\nmodule DepY9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public int sub dep_y_val() { return 40; }\n");
+
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf(
+            "%%modern\n"
+            "%%prepend-module-path %y\n"
+            "%%try-module OuterX9179\n"
+            "const missed = True;\n"
+            "%%endtry\n"
+            "%%prepend-module-path %y\n"
+            "%%requires OuterX9179\n"
+            "public hash<auto> sub run() { return {'missed': missed, 'val': outer_x_val()}; }\n",
+            dir_a, dir_b), "prepend-path-inv");
+        hash<auto> res = p.callFunction("run");
+        assertTrue(res.missed, "initial %try-module must have failed before dir_b was added");
+        assertEq(41, res.val, "%requires after %prepend-module-path must succeed");
+    }
+
+    testMidParseModuleRegistrationInvalidation() {
+        TmpDir td("qore-9179-reg-");
+        string mods = td.path + "/mods";
+        string extra = td.path + "/extra";
+        mkdir(mods);
+        mkdir(extra);
+
+        # Seat 2 B3 / p3: O3 requires D3 by name (not in path); %try-module O3 fails;
+        # then %requires <extra>/D3.qm registers D3; then %requires O3 must succeed in the same parse.
+        writeFile(mods + "/OuterO3_9179.qm",
+            "%modern\n%requires DepD3_9179\n"
+            "module OuterO3_9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public int sub o3_val() { return d3_val() + 3; }\n");
+        writeFile(extra + "/DepD3_9179.qm",
+            "%modern\nmodule DepD3_9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n"
+            "public int sub d3_val() { return 70; }\n");
+
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf(
+            "%%modern\n"
+            "%%prepend-module-path %y\n"
+            "%%try-module OuterO3_9179\n"
+            "const missed = True;\n"
+            "%%endtry\n"
+            "%%requires %s/DepD3_9179.qm\n"
+            "%%requires OuterO3_9179\n"
+            "public hash<auto> sub run() { return {'missed': missed, 'val': o3_val()}; }\n",
+            mods, extra), "mid-parse-reg");
+        hash<auto> res = p.callFunction("run");
+        assertTrue(res.missed, "initial %try-module must have failed before D3 was registered");
+        assertEq(73, res.val, "%requires after registering D3 in same parse must succeed");
+    }
+
+    testBinaryRestrictedProgramDoesNotPoisonTrusted() {
+        TmpDir td("qore-9179-binpo-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+
+        # Seat 1 B2 / pp.q: AOT .qmod using system() with NO .qm source beside it.
+        # Inside one outer parse scope, restricted p2 (PO_NO_EXTERNAL_PROCESS) fails to load the .qmod,
+        # then unrestricted p3 MUST succeed in loading the same .qmod.
+        string qm_path = mod_dir + "/BinProc9179.qm";
+        string qmod_path = mod_dir + "/BinProc9179.qmod";
+        writeFile(qm_path,
+            "%modern\nmodule BinProc9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\";\n"
+            "    domains = \"EXTERNAL_PROCESS\";\n"
+            "}\n"
+            "public int sub bin_proc_val() { system(\"true\"); return 123; }\n");
+        compileModule(mod_dir, qm_path, qmod_path);
+        unlink(qm_path);
+
+        writeFile(td.path + "/HoldBinPo9179.qm", sprintf(
+            "%%modern\nmodule HoldBinPo9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM,EXTERNAL_PROCESS\";\n"
+            "    init = sub () {\n"
+            "        Program p2(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);\n"
+            "        string p2_err = '';\n"
+            "        try { p2.loadModule(%y); } catch (hash<ExceptionInfo> ex) { p2_err = ex.err; }\n"
+            "        if (!p2_err) { throw 'SETUP-ERR', 'restricted p2 should fail to load EXTERNAL_PROCESS .qmod'; }\n"
+            "        Program p3(PO_NEW_STYLE);\n"
+            "        p3.loadModule(%y);\n"
+            "        p3.parse('int sub f() { return bin_proc_val(); }', 'p3');\n"
+            "        if (p3.callFunction('f') != 123) { throw 'CHECK-ERR', 'unexpected bin_proc_val'; }\n"
+            "    };\n"
+            "}\n", qmod_path, qmod_path));
+
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldBinPo9179.qm\npublic int sub ok() { return 123; }\n", td.path),
+            "binpo-main");
+        assertEq(123, main_p.callFunction("ok"));
+    }
+
+    testCopyBoundedAllocFailureNoLeak() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only available in debug builds");
+            return;
+        }
+        TmpDir td("qore-9179-allocfail-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+        # Module with 25 parse errors so copyBounded() hits the suppression-note branch
+        string mod_src = "%modern\nmodule AllocFail25_9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n";
+        for (int i = 1; i <= 25; ++i) {
+            mod_src += sprintf("public sub f%d() { int v = undef_alloc_%d_9179; }\n", i, i);
+        }
+        writeFile(mod_dir + "/AllocFail25_9179.qm", mod_src);
+
+        # Premise control without injection: %try-module + %requires caches on the first load (attempts == 1).
+        call_function("dbg_reset_module_load_attempts");
+        {
+            Program p0(PO_NEW_STYLE);
+            try {
+                p0.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%try-module AllocFail25_9179\n%%endtry\n%%requires AllocFail25_9179\n",
+                    mod_dir), "alloc-ctrl");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err);
+            }
+            assertEq(1, call_function("dbg_get_module_load_attempts", "AllocFail25_9179"),
+                "control without OOM injection caches the first failure (1 load attempt)");
+        }
+
+        # 25 parse errors perform 50 exception-construction allocations during parseFile(); n=51..72 targets
+        # every allocation inside QoreException::copyBounded() (19 node copyLocation()s, then the note's init(),
+        # setLocation(), and copyLocation()).  Running through %requires ensures an uncaught std::bad_alloc
+        # turns into MEMORY-ALLOCATION-ERROR (killing NOCATCH) and verifies zero leaks under valgrind (killing RAII).
+        on_exit call_function("dbg_fail_allocation", 0, -6);
+        int injected_misses = 0;
+        for (int n = 51; n <= 72; ++n) {
+            call_function("dbg_reset_module_load_attempts");
+            Program p(PO_NEW_STYLE);
+            *string got_err;
+            call_function("dbg_fail_allocation", n, -6);
+            try {
+                p.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%try-module AllocFail25_9179\n%%endtry\n%%requires AllocFail25_9179\n",
+                    mod_dir), sprintf("alloc-req-%d", n));
+            } catch (hash<ExceptionInfo> ex) {
+                got_err = ex.err;
+            }
+            call_function("dbg_fail_allocation", 0, -6);
+            assertEq("PARSE-EXCEPTION", got_err,
+                sprintf("dbg_fail_allocation(%d, -6) through %%requires preserved PARSE-EXCEPTION (kills NOCATCH)", n));
+            if (call_function("dbg_get_module_load_attempts", "AllocFail25_9179") == 2) {
+                ++injected_misses;
+            }
+        }
+        assertEq(22, injected_misses,
+            "all 22 points n=51..72 injected OOM inside copyBounded() (skipping cache store -> 2 attempts)");
+    }
+
+    testCopyBoundedSuppressionNoteLocationAndSuffix() {
+        TmpDir td("qore-9179-sbcap-");
+        string mod_dir = td.path + "/mods";
+        mkdir(mod_dir);
+        string mod_src = "%modern\nmodule SbCap25_9179 { version = \"1.0\"; desc = \"t\"; author = \"t\"; license = \"MIT\"; }\n";
+        for (int i = 1; i <= 25; ++i) {
+            mod_src += sprintf("public sub f%d() { int v = undef_sb_%d_9179; }\n", i, i);
+        }
+        writeFile(mod_dir + "/SbCap25_9179.qm", mod_src);
+
+        # Inside a sandboxed Program (with read access to mod_dir so the module is actually parsed rather than
+        # policy-refused), parse a 25-error module three times (original, 1st bounded replay with suppression note
+        # carrying the sandbox mark of dropped nodes 20..25, and 2nd short replay).
+        SandboxManager sm1();
+        sm1.addFilesystemAllowedPath(mod_dir, QSEC_READ);
+        Program sp(PO_NEW_STYLE);
+        sp.setSandboxManager(sm1);
+        *hash<ExceptionInfo> caught1;
+        try {
+            sp.parse(sprintf(
+                "%%modern\n%%prepend-module-path %y\n"
+                "%%try-module SbCap25_9179\n%%endtry\n"
+                "%%requires SbCap25_9179\n", mod_dir), "sbcap-1st-replay");
+        } catch (hash<ExceptionInfo> ex) {
+            caught1 = ex;
+        }
+        assertTrue(exists caught1, "1st replay of 25-error module in sandboxed Program must fail");
+        bool saw_suppressed = False;
+        *int suppressed_line;
+        *hash<ExceptionInfo> cur = caught1;
+        while (cur) {
+            if (cur.desc =~ /further exception.*suppressed/) {
+                saw_suppressed = True;
+                suppressed_line = cur.line;
+                break;
+            }
+            cur = cur.next;
+        }
+        assertTrue(saw_suppressed, "1st replay of 25-error module includes suppression note");
+        assertNeq(caught1.line, suppressed_line,
+            "suppression note carries the first omitted exception's location, not the first error's line (S3)");
+
+        SandboxManager sm2();
+        sm2.addFilesystemAllowedPath(mod_dir, QSEC_READ);
+        Program sp2(PO_NEW_STYLE);
+        sp2.setSandboxManager(sm2);
+        *hash<ExceptionInfo> caught2;
+        try {
+            sp2.parse(sprintf(
+                "%%modern\n%%prepend-module-path %y\n"
+                "%%try-module SbCap25_9179\n%%endtry\n"
+                "%%try-module SbCap25_9179\n%%endtry\n"
+                "%%requires SbCap25_9179\n", mod_dir), "sbcap-2nd-replay");
+        } catch (hash<ExceptionInfo> ex) {
+            caught2 = ex;
+        }
+        assertTrue(exists caught2, "2nd replay (short form) in sandboxed Program must fail");
+        assertRegex("failed earlier in this load", caught2.desc);
+        assertRegex("undef_sb_", caught2.desc);
+    }
+}

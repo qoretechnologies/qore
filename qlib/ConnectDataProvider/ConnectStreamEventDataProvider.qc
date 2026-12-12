@@ -320,7 +320,7 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
                 m_opts);
             Connect::ConnectClient client(m_opts.url, codec,
                 <Connect::ConnectClientOptions>{
-                    "accept_all_certs": m_opts.accept_all_certs ?? True,
+                    "accept_all_certs": m_opts.accept_all_certs ?? False,
                     "protocol": m_opts.protocol,
                 });
             on_exit {

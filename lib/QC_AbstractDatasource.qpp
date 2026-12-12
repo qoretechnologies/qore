@@ -163,6 +163,8 @@ abstract auto AbstractDatasource::execRaw(string sql) [flags=NAMED_ARGS];
     @param options optional driver-specific options
     @return @ref True when started; @ref False when the mechanism is dynamically unavailable
     @throw ABSTRACT-DATASOURCE-ERROR this method was not implemented by the concrete datasource subclass
+    @throw DB-SANDBOX-ERROR (in the implementations of the core) the sandboxes of the calling code refuse it SQL
+    text (see @ref sandbox_raw_sql), and the table name or a column name is not only a name, with an optional schema
 
     @since %Qore 3.0
 */

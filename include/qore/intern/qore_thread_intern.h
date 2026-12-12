@@ -866,6 +866,17 @@ DLLLOCAL QoreProgram* qore_builtin_caller_program();
 */
 DLLLOCAL bool qore_caller_of_builtin_caller_is_library_code();
 
+//! Returns true if the code that is calling this builtin is the code of a library module (qore#9135)
+/** For a check that a builtin makes for its own caller: the innermost frame is the builtin's, whose Program is that of
+    the code that called it, which must be a library module's (qore_program_is_library_module(): a module of a trusted
+    module path; a module that a tenant or restricted code loaded from a path of its own is not); fails closed: false
+    if the innermost frame is not a builtin's, if library code called the builtin for a call reference that other code
+    created (the frame of qore_enter_foreign_call_reference_frame(): a reference to a builtin method, such as one to
+    Datasource::exec(), that a borrower gave the library), or the code is code that restricted code created or
+    declared
+*/
+DLLLOCAL bool qore_builtin_caller_is_library_code();
+
 //! Returns true if the innermost frame of the thread is the frame of a builtin function or method (qore#7146)
 /** In such a frame, the class context of the code that called the builtin is runtime_get_caller_class()
 */
@@ -1814,6 +1825,8 @@ DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* fo
 //! (qore_thread_sandbox_uncontrolled_api_state()) or by its parse options and those of the code that it acts for
 //! (qore_get_caller_restricted_domains()) (qore#7832); see qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
+//! returns true if every sandbox that governs the code that runs on the current thread allows raw SQL (qore#9135)
+DLLLOCAL bool qore_thread_sandbox_allows_raw_sql();
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
 /** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library
@@ -2331,6 +2344,44 @@ struct QoreImmediateCallerInfo {
     @return 0 if the immediate caller was found, -1 if it is unknown
 */
 DLLLOCAL int qore_get_immediate_caller(QoreImmediateCallerInfo& info);
+
+//! Finds the caller of the running code past the frames of the given library modules (qore#8966)
+/** As qore_get_immediate_caller(), but the frames below the running code's own frames that are the code of the
+    library modules named in \a modules are passed: \a info is set to the first frame below them that is other code.
+    The caller is unknown, and the function returns -1, where the walk would pass a frame in which a closure or call
+    reference that restricted or sandboxed code created was called (also a frame of the running code), as the code
+    below it is not known to have made the call through the named modules only, and where qore_get_immediate_caller()
+    would find no caller for a frame that it reaches.  A module of another name, the code of a module that is not
+    library code (one loaded by its path) and the code of any other Program end the walk: \a info is then that code,
+    as the caller.
+
+    Library code uses it to tell that a call reached it from a given caller through the code of a known set of library
+    modules only: no other library or module code lies between them.
+
+    @param info set to the caller
+    @param modules the names of the library modules whose frames are passed
+
+    @return 0 if the caller was found, -1 if it is unknown
+*/
+DLLLOCAL int qore_get_caller_past_modules(QoreImmediateCallerInfo& info, const std::vector<std::string>& modules);
+
+//! returns true if the code below the running code called it from the given frame through the given modules only
+/** The walk of qore_get_caller_past_modules() from the immediate caller of the running code, past the frames of the
+    library modules named in \a modules, must reach the frame numbered \a frame (counted from the bottom of the
+    stack, as QoreImmediateCallerInfo::frame): every frame between them is then the code of one of those modules, and
+    no other code (another module, a re-entry of any Program) lies between them.  The frames below a frame that is
+    still on the stack do not change, so its number names it while the code above it runs.  Unlike
+    qore_get_caller_past_modules(), a frame that is passed is not checked for a call of a closure or call reference
+    that restricted code created: the caller must have checked the frames between the frame given and the code that
+    it served when it found it, which this walk only binds the running code to.  It fails closed: false where the walk
+    finds no caller
+
+    @param modules the names of the library modules whose frames are passed
+    @param frame the number of the frame
+
+    @return true if the walk reaches that frame
+*/
+DLLLOCAL bool qore_is_called_past_modules_from(const std::vector<std::string>& modules, int64 frame);
 
 //! Returns true if a sandbox context belongs to code that is not trusted (qore#8256)
 /** Stricter than qore_sandbox_context_is_restricted(): also the context of code that a sandbox governs which trusts
@@ -2865,19 +2916,42 @@ private:
 */
 class RuntimeConfig;
 
-//! The effective parse options of the context that created a call reference value
-/** See ResolvedCallReferenceNodeIntern::captureCreatorParseOptions().  A reference that module code creates while it
+//! The context that created a call reference value: its effective parse options and the decision on its code
+/** See ResolvedCallReferenceNodeIntern::captureCreatorParseOptions(), which takes one decision on the code creating the
+    reference (runtime_caller_code_program()) and derives \c po from it.  A reference that module code creates while it
     runs with the restrictions of a sandboxed caller runs with the domains that its module declares
     (qore_relieve_module_declared_domains(), qore#8523): \c po has that relief, \c class_po does not.  The restriction
     classes of an uncontrolled API are checked against \c class_po: a class that the module declares does not lift
     the class that the caller imposes (qore#7832), also through a reference that the module hands out.
+
+    The run-time variant search of a call through the reference gets the creator explicitly
+    (qore_get_variant_denied_domains_intern()); any other check passes none, and gets no relief for a creator.
 */
 struct QoreCallRefCreatorOptions {
     //! the options that the functional domains of a call through the reference are checked against
     QoreParseOptions po;
     //! the options before the relief of \c po; the same as \c po if no relief applied
     QoreParseOptions class_po;
+    //! the code that created the reference, decided when it was created (runtime_caller_code_program())
+    /** A call of a builtin call reference that runs in the Program of a library module that declares functional
+        domains lifts only the domains that this decision read, and only if it decided the creator to be the module's
+        own code (qore#8553, qore#9013).  Its Program is only compared by address, never used: the relief compares it
+        with the Program that the call runs in; where that is the reference's Program, or its object's, the reference
+        keeps it from before its creation was decided (QoreProgram::depRef()), so no other Program can have that
+        address then; where the call runs in the caller's Program (a pseudo-method or builtin-method reference), the
+        calling code's Program is the Program of the call or null, and the creator's relief, which applies only when
+        the calling code has a Program other than the Program of the call, cannot apply;
+        the fast-path predicate (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()) also compares it with the
+        Program of the code running, together with the domains, where a match with a Program that took the address of
+        a deleted one takes the fast path, which relieves the call only by the decision on the code running, as the
+        generic path then does
+    */
+    QoreCallerCode code;
 
+    //! compares the options only, not \c code
+    /** The fast-path predicate compares \c code itself, and only when the decision read domains
+        (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()): a decision that read none relieves nothing
+    */
     DLLLOCAL bool operator==(const QoreCallRefCreatorOptions& o) const {
         return po == o.po && class_po == o.class_po;
     }
@@ -3014,6 +3088,8 @@ DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
     qore_relieve_module_declared_domains()); no Program gives no relief (fails closed)
 */
 DLLLOCAL QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm);
+//! as runtime_caller_code_program(const QoreProgram*), with the data of the current thread (\a td)
+DLLLOCAL QoreCallerCode runtime_caller_code_program(const ThreadData* td, const QoreProgram* pgm);
 
 //! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
 /** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect
@@ -4349,7 +4425,8 @@ DLLLOCAL bool qore_program_is_library_module(const QoreProgram* pgm);
 //! Makes \a frame the innermost frame of the thread of a call that library code made for a call reference that the
 //! code of a library module did not create; returns the previous one, which qore_leave_foreign_call_reference_frame()
 //! restores when the frame is popped (qore#9172)
-/** qore_caller_of_builtin_caller_is_library_code() does not count such a call as one that library code made
+/** The frame of Qore code or of a builtin; qore_caller_of_builtin_caller_is_library_code() and
+    qore_builtin_caller_is_library_code() do not count such a call as one that library code made (qore#9135)
 */
 DLLLOCAL const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame);
 

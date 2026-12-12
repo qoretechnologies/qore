@@ -2449,7 +2449,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "display_name": "Offset",
                 "short_desc": "The offset in the record list for records to return",
                 "desc": "The offset in the record list for records to return",
-                "type": AbstractDataProviderType::get(IntType),
+                "type": Priv::get_data_type(IntType),
             },
             "requires_result": RequiresResultOption,
         };
@@ -2672,7 +2672,9 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider
 
         @throw INVALID-OPERATION the data provider does not support record creation
-        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        is raised with its own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -2689,14 +2691,19 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider
 
         @throw INVALID-OPERATION the data provider does not support record creation
-        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        is raised with its own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
     */
     *hash<auto> createRecord(hash<auto> rec, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2767,7 +2774,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(hash<auto> recs, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2790,7 +2800,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(auto recs, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2811,7 +2824,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsShape(auto recs, DataProviderShape shape, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2859,7 +2875,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(AbstractDataProviderBulkRecordInterface stream, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2889,7 +2908,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(HashListIterator i, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -6712,21 +6734,25 @@ if (provider.supportsRequestObservation()) {
             *hash<auto> template_context) {
         # Check the application registry first; custom expressions override built-in ones
         *hash<auto> expinfo;
-        if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
-            expinfo = custom_map{exp.exp};
+        # a name that is not valid in its encoding is no operator; looking it up would raise
+        # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+            if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
+                expinfo = custom_map{exp.exp};
+            }
+            if (!expinfo) {
+                expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
+                    ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
+            }
+            # Check module-conditional extra expressions (YAML/JSON/XML)
+            if (!expinfo && ExtraExpressionImplementations) {
+                expinfo = ExtraExpressionImplementations{exp.exp}
+                    ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
+            }
         }
         if (!expinfo) {
-            expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
-                ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
-        }
-        # Check module-conditional extra expressions (YAML/JSON/XML)
-        if (!expinfo && ExtraExpressionImplementations) {
-            expinfo = ExtraExpressionImplementations{exp.exp}
-                ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
-        }
-        if (!expinfo) {
-            throw "INVALID-OPERATION", sprintf("operator %y is unknown; supported "
-                "operators: %y", exp.exp, keys GenericExpressionImplementations
+            throw "INVALID-OPERATION", sprintf("operator %s is unknown; supported "
+                "operators: %y", DataProvider::AbstractDataProvider::getErrorName(exp.exp), keys GenericExpressionImplementations
                     + (ExtraExpressionImplementations ? keys ExtraExpressionImplementations : ()));
         }
         # an error that evaluating the expression raises keeps its own description; only a result that the return

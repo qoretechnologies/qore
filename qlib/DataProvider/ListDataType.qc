@@ -33,7 +33,7 @@ public class ListDataType inherits QoreDataType {
 
     #! creates the object
     constructor(hash<QoreTypeInfo> info, Type element_type = AutoType) : QoreDataType(ListDataType::checkInfo(info)) {
-        self.element_type = AbstractDataProviderType::get(element_type);
+        self.element_type = Priv::get_data_type(element_type);
     }
 
     #! creates the object
@@ -74,7 +74,7 @@ public class ListDataType inherits QoreDataType {
         if (!name) {
             name = sprintf("%slist<%s>", or_nothing ? "*" : "", element_type.getName());
         }
-        self.element_type = AbstractDataProviderType::get(element_type);
+        self.element_type = Priv::get_data_type(element_type);
     }
 
     #! creates the object
@@ -94,7 +94,7 @@ public class ListDataType inherits QoreDataType {
             *list<auto> default_value, *hash<NameDescInfo> attr)
             : QoreDataType(ListDataType::getQoreType(element_type, or_nothing), options, tags) {
         self.name = name;
-        self.element_type = AbstractDataProviderType::get(element_type);
+        self.element_type = Priv::get_data_type(element_type);
     }
 
     #! Copies the object and assigns a new element type to the copy

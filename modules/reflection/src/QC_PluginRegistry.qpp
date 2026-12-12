@@ -46,7 +46,7 @@ PluginRegistry registry = PluginRegistry::get(pgm);
     @return a Program-bound plugin registry view
     @throw REFLECTION-ACCESS-ERROR the calling code may not look up symbols in the given Program (see @ref reflection_caller_privilege)
  */
-static PluginRegistry PluginRegistry::get(Program[QoreProgram] pgm) [flags=RET_VALUE_ONLY] {
+static PluginRegistry PluginRegistry::get(Program[QoreProgram] pgm) [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, *pgm, "look up symbols in", xsink)) {

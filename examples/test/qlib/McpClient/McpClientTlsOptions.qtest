@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the HTTP client connection manager, and the sandbox file-system policy of the CA and key files
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires Mime
+%requires ConnectionProvider
+%requires JsonRpcHandler
+%requires McpServerHandler
+%requires McpClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class McpClientTlsOptionsTest
+
+class TlsMcpHandler inherits McpServerHandler {
+    constructor() : McpServerHandler(new Logger("mcp", LoggerLevel::getLevelError()), new PermissiveAuthenticator()) {
+        registerTool("echo", "echoes its arguments", NOTHING, hash<auto> sub (*hash<auto> params) {
+            return params ?? {};
+        });
+    }
+}
+
+class McpClientTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("McpClient TLS client options", "1.0") {
+        addTestCase("constructor options", \constructorOptions());
+        addTestCase("connection options", \connectionOptions());
+        addTestCase("options kept by close()", \reconnect());
+        addTestCase("sandbox file-system policy", \sandbox());
+        addTestCase("lent to restricted code", \lent());
+        addTestCase("connection lent to restricted code", \lentConnection());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsMcpHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static initialize(McpClient::McpClient c) {
+        c.initialize(<McpClientInfo>{"name": "TlsClient", "version": "1.0"});
+    }
+
+    constructorOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "McpClient", sub (string url, hash<auto> opts) {
+            McpClient::McpClient c(url, opts);
+            on_exit c.close();
+            initialize(c);
+        });
+        m.run();
+    }
+
+    connectionOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "McpConnection", sub (string url, hash<auto> opts) {
+            McpConnection conn("mcp-tls", "", regex_subst(url, "^https:", "mcps:"), {}, opts);
+            McpClient::McpClient c = conn.get(False);
+            on_exit c.close();
+            initialize(c);
+        });
+        m.connection = True;
+        m.run();
+    }
+
+    reconnect() {
+        checkPki();
+        # the trust store is the only trust: the client reaches the server after close() only if it is kept
+        McpClient::McpClient c(s.url, {"ssl_trust_store": s.pki.trustStore()});
+        initialize(c);
+        c.close();
+        initialize(c);
+        assertEq("{\"x\":1}", c.callTool("echo", {"x": 1}).content[0].text);
+        c.close();
+
+        # a wrong pin is refused also after close(), when the chain is trusted
+        McpClient::McpClient p(s.url, {"ssl_ca_file": s.pki.ca_file, "ssl_pinned_cert": s.pki.other_cert});
+        refused(p);
+        p.close();
+        refused(p);
+        p.close();
+
+        # the client certificate is kept by close()
+        McpClient::McpClient m(s.mtls_url, {"ssl_ca_file": s.pki.ca_file, "ssl_cert_path": s.client_cert_file,
+            "ssl_key_path": s.client_key_file});
+        initialize(m);
+        m.close();
+        initialize(m);
+        m.close();
+    }
+
+    private refused(McpClient::McpClient c) {
+        try {
+            initialize(c);
+            fail("a wrong pin was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("(?i)pinned", ex.err + ": " + ex.desc);
+        }
+    }
+
+    sandbox() {
+        checkPki();
+        foreach bool allow in ((False, True)) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            if (allow) {
+                sm.addFilesystemAllowedPath(dirname(s.client_cert_file), QSEC_READ);
+                sm.addFilesystemAllowedPath(s.pki.dir, QSEC_READ);
+            }
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("%requires McpClient\n"
+                "string sub run(string url, hash<auto> opts) {\n"
+                "    try {\n"
+                "        McpClient::McpClient c(url, opts);\n"
+                "        on_exit c.close();\n"
+                "        c.initialize(<McpClient::McpClientInfo>{\"name\": \"x\", \"version\": \"1\"});\n"
+                "        return \"OK\";\n"
+                "    } catch (hash<ExceptionInfo> ex) {\n"
+                "        return ex.err + \": \" + ex.desc;\n"
+                "    }\n"
+                "}\n", "sandboxed");
+            string what = allow ? "allowed" : "denied";
+            # the CA file is checked against the policy when the connection is made
+            string rv = p.callFunction("run", s.url, {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file});
+            if (allow) {
+                assertEq("OK", rv, "CA file " + what);
+            } else {
+                assertRegex("FILESYSTEM", rv, "CA file " + what);
+            }
+            # the client certificate and key files are read when the client is created
+            rv = p.callFunction("run", s.mtls_url, {"ssl_trust_store": s.pki.trustStore(),
+                "ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file});
+            if (allow) {
+                assertEq("OK", rv, "client certificate file " + what);
+            } else {
+                assertRegex("FILESYSTEM|PERMISSION|ACCESS", rv, "client certificate file " + what);
+            }
+        }
+    }
+
+    #! a connection with CA locations that trusted code creates works for code restricted from NETWORK that it is
+    #! lent to: the proof that the connection grants its client is bound to its CA locations (qore#9124)
+    lentConnection() {
+        checkPki();
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.parse("%requires McpClient\n"
+            "string sub run(object conn) {\n"
+            "    try {\n"
+            "        McpClient::McpClient c = conn.get(False);\n"
+            "        on_exit c.close();\n"
+            "        c.initialize(<McpClient::McpClientInfo>{\"name\": \"x\", \"version\": \"1\"});\n"
+            "        return \"OK\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err + \": \" + ex.desc;\n"
+            "    }\n"
+            "}\n", "borrower");
+        foreach hash<auto> i in ({"ssl_ca_file": s.pki.ca_file}, {"ssl_ca_path": s.pki.ca_path},
+                {"ssl_trust_store": s.pki.trustStore()}) {
+            McpConnection conn("mcp-tls", "", regex_subst(s.url, "^https:", "mcps:"), {},
+                {"ssl_verify_cert": True} + i);
+            assertEq("OK", p.callFunction("run", conn), i.firstKey());
+        }
+        # a borrower restricted from FILESYSTEM by a sandbox whose policy does not allow the CA directory: refused
+        # when the manager reads the CA certificates (it does not connect without them); a trust store needs no file
+        SandboxManager deny();
+        deny.setFilesystemDefaultPolicy(False);
+        deny.setNetworkDefaultPolicy(True);
+        Program q(PO_NEW_STYLE);
+        q.setSandboxManager(deny);
+        q.parse("%requires McpClient\n"
+            "string sub run(object conn) {\n"
+            "    try {\n"
+            "        McpClient::McpClient c = conn.get(False);\n"
+            "        on_exit c.close();\n"
+            "        c.initialize(<McpClient::McpClientInfo>{\"name\": \"x\", \"version\": \"1\"});\n"
+            "        return \"OK\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err + \": \" + ex.desc;\n"
+            "    }\n"
+            "}\n", "denied-borrower");
+        foreach hash<auto> i in ({"ssl_ca_file": s.pki.ca_file}, {"ssl_ca_path": s.pki.ca_path}) {
+            McpConnection conn("mcp-tls", "", regex_subst(s.url, "^https:", "mcps:"), {},
+                {"ssl_verify_cert": True} + i);
+            string rv = q.callFunction("run", conn);
+            assertRegex("^FILESYSTEM-ACCESS-DENIED", rv, i.firstKey() + ": denied");
+            assertTrue(rv.find(i.firstValue()) >= 0, i.firstKey() + ": names the CA location: " + rv);
+        }
+        McpConnection conn("mcp-tls", "", regex_subst(s.url, "^https:", "mcps:"), {},
+            {"ssl_verify_cert": True, "ssl_trust_store": s.pki.trustStore()});
+        assertEq("OK", q.callFunction("run", conn), "ssl_trust_store");
+    }
+
+    #! a client that trusted code creates with CA locations works for sandboxed code that it is lent to: the proof
+    #! of its manager is bound to the CA locations of its creator (qore#7262, qore#9124); the connections read the CA
+    #! locations under the policy of the code that makes them, so the policy allows the directory here
+    lent() {
+        checkPki();
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(True);
+        sm.addFilesystemAllowedPath(s.pki.dir, QSEC_READ);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%requires McpClient\n"
+            "string sub run(object c) {\n"
+            "    try {\n"
+            "        c.initialize(<McpClient::McpClientInfo>{\"name\": \"x\", \"version\": \"1\"});\n"
+            "        return \"OK\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err + \": \" + ex.desc;\n"
+            "    }\n"
+            "}\n", "borrower");
+        foreach hash<auto> i in ({"ssl_ca_file": s.pki.ca_file}, {"ssl_ca_path": s.pki.ca_path}) {
+            McpClient::McpClient c(s.url, {"ssl_verify_cert": True} + i);
+            on_exit c.close();
+            assertEq("OK", p.callFunction("run", c), i.firstKey());
+            # also after close(), which creates the manager again
+            c.close();
+            assertEq("OK", p.callFunction("run", c), i.firstKey() + " after close()");
+        }
+        # a borrower whose file system policy does not allow the CA directory: the manager reads the CA certificates
+        # when it connects, under the policy of the code that uses it, and is refused (it does not connect without
+        # them)
+        SandboxManager deny();
+        deny.setFilesystemDefaultPolicy(False);
+        deny.setNetworkDefaultPolicy(True);
+        Program q(PO_NEW_STYLE);
+        q.setSandboxManager(deny);
+        q.parse("%requires McpClient\n"
+            "string sub run(object c) {\n"
+            "    try {\n"
+            "        c.initialize(<McpClient::McpClientInfo>{\"name\": \"x\", \"version\": \"1\"});\n"
+            "        return \"OK\";\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err + \": \" + ex.desc;\n"
+            "    }\n"
+            "}\n", "denied-borrower");
+        foreach hash<auto> i in ({"ssl_ca_file": s.pki.ca_file}, {"ssl_ca_path": s.pki.ca_path}) {
+            McpClient::McpClient c(s.url, {"ssl_verify_cert": True} + i);
+            on_exit c.close();
+            string rv = q.callFunction("run", c);
+            assertRegex("^FILESYSTEM-ACCESS-DENIED", rv, i.firstKey() + ": denied");
+            assertTrue(rv.find(i.firstValue()) >= 0, i.firstKey() + ": names the CA location: " + rv);
+        }
+        # the control: a trust store needs no file, and the same borrower connects
+        McpClient::McpClient c(s.url, {"ssl_verify_cert": True, "ssl_trust_store": s.pki.trustStore()});
+        on_exit c.close();
+        assertEq("OK", q.callFunction("run", c), "ssl_trust_store");
+    }
+}

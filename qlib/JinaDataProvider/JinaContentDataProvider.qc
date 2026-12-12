@@ -156,7 +156,9 @@ public class JinaContentDataProvider inherits JinaDataProviderCommon {
         }
         string region = remove req.region;
         string url = sprintf("https://%s%s.jina.ai", region == "eu" ? "eu." : "", service);
-        RestClient::AbstractRestClient client = rest.copyWithUrl(url);
+        # the Reader and Search hosts are other origins: the TLS opt-out, pin and client certificate of the connection
+        # apply only to its own (qore#9124)
+        RestClient::AbstractRestClient client = rest.copyForOtherOrigin(url);
         client.clearConnectionPath();
         hash<auto> hdr = {"Accept": MimeTypeJson};
         foreach hash<auto> item in (HeaderOptions.pairIterator()) {
@@ -187,7 +189,8 @@ public class JinaContentDataProvider inherits JinaDataProviderCommon {
         validateRequest(req);
         RestClient::AbstractRestClient client = rest;
         if (deepsearch) {
-            client = rest.copyWithUrl("https://deepsearch.jina.ai");
+            # another origin, verified without the TLS opt-out, pin and client certificate of the connection (qore#9124)
+            client = rest.copyForOtherOrigin("https://deepsearch.jina.ai");
             client.clearConnectionPath();
         }
         req.stream = False;

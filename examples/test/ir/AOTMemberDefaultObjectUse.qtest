@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# tests that the record of whether a member initializer needs an object survives AOT compilation, so that
+# AbstractMember::getDefaultValue() refuses the same initializers for a compiled module as for its source (qore#8987)
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%exec-class AOTMemberDefaultObjectUseTest
+
+class AOTMemberDefaultObjectUseTest inherits QUnit::Test {
+    private {
+        string qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        #! bounds each command so that a hang fails the test instead of stalling the run
+        string timeout_prefix = timeoutPrefix(90);
+    }
+    constructor() : Test("AOT member default object use", "1.0", \ARGV) {
+        addTestCase("member defaults of a source module in all execution modes", \source());
+        addTestCase("member defaults of a compiled module", \compiled());
+        addTestCase("member defaults with a parent class in another source of a per-file build", \perFile());
+        set_return_value(main());
+    }
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+    #! A command prefix that kills what follows after \a seconds, or an empty string when there is none
+    /** GNU coreutils \c timeout is not part of macOS; MacPorts and Homebrew install it as \c gtimeout.  Perl's
+        \c alarm is the last resort.  \c QORE_TIMEOUT_EXECUTABLE overrides the search.
+    */
+    private static string timeoutPrefix(int seconds) {
+        string cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? trim(backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        if (cmd) {
+            return sprintf("%s %d ", quote(cmd), seconds);
+        }
+        string perl = trim(backquote("command -v perl 2>/dev/null || true"));
+        if (perl) {
+            return sprintf("%s -e 'alarm shift; exec @ARGV' %d ", quote(perl), seconds);
+        }
+        return "";
+    }
+    private static write(string path, string value) {
+        File file();
+        file.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit file.close();
+        file.write(value);
+    }
+    #! runs a command; one that runs qore with an execution mode runs through ExecModeHarness
+    private string run(list<string> args) {
+        string command = timeout_prefix + "env LD_LIBRARY_PATH=" + quote(lib_dir)
+            + " QORE_LIBDIR=" + quote(lib_dir) + " " + (map quote($1), args).join(" ");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        if (r.mode) {
+            ExecModeHarness::check_native(r);
+        }
+        assertEq(0, r.rc, r.out);
+        assertFalse(r.out.regex("(?i)warning[: ]"), r.out);
+        return r.out;
+    }
+    private static fixture(string dir, string suffix) {
+        write(dir + "/MemberDefaultFixture.qm", Module);
+        write(dir + "/run.qr", "%requires ./MemberDefaultFixture." + suffix + "\n" + Driver);
+    }
+    private source() {
+        TmpDir dir("qore-member-default-source-");
+        fixture(dir.path, "qm");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            assertEq(Expected, run((qore_bin, "-b", "--enable-debug", "--exec-mode=" + mode,
+                dir.path + "/run.qr")), mode);
+        }
+    }
+    private compiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach list<string> opts in (("-O0",), ("-O3",), ("-O0", "--strip-source"), ("-O3", "--strip-source")) {
+            TmpDir dir("qore-member-default-aot-");
+            fixture(dir.path, "qmod");
+            run((qcc_bin,) + opts + ("-m", dir.path + "/MemberDefaultFixture.qm", "-o",
+                dir.path + "/MemberDefaultFixture.qmod"));
+            assertEq(Expected, run((qore_bin, "-b", "--enable-debug", dir.path + "/run.qr")), opts.join(" "));
+        }
+    }
+    #! the parent class of the per-file build is declared in another source, which the consumer's compile defers
+    private perFile() {
+        TmpDir dir("qore-member-default-per-file-");
+        string base = dir.path + "/base.qr";
+        string sub_src = dir.path + "/sub.qr";
+        write(base, PerFileBase);
+        write(sub_src, PerFileSub);
+        # the sources in one script are the behaviour that the per-file build must match
+        write(dir.path + "/all.qr", PerFileBase + replace(PerFileSub, "%modern\n", "") + "main();\n");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            assertEq(PerFileExpected, run((qore_bin, "-b", "--enable-debug", "--exec-mode=" + mode,
+                dir.path + "/all.qr")), mode);
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in ("-O0", "-O3") {
+            string qo_dir = dir.path + "/qo" + opt;
+            mkdir(qo_dir);
+            string manifest = dir.path + "/source-symbols.manifest";
+            write(manifest, sprintf("format=1\nclass\tBase\t%s\n", base));
+            run((qcc_bin, opt, "-c", "--source-symbol-manifest=" + manifest, "--output-dir=" + qo_dir, base));
+            # the subclass's compile loads the parent class from its object and defers it
+            run((qcc_bin, opt, "-c", "--source-symbol-manifest=" + manifest, "-L", qo_dir, "--output-dir=" + qo_dir,
+                sub_src));
+            string exe = dir.path + "/per-file" + opt;
+            run((qcc_bin, "-o", exe, qo_dir + "/base.qo", qo_dir + "/sub.qo"));
+            assertEq(PerFileExpected, run((exe,)), opt);
+        }
+    }
+    private {
+        const string PerFileBase = "%modern
+class Base {
+    public {
+        int a = 1;
+    }
+    int getA() {
+        return a + 10;
+    }
+    static int sGet() {
+        return 2;
+    }
+}
+";
+        const string PerFileSub = "%modern
+%requires reflection
+class Sub inherits Base {
+    public {
+        int y = Base::sGet();
+        code r = \\Base::getA();
+        code sr = \\Base::sGet();
+    }
+}
+sub main() {
+    Class cls = Class::forName(\"Sub\");
+    foreach string name in (\"y\", \"r\", \"sr\") {
+        try {
+            auto v = cls.getNormalMember(name).getDefaultValue();
+            printf(\"%s: %s\\n\", name, v.callp() ? string(v()) : string(v));
+        } catch (hash<ExceptionInfo> ex) {
+            printf(\"%s: %s\\n\", name, ex.err);
+        }
+    }
+    Sub s();
+    printf(\"object: %d:%d:%d\\n\", s.y, s.r(), s.sr());
+}
+";
+        const string PerFileExpected = "y: 2\n"
+            "r: MEMBER-INITIALIZER-ERROR\n"
+            "sr: 2\n"
+            "object: 2:11:2\n";
+        const string Expected = "a: 10\n"
+            "b: MEMBER-INITIALIZER-ERROR\n"
+            "s: MEMBER-INITIALIZER-ERROR\n"
+            "m: MEMBER-INITIALIZER-ERROR\n"
+            "r: MEMBER-INITIALIZER-ERROR\n"
+            "fs: MEMBER-INITIALIZER-ERROR\n"
+            "fd: MEMBER-INITIALIZER-ERROR\n"
+            "bg: MEMBER-INITIALIZER-ERROR\n"
+            "k: 123\n"
+            "st: 124\n"
+            "f: 42\n"
+            "fk: 123\n"
+            "sub_b: MEMBER-INITIALIZER-ERROR\n"
+            "sub_k: 123\n"
+            "sub_c: 7\n"
+            "side effects: 1\n"
+            "object: 10:11:42:123\n";
+        const string Module = "%modern
+module MemberDefaultFixture {
+    version = \"1.0\";
+    desc = \"member default object use fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+public namespace MemberDefaultFixture {
+    public our int side_effects;
+    public int sub bump() {
+        return ++side_effects;
+    }
+    public class Sample {
+        private {
+            const PrivConst = 123;
+        }
+        public {
+            int a = 10;
+            int b = a + 5 + bump();
+            auto s = self;
+            int m = getA() + bump();
+            code r = \\getA();
+            code fs = auto sub () { return self; };
+            code fd = int sub (int x = a) { return x; };
+            int bg = background bump();
+            int k = PrivConst;
+            int st = Sample::priv() + 1;
+            code f = int sub () { return 42; };
+            code fk = int sub () { return PrivConst; };
+        }
+        int getA() {
+            return a + 1;
+        }
+        private static int priv() {
+            return PrivConst;
+        }
+    }
+    public class Sub inherits Sample {
+        public {
+            int c = bump() * 0 + 7;
+        }
+    }
+}
+";
+        const string Driver = "%modern
+%requires reflection
+Class cls = Class::forName(\"MemberDefaultFixture::Sample\");
+# the closures are called
+hash<string, bool> closures = {\"f\": True, \"fk\": True};
+foreach string name in (\"a\", \"b\", \"s\", \"m\", \"r\", \"fs\", \"fd\", \"bg\", \"k\", \"st\", \"f\", \"fk\") {
+    try {
+        auto v = cls.getNormalMember(name).getDefaultValue();
+        printf(\"%s: %s\\n\", name, closures{name} ? string(v()) : string(v));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", name, ex.err);
+    }
+}
+Class sub_cls = Class::forName(\"MemberDefaultFixture::Sub\");
+foreach string name in (\"b\", \"k\", \"c\") {
+    try {
+        printf(\"sub_%s: %s\\n\", name, string(sub_cls.getNormalMember(name).getDefaultValue()));
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"sub_%s: %s\\n\", name, ex.err);
+    }
+}
+printf(\"side effects: %d\\n\", MemberDefaultFixture::side_effects);
+MemberDefaultFixture::Sample o();
+printf(\"object: %d:%d:%d:%d\\n\", o.a, o.getA(), o.f(), o.k);
+";
+    }
+}

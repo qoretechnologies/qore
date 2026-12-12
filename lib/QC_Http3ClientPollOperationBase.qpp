@@ -564,6 +564,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                         break;
                 }
             }
+#ifdef DEBUG
+            // the session has ended, and the error is not recorded yet: the connection is still ready (qore#9137)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3SessionEnded, *self);
+#endif
             setError(err_code, err_desc, xsink);
             cleanupPendingState();
 #ifdef DEBUG

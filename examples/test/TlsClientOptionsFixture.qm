@@ -1,0 +1,286 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file TlsClientOptionsFixture.qm TLS servers and the option matrix for the tests of the TLS client options
+
+/*  TlsClientOptionsFixture.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires QUnit
+%requires ./ServiceTlsTestPki.qm
+
+module TlsClientOptionsFixture {
+    version = "1.0";
+    desc = "TLS servers and the option matrix for the tests of the TLS client options of the qlib clients (qore#9124)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** A client that creates its own HTTP client or connection manager from its caller's options must give it all the TLS
+    client options: the verification of the server, the CA certificates (a file, a directory, a trust store), the
+    pinned certificate and the client certificate and key (qore#9124).  A test gives @ref TlsClientOptionsMatrix a
+    closure that makes one call of its client with the given options; the matrix runs it against a server of a
+    private CA on \c 127.0.0.1 (the server certificate is issued for it), and against one that requires a client
+    certificate.
+*/
+public namespace TlsClientOptionsFixture {
+#! The password of the encrypted client key
+public const KeyPassword = "fixture-key-password-9124";
+
+#! The TLS servers of a test: one that verifies no client, and one that requires a client certificate
+public class TlsClientOptionsServer {
+    public {
+        #! The PKI of the test
+        ServiceTlsPki pki;
+        #! The URL of the server that requires no client certificate (\c https://127.0.0.1:port)
+        string url;
+        #! The URL of the server that requires a client certificate, over TCP only (HTTP/1.1 and HTTP/2)
+        /** The server offers no HTTP/3, so a client without a certificate is always refused in the TLS handshake of
+            a TCP connection, whichever transport would otherwise win the client's protocol race
+        */
+        string mtls_url;
+        #! The URL of the server that requires a client certificate, also over HTTP/3 (QUIC)
+        string mtls_h3_url;
+        #! The client certificate file (PEM)
+        string client_cert_file;
+        #! The client key file (PEM, not encrypted)
+        string client_key_file;
+        #! The client key file (PEM, encrypted with @ref KeyPassword)
+        string client_enc_key_file;
+        #! The client certificate (PEM)
+        string client_cert;
+        #! The client key (PEM, not encrypted)
+        string client_key;
+    }
+
+    private {
+        HttpServer server;
+        TmpDir tmp;
+    }
+
+    #! Starts the servers with the given handler
+    /** @param handler the handler of every request of both servers
+        @param content_type the content type that the handler is registered for besides the default handler
+    */
+    constructor(AbstractHttpRequestHandler handler, *string content_type) {
+        tmp = new TmpDir("tls-client-options-");
+        pki = new ServiceTlsPki(tmp.path);
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("tls-client-options", LoggerLevel::getLevelError()),
+        });
+        if (content_type) {
+            server.setHandler("h", "", content_type, handler);
+        }
+        server.setDefaultHandler("h", handler);
+        SSLCertificate cert(pki.localhost_cert);
+        SSLPrivateKey key(pki.localhost_key);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": cert, "key": key,
+        }).port;
+        url = sprintf("https://127.0.0.1:%d", port);
+        int mtls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": cert, "key": key,
+            "get_remote_certs": True,
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            "enable_h3": False,
+        }).port;
+        mtls_url = sprintf("https://127.0.0.1:%d", mtls_port);
+        int mtls_h3_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": cert, "key": key,
+            "get_remote_certs": True,
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+        }).port;
+        mtls_h3_url = sprintf("https://127.0.0.1:%d", mtls_h3_port);
+
+        # the client certificate: any certificate, as the listener accepts every client certificate
+        client_cert = pki.other_cert;
+        client_key = pki.other_key;
+        client_cert_file = tmp.path + "/client.pem";
+        client_key_file = tmp.path + "/client.key";
+        client_enc_key_file = tmp.path + "/client-enc.key";
+        writeFile(client_cert_file, client_cert);
+        writeFile(client_key_file, client_key);
+        int rc = system(sprintf("openssl pkcs8 -topk8 -v2 aes-256-cbc -in '%s' -out '%s' -passout pass:%s "
+            ">/dev/null 2>&1", client_key_file, client_enc_key_file, KeyPassword));
+        if (rc) {
+            throw "TEST-CERTIFICATE-ERROR", sprintf("cannot encrypt the client key: exit code %d", rc);
+        }
+    }
+
+    #! Stops the servers and removes the files
+    destructor() {
+        server.stop();
+        delete server;
+        delete tmp;
+    }
+
+    #! Returns why the servers cannot be created, or @ref nothing if they can
+    static *string unavailable() {
+        return ServiceTlsPki::unavailable();
+    }
+
+    private static writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(text);
+        f.close();
+    }
+}
+
+#! Runs the options of the TLS client options matrix with a client
+public class TlsClientOptionsMatrix {
+    private {
+        QUnit::Test t;
+        TlsClientOptionsServer s;
+        string label;
+        #! makes one call of the client: (string url, hash<auto> opts)
+        code call;
+    }
+
+    public {
+        #! the pattern of the error of an invalid option
+        string invalid_err = "OPTION-ERROR";
+        #! if the options are given as connection options, whose \c ssl_pinned_cert option is data, not an object
+        bool connection = False;
+    }
+
+    #! Creates the matrix
+    /** @param t the test
+        @param s the servers
+        @param label the label of the client in the messages
+        @param call a closure that creates the client with the given URL and options and makes one call with it;
+        it raises an exception if the call fails
+    */
+    constructor(QUnit::Test t, TlsClientOptionsServer s, string label, code call) {
+        self.t = t;
+        self.s = s;
+        self.label = label;
+        self.call = call;
+    }
+
+    #! Runs every case of the matrix
+    run() {
+        trust();
+        pin();
+        clientCertificate();
+        invalid();
+    }
+
+    #! The CA certificates: none (refused), a file, a directory, a trust store
+    trust() {
+        refused(s.url, {"ssl_verify_cert": True}, "without trust");
+        accepted(s.url, {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file}, "ssl_ca_file");
+        accepted(s.url, {"ssl_verify_cert": True, "ssl_ca_path": s.pki.ca_path}, "ssl_ca_path");
+        accepted(s.url, {"ssl_verify_cert": True, "ssl_trust_store": s.pki.trustStore()}, "ssl_trust_store");
+        # the trust store implies verification
+        accepted(s.url, {"ssl_trust_store": s.pki.trustStore()}, "ssl_trust_store without ssl_verify_cert");
+    }
+
+    #! The pinned certificate: the server's is accepted without other trust, another is refused with trust
+    pin() {
+        accepted(s.url, {"ssl_verify_cert": True, "ssl_pinned_cert": s.pki.localhost_cert}, "the server's pin");
+        if (!connection) {
+            accepted(s.url, {"ssl_pinned_cert": new SSLCertificate(s.pki.localhost_cert)}, "the server's pin object");
+        }
+        refused(s.url, {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file, "ssl_pinned_cert": s.pki.other_cert},
+            "another pin with a trusted chain");
+    }
+
+    #! The client certificate: refused without one, accepted by path, by data and with an encrypted key
+    clientCertificate() {
+        hash<auto> trust = {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file};
+        refused(s.mtls_url, trust, "without a client certificate");
+        accepted(s.mtls_url, trust + {"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file},
+            "client certificate by path");
+        accepted(s.mtls_url, trust + {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key},
+            "client certificate by data");
+        accepted(s.mtls_url, trust + {"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_enc_key_file,
+            "ssl_key_password": KeyPassword}, "client certificate with an encrypted key");
+    }
+
+    #! Invalid options are refused with the option's name, without its value
+    invalid() {
+        string secret = "not-a-certificate-secret-9124";
+        foreach hash<auto> i in ({"ssl_verify_cert": secret}, {"ssl_pinned_cert": secret},
+                {"ssl_ca_file": 1}, {"ssl_trust_store": secret}) {
+            string opt = i.firstKey();
+            # a connection checks the type of a boolean option itself, and shows the value, which is no secret
+            if (connection && opt == "ssl_verify_cert") {
+                continue;
+            }
+            # the failure is checked outside the try block, whose checks could match its message
+            bool reached = False;
+            try {
+                call(s.url, i);
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = sprintf("%s: %s", ex.err, ex.desc);
+                t.assertRegex(invalid_err, msg, sprintf("%s: invalid %s", label, opt));
+                t.assertRegex(opt, msg, sprintf("%s: invalid %s: the option is named", label, opt));
+                t.assertFalse(msg.find(secret) >= 0, sprintf("%s: invalid %s: the value is not shown", label, opt));
+            }
+            t.assertFalse(reached, sprintf("%s: invalid %s was accepted", label, opt));
+        }
+        # a wrong password of the key is refused, and not shown
+        bool reached = False;
+        try {
+            call(s.mtls_url, {"ssl_ca_file": s.pki.ca_file, "ssl_cert_path": s.client_cert_file,
+                "ssl_key_path": s.client_enc_key_file, "ssl_key_password": "wrong-password-9124"});
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            string msg = sprintf("%s: %s", ex.err, ex.desc);
+            t.assertFalse(msg.find("wrong-password-9124") >= 0, sprintf("%s: the key password is not shown", label));
+            t.assertFalse(msg.find(KeyPassword) >= 0, sprintf("%s: the key password is not shown", label));
+        }
+        t.assertFalse(reached, sprintf("%s: a wrong key password was accepted", label));
+    }
+
+    #! Checks that a call succeeds
+    accepted(string url, hash<auto> opts, string what) {
+        try {
+            call(url, opts);
+            t.assertTrue(True, sprintf("%s: %s: accepted", label, what));
+        } catch (hash<ExceptionInfo> ex) {
+            t.fail(sprintf("%s: %s: refused: %s: %s", label, what, ex.err, ex.desc));
+        }
+    }
+
+    #! Checks that a call fails in the TLS handshake
+    refused(string url, hash<auto> opts, string what) {
+        # the failure is checked outside the try block, whose regular expression matches its message
+        bool reached = False;
+        try {
+            call(url, opts);
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            string msg = sprintf("%s: %s", ex.err, ex.desc);
+            t.assertRegex("(?i)certificate|verif|ssl|tls|handshake|alert|pinned", msg,
+                sprintf("%s: %s: refused in the TLS handshake", label, what));
+        }
+        t.assertFalse(reached, sprintf("%s: %s: accepted", label, what));
+    }
+}
+}

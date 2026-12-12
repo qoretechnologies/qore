@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# the debugger of debugger-step-flow.qtest: it parses StepFlowTarget.q in a Program that does not allow a debugger,
+# the debugger of the DebuggerStepFlow tests: it parses StepFlowTarget.q in a Program that does not allow a debugger,
 # calls a function of it once, which compiles the function to native code with JIT and tiered execution
 # (QORE_JIT_SYNC_COMPILE=1), and calls it again with a debugger that the function attaches in the iteration i == 2 of
 # its loop, while it runs: as native code with JIT and tiered execution, with the IR interpreter with IR execution and

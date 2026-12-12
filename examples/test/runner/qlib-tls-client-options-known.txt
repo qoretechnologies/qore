@@ -1,0 +1,55 @@
+# The qlib sites that create an HTTP client from a selection of their caller's options without the TLS client options
+# (qore#9124), by file and function; see test_qlib_tls_client_options.py.  This list shrinks: remove an entry when
+# its site is fixed (an entry that no longer fails is an error).  Add one only for a site of existing code that an
+# improvement of the check newly detects and that is deliberate or still to convert, with a comment above it that
+# gives the reason (raise KNOWN_SIZE with it); a new site is fixed instead.
+
+# #9124 fu1: the sites that take TLS options of their caller today and drop them, in the order of their fixes
+
+# the Connect connection and data providers, which verify the server by default (qore#9131) but take no TLS options
+# to pass on as the ssl option of their client (new options of each)
+qlib/ConnectDataProvider/ConnectConnection.qc:getImpl
+qlib/ConnectDataProvider/ConnectConnection.qc:pingImpl
+qlib/ConnectDataProvider/ConnectDataProviderBase.qc:createClient
+qlib/ConnectDataProvider/ConnectDatagramEventDataProvider.qc:datagramLoop
+qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
+qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
+
+# the second clients of a provider, for another base URL of the same service
+qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
+
+# AssemblyAI streaming: the WebSocket client takes a deliberate slice of the TLS options of the target service
+# (trust, verification and pin, without accept_all_certs or the client certificate); found by the check of helper
+# results and of wrapped function headers (qore#9124 fu1)
+qlib/AssemblyAiRestClient.qm:openWebSocket
+
+# SMTP: SmtpClient takes ssl_verify_cert only, not the pin or the client certificate of the HTTP options that the
+# smtp connection offers (pre-existing; new options of SmtpClient).  The ftp connection drops them too, for the same
+# reason (FtpClient takes ssl_verify_cert only), but the check does not see FtpClient, a builtin class.
+qlib/SmtpClient.qm:getImpl
+
+# #9130: the sites whose option types have no TLS options (new options of each module)
+qlib/AssemblyAiRestClient.qm:constructor
+# the Qore debug MCP server's remote session connects to the caller's ws:// or wss:// URL (not a fixed target),
+# and its constructor takes no TLS options (qore#9124 review)
+qlib/DebugMcpServer/DebugMcpRemoteSession.qc:constructor
+qlib/AwsTextractDataProvider/AwsTextractDataProviderCommon.qc:constructor
+qlib/AzureDocumentIntelligenceDataProvider/AzureDocumentIntelligenceDataProviderCommon.qc:constructor
+qlib/BedrockDataProvider/BedrockDataProviderCommon.qc:constructor
+qlib/BflRestClient/BflRestClient.qm:constructor
+qlib/BflRestClient/BflRestClient.qm:constructor
+qlib/ChromaDataProvider/ChromaDataProviderCommon.qc:constructor
+qlib/DeepgramRestClient.qm:constructor
+qlib/DeepgramRestClient.qm:constructor
+qlib/ExaDataProvider/ExaDataProvider.qc:constructor
+qlib/LlamaParseDataProvider/LlamaParseDataProvider.qc:constructor
+qlib/A2aClientDataProvider/A2aClientDataProviderBase.qc:getA2aClient
+qlib/McpClientDataProvider/McpClientDataProviderBase.qc:getMcpClient
+qlib/MilvusDataProvider/MilvusDataProvider.qc:constructor
+qlib/OneRecordClient/OneRecordClient.qc:constructor
+qlib/PineconeDataProvider/PineconeDataProvider.qc:getRestClient
+qlib/StabilityAiRestClient/StabilityAiRestClient.qm:constructor
+qlib/UnstructuredDataProvider/UnstructuredDataProvider.qc:constructor
+qlib/UrlDownloader/UrlDownloader.qc:getManager
+qlib/VertexAiDataProvider/VertexAiDataProviderCommon.qc:constructor
+qlib/WeaviateDataProvider/WeaviateDataProvider.qc:constructor

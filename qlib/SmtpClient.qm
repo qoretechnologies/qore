@@ -33,7 +33,7 @@
 # need MailMessage classes
 %requires MailMessage >= 1.5.1
 
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 %requires(reexport) DataProvider
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -186,6 +186,10 @@ smtp.sendMessage(msg);@endcode
     @section smtpclient_relnotes SmtpClient Release Notes
 
     @subsection smtpclient_v2_2 SmtpClient 2.2
+    - the \c smtp connection scheme leaves out the CA and trust store options that HTTP connections have since
+      ConnectionProvider 3.2 (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), which SmtpClient does not take,
+      so that it offers the options that it offered before; it requires ConnectionProvider 3.2
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
       @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the password of a URL without one
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -2154,7 +2158,8 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                 "smtps": True,
                 "smtp": True,
             },
-            "options": HttpConnection::ConnectionScheme.options + {
+            # SmtpClient takes none of the CA and trust store options of HTTP connections (qore#9124)
+            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::TrustOptionNames) + {
                 "auth_mechanism": <ConnectionOptionInfo>{
                     "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",

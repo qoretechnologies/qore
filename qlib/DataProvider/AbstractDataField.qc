@@ -314,12 +314,32 @@ public class AbstractDataField inherits Qore::Serializable {
         };
     }
 
+    private:internal {
+        #! True if the tenant of an isolation domain owns the field: it was created for code that the sandbox of an isolation domain governs
+        /** Such a field is not a shared object and cannot be frozen; only its tenant changes it (qore#8966); set by
+            the constructor and by copy(); see checkChange(), freeze() and
+            DataProviderSandboxState::takeForCallerTenant()
+        */
+        transient bool tenant_owned = False;
+    }
+
     private {
-        #! True if the field was created by code that no sandbox governs, such as the initialization of a module
+        #! True if the field was created by code that is not restricted and that no isolation domain governs, such as the initialization of a module
         /** Such a field can be shared by every Program of the process, so sandboxed code cannot change it
-            (qore#6843); see checkChange()
+            (qore#6843); see checkChange().  A field that the tenant of an isolation domain owns is not shared (see
+            \c tenant_owned)
         */
         transient bool shared_object = SandboxManager::createsSharedObjects();
+    }
+
+    #! Creates the field; a subclass's constructor calls it first
+    /** Gives the field to the tenant of the calling code if the sandbox of one isolation domain governs that code
+        (qore#8966; see initTenantOwnership())
+
+        @since DataProvider 3.15
+    */
+    constructor() {
+        initTenantOwnership();
     }
 
     private {
@@ -407,11 +427,18 @@ public class AbstractDataField inherits Qore::Serializable {
         also marks the field as a shared object (see
         @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()").  A field frozen by code that may
         not share objects is marked then, with its type, when code that may share objects freezes it again
-        (qore#7735).
+        (qore#7735).  A field that belongs to the tenant of an isolation domain cannot be frozen (qore#8966).
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the field belongs to the tenant of an isolation domain, or its type
+        cannot be marked as a shared object
 
         @since DataProvider 3.12
     */
     freeze() {
+        # a field that the tenant of an isolation domain owns is not shared by every Program (qore#8966)
+        if (tenant_owned) {
+            Priv::refuse_tenant_owned_share("field", getName());
+        }
         # a field that is a shared object was frozen when it was marked
         if (SandboxManager::isSharedObject(self)) {
             # the process-wide type cache gets the field's type: what it holds must be shared objects (qore#7740)
@@ -450,26 +477,72 @@ public class AbstractDataField inherits Qore::Serializable {
         }
     }
 
+    #! Freezes the field as freeze() does, unless the tenant of the calling code owns it
+    /** For a field that the calling code keeps in a cache of its own, such as a cache of its %Program or of a schema
+        that it owns: a field that belongs to the tenant of an isolation domain cannot be frozen (see freeze()); one
+        that belongs to the tenant of the calling code (see createsTenantTypes()) is left as it is, as only that
+        tenant and code that no sandbox governs change it (qore#8966).  Every other field is frozen.  Code that keeps
+        the field for other callers, such as in a process-wide cache, uses freeze(), which refuses a field of a tenant.
+
+        @return @ref True if the field was frozen, @ref False if it belongs to the tenant of the calling code
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the field belongs to the tenant of an isolation domain that is not the
+        tenant of the calling code, or it cannot be marked as a shared object; see freeze()
+
+        @since DataProvider 3.15
+    */
+    bool freezeForCaller() {
+        if (tenant_owned && DataProviderSandboxState::callerHasTenant()
+            && SandboxManager::isObjectOwnedByCaller(self)) {
+            return False;
+        }
+        freeze();
+        return True;
+    }
+
     #! Makes a copy of the field that belongs to the code that makes it
     /** A copy is a new field: it is shared only if code that no sandbox governs makes it, as for a field that such
-        code creates, whatever the field copied was (qore#6843).  The copy has the type of the field copied.
+        code creates, whatever the field copied was (qore#6843).  A copy that code governed by the sandbox of an
+        isolation domain makes of a field of that tenant belongs to the tenant, as a new field does (qore#8966); a
+        copy of a field that no tenant owns is classified as the copy of code that no isolation domain governs is.
+        The copy has the type of the field copied.
 
         @since DataProvider 3.12
     */
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
+        tenant_owned = False;
+        initTenantOwnership();
     }
 
-    #! Raises an exception if the caller cannot change this field, because it is shared by every Program of the process
-    /** Decides as AbstractDataProviderType::checkChange() does (qore#7879, qore#7745)
+    #! Gives the new field to the tenant of the calling code if the sandbox of one isolation domain governs that code
+    /** Called by the constructor and by copy(), before the field can be changed; not in the initialization of a
+        member, which a copy and a deserialization run again where the object is not available (qore#8966)
+    */
+    private:internal initTenantOwnership() {
+        # no call where no tenant build scope is open on the current thread (the cost of the common path)
+        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
+            tenant_owned = True;
+            shared_object = False;
+        }
+    }
+
+    #! Raises an exception if the caller cannot change this field, because it is shared by every Program of the process or another tenant owns it
+    /** Decides as AbstractDataProviderType::checkChange() does (qore#7879, qore#7745, qore#8966)
 
         @throw SANDBOX-REGISTRATION-ERROR the field is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
         field
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the field, and the caller's sandbox
+        does not own it
     */
     private checkChange() {
-        if (shared_object && !DataProviderSandboxState::mayChangeShared(self)) {
-            DataProviderSandboxState::refuseSharedChange(sprintf("change data field %y", getName()));
+        if (shared_object) {
+            if (!DataProviderSandboxState::mayChangeShared(self)) {
+                DataProviderSandboxState::refuseSharedChange(sprintf("change data field %y", getName()));
+            }
+        } else if (tenant_owned) {
+            DataProviderSandboxState::checkTenantChange(self, sprintf("change data field %y", getName()));
         }
     }
 

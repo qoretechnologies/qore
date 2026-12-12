@@ -3174,6 +3174,8 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     }
     statementByLabelIndex.clear();
 
+    // no code is pending any more (qore#9230)
+    code_pending = false;
     // with PO_ALLOW_REPARSE, the Program is back in its committed state, so it can be used at runtime again; without
     // it, it cannot be parsed again
     if (atomic_rollback) {
@@ -4013,6 +4015,9 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 commit_entry_restricted = true;
                 parsing_in_progress = false;
             }
+            // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
+            // add pending code again with PO_ALLOW_REPARSE (qore#9230)
+            code_pending = false;
             // lifts the restriction when the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
             public:
@@ -4451,8 +4456,7 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         qore_root_ns_private::runtimeImportClass(*RootNS, xsink, *tns, c, src_pgm, set_pub, nscope.getIdentifier(),
             inject, injectedClass, reexport);
     } else {
-        tns = vns->root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns,
-            !c->isSystem(), reexport);
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns, !c->isSystem(), reexport);
         printd(5, "qore_program_private::importClass() this: %p pgm: %p path: '%s' tns: %p '%s' RootNS: %p '%s' " \
             "(fp: %p p: %p)\n", this, pgm, path, tns, tns->getName(), RootNS, RootNS->getName(), from_pgm.pgm,
             src_pgm);
@@ -4506,8 +4510,7 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         qore_root_ns_private::runtimeImportHashDecl(*RootNS, xsink, *tns, hd, from_pgm.pgm, set_pub,
             nscope.getIdentifier(), reexport);
     } else {
-        tns = vns->root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns,
-            !hd->isSystem(), reexport);
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns, !hd->isSystem(), reexport);
         //printd(5, "qore_program_private::importHashDecl() this: %p path: %s nspath: %s tns: %p %s RootNS: %p %s\n",
         //  this, path, nspath.c_str(), tns, tns->getName(), RootNS, RootNS->getName());
         qore_root_ns_private::runtimeImportHashDecl(*RootNS, xsink, *tns, hd, from_pgm.pgm, set_pub, new_name,
@@ -4571,6 +4574,53 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
     }
 
     (void)xsink;
+}
+
+void qore_program_private::getReexportImportSignature(const QoreProgram* pgm,
+        std::vector<std::tuple<char, std::string, uint64_t>>& out) {
+    out.clear();
+    if (!pgm) {
+        return;
+    }
+    RootQoreNamespace* rns = pgm->priv->RootNS;
+    if (!rns) {
+        return;
+    }
+    qore_root_ns_private* root = qore_root_ns_private::get(*rns);
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnrl(*root);
+    for (const auto& i : root->thdmap) {
+        const TypedHashDecl* hd = i.second.obj;
+        if (!hd) {
+            continue;
+        }
+        const typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        if (!hdp->isReexport() || hdp->isSystem()) {
+            continue;
+        }
+        std::string full;
+        if (i.second.ns) {
+            i.second.ns->getPath(full, true, true);
+        }
+        full += hd->getName();
+        const typed_hash_decl_private* orig = hdp->getOrig();
+        out.emplace_back('H', std::move(full), orig ? orig->getInstanceSerial() : hdp->getInstanceSerial());
+    }
+    for (const auto& i : root->clmap) {
+        const QoreClass* c = i.second.obj;
+        if (!c) {
+            continue;
+        }
+        if (!qore_class_private::isReexport(*c) || c->isSystem()) {
+            continue;
+        }
+        std::string full;
+        if (i.second.ns) {
+            i.second.ns->getPath(full, true, true);
+        }
+        full += c->getName();
+        out.emplace_back('C', std::move(full), static_cast<uint64_t>(c->getID()));
+    }
+    std::sort(out.begin(), out.end());
 }
 
 namespace {
@@ -4711,7 +4761,7 @@ void qore_program_private::importFunction(ExceptionSink* xsink, QoreFunction* u,
     }
 
     // find/create target namespace based on source namespace
-    QoreNamespace* tns = oldns.root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, oldns, u->hasUser());
+    QoreNamespace* tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, oldns, u->hasUser());
     //printd(5, "qore_program_private::importFunction() this: %p tns: %p '%s' oldns: '%s' RootNS: %p %s\n", this, tns, tns->getName(), oldns.name.c_str(), RootNS, RootNS->getName());
     assert(oldns.name == tns->getName());
     qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, new_name, inject);
@@ -4764,13 +4814,11 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
             tns = qore_root_ns_private::get(*tpgm.RootNS)->runtimeFindCreateNamespacePath(ns, false, !v->isBuiltin());
         } else {
             // import into the equivalent namespace as the source variable
-            tns = vns->root ? tpgm.RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS,
-                *vns, !v->isBuiltin());
+            tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS, *vns, !v->isBuiltin());
         }
     } else {
         // import into the equivalent namespace as the source variable
-        tns = vns->root ? tpgm.RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS,
-            *vns, !v->isBuiltin());
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS, *vns, !v->isBuiltin());
     }
     //printd(5, "qore_program_private::exportGlobalVariable() this: %p vname: '%s' ro: %d vns: %p '%s::' RootNS: %p "
     //    "'%s::'\n", this, vname, readonly, vns, vns->name.c_str(), RootNS, RootNS->getName());
@@ -7288,31 +7336,39 @@ void QoreProgram::parse(FILE* fp, const char* name, ExceptionSink* xsink, Except
 
 void QoreProgram::parse(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* wS,
         int wm) {
-    if (!str || str->empty())
+    if (!str || str->empty()) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(str, lstr, xsink, wS, wm);
 }
 
 void QoreProgram::parse(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* wS,
         int wm, const QoreString* source, int offset) {
-    if (!str || str->empty())
+    if (!str || str->empty()) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(str, lstr, xsink, wS, wm, source, offset);
 }
 
 void QoreProgram::parse(const char* code, const char* label, ExceptionSink* xsink, ExceptionSink* wS, int wm) {
-    if (!code || !code[0])
+    if (!code || !code[0]) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(code, label, xsink, wS, wm);
 }
 
 void QoreProgram::parse(const char* code, const char* label, ExceptionSink* xsink, ExceptionSink* wS, int wm,
         const char* source, int offset) {
-    if (!code || !code[0])
+    if (!code || !code[0]) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(code, label, xsink, wS, wm, source, offset);
 }

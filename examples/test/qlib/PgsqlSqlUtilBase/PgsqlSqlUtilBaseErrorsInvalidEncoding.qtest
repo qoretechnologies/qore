@@ -1,0 +1,431 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class PgsqlSqlUtilBaseErrorsInvalidEncodingTest
+
+#! a datasource that is never connected; its execRaw(), vexec() and selectRow() are given by the test
+class PgsqlErrorsDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        #! raises an error for any statement given to vexec()
+        bool vexec_error;
+        #! the error of execRaw(), if any
+        *hash<auto> exec_raw_error;
+        #! the row that selectRow() returns
+        *hash<auto> row;
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {
+        if (exec_raw_error) {
+            throw exec_raw_error.err, exec_raw_error.desc, exec_raw_error.arg;
+        }
+    }
+    auto getServerVersion() { return 160000; }
+    *string getHostName() {}
+    string getDriverName() { return "pgsql"; }
+    int getCapabilities() { return DBI_CAP_HAS_ARRAY_BIND; }
+    auto select(string sql, ...) {}
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) { return row; }
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) { return row; }
+    auto vexec(string sql, *softlist<auto> vargs) {
+        if (vexec_error) {
+            throw "DB-ERROR", "the statement failed";
+        }
+        return 1;
+    }
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! a PostgreSQL table with the columns "id" and "name", whose private methods the test calls
+class PgsqlErrorsTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor(PgsqlErrorsDatasource ds, string name = "t") : PgsqlTable(ds, name) {
+        columns = new Columns({"id": new PgsqlColumn("id", "integer", "int", 4, False),
+            "name": new PgsqlColumn("name", "text", "string", 0, True)});
+    }
+
+    code upsertAuto(hash<auto> row) {
+        return getUpsertAuto(new Columns({"id": columns.id}), row);
+    }
+
+    code upsertInsertOnly(hash<auto> row) {
+        return getUpsertInsertOnly(new Columns({"id": columns.id}), row);
+    }
+
+    *string canonicalizeWhen(string trigger_name) {
+        return canonicalizeTriggerWhenOnServer(trigger_name, {"header_before_on": "before insert",
+            "orientation": "row", "when_clause": "when (true)", "nsrc": "x", "when_start": 0, "when_end": 1});
+    }
+
+    string partitionSqlName(hash<PartitionSpec> spec) {
+        return getPartitionSqlName(spec);
+    }
+
+    resolvePartition(string partition_name) {
+        resolvePartitionInfoUnlocked(partition_name);
+    }
+
+    # no partition is found
+    private *hash<PartitionInfo> getPartitionByNameUnlocked(string partition_name) {
+    }
+
+    hash<auto> insertSql(hash<auto> row) {
+        return getInsertSqlAndArgs(row);
+    }
+}
+
+#! The errors of PgsqlSqlUtilBase for a string that is not valid in its encoding (qore#9006)
+/** The strings were written with "%y" or "%n", which put the invalid bytes of a UTF-8 string in the message and
+    raised ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class PgsqlSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        #! a trigger definition without a WHEN clause
+        const TriggerDef = "CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f()";
+    }
+
+    constructor() : QUnit::Test("PgsqlSqlUtilBaseErrorsInvalidEncoding", "1.0", \ARGV, MyOpts) {
+        addTestCase("the values of a failed upsert", \upsertRethrow());
+        addTestCase("the values of a failed upsert on PostgreSQL", \upsertRethrowDb());
+        addTestCase("type names and the schema description", \schemaDescription());
+        addTestCase("index INCLUDE columns", \indexInclude());
+        addTestCase("date truncation formats", \truncDate());
+        addTestCase("insert operators", \insertOperator());
+        addTestCase("trigger names", \triggers());
+        addTestCase("partition names", \partitions());
+        addTestCase("the functions of a table description", \tableFunctions());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # drop the run's schema on PostgreSQL, if any
+        PgsqlRunSchema::teardown();
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "set DB connection argument (ex: \"pgsql:user/pass@db\")", OptionColumn);
+    }
+
+    #! the error of a failed upsert gives the values of the row: an invalid string is described
+    upsertRethrow() {
+        PgsqlErrorsDatasource ds();
+        ds.vexec_error = True;
+        PgsqlErrorsTable t(ds);
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("DB-ERROR", "upsert " + e, getError(sub () {
+                t.upsertAuto({"id": 1, "name": "x"})({"id": 1, "name": str});
+            }), "^the statement failed \\(SQL: insert into .* args: a list that holds a string that is not valid in "
+                "its encoding\\)$");
+            checkException("DB-ERROR", "insert-only upsert " + e, getError(sub () {
+                t.upsertInsertOnly({"id": 1, "name": "x"})({"id": 1, "name": str});
+            }), "^the statement failed \\(SQL: insert into .* args: a list that holds a string that is not valid in "
+                "its encoding\\)$");
+        }
+        # valid values are given as before
+        checkException("DB-ERROR", "upsert valid", getError(sub () {
+            t.upsertAuto({"id": 1, "name": "x"})({"id": 1, "name": "y"});
+        }), "^the statement failed \\(SQL: insert into .* args: \\[1, \"y\", \"y\"\\]\\)$");
+        checkException("DB-ERROR", "insert-only upsert valid", getError(sub () {
+            t.upsertInsertOnly({"id": 1, "name": "x"})({"id": 1, "name": "y"});
+        }), "^the statement failed \\(SQL: insert into .* args: \\[1, \"y\"\\]\\)$");
+    }
+
+    #! a value that is not valid UTF-8 makes the server raise; the error describes it
+    upsertRethrowDb() {
+        *Datasource ds = getDatasource();
+        on_exit ds.rollback();
+        string tname = "pg_inv_upsert";
+        ds.exec("create table " + tname + " (id int primary key, name text)");
+        PgsqlTable t(ds, tname);
+        hash<auto> row = {"id": 1, "name": binary_to_string(<61ff>, "UTF-8")};
+        foreach int mode in (AbstractTable::UpsertAuto, AbstractTable::UpsertInsertOnly) {
+            code c = t.getUpsertClosure({"id": 1, "name": "x"}, mode);
+            *hash<ExceptionInfo> ex = getError(sub () {
+                ds.exec("savepoint s1");
+                on_error ds.exec("rollback to savepoint s1");
+                c(row);
+            });
+            if (!ex) {
+                testSkip("the server took the value that is not valid UTF-8");
+            }
+            string label = "upsert mode " + mode;
+            # the server's error is rethrown with its code and text
+            assertEq("DBI:PGSQL:ERROR", ex.err, label);
+            assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+            if (ex.desc.isEncodingValid()) {
+                assertRegex("invalid byte sequence for encoding \"UTF8\": 0xff[\\s\\S]* \\(SQL: [\\s\\S]* args: a list "
+                    "that holds a string that is not valid in its encoding\\)$", ex.desc, label);
+            }
+        }
+    }
+
+    schemaDescription() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        # a type with an element that has no type
+        checkException("TYPE-COMPONENT-ERROR", "type source", getError(sub () {
+            new PgsqlType(key, "a").getTypeList();
+        }), "^type " + Name + ": can't find element name and type in element 1 \"a\" of source \"a\"$");
+        checkException("TYPE-COMPONENT-ERROR", "type source valid", getError(sub () {
+            new PgsqlType("zz", "a").getTypeList();
+        }), "^type \"zz\": can't find element name and type in element 1 \"a\" of source \"a\"$");
+        PgsqlDatabase db(new PgsqlErrorsDatasource());
+        # the keys of a schema description are not reached: getAlignSql() trims each key first
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("SCHEMA-DESCRIPTION-ERROR", "type_map value " + e, getError(sub () {
+                db.getAlignSql({"type_map": {"zz": (str,)}});
+            }), "^type_map \"zz\" value is not a string in the schema description hash; got type \"list\" instead "
+                "\\(a list that holds a string that is not valid in its encoding\\)$");
+            checkException("SCHEMA-DESCRIPTION-ERROR", "types value " + e, getError(sub () {
+                db.getAlignSql({"types": {"zz": (str,)}});
+            }), "^type \"zz\" value is not a string in the schema description hash; got type \"list\" instead "
+                "\\(a list that holds a string that is not valid in its encoding\\)$");
+            checkException("SCHEMA-NOT-FOUND", "schema size " + e, getError(sub () {
+                db.getSchemaPhysicalSize(str);
+            }), "^PostgreSQL schema " + Name + " does not exist$");
+        }
+        # valid descriptions are given as before
+        checkException("SCHEMA-DESCRIPTION-ERROR", "type_map valid", getError(sub () {
+            db.getAlignSql({"type_map": {"zz": ("a",)}});
+        }), "^type_map \"zz\" value is not a string in the schema description hash; got type \"list\" instead "
+            "\\(\\[\"a\"\\]\\)$");
+        checkException("SCHEMA-DESCRIPTION-ERROR", "types valid", getError(sub () {
+            db.getAlignSql({"types": {"zz": ("a",)}});
+        }), "^type \"zz\" value is not a string in the schema description hash; got type \"list\" instead "
+            "\\(\\[\"a\"\\]\\)$");
+        checkException("SCHEMA-NOT-FOUND", "schema size valid", getError(sub () {
+            db.getSchemaPhysicalSize("zz");
+        }), "^PostgreSQL schema \"zz\" does not exist$");
+    }
+
+    #! an INCLUDE column that is not valid in its encoding: the same string twice gave it with "%y", and a UTF-16
+    #! string raised ENCODING-CONVERSION-ERROR in the lookup of the column
+    indexInclude() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("INDEX-OPTION-ERROR", "include " + e, getError(sub () {
+                new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING, {"include": (str,)});
+            }), "^Invalid or duplicate INCLUDE column " + Name + "$");
+            checkException("INDEX-OPTION-ERROR", "include twice " + e, getError(sub () {
+                new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING, {"include": (str, str)});
+            }), "^Invalid or duplicate INCLUDE column " + Name + "$");
+        }
+        checkException("INDEX-OPTION-ERROR", "include twice valid", getError(sub () {
+            new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING, {"include": ("zz", "zz")});
+        }), "^Invalid or duplicate INCLUDE column \"zz\"$");
+        assertEq("i", new PgsqlIndex("i", False, {"id": 1}, NOTHING, NOTHING, NOTHING, NOTHING,
+            {"include": ("zz",)}).name);
+    }
+
+    #! a date truncation format: a UTF-16 string that is not valid raised ENCODING-CONVERSION-ERROR in the lookup
+    truncDate() {
+        PgsqlErrorsTable t(new PgsqlErrorsDatasource());
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("TRUNC-DATE-ERROR", "trunc_date expression " + e, getError(sub () {
+                t.getSelectSql({"columns": (truncDateExp(str),)});
+            }), "unknown date truncation format argument " + Value + "; supported date format arguments: \\[");
+            checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator " + e, getError(sub () {
+                t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": str},)});
+            }), "Not allowed format argument: " + Value + ": allowed: list: \\(");
+        }
+        # a valid format is given as before
+        checkException("TRUNC-DATE-ERROR", "trunc_date expression valid", getError(sub () {
+            t.getSelectSql({"columns": (truncDateExp("zz"),)});
+        }), "unknown date truncation format argument \"zz\"; supported date format arguments: \\[");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": "zz"},)});
+        }), "Not allowed format argument: \"zz\": allowed: list: \\(");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid number", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 99},)});
+        }), "Not allowed format argument: 99: allowed: list: \\(");
+    }
+
+    #! an insert operator: a UTF-16 string that is not valid raised ENCODING-CONVERSION-ERROR in the lookup
+    insertOperator() {
+        PgsqlErrorsTable t(new PgsqlErrorsDatasource());
+        foreach string str in (invalidStrings()) {
+            checkException("INSERT-OPERATOR-ERROR", "insert operator " + str.encoding(), getError(sub () {
+                t.insertSql({"id": (1, 2), "name": ({"_iop": str}, {"_iop": str})});
+            }), "unknown insert operator " + Name + ": expecting one of: \\[");
+        }
+        checkException("INSERT-OPERATOR-ERROR", "insert operator valid", getError(sub () {
+            t.insertSql({"id": (1, 2), "name": ({"_iop": "zz"}, {"_iop": "zz"})});
+        }), "unknown insert operator \"zz\": expecting one of: \\[");
+    }
+
+    triggers() {
+        # the WHEN normalization on the server of the WHEN clause of a template trigger
+        PgsqlErrorsDatasource ds();
+        PgsqlErrorsTable tn(ds);
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            ds.row = NOTHING;
+            checkException("TRIGGER-WHEN-NORMALIZATION-ERROR", "no deparsed definition " + e, getError(sub () {
+                tn.canonicalizeWhen(str);
+            }), "^table \"public.t\" trigger " + Name + ": failed to read deparsed trigger definition from "
+                "pg_catalog.pg_trigger$");
+            # a deparsed definition without a WHEN clause raises PGSQL-TRIGGER-ERROR, which is a server error
+            ds.row = {"triggerdef": TriggerDef};
+            checkException("TRIGGER-WHEN-NORMALIZATION-ERROR", "no WHEN clause " + e, getError(sub () {
+                tn.canonicalizeWhen(str);
+            }), "^table \"public.t\" trigger " + Name + ": server-side WHEN normalization failed, as unexpected "
+                "server error: PGSQL-TRIGGER-ERROR: cannot extract WHEN clause from trigger definition: CREATE "
+                "TRIGGER tr BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f\\(\\)$");
+            ds.row = NOTHING;
+            ds.exec_raw_error = {"err": "DB-ERROR", "desc": "failed", "arg": {"alterr": "42501"}};
+            checkException("TRIGGER-WHEN-NORMALIZATION-ERROR", "server error " + e, getError(sub () {
+                tn.canonicalizeWhen(str);
+            }), "^table \"public.t\" trigger " + Name + ": server-side WHEN normalization failed, as ");
+            ds.exec_raw_error = NOTHING;
+        }
+        ds.row = NOTHING;
+        checkException("TRIGGER-WHEN-NORMALIZATION-ERROR", "no deparsed definition valid", getError(sub () {
+            tn.canonicalizeWhen("zz");
+        }), "^table \"public.t\" trigger \"zz\": failed to read deparsed trigger definition from "
+            "pg_catalog.pg_trigger$");
+    }
+
+    partitions() {
+        PgsqlErrorsTable t(new PgsqlErrorsDatasource());
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("PARTITION-ERROR", "partition SQL name " + e, getError(sub () {
+                t.partitionSqlName(<PartitionSpec>{"name": str, "sql_name": "a b"});
+            }), ": partition " + Name + ": the SQL name \"a b\" is not an SQL name of the form ");
+            checkException("PARTITION-ERROR", "partition " + e, getError(sub () {
+                t.resolvePartition(str);
+            }), ": relation " + Name + " is not a partition of this table$");
+        }
+        checkException("PARTITION-ERROR", "partition SQL name valid", getError(sub () {
+            t.partitionSqlName(<PartitionSpec>{"name": "zz", "sql_name": "a b"});
+        }), ": partition \"zz\": the SQL name \"a b\" is not an SQL name of the form ");
+        checkException("PARTITION-ERROR", "partition SQL name without a name", getError(sub () {
+            t.partitionSqlName(<PartitionSpec>{"sql_name": "a b"});
+        }), ": partition null: the SQL name \"a b\" is not an SQL name of the form ");
+        checkException("PARTITION-ERROR", "partition valid", getError(sub () {
+            t.resolvePartition("zz");
+        }), ": relation \"zz\" is not a partition of this table$");
+    }
+
+    tableFunctions() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("DESCRIPTION-ERROR", "function key", getError(sub () {
+            new PgsqlTable(new PgsqlErrorsDatasource(), "t").setupTable({"columns": {"id": {"qore_type": "integer"}},
+                "functions": {key: 1}});
+        }), "^t: value assigned to function key " + Name + " is not a string giving the function source code, got "
+            "type \"integer\" instead \\(1\\)$");
+        foreach string str in (invalidStrings()) {
+            checkException("DESCRIPTION-ERROR", "function value " + str.encoding(), getError(sub () {
+                new PgsqlTable(new PgsqlErrorsDatasource(), "t").setupTable({"columns": {"id": {"qore_type":
+                    "integer"}}, "functions": {"f": (str,)}});
+            }), "^t: value assigned to function key \"f\" is not a string giving the function source code, got type "
+                "\"list\" instead \\(a list that holds a string that is not valid in its encoding\\)$");
+        }
+        checkException("DESCRIPTION-ERROR", "function value valid", getError(sub () {
+            new PgsqlTable(new PgsqlErrorsDatasource(), "t").setupTable({"columns": {"id": {"qore_type": "integer"}},
+                "functions": {"f": ("a",)}});
+        }), "^t: value assigned to function key \"f\" is not a string giving the function source code, got type "
+            "\"list\" instead \\(\\[\"a\"\\]\\)$");
+    }
+
+    #! returns a trunc_date expression of a date with the given format
+    private hash<DataProviderExpression> truncDateExp(string format) {
+        return <DataProviderExpression>{
+            "exp": COP_AS,
+            "args": (<DataProviderExpression>{"exp": COP_TRUNC_DATE, "args": (now(), format)}, "d"),
+        };
+    }
+
+    #! returns a connection to PostgreSQL in the run's own schema, or skips the test case
+    private Datasource getDatasource() {
+        string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL ?? "";
+        if (!connstr) {
+            testSkip("no DB connection string; set -c or QORE_DB_CONNSTR_PGSQL");
+        }
+        if (parse_datasource(connstr).type != "pgsql") {
+            testSkip("the datasource string is not for the pgsql driver");
+        }
+        PgsqlRunSchema::setup(connstr, "PgsqlSqlUtilBaseErrorsInvalidEncoding");
+        Datasource ds;
+        try {
+            ds = new Datasource(connstr);
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            # a driver that cannot be loaded, or a server that cannot be reached: an environment condition
+            testSkip(sprintf("no DB connection: %s", ex.err));
+        }
+        return ds;
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

@@ -34,6 +34,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/StatementBlock.h"
+#include "qore/intern/WeakReferenceNode.h"
 
 #include <typeinfo>
 
@@ -71,6 +72,21 @@ QoreElementScopeParseHelper::~QoreElementScopeParseHelper() {
             i.second(i.first);
         }
         i.first->deref(&xsink);
+    }
+}
+
+constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls = nullptr;
+
+void QoreScopedEvalHolder::pinBorrowed(const QoreValue* pin_lvalue, bool no_temps) {
+    // a borrowed value is pinned before ~QoreStatementTempScope() runs the destructors of the temporaries, which can
+    // free it, and if the path keys of the lvalue, evaluated later, can (qore#8997)
+    if ((no_temps && pin_lvalue->getType() == NT_VARREF) || (xsink && *xsink)) {
+        return;
+    }
+    if ((weak_tref_obj = qore_take_weak_object_borrow(v))) [[unlikely]] {
+        weak_tref_obj->tRef();
+    } else {
+        ensureReferencedValue();
     }
 }
 
@@ -180,6 +196,18 @@ void QoreStatementTempScope::holdRead(const void* site, const QoreValue& value, 
     ValueHolder ref(value.refSelf(), xsink);
     QoreValue replaced = scope->put(site, *ref);
     ref.release();
+    replaced.discard(xsink);
+}
+
+void QoreStatementTempScope::holdWeakRead(const void* site, QoreObject* obj, ExceptionSink* xsink) {
+    QoreStatementTempScope* scope = qore_current_temp_scope;
+    if (!scope) {
+        return;
+    }
+    // the weak reference is released here if the scope cannot take it
+    ValueHolder weak(new WeakReferenceNode(obj), xsink);
+    QoreValue replaced = scope->put(site, *weak);
+    weak.release();
     replaced.discard(xsink);
 }
 

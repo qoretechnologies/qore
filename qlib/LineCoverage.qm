@@ -62,10 +62,16 @@ public namespace LineCoverage {
     /** This function provides a stable dynamic API for code that loads the
         module at runtime and cannot refer to @ref Recorder at parse time.
 
+        The recorder is a debugger (it inherits @ref Qore::DebugProgram "DebugProgram") that this module creates for
+        its caller, so the function has the functional domains of a debugger: code restricted from embedded logic
+        (@ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC") or not allowed the debugger
+        (@ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER") cannot call it, as it cannot create a @ref Recorder
+        itself (qore#9125)
+
         @param options reserved for future extension
         @return a new @ref Recorder object
     */
-    public object sub create_recorder(*hash<auto> options) {
+    public object sub create_recorder(*hash<auto> options) [dom=DEBUGGER,EMBEDDED_LOGIC] {
         return new Recorder(options);
     }
 

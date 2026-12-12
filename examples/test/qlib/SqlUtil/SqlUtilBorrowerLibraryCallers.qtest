@@ -1,0 +1,400 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The modules that read the description of a table for their caller (the mappers of TableMapper, the bulk record
+# interface of DbDataProvider, the reversed table of SchemaReverse, the populated columns of a DataSchema) work for
+# sandboxed code that uses its own datasource, one that the host passed or lent it, and a table of the host that it
+# was given (qore#8947): the methods that give the description objects of a table refuse code that was only lent the
+# table, but the code of the library that acts for it reads them, and gives it none.  Such code gets a description
+# only as data (getDescriptionHash(), getRecordType(), hasColumn()), and a description that it changes reaches no
+# other row of the connection; a description fed back to the table, or the description objects read by a subclass of
+# a mapper in its own code, are refused.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires DbDataProvider
+%requires Schema
+%requires SchemaReverse
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilBorrowerLibraryCallersTest
+
+class SqlUtilBorrowerLibraryCallersTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const Source = "%requires SqlUtil
+%requires TableMapper
+%requires DbDataProvider
+%requires Schema
+%requires SchemaReverse
+
+# \"ok\" if the call returns True, otherwise the code of its error
+string sub e(code c) {
+    try {
+        auto v = c();
+        return v === True ? \"ok\" : sprintf(\"unexpected result %y\", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a mapper of the Program's own, which reads the description objects of its table in its own code
+class OwnMapper inherits InboundTableMapper {
+    constructor(AbstractTable t) : InboundTableMapper(t, {\"id\": \"id\"}) {
+    }
+
+    auto columns() {
+        return getTable().describe();
+    }
+}
+
+Datasource sub open(string connstr) {
+    return new Datasource(connstr);
+}
+
+AbstractTable sub mktable(AbstractDatasource ds) {
+    return (new Table(ds, \"t_data\")).getTable();
+}
+
+# the modules that read the description of the table, with the ids \\a n and \\a n + 1 for the inserted rows
+hash<string, string> sub use_table(AbstractDatasource ds, AbstractTable t, int n) {
+    on_exit ds.rollback();
+    return {
+        # TableMapper: InboundTableMapper::getOutputRecord()
+        \"inbound mapper\": e(bool sub () {
+            InboundTableMapper m(t, {\"id\": \"id\", \"parent_id\": \"pid\"});
+            m.insertRow({\"id\": n, \"pid\": 7});
+            return t.selectRow({\"where\": {\"id\": n}}).parent_id == 7;
+        }),
+        # TableMapper: InboundIdentityTableMapper::getInputRecord(), with a block of rows
+        \"identity mapper\": e(bool sub () {
+            InboundIdentityTableMapper m(t);
+            m.queueData({\"id\": n + 1, \"parent_id\": 8});
+            m.flush();
+            return t.selectRow({\"where\": {\"id\": n + 1}}).parent_id == 8;
+        }),
+        # TableMapper: the description of a statement (AbstractSqlStatementOutboundMapper::getInputRecordFromStmt())
+        \"outbound mapper\": e(bool sub () {
+            SqlStatementOutboundMapper m(t, {\"columns\": \"id\", \"where\": {\"id\": 1}}, {\"id\": \"id\"});
+            return m.getDataRows() == ({\"id\": 1},);
+        }),
+        # DbDataProvider: DbTableBulkRecordInterface
+        \"bulk search\": e(bool sub () {
+            AbstractDataProviderBulkRecordInterface i = (new DbTableDataProvider(t)).searchRecordsBulk(10,
+                {\"id\": 1});
+            return i.getValue().id == (1,) && i.getRecordType().hasKey(\"id\");
+        }),
+        # DbDataProvider: the description of the statement of a record iterator
+        \"search\": e(bool sub () {
+            AbstractDataProviderRecordIterator i = (new DbTableDataProvider(t)).searchRecords({\"id\": 1});
+            return i.getRecordType().hasKey(\"parent_id\") && i.next() && i.getValue().id == 1;
+        }),
+        # DbDataProvider: a bulk write
+        \"bulk insert\": e(bool sub () {
+            AbstractDataProviderBulkOperation op = (new DbTableDataProvider(t)).getBulkInserter();
+            op.queueData({\"id\": n + 2, \"parent_id\": 9});
+            op.flush();
+            return t.selectRow({\"where\": {\"id\": n + 2}}).parent_id == 9;
+        }),
+    };
+}
+
+# the modules that read the description of a table of the Program's own on the datasource
+hash<string, string> sub use_ds(AbstractDatasource ds, int n, string schema, bool notnull) {
+    hash<string, string> rv = use_table(ds, mktable(ds), n);
+    on_exit ds.rollback();
+    # SchemaReverse: TableReverse::toQore()
+    rv.reverse = e(bool sub () {
+        hash<auto> h = (new TableReverse(ds, \"t_data\")).toQore();
+        return h.columns.hasKey(\"id\") && h.columns.hasKey(\"parent_id\");
+    });
+    # DataSchema: the columns of a table with a populated column, and its NOT NULL constraint
+    rv.\"data schema\" = e(bool sub () {
+        code def = hash<auto> sub (string version, hash<auto> columns) {
+            return Schema::DataSchemaLoader::loadHash({
+                \"schema\": {\"name\": schema, \"version\": version, \"version_table\": schema + \"_v\",
+                    \"version_column\": \"version\", \"version_where\": {\"name\": schema}},
+                \"tables\": {
+                    schema + \"_v\": {\"columns\": {\"name\": {\"type\": \"text\"}, \"version\": {\"type\": \"text\"}}},
+                    schema: {\"columns\": {\"id\": {\"type\": \"int\"}, \"name\": {\"type\": \"text\"}} + columns},
+                },
+            });
+        };
+        (new DataSchema(ds, def(\"1.0\", {}))).alignWithInfo(True, -1, False);
+        (new Table(ds, schema)).insert({\"id\": 1, \"name\": \"first\"});
+        ds.commit();
+        (new DataSchema(ds, def(\"2.0\", {\"code\": {\"type\": \"text\", \"notnull\": notnull,
+            \"populate\": {\"field\": \"name\"}}}))).alignWithInfo(True, -1, False);
+        hash<auto> row = (new Table(ds, schema)).selectRow();
+        return row.code == \"first\" && (new Table(ds, schema)).getDescriptionHash().columns.code.notnull == notnull;
+    });
+    return rv;
+}
+
+# a description of a table that the Program was given, changed by it: it reaches no other row, and the table refuses
+# it and its description objects
+hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
+    on_exit ds.rollback();
+    hash<auto> d = t.getDescriptionHash();
+    # a column whose SQL would read the other table; the members that the description has are changed, whatever it
+    # holds
+    try {
+        d.columns.id.native_type = \"integer default (select max(id) from t_secret)\";
+        d.columns.id.qore_type = \"string\";
+        d.columns.id.default_value = \"(select max(id) from t_secret)\";
+        d.columns.id.default_value_native = True;
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return {
+        \"changed description: rows\": e(bool sub () {
+            return t.select({\"columns\": \"id\", \"orderby\": \"id\"}).id == (1,);
+        }),
+        \"changed description: the table's description\": e(bool sub () {
+            hash<auto> c = t.getDescriptionHash().columns.id;
+            return c.native_type != d.columns.id.native_type && !exists c.default_value;
+        }),
+        \"changed description: record type\": e(bool sub () {
+            return t.getRecordType().id.getType().getBaseTypeCode() == NT_INT;
+        }),
+        \"changed description: mapper\": e(bool sub () {
+            InboundTableMapper m(t, {\"id\": \"id\"});
+            m.insertRow({\"id\": 5});
+            return t.select({\"columns\": \"id\", \"orderby\": \"id\"}).id == (1, 5);
+        }),
+        \"addColumn\": e(sub () { t.addColumn(\"c_new\", d.columns.id); }),
+        \"setupTable\": e(sub () { t.setupTable(d); }),
+        \"describe\": e(sub () { t.describe(); }),
+        \"getPrimaryKey\": e(sub () { t.getPrimaryKey(); }),
+        \"getIndexes\": e(sub () { t.getIndexes(); }),
+        \"own mapper\": e(sub () { (new OwnMapper(t)).columns(); }),
+        \"hasColumn\": e(bool sub () { return t.hasColumn(\"id\") && !t.hasColumn(\"secret\"); }),
+    };
+}
+";
+
+        #! the uses of the modules that read the description of a table
+        const TableUses = ("inbound mapper", "identity mapper", "outbound mapper", "bulk search", "search",
+            "bulk insert");
+        #! the uses of the modules on a datasource
+        const DsUses = TableUses + ("reverse", "data schema");
+
+        #! the results of tamper()
+        const TamperResults = {
+            "changed description: rows": "ok",
+            "changed description: the table's description": "ok",
+            "changed description: record type": "ok",
+            "changed description: mapper": "ok",
+            "addColumn": "PERMISSION-DENIED",
+            "setupTable": "PERMISSION-DENIED",
+            "describe": "PERMISSION-DENIED",
+            "getPrimaryKey": "PERMISSION-DENIED",
+            "getIndexes": "PERMISSION-DENIED",
+            "own mapper": "PERMISSION-DENIED",
+            "hasColumn": "ok",
+        };
+    }
+
+    private {
+        #! the host's connections, by the name of the database
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("SqlUtil library callers for a borrower", "1.0") {
+        addTestCase("SQLite: the modules read the description of a table for sandboxed code", \usesTest(), "sqlite");
+        addTestCase("PostgreSQL: the modules read the description of a table for sandboxed code", \usesTest(),
+            "pgsql");
+        addTestCase("SQLite: a description that sandboxed code changes", \tamperTest(), "sqlite");
+        addTestCase("PostgreSQL: a description that sandboxed code changes", \tamperTest(), "pgsql");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "TableMapper", "DbDataProvider", "Schema", "SchemaReverse") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        dbs.sqlite = hostDatasource(connstr("sqlite"));
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilBorrowerLibraryCallers");
+            dbs.pgsql = hostDatasource(connstr("pgsql"));
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! the host's datasource
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    #! a datasource string for a new connection: a new SQLite file in the root of the sandboxes, or the run's
+    #! PostgreSQL schema
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            return sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! a new connection of the host's own, with the tables of the test: SQLite creates them in its new file,
+    #! PostgreSQL once in the run's schema
+    private Datasource hostDatasource(string connstr) {
+        Datasource ds(connstr);
+        if (ds.getDriverName() == "sqlite3" || !(new Table(ds, "t_data")).getTable().checkExistence()) {
+            ds.exec("create table t_data (id integer, parent_id integer)");
+            ds.exec("insert into t_data values (1, null)");
+            ds.exec("create table t_secret (id integer, parent_id integer)");
+            ds.exec("insert into t_secret values (42, null)");
+            ds.commit();
+        }
+        return ds;
+    }
+
+    #! the Programs of sandboxed code, by kind: a tenant whose sandbox does not allow uncontrolled APIs (so that it
+    #! is restricted code as well), and restricted code that is not a tenant; both allow raw datasources and the
+    #! test's database
+    private hash<string, Program> programs(string name) {
+        hash<string, Program> rv;
+        foreach string kind in ("tenant", "restricted") {
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(True);
+            if (name == "sqlite") {
+                sm.setFilesystemSandboxRoot(dir);
+            } else {
+                # the PostgreSQL server of the test, also through a UNIX socket
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            if (kind == "tenant") {
+                sm.setIsolationDomain("borrower-" + name);
+            }
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), (DriverModules{name}, "TableMapper", "DbDataProvider", "Schema", "SchemaReverse");
+            p.parse(Source, "code");
+            p.setSandboxManager(sm);
+            rv{kind} = p;
+        }
+        return rv;
+    }
+
+    #! returns \a v for each of \a keys
+    private static hash<string, string> all(list<string> names, string v = "ok") {
+        return map {$1: v}, names;
+    }
+
+    #! True if a populated column of an existing table can be made NOT NULL on the database (SQLite: from
+    #! Sqlite3SqlUtil::SQLITE_ALTER_COLUMN_NOT_NULL_VERSION)
+    private static bool notNull(AbstractDatasource ds) {
+        return ds.getDriverName() != "sqlite3"
+            || compare_version(ds.getServerVersion(), "3.53.0") >= 0;
+    }
+
+    usesTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        int n = 100;
+        foreach hash<auto> i in (programs(name).pairIterator()) {
+            string kind = i.key;
+            Program p = i.value;
+
+            # a datasource that the sandboxed code opened itself
+            string cs = connstr(name);
+            hostDatasource(cs);
+            AbstractDatasource own = p.callFunction("open", cs);
+            assertEq(all(DsUses), p.callFunction("use_ds", own, n += 10, "t_own_" + kind, notNull(own)),
+                kind + ": its own datasource");
+
+            # a datasource of the host that it was passed
+            Datasource passed = hostDatasource(connstr(name));
+            on_exit passed.rollback();
+            assertEq(all(DsUses), p.callFunction("use_ds", passed, n += 10, "t_passed_" + kind, notNull(passed)),
+                kind + ": a passed datasource");
+
+            # a datasource that the host lent it, and a table of the host on it
+            Datasource lent = hostDatasource(connstr(name));
+            on_exit lent.rollback();
+            sqlutil_lend_datasource(lent, p);
+            {
+                on_exit sqlutil_return_datasource(lent, p);
+                assertEq(all(DsUses), p.callFunction("use_ds", lent, n += 10, "t_lent_" + kind, notNull(lent)),
+                    kind + ": a lent datasource");
+                assertEq(all(TableUses), p.callFunction("use_table", lent, (new Table(lent, "t_data")).getTable(),
+                    n += 10), kind + ": the host's table on a lent datasource");
+            }
+
+            # a table of the host on its own datasource, which the host did not lend
+            assertEq(all(TableUses), p.callFunction("use_table", ds, (new Table(ds, "t_data")).getTable(), n += 10),
+                kind + ": the host's table on the host's datasource");
+            # the rows that the uses inserted are rolled back
+            assertEq((1,), ds.select("select id from t_data order by id").id, kind + ": rows rolled back");
+        }
+    }
+
+    tamperTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach hash<auto> i in (programs(name).pairIterator()) {
+            # a table of the host on its own datasource, which the host did not lend
+            assertEq(TamperResults, i.value.callFunction("tamper", ds, (new Table(ds, "t_data")).getTable()),
+                i.key + ": the host's table");
+            # the host's own description is unchanged, and the table's rows are those of the table
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            assertEq("integer", t.describe().id.native_type, i.key + ": the host's description");
+            assertEq((1,), t.select({"columns": "id"}).id, i.key + ": the host's rows");
+            assertEq((42,), ds.select("select id from t_secret").id, i.key + ": the other table");
+        }
+    }
+}

@@ -51,6 +51,12 @@ public class YamlRpcClientIo {
             target that it had when it was created (the proof is bound to it) (qore#7262)
         */
         *HttpClientIo::HttpClientCreatorProof creator_proof;
+
+        #! the TLS options of the connection managers of the client, from the TLS client options of its options
+        /** Read when the client is created (the client certificate and key are loaded then) and given to every
+            manager that the client creates, also the managers that close() creates again (qore#9124)
+        */
+        hash<auto> tls_mgr_opts = {};
     }
     public {
         #! Default connect timeout (45 seconds, matches native YamlRpcClient)
@@ -114,6 +120,13 @@ public class YamlRpcClientIo {
         - \c headers: extra default headers as a hash; a value that is not a string is converted to a string, and
           the elements of a list are sent as repeated headers; a hash, \c NULL or missing value raises
           \c RUNTIME-TYPE-ERROR
+        - the TLS client options of @ref Qore::HTTPClient "HTTPClient" (@ref HttpClientIo::HttpClientTlsOptions
+          "HttpClientTlsOptions": \c ssl_verify_cert, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store,
+          \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data,
+          \c ssl_key_password and the others of the list): they apply to every connection of the client, also after
+          close(); the client certificate and key are read when the client is created (see
+          @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
+          "HttpConnection::getAsyncTlsManagerOptions()"; qore#9124)
         - \c flags: YAML serialization flags (default: \c YAML::None)
         - \c max_response_body_size: the maximum size in bytes of a response body, as received and after its
           content encoding is decoded (default: \c 0 = no limit); a larger response fails the call with
@@ -121,6 +134,8 @@ public class YamlRpcClientIo {
 
         @see yamlrpcclientio_urls
         @throw HTTP-ENDPOINT-URL-ERROR the endpoint URL or fallback path is invalid
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not its
+        value
 
         @par Example:
         @code{.py}
@@ -128,9 +143,16 @@ YamlRpcClientIo client("http://localhost:8080/YAML", {"timeout": 30000});
         @endcode
     */
     constructor(string url, *hash<auto> opts) {
+        # the TLS client options of the caller, checked (qore#9124)
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
-        # creates it grants, bound to its target (qore#7262)
-        creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url);
+        # creates it grants, bound to its target and its CA locations (qore#7262, qore#9124)
+        creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url, {
+            "ssl_ca_file": tls.ssl_ca_file,
+            "ssl_ca_path": tls.ssl_ca_path,
+        });
+        # the client certificate and key are read now, by the code that creates the client (qore#9124)
+        tls_mgr_opts = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(tls);
         # Map custom schemes to http/https
         self.url = get_http_endpoint_url(mapUrl(url), opts.default_path ?? DefaultYamlRpcPath);
         url_path = get_http_request_target(self.url);
@@ -162,6 +184,8 @@ YamlRpcClientIo client("http://localhost:8080/YAML", {"timeout": 30000});
 
         @see yamlrpcclientio_urls
         @throw HTTP-ENDPOINT-URL-ERROR the endpoint URL or fallback path is invalid
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not its
+        value
 
         @par Example:
         @code{.py}
@@ -169,9 +193,16 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
         @endcode
     */
     constructor(hash<auto> opts, softbool no_connect = False) {
+        # the TLS client options of the caller, checked (qore#9124)
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
-        # creates it grants, bound to its target (qore#7262)
-        creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(opts.url);
+        # creates it grants, bound to its target and its CA locations (qore#7262, qore#9124)
+        creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(opts.url, {
+            "ssl_ca_file": tls.ssl_ca_file,
+            "ssl_ca_path": tls.ssl_ca_path,
+        });
+        # the client certificate and key are read now, by the code that creates the client (qore#9124)
+        tls_mgr_opts = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(tls);
         string input_url = opts.url ?? "";
         if (!input_url.val()) {
             throw "YAMLRPCCLIENTIO-ERROR", "missing required 'url' option";
@@ -413,6 +444,8 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
                 "protocol": http_protocol ?? "auto",
                 "max_response_body_size": max_response_body_size,
             };
+        # the caller's TLS client options, for every manager of the client (qore#9124)
+        mgr_opts += tls_mgr_opts;
         return creator_proof
             ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
             : new HttpClientIo::HttpClientConnectionManager(mgr_opts);

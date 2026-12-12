@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ProgramEmbeddedLogicTest
+
+#! The APIs of the EMBEDDED_LOGIC domain are refused to restricted code on an object that other code gave it (qore#9125)
+/** Code restricted with PO_NO_EMBEDDED_LOGIC may not use the code, data or settings of another %Program: the methods
+    of Program, Expression, ProgramControl, DebugProgram and Breakpoint that reach them are refused to it in every
+    form of call, on an object that the host gives it, and allowed to code without the option; the methods exempted
+    from the domain stay allowed.  The cases are the lines of program-embedded-logic/method-cases.txt (which
+    examples/test/runner/test_program_state_domains.py checks against the qpp sources); the checks are in
+    program-embedded-logic/program-embedded-logic-worker.q, which is run in each execution mode.
+*/
+class ProgramEmbeddedLogicTest inherits QUnit::Test {
+    public {
+        #! the number of forms of each kind of case (each run with and without the option)
+        const FormCount = {
+            "method": 4,
+            "abstract": 4,
+            "exempt": 2,
+            "static": 2,
+            "static-exempt": 2,
+            "ctor": 2,
+            "func": 3,
+        };
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + DirSep + "program-embedded-logic" + DirSep;
+        string worker = dir + "program-embedded-logic-worker.q";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("ProgramEmbeddedLogicTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected last line of the worker
+    private string expected() {
+        int lines;
+        int checks;
+        foreach string line in (ReadOnlyFile::readTextFile(dir + "method-cases.txt").split("\n")) {
+            line = trim(line);
+            if (!line || line[0] == "#") {
+                continue;
+            }
+            string kind = (line =~ x/^(\S+)/)[0];
+            assertTrue(exists FormCount{kind}, "known kind: " + line);
+            ++lines;
+            checks += FormCount{kind} * 2;
+        }
+        # every class of the domain has cases
+        assertGt(150, lines);
+        return sprintf("lines=%d checks=%d failures=0\n", lines, checks);
+    }
+
+    #! returns the lines of the worker's output that report its checks (the default implementation of
+    #! DebugProgram::onWarning(), which a case calls, prints the warning)
+    private static string report(string out) {
+        return (map $1 + "\n", out.split("\n"), $1 =~ /^(FAIL |lines=)/).join("");
+    }
+
+    testModes() {
+        string exp = expected();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(exp, report(ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode)), mode);
+        }
+        assertEq(exp, report(ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered")), ExecModeHarness::IRTierName);
+    }
+}

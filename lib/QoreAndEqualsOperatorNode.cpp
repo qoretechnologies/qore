@@ -46,9 +46,12 @@ QoreValue QoreAndEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *
     if (*xsink)
         return QoreValue();
 
+    // read the right operand before resolving left, whose path keys can free a borrowed node value (qore#8997)
+    int64 rhs = val->getAsBigInt();
+
     // get ptr to current value (lvalue is locked for the scope of the LValueHelper object)
     LValueHelper v(left, xsink);
     if (!v)
         return QoreValue();
-    return v.andEqualsBigInt(val->getAsBigInt(), "<&= operator>");
+    return v.andEqualsBigInt(rhs, "<&= operator>");
 }

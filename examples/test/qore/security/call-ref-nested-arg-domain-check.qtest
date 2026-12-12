@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class CallRefNestedArgDomainCheckTest
+
+#! A call through a call reference whose argument is a call through another call reference is checked with the
+#! creator of its own reference (qore#9013)
+/** The AST interpreter takes the creator of the outer reference before it evaluates the arguments, and an argument
+    that is a call through another reference takes that reference's creator; the call of the outer reference must
+    keep its own creator once its arguments are evaluated, in every execution mode.
+
+    The unrestricted case (call-ref-nested-arg-domain-check.qr) checks the argument evaluation of such calls.  The
+    restricted case (call-ref-nested-arg-domain-check/call-ref-nested-arg-domain-check-restricted.q) runs the calls
+    in a sandboxed Program restricted from external information, with builtin references that a library module that
+    declares the domain created (NestedArgRelief.qm): the module's references are relieved by the decision on the
+    module's code that created them, also with calls through other references in their arguments, while a reference
+    of the caller's, also in the argument of the module's reference, is refused
+*/
+class CallRefNestedArgDomainCheckTest inherits QUnit::Test {
+    private {
+        const Modes = (
+            ("ast", "--exec-mode=ast"),
+            ("ir", "--exec-mode=ir"),
+            ("jit", "--exec-mode=jit"),
+            ("tiered", "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=10"),
+        );
+
+        const Expected = "fref True\nnested True\nmref True\nsmref True\nmissing False\n";
+
+        const ExpectedRestricted = "mod_ref_caller_arg: hash
+mod_ref_nested_caller_args: hash
+mod_ref_mod_arg: hash
+mod_ref_mod_builtin_arg: hash
+caller_builtin_arg_of_mod_ref: INVALID-FUNCTION-ACCESS: getuid
+caller_ref_mod_arg: INVALID-FUNCTION-ACCESS: getpwuid
+";
+    }
+
+    constructor() : Test("CallRefNestedArgDomainCheck", "1.0", \ARGV) {
+        addTestCase("nested call-reference arguments", \nestedArgs());
+        addTestCase("nested call-reference arguments of a sandboxed caller", \restrictedNestedArgs());
+        set_return_value(main());
+    }
+
+    nestedArgs() {
+        string qore = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "/call-ref-nested-arg-domain-check.qr";
+        foreach list<string> mode in (Modes) {
+            string cmd = sprintf("'%s' --enable-debug %s '%s' 2>&1; echo \"rc=$?\"", qore, mode[1], script);
+            string out = backquote(cmd);
+            assertEq(Expected + "rc=0\n", out, mode[0]);
+        }
+    }
+
+    restrictedNestedArgs() {
+        string qore = TestInterpreter::qore_interpreter();
+        string script = get_script_dir()
+            + "/call-ref-nested-arg-domain-check/call-ref-nested-arg-domain-check-restricted.q";
+        # the module is a library module only if it is found in QORE_MODULE_DIR
+        string dir = get_script_dir() + "/call-ref-nested-arg-domain-check";
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        string module_dir = env_dir ? dir + ":" + env_dir : dir;
+        foreach list<string> mode in (Modes) {
+            # the caller's Program is created at run time, so the worker sets its execution mode
+            string cmd = sprintf("QORE_MODULE_DIR='%s' '%s' --enable-debug %s '%s' %s 2>&1; echo \"rc=$?\"",
+                module_dir, qore, mode[1], script, mode[0]);
+            string out = backquote(cmd);
+            assertEq(ExpectedRestricted + "rc=0\n", out, mode[0]);
+        }
+    }
+}

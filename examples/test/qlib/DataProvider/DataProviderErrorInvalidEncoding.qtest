@@ -30,6 +30,8 @@ class DataProviderErrorInvalidEncodingTest inherits QUnit::Test {
         addTestCase("type options", \typeOptions());
         addTestCase("getErrorValue()", \errorValue());
         addTestCase("unsupported fields of a value", \valueFields());
+        addTestCase("setOptions()", \setOptionsValues());
+        addTestCase("evaluation and DPQL session options", \evaluationNames());
         set_return_value(main());
     }
 
@@ -93,6 +95,24 @@ class DataProviderErrorInvalidEncodingTest inherits QUnit::Test {
         checkException("TYPE-OPTION-ERROR", "^option \"no.such.option\" is not supported by type ", ex, "valid key");
     }
 
+    #! the value of an option of the wrong type that setOptions() refuses
+    setOptionsValues() {
+        foreach string str in (bool_option_invalid_strings()) {
+            QoreDataType t(StringType);
+            *hash<ExceptionInfo> ex = getError(sub () { t.setOptions({"qore.no_null": str}); });
+            checkException("TYPE-OPTION-ERROR", "^type \"string\" expects type \"bool\" for option "
+                "\"qore.no_null\"; got type \"string\" instead \\(value: " + InvalidDesc + "\\)$", ex,
+                bool_option_label(str));
+        }
+        QoreDataType t(StringType);
+        # a value that can hold a credential is not given, a scalar is
+        *hash<ExceptionInfo> ex = getError(sub () { t.setOptions({"qore.no_null": BoolOptionSentinel}); });
+        checkException("TYPE-OPTION-ERROR", "instead \\(value: \"" + BoolOptionSentinel + "\"\\)$", ex,
+            "valid value", True);
+        ex = getError(sub () { t.setOptions({"qore.no_null": {"k": BoolOptionSentinel}}); });
+        checkException("TYPE-OPTION-ERROR", "instead \\(the value is not given\\)$", ex, "hash value", True);
+    }
+
     #! the keys of a value that a hash type or the file type does not support
     valueFields() {
         HashDataType h("h");
@@ -132,6 +152,27 @@ class DataProviderErrorInvalidEncodingTest inherits QUnit::Test {
     #! returns an expression
     private hash<DataProviderExpression> expr(string name, list<auto> args) {
         return <DataProviderExpression>{"exp": name, "args": args};
+    }
+
+    #! an operator that is not valid in its encoding is no operator, and the session formats are written in errors
+    evaluationNames() {
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
+            checkException("INVALID-OPERATION", "^operator " + InvalidName + " is unknown; supported operators: ",
+                getError(sub () { AbstractDataProvider::evalGenericExpression({}, expr(str, (1,))); }), label);
+            checkException("INVALID-ARGUMENT", "^Unsupported token_format " + InvalidDesc + "$", getError(sub () {
+                new DataProvider::DpqlActionSession({"token_format": str});
+            }), label + ": token_format");
+            checkException("INVALID-ARGUMENT", "^Unsupported field_format a list that holds " + InvalidDesc + "$",
+                getError(sub () { new DataProvider::DpqlActionSession({"field_format": (str,)}); }),
+                label + ": field_format");
+        }
+        checkException("INVALID-OPERATION", "^operator \"zz\" is unknown; supported operators: ", getError(sub () {
+            AbstractDataProvider::evalGenericExpression({}, expr("zz", (1,)));
+        }), "valid", True);
+        checkException("INVALID-ARGUMENT", "^Unsupported token_format \"zz\"$", getError(sub () {
+            new DataProvider::DpqlActionSession({"token_format": "zz"});
+        }), "valid token_format", True);
     }
 
     #! checks the error of the verification of an expression, with the generic expressions

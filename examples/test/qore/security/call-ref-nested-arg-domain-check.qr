@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# the script of call-ref-nested-arg-domain-check.qtest: calls through call references to a builtin function with a
+# functional domain whose arguments are themselves calls through call references (qore#9013)
+
+string sub g(string s) { return s; }
+
+class C {
+    string m(string s) { return s; }
+    static string sm(string s) { return s; }
+}
+
+code f = \is_file();
+code h = \g();
+C c();
+code mr = \c.m();
+code smr = \C::sm();
+string path = get_script_path();
+
+# each argument is a call through a reference, evaluated after the outer call takes its reference's creator
+printf("fref %y\n", f(h(path)));
+printf("nested %y\n", f(h(h(path))));
+printf("mref %y\n", f(mr(path)));
+printf("smref %y\n", f(smr(h(path))));
+printf("missing %y\n", f(h(path + ".missing")));

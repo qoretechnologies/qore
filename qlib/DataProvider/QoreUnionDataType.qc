@@ -47,7 +47,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             throw "TYPE-ERROR", sprintf("union types require at least two alternatives; got %y", typenames);
         }
         foreach string typename in (typenames) {
-            types += AbstractDataProviderType::get(typename);
+            types += Priv::get_data_type(typename);
         }
         name = typenames.join("|");
     }

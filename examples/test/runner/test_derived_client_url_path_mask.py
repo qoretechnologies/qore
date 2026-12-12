@@ -108,7 +108,8 @@ CONSTRUCTOR_CALLS = {
     # BedrockEndpointRestClientIo::createControl(), which the scan follows
     "RestClientIo::getConnectionManager": "returns the connection manager",
     "RestClientIo::getTlsOptionsForUrl": "computes TLS options",
-    "RestClient::rest_tls_options_for_other_server": "computes TLS options",
+    "RestClient::rest_tls_options_for_url": "computes TLS options",
+    "HttpRedirectFollower::isSameOrigin": "compares the origins of two URLs",
     "RestClientIo::getCredentialTlsOptions": "returns the TLS options of a credential exchange",
     "UnstructuredRestClientBase::normalizeTransportUrl": "rewrites the scheme of a URL",
     # functions and objects

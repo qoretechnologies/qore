@@ -61,15 +61,18 @@ public class FixedLengthAbstractWriter inherits FixedLengthBase {
         hash<auto> new_opts += opts;
         if (exists new_opts.eol) {
             if (new_opts.eol.typeCode() != NT_STRING)
-                throw errname, sprintf("expecting a string value to option \"eol\"; got %y (type %s) instead", new_opts.eol, new_opts.eol.type());
-            if (!EOLS{new_opts.eol})
-                throw errname, sprintf("expecting a known end of line value to option \"eol\"; got %y instead", new_opts.eol);
+                throw errname, sprintf("expecting a string value to option \"eol\"; got %s (type %s) instead",
+                    DataProvider::AbstractDataProvider::getErrorValue(new_opts.eol), new_opts.eol.type());
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(new_opts.eol) || !EOLS{new_opts.eol})
+                throw errname, sprintf("expecting a known end of line value to option \"eol\"; got %s instead",
+                    DataProvider::AbstractDataProvider::getErrorValue(new_opts.eol));
         } else {
             new_opts.eol = "\n";
         }
 
         if (exists new_opts.tab2space && (new_opts.tab2space.typeCode() != NT_INT || new_opts.tab2space < 0))
-            throw errname, sprintf("expecting a non-negative int value to option \"tab2space\"; got %y (type %s) instead", new_opts.tab2space, new_opts.tab2space.type());
+            throw errname, sprintf("expecting a non-negative int value to option \"tab2space\"; got %s (type %s) instead",
+                DataProvider::AbstractDataProvider::getErrorValue(new_opts.tab2space), new_opts.tab2space.type());
 
         return new_opts;
     }

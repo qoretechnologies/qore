@@ -176,18 +176,56 @@ rest (class domain, builtins) is checked as before.
   the Program declares none is not decided, and domains applied before its options are checked relieve nothing for
   it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; a Program
   container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, so the
-  relief fails closed there.  The reliefs that are not decided on the domains read them when they are made: the
-  module's code that runs with its own override (`qore_relieve_running_module_code_declared_domains()`) and a builtin
-  call reference that the module's Program created (#8553, `qore_relieve_program_declared_domains()`).  The rule is a
+  relief fails closed there.  The other reliefs are decided the same way (#9013): the module's code that runs with
+  its own override (`qore_relieve_running_module_code_declared_domains()`) is decided when the relief is made
+  (`runtime_caller_code_program()`), and a builtin call reference that runs in the module's Program (#8553) is
+  relieved with the decision on the code that created it, taken when it was created
+  (`ResolvedCallReferenceNodeIntern::captureCreatorParseOptions()`, which records the decision as
+  `QoreCallRefCreatorOptions::code` beside the creator's options): a reference that code of another Program running in
+  the container created, or that the container's own code created before the module's domains were applied, is not
+  relieved.  The creation takes one decision, and the creator's options of module code that runs with its own override
+  are relieved with the same decision.  The call passes the reference's creator explicitly down the run-time variant
+  search (`call_ref_creator`, as for #7832) to `qore_get_variant_denied_domains_intern()`, which relieves a builtin
+  variant only by `call_ref_creator->code` and only if its Program is the Program that the call runs in; every other
+  check passes no creator, so it gets no relief for one (fails closed).  The Program of the decision is only compared
+  by address: the reference keeps the Program that its call runs in from before its creation was decided.  The fast
+  call paths through a reference (`ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()`) are taken only if the
+  decision on the code running is the creator's when the creator's decision read domains; one that read none relieves
+  nothing, so the predicate compares the options (`QoreCallRefCreatorOptions::operator==()`, which does not compare
+  `code`, so that a call from code of another Program with the same options keeps the fast path) and compares the
+  decision only then.  The decision is separate from the #9172 flag that the creation records
+  (`creator_library`, `qore_creating_code_is_library_code()`: the creator is the Qore code of a library module in a
+  frame of its own), which marks the frame of a call that library code makes through a reference that other code
+  created.  Both are taken when the reference is created, and each governs only its own check: the relief of the
+  domains follows the decision alone and the mark the flag alone, so where they disagree neither widens the other.  A
+  reference that the module's own code created without a frame of its own (its top-level code) has the decision's
+  relief but not the flag, so library code that calls it marks its frame; a reference that the code of another
+  Program running in the container created in a frame of its own has the flag, which tests the frame and the Program
+  and not the code, but no relief.  The fast-path predicate requires both to be those that the code running would
+  record.  The rule is a
   second line behind #7202 for Qore code, which runs in the Program that compiled it (a class's methods in its
   source Program, closures and call references in their compiling Program), so that the code of another Program
   reaches the module's Program only with the marker, and the restrictions of that code are refused by #7202 in any
   case.  Tests: `ut_module_trust_relief_uses_decided_domains()` (`run_unit_tests()`; domains applied between the
   decision and the relief by the DEBUG hook `qore_dbg_after_caller_code_decision`, for both captures (the take and the
-  read of the caller's options), a variant fixed
-  by the caller, a call of the function, an iterator method (`AbstractIteratorHelper::getCheckVariant()`) and the
-  builtin code serving a member access (`qore_check_builtin_member_code_domain()`), each making exactly one decision
-  in the container), `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
+  read of the caller's options), a variant fixed by the caller, a call of the function, an iterator method
+  (`AbstractIteratorHelper::getCheckVariant()`), the builtin code serving a member access
+  (`qore_check_builtin_member_code_domain()`), the variant found by argument types, the variants listed for a call, a
+  callback made for the container, the domain declared on a user variant, a builtin method of a Qore class of another
+  Program, a builtin call reference that runs in the container and a builtin constructor, each making exactly one
+  decision in the container), `ut_builtin_call_ref_relief_uses_creator_decision()`,
+  `ut_call_ref_fast_path_requires_creator_decision()` and `ut_running_module_relief_uses_decided_domains()`
+  (`run_unit_tests()`; the two reliefs of #9013 and the fast-path predicate),
+  `qore/security/call-ref-nested-arg-domain-check.qtest` (calls through references in the arguments of a call
+  through a reference, in every execution mode: unrestricted, and for a sandboxed caller with builtin references that
+  a module that declares the domain created, which keep their creator's relief with calls through other references in
+  their arguments, while the caller's references in them are refused), `declared-domain-relief.qtest` (a sandboxed
+  caller calls builtin references: the one that the module's own code created runs in the module's container and is
+  relieved, and the one that the container created before the module's domains were applied to it is refused, in every
+  execution mode; the one that a restricted tenant's imported class created runs in the tenant's own Program and stays
+  refused by the tenant's restriction, a guard only: a reference that code of another Program running in the container
+  created is checked by `run_unit_tests()`),
+  `ut_module_trust_relieves_own_code_only()` (`run_unit_tests()`; the
   states, as both captures take them, the options taken before a call enters another Program,
   and three of the checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
   `checkVariantDomain()` and `qore_check_fixed_call_variant_domains()`, with `is_file()`; the fourth,
@@ -228,8 +266,8 @@ rest (class domain, builtins) is checked as before.
   the code and the domains that the decision read (#8634, #8778)), for an object created by name, whose class's
   domain is checked with the #8643 relief and whose restriction classes without it
   (`qore_class_private::runtimeCheckInstantiateClassByName()`), and for a call reference that the module's code
-  creates, whose creator options are relieved when the reference is created (`qore_current_creator_parse_options()`
-  in lib/CallReferenceNode.cpp, with `qore_relieve_running_module_code_declared_domains()`): the reference records
+  creates, whose creator options are relieved when the reference is created (`qore_current_creator()` in
+  lib/CallReferenceNode.cpp, with the decision on the creating code, #9013): the reference records
   both (`QoreCallRefCreatorOptions`: `po` with the relief, `class_po` without), the call passes the reference's
   `QoreCallRefCreatorOptions` down the run-time variant search (`call_ref_creator`) to the entered builtin method
   check, which reads `class_po` from it, and `creatorContextIsCurrent()` compares both, so that the call paths that
@@ -494,6 +532,64 @@ options, in a process of its own (so that no earlier load hides a use), and list
 The poller, WebSocket, SSE, Discord, parallel-dispatch and extraction modules use the same source for all
 loaders. A copy loaded outside the module path under a thread restriction is refused at parse time if it uses
 `background`. Supplying a start callback at construction does not affect that parse.
+
+## Program state: EMBEDDED_LOGIC (qore#9125)
+
+Code restricted with `PO_NO_EMBEDDED_LOGIC` may not use the code, data or settings of another Program, also when it
+holds a Program, Expression or debugger object that other code gave it.  The builtin APIs that reach them carry
+`QDOM_EMBEDDED_LOGIC`, so the existing parse-time and run-time domain checks (direct calls, untyped calls,
+`call_object_method()`, call and method references, AOT rebinding) refuse them; there is no receiver check.
+
+- qpp class property `method_dom=<domains>` gives every method of the class those domains, unless the method declares
+  `[dom_exempt=<domains>: <reason>]`.  qpp rejects an exemption without a reason, without `method_dom` on the class,
+  or naming a domain that is not in `method_dom`; a `method_dom` without a domain is an error.  The added domain is
+  documented by qpp's `@par Restrictions:` paragraph as a `dom` is.  `Program` and `Expression` use it (exempt: the
+  informational methods of Program, its static methods about the current Program, `copy()`, the destructor and
+  `Expression::eval()`, which runs the expression for its creator as a call reference does).
+- `ProgramControl`, `DebugProgram` and `Breakpoint` have `EMBEDDED_LOGIC` in their class `dom`.
+- The reflection `forName(Program, ...)`, `findAllRegex(Program, ...)` and `PluginRegistry::get(Program, ...)` variants
+  and `load_user_module_with_program()` are tagged.
+- `QoreReflectionCaller::checkProgramAccess()`: after the own-Program and created-by exemptions, a caller with
+  `PO_NO_EMBEDDED_LOGIC` is not privileged for another Program except for `Access::Structural` and module Programs;
+  library code reflecting into its own caller keeps its relief.
+- Module code: a typed call of a tagged method in module code is checked against the module's own options, and a
+  run-time-resolved one against the caller's only for sandboxed callers; so a public module function that calls a
+  tagged method on a Program that its caller gives would proxy the domain.  Such a function declares
+  `[dom=EMBEDDED_LOGIC]` (`WebUtil::StaticTextTemplateBase::add()`, `QoreRepl::constructor()`, whose `program` option
+  is such a Program).  A call in module code that is resolved at run time (on an optional, untyped, container-element
+  or cast receiver, or with an argument of an unknown type) is checked against a sandboxed caller's restrictions less
+  the domains that the module declares, so a module that uses the domain on Programs that it creates itself declares
+  `EMBEDDED_LOGIC` in its `domains` key, with a comment naming those Programs (`Util`, `ConnectionProvider`,
+  `WebUtil`, `DatasourceProvider`, `DataProvider`, `QUnit`, `QLS`, `QoreRepl`, `Schema`, `DebugMcpServer`).  The
+  declaration authorizes the domain only for those Programs: the proxy check below is independent of it, so a
+  declaring module cannot be a conduit for a Program that a caller gives.
+- qpp class property `delete_dom=<domains>` (Program, Expression, ProgramControl, DebugProgram, Breakpoint):
+  `qore_class_set_delete_domain()` sets `qore_class_private::delete_domain`, which subclasses inherit
+  (`inherit_builtin_member_gates()`, also on AOT class commit); `qore_operator_delete_object()` and
+  `qore_check_object_delete()` (container deletion, take-over) refuse the deletion with `INVALID-FUNCTION-ACCESS` when
+  `runtime_get_parse_options()` denies one, after the shared-object and sandbox-owner rules.  Releasing the last
+  reference is not a deletion.
+- `examples/test/runner/test_program_state_domains.py` enforces it: `method_dom`/class `dom` on the five classes;
+  the exempt list (`EXEMPT`, with reasons) equals the `dom_exempt` methods both ways; every qpp function or method
+  of `lib/` and `modules/*/src` that takes or returns a Program, ProgramControl or Expression, or is a method of a
+  class whose private data is a `QoreProgram`, has the domain or is in `SWEEP_ALLOWED`; no public function or method
+  of a Qore module calls a tagged method (or `new Expression`) on a parameter of those types or an untyped one, also
+  or on what another non-scalar parameter leads to (an element `p{k}`/`p[i]`, a member `p.x`, a method's value
+  `p.get()`), directly or through a local (typed with a state type, `auto` or untyped), through calls of other
+  definitions of the same file, or stored in a member on which its class calls a tagged method, unless it declares the
+  domain or inherits a debugger class, whatever domains its module declares (`PROXY_ALLOWED` lists reviewed sites;
+  empty).  It does not follow values through other files, closures, globals, or containers built in the function and
+  read back.  A module whose code calls a tagged method on a variable, parameter or member of a state type, or creates
+  an Expression, declares the domain (`MODULE_DOMAIN_ALLOWED`: `DebugProgramControl`, a debugger of the Programs that
+  the host registers with it, and `LineCoverage`, a debugger whose `create_recorder()`, which creates one for its
+  caller, declares the domains of a debugger under rule 6 below).  No public function or method of a Qore module gives
+  its caller an object of a class of the domain that the module creates (rule 6: returned, also inside a value or as
+  the value of a call of another definition of the same file of any visibility, in a member that a subclass can see,
+  passed to a method that a subclass can override or to a callable that the caller gives, or assigned to a reference
+  parameter), unless the definition or the class's constructors declare the domain (a definition that gives the value
+  of one that declares it counts, as a caller's missing `PO_ALLOW_DEBUGGER` is not checked through module code;
+  `DOMAIN_OBJECT_ALLOWED`: empty); it does not follow values through other files, closures, globals, containers read
+  back, parameters passed on to other definitions, or `create_object()` with a class name that is not a literal.
 
 ## Performance
 

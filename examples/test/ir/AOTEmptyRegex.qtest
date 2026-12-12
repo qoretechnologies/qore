@@ -84,12 +84,18 @@ class AOTEmptyRegexTest inherits QUnit::Test {
         assertLine(out, "match \"ab\": True");
         assertLine(out, "nmatch \"ab\": False");
         assertLine(out, "match_options \"xyz\": True");
+        # checked against Perl (s/(?:)/-/ and s/(?:)/-/g): the empty match at the start of the subject, also of an
+        # empty one, and a global substitution replaces the empty match at every position, also at the end
+        # (qore#8957)
+        assertLine(out, "subst_once \"\": \"-\"");
         assertLine(out, "subst_once \"ab\": \"-ab\"");
-        assertLine(out, "subst_all \"\": \"\"");
+        assertLine(out, "subst_all \"\": \"-\"");
+        assertLine(out, "subst_all \"ab\": \"-a-b-\"");
+        assertLine(out, "subst_all \"xyz\": \"-x-y-z-\"");
+        assertLine(out, "subst_empty \"xyz\": \"xyz\"");
         assertLine(out, "subst_element \"ab\": \"-ab\"");
-        # negative: a global substitution with an empty pattern raises an exception for a subject that is not empty
-        assertRegex("(?m)^subst_all \"ab\": REGEX-SUBST-ERROR: ", out);
-        assertRegex("(?m)^subst_empty \"xyz\": REGEX-SUBST-ERROR: ", out);
+        # no exception: a global substitution with a pattern that matches an empty string ends (qore#8957)
+        assertFalse(out =~ /REGEX-SUBST-ERROR/, out);
         assertLine(out, "regex_case \"ab\": \"empty pattern\"");
         assertLine(out, "regex_case \"xyz\": \"starts with x\"");
         assertLine(out, "negated_case \"ab\": \"matched\"");

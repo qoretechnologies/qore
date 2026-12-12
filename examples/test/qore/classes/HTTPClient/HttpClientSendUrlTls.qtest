@@ -1,0 +1,604 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - OpenSSL verification of the server and client certificates in the TLS handshakes of the connections that sendUrl() makes to another origin
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../ServiceTlsTestPki.qm
+
+%include ../TestConnectProxy.qc
+
+%exec-class HttpClientSendUrlTlsTest
+
+#! A test server that records the requests it receives and whether each came with a client certificate
+/** Redirects the paths given with setRedirect(), and answers \c /auth without an \c Authorization header with 401
+*/
+class TlsSendUrlPeer inherits AbstractHttpRequestHandler {
+    private {
+        #! the name returned in the body of a response
+        string name;
+        #! the requests received: path, whether a client certificate was presented and, if it was sent, the
+        #! Authorization header
+        list<hash<auto>> requests = ();
+        #! target path -> Location of the redirect
+        hash<string, string> redirects;
+        #! serializes access
+        Mutex m();
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    setRedirect(string path, string location) {
+        AutoLock al(m);
+        redirects{path} = location;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        path =~ s/^\///;
+        *string location;
+        {
+            AutoLock al(m);
+            hash<auto> req = {"path": path, "cert": exists cx."client-cert"};
+            if (hdr.authorization) {
+                req.auth = hdr.authorization;
+            }
+            requests += req;
+            location = redirects{path};
+        }
+        if (location) {
+            return makeResponse(302, "", {"Location": location});
+        }
+        if (path == "auth" && !hdr.authorization) {
+            return makeResponse(401, "", {"WWW-Authenticate": "Basic realm=\"test\""});
+        }
+        return makeResponse(200, name + "-OK", {"Content-Type": MimeTypeText});
+    }
+
+    #! Returns and clears the requests received
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        list<hash<auto>> rv = requests;
+        requests = ();
+        return rv;
+    }
+}
+
+#! Tests that sendUrl() to another origin than the client's is not made with the TLS settings bound to the client's
+#! origin (qore#9281)
+/** A verification opt-out of the client (ssl_verify_cert False, acceptAllCertificates(), a verification mode without
+    SSL_VERIFY_PEER), a pinned certificate and the client certificate are not applied to another origin (another
+    scheme, host or port) that sendUrl() names, whose server is verified with the client's CA settings, as for a
+    redirect to another origin (qore#9201); sendUrl() to the client's own origin is unchanged.
+*/
+class HttpClientSendUrlTlsTest inherits QUnit::Test {
+    private {
+        #! the test's PKI
+        ServiceTlsPki pki;
+        #! the directory of the PKI
+        TmpDir tmp();
+        #! origin A: the client's origin
+        HttpServer server_a;
+        TlsSendUrlPeer peer_a("A");
+        string url_a;
+        #! origin B: another origin
+        HttpServer server_b;
+        TlsSendUrlPeer peer_b("B");
+        string url_b;
+        int port_b;
+        #! origin P: has the certificate for other.invalid only, which its clients pin
+        HttpServer server_p;
+        TlsSendUrlPeer peer_p("P");
+        string url_p;
+        #! origin U: has the pinned certificate of P, which is not valid for its host
+        HttpServer server_u;
+        TlsSendUrlPeer peer_u("U");
+        string url_u;
+        #! origin M: requires a client certificate
+        HttpServer server_m;
+        TlsSendUrlPeer peer_m("M");
+        string url_m;
+        #! an HTTP proxy that tunnels with CONNECT
+        TestConnectProxy proxy;
+        #! an HTTPS proxy that tunnels with CONNECT, with a certificate of the test's CA
+        TestConnectProxy https_proxy;
+    }
+
+    constructor() : QUnit::Test("HttpClientSendUrlTlsTest", "1.0") {
+        addTestCase("a verification opt-out does not apply to another origin", \optOutTest());
+        addTestCase("another scheme, host or port is another origin", \otherOriginKindsTest());
+        addTestCase("another origin is verified with the client's trust settings", \trustTest());
+        addTestCase("sendUrl() to the client's origin keeps the opt-out", \sameOriginTest());
+        addTestCase("sendUrl() back to the client's origin after another origin", \backToOriginTest());
+        addTestCase("a connection made with the opt-out is not used after setURL()", \setUrlTest());
+        addTestCase("a pinned certificate does not apply to another origin", \pinTest());
+        addTestCase("a redirect back to the client's origin requires the pinned certificate", \pinBackTest());
+        addTestCase("the client certificate is not presented to another origin", \clientCertTest());
+        addTestCase("owned credentials are kept for an allowed origin, which is verified", \ownedCredentialsTest());
+        addTestCase("the process-wide Tolerant mode does not turn off the verification of another origin",
+            \tolerantTest());
+        addTestCase("a WebSocket upgrade request to another origin is verified", \webSocketTest());
+        addTestCase("another origin through a proxy is verified", \proxyTest());
+        addTestCase("requests to both origins from two threads", \concurrencyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        pki = new ServiceTlsPki(tmp.path);
+        (server_a, url_a) = startServer("A", peer_a, pki.localhost_cert, pki.localhost_key);
+        (server_b, url_b, port_b) = startServer("B", peer_b, pki.localhost_cert, pki.localhost_key);
+        (server_p, url_p) = startServer("P", peer_p, pki.other_cert, pki.other_key);
+        peer_b.setRedirect("to-a", url_a + "/auth");
+        peer_b.setRedirect("to-p", url_p + "/auth");
+        (server_u, url_u) = startServer("U", peer_u, pki.other_cert, pki.other_key);
+        (server_m, url_m) = startServer("M", peer_m, pki.localhost_cert, pki.localhost_key, True);
+        proxy = new TestConnectProxy();
+        https_proxy = new TestConnectProxy(NOTHING, new SSLCertificate(pki.localhost_cert),
+            new SSLPrivateKey(pki.localhost_key));
+    }
+
+    #! Starts a server that requests client certificates on 127.0.0.1 and returns it with its URL and port
+    /** @param require_cert True to refuse a client without a certificate in the TLS handshake
+    */
+    private list<auto> startServer(string name, TlsSendUrlPeer peer, string cert, string key,
+            bool require_cert = False) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger(name, LoggerLevel::getLevelError())});
+        server.setDefaultHandler(name, peer);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(cert),
+            "key": new SSLPrivateKey(key),
+            "get_remote_certs": True,
+        };
+        if (require_cert) {
+            opts.ssl_verify_flags = SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
+        }
+        int port = server.addListener(opts).port;
+        return (server, sprintf("https://127.0.0.1:%d", port), port);
+    }
+
+    globalTearDown() {
+        foreach *HttpServer server in ((server_a, server_b, server_p, server_u, server_m)) {
+            if (server) {
+                server.stop();
+            }
+        }
+        foreach *TestConnectProxy p in ((proxy, https_proxy)) {
+            if (p) {
+                p.shutdown();
+            }
+        }
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+        map $1.take(), (peer_a, peer_b, peer_p, peer_u, peer_m);
+    }
+
+    #! Returns a client of the given URL (origin A by default) with the given options
+    private HTTPClient client(*hash<auto> opts, *string url) {
+        return new HTTPClient({"url": url ?? url_a, "connect_timeout": 30s, "timeout": 30s} + opts);
+    }
+
+    #! Makes a GET request with sendUrl() and returns the response body
+    private static string get(HTTPClient hc, string url, *hash<auto> hdr) {
+        return hc.sendUrl(NOTHING, "GET", url, hdr).body;
+    }
+
+    #! Asserts that sendUrl() fails because the server's certificate is not verified, and that the server got no
+    #! request
+    private assertNotVerified(HTTPClient hc, string url, string what, *TlsSendUrlPeer target, *hash<auto> hdr) {
+        try {
+            hash<auto> resp = hc.sendUrl(NOTHING, "GET", url, hdr);
+            fail(sprintf("%s: sendUrl() reached an unverified server: %y %y", what, resp.status_code, resp.body));
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(exists tls_verify_error(ex), sprintf("%s: verification error expected: %s", what,
+                tls_error_text(ex)));
+            assertFalse(tls_error_text(ex) =~ /pinned certificate/, sprintf("%s: not a pin mismatch: %s", what,
+                tls_error_text(ex)));
+        }
+        assertEq((), (target ?? peer_b).take(), sprintf("%s: the server received no request", what));
+    }
+
+    #! Returns the clients with each kind of verification opt-out, for the given URL (origin A by default)
+    private hash<string, code> optOutClients(*hash<auto> opts, *string url) {
+        return {
+            "ssl_verify_cert False": HTTPClient sub () {
+                return client({"ssl_verify_cert": False} + opts, url);
+            },
+            "acceptAllCertificates()": HTTPClient sub () {
+                HTTPClient hc = client(opts, url);
+                hc.acceptAllCertificates(True);
+                return hc;
+            },
+            "setSslVerifyMode(SSL_VERIFY_NONE)": HTTPClient sub () {
+                HTTPClient hc = client(opts, url);
+                hc.setSslVerifyMode(SSL_VERIFY_NONE);
+                return hc;
+            },
+            "setSslVerifyMode(SSL_VERIFY_FAIL_IF_NO_PEER_CERT) + acceptAllCertificates()": HTTPClient sub () {
+                HTTPClient hc = client(opts, url);
+                hc.setSslVerifyMode(SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+                hc.acceptAllCertificates(True);
+                return hc;
+            },
+        };
+    }
+
+    optOutTest() {
+        foreach hash<auto> i in (optOutClients().pairIterator()) {
+            code make_client = i.value;
+            HTTPClient hc = make_client();
+            on_exit hc.disconnect();
+            # the opt-out applies to origin A
+            assertEq("A-OK", hc.get("/target"), i.key);
+            assertNotVerified(hc, url_b + "/target", i.key);
+            # and again, also after the failure
+            assertNotVerified(hc, url_b + "/target", i.key + ": again");
+            assertEq("A-OK", hc.get("/target"), i.key + ": direct request after");
+        }
+        # premise: without the opt-out, B is not trusted
+        HTTPClient hc = client();
+        on_exit hc.disconnect();
+        assertNotVerified(hc, url_b + "/target", "no opt-out");
+    }
+
+    #! Another port (optOutTest()), another host and another scheme are each another origin
+    otherOriginKindsTest() {
+        # the client's URL names another host with the port of B: its server is never connected to
+        foreach hash<auto> i in (optOutClients(NOTHING, sprintf("https://config.invalid:%d", port_b))
+                .pairIterator()) {
+            code make_client = i.value;
+            HTTPClient hc = make_client();
+            on_exit hc.disconnect();
+            assertNotVerified(hc, url_b + "/target", "another host: " + i.key);
+        }
+        # the client's URL names B with plain HTTP
+        foreach hash<auto> i in (optOutClients(NOTHING, sprintf("http://127.0.0.1:%d", port_b)).pairIterator()) {
+            code make_client = i.value;
+            HTTPClient hc = make_client();
+            on_exit hc.disconnect();
+            assertNotVerified(hc, url_b + "/target", "another scheme: " + i.key);
+        }
+        # a client without a URL has no origin of its own
+        {
+            HTTPClient hc({"ssl_verify_cert": False, "connect_timeout": 30s, "timeout": 30s});
+            on_exit hc.disconnect();
+            assertNotVerified(hc, url_b + "/target", "no URL");
+            HTTPClient ca({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file, "connect_timeout": 30s,
+                "timeout": 30s});
+            on_exit ca.disconnect();
+            assertEq("B-OK", get(ca, url_b + "/target"), "no URL");
+            assertEq(({"path": "target", "cert": False},), peer_b.take(), "no URL");
+        }
+        # with the CA, they are reached
+        foreach string url in (sprintf("https://config.invalid:%d", port_b), sprintf("http://127.0.0.1:%d", port_b)) {
+            HTTPClient hc = client({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file}, url);
+            on_exit hc.disconnect();
+            assertEq("B-OK", get(hc, url_b + "/target"), url);
+            assertEq(({"path": "target", "cert": False},), peer_b.take(), url);
+        }
+    }
+
+    trustTest() {
+        # the trust settings of the client verify the other origin, with and without the opt-out
+        foreach hash<auto> opts in ({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file},
+                {"ssl_ca_file": pki.ca_file}, {"ssl_verify_cert": False, "ssl_ca_path": pki.ca_path}) {
+            HTTPClient hc = client(opts);
+            on_exit hc.disconnect();
+            assertEq("B-OK", get(hc, url_b + "/target"), sprintf("%y", opts));
+            assertEq(({"path": "target", "cert": False},), peer_b.take(), sprintf("%y", opts));
+        }
+        # with a trust store of a certificate that did not issue the server's, the other origin is refused
+        SSLTrustStore other_store(new SSLCertificate(pki.other_cert));
+        HTTPClient hc = client({"ssl_verify_cert": False, "ssl_trust_store": other_store});
+        on_exit hc.disconnect();
+        assertEq("A-OK", hc.get("/target"));
+        assertNotVerified(hc, url_b + "/target", "foreign trust store");
+    }
+
+    sameOriginTest() {
+        foreach hash<auto> i in (optOutClients().pairIterator()) {
+            code make_client = i.value;
+            HTTPClient hc = make_client();
+            on_exit hc.disconnect();
+            # an absolute URL of the client's origin, a reference to it, and the same origin with another case
+            foreach string url in (url_a + "/target", "/target", "target", url_a.upr() + "/target") {
+                assertEq("A-OK", get(hc, url), i.key + ": " + url);
+            }
+            assertEq(4, peer_a.take().size(), i.key);
+        }
+    }
+
+    backToOriginTest() {
+        HTTPClient hc = client({"ssl_verify_cert": False});
+        on_exit hc.disconnect();
+        assertNotVerified(hc, url_b + "/target", "another origin");
+        # the client's origin still has the opt-out, with sendUrl() and directly
+        assertEq("A-OK", get(hc, url_a + "/target"));
+        assertEq("A-OK", hc.get("/target"));
+        assertNotVerified(hc, url_b + "/target", "another origin again");
+        assertEq("A-OK", get(hc, url_a + "/target"));
+        assertEq(3, peer_a.take().size());
+    }
+
+    #! After setURL(), the opt-out applies to the new origin only, and a connection that the client made with the
+    #! opt-out to its former origin is not used for sendUrl() there
+    setUrlTest() {
+        HTTPClient hc = client({"ssl_verify_cert": False});
+        on_exit hc.disconnect();
+        assertEq("A-OK", hc.get("/target"));
+        hc.setURL(url_b);
+        assertEq("B-OK", hc.get("/target"));
+        assertEq("B-OK", get(hc, url_b + "/target"));
+        assertEq(2, peer_b.take().size());
+        assertEq(1, peer_a.take().size());
+        assertNotVerified(hc, url_a + "/target", "the former origin", peer_a);
+        hc.setURL(url_a);
+        assertEq("A-OK", get(hc, url_a + "/target"));
+        assertNotVerified(hc, url_b + "/target", "the former origin again");
+    }
+
+    pinTest() {
+        # the pin of P's certificate, and the CA of B's
+        HTTPClient hc = client({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file}, url_p);
+        on_exit hc.disconnect();
+        # the pin applies to P, whose certificate is not valid for its host
+        assertEq("P-OK", hc.get("/target"));
+        assertEq("P-OK", get(hc, url_p + "/target"));
+        # B is verified with the CA, and its certificate does not have to match P's pin
+        assertEq("B-OK", get(hc, url_b + "/target"));
+        assertEq(({"path": "target", "cert": False},), peer_b.take());
+        # U has the pinned certificate, but it is not valid for U's host, so U is not verified
+        assertNotVerified(hc, url_u + "/target", "pinned certificate at another origin", peer_u);
+
+        # without the CA, B cannot be verified
+        HTTPClient no_ca = client({"ssl_pinned_cert": pki.other_cert}, url_p);
+        on_exit no_ca.disconnect();
+        assertEq("P-OK", no_ca.get("/target"));
+        assertNotVerified(no_ca, url_b + "/target", "pinned origin without the CA");
+    }
+
+    #! A redirect from another origin that sendUrl() names back to the client's origin is made with the client's own
+    #! settings: the pinned certificate is required there, and the client's credentials are sent there only to the
+    #! pinned server
+    pinBackTest() {
+        # A has a certificate that the CA makes valid but that is not the pinned one, and asks for credentials
+        HTTPClient hc = client({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "max_redirects": 5},
+            regex_subst(url_a, "^https://", "https://user:secretpw@"));
+        on_exit hc.disconnect();
+        try {
+            hash<auto> resp = hc.sendUrl(NOTHING, "GET", url_b + "/to-a");
+            fail(sprintf("the redirect back to the client's origin reached a server without the pin: %y %y",
+                resp.status_code, resp.body));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-SSL-ERROR", ex.err, tls_error_text(ex));
+            assertTrue(tls_error_text(ex) =~ /pinned certificate/, sprintf("pin mismatch expected: %s",
+                tls_error_text(ex)));
+        }
+        # B was verified with the CA and redirected; A received nothing, so no credentials
+        assertEq(({"path": "to-a", "cert": False},), peer_b.take());
+        assertEq((), peer_a.take());
+
+        # the genuine pinned server of the client's origin is reached after the redirect, and gets the credentials
+        HTTPClient pc = client({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "max_redirects": 5},
+            regex_subst(url_p, "^https://", "https://user:secretpw@"));
+        on_exit pc.disconnect();
+        assertEq("P-OK", get(pc, url_b + "/to-p"));
+        assertEq(({"path": "to-p", "cert": False},), peer_b.take());
+        list<hash<auto>> p = peer_p.take();
+        assertEq(("auth", "auth"), (map $1.path, p));
+        assertEq((False, True), (map exists $1.auth, p));
+    }
+
+    clientCertTest() {
+        foreach hash<auto> opts in ({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file},
+                {"ssl_ca_file": pki.ca_file}) {
+            string what = sprintf("%y", opts);
+            hash<auto> cert_opts = opts + {"ssl_cert_data": pki.other_cert, "ssl_key_data": pki.other_key};
+            HTTPClient hc = client(cert_opts);
+            on_exit hc.disconnect();
+            # the client's origin gets the certificate
+            assertEq("A-OK", get(hc, url_a + "/target"), what);
+            assertEq(({"path": "target", "cert": True},), peer_a.take(), what);
+            # the other origin does not
+            assertEq("B-OK", get(hc, url_b + "/target"), what);
+            assertEq(({"path": "target", "cert": False},), peer_b.take(), what);
+            # a server that requires a client certificate refuses the client at another origin
+            try {
+                string body = get(hc, url_m + "/target");
+                fail(sprintf("%s: a server that requires a client certificate got one: %y", what, body));
+            } catch (hash<ExceptionInfo> ex) {
+                assertFalse(exists tls_verify_error(ex), sprintf("%s: not a verification error: %s", what,
+                    tls_error_text(ex)));
+            }
+            assertEq((), peer_m.take(), what);
+            # and accepts it at its own origin
+            HTTPClient mc = client(cert_opts, url_m);
+            on_exit mc.disconnect();
+            assertEq("M-OK", mc.get("/target"), what);
+            assertEq("M-OK", get(mc, url_m + "/target"), what);
+            assertEq(({"path": "target", "cert": True}, {"path": "target", "cert": True}), peer_m.take(), what);
+            # the client's origin still gets the certificate
+            assertEq("A-OK", hc.get("/target"), what);
+            assertEq(({"path": "target", "cert": True},), peer_a.take(), what);
+        }
+    }
+
+    #! A client certificate supplied as an object with the origins that it may be presented at is presented at such
+    #! an origin, whose server is verified
+    ownedCredentialsTest() {
+        foreach hash<auto> opts in ({"ssl_verify_cert": False}, {"ssl_verify_cert": False,
+                "ssl_ca_file": pki.ca_file}) {
+            string what = sprintf("%y", opts);
+            HTTPClient hc({"url": url_a, "connect_timeout": 30s, "timeout": 30s} + opts,
+                new SSLCertificate(pki.other_cert), new SSLPrivateKey(pki.other_key), (url_b,));
+            on_exit hc.disconnect();
+            assertEq("A-OK", hc.get("/target"), what);
+            assertEq(({"path": "target", "cert": True},), peer_a.take(), what);
+            if (!opts.ssl_ca_file) {
+                assertNotVerified(hc, url_b + "/target", "owned credentials: " + what);
+                continue;
+            }
+            assertEq("B-OK", get(hc, url_b + "/target"), what);
+            assertEq(({"path": "target", "cert": True},), peer_b.take(), what);
+        }
+    }
+
+    #! With the process-wide TlsVerifyMode::Tolerant, a client whose verification mode is not set does not verify
+    #! its servers; the server of another origin is still verified when the client's TLS settings are bound to its
+    #! own origin
+    tolerantTest() {
+        TlsVerifyMode old_mode = get_global_tls_verify_mode();
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        on_exit set_global_tls_verify_mode(old_mode);
+        {
+            HTTPClient hc = client();
+            hc.acceptAllCertificates(True);
+            on_exit hc.disconnect();
+            assertEq("A-OK", get(hc, url_a + "/target"));
+            assertNotVerified(hc, url_b + "/target", "Tolerant: acceptAllCertificates()");
+        }
+        {
+            HTTPClient hc = client({"ssl_cert_data": pki.other_cert, "ssl_key_data": pki.other_key});
+            on_exit hc.disconnect();
+            assertNotVerified(hc, url_b + "/target", "Tolerant: client certificate");
+        }
+        # a client with no TLS settings bound to its origin follows the process-wide mode at every origin
+        {
+            HTTPClient hc = client();
+            on_exit hc.disconnect();
+            assertEq("B-OK", get(hc, url_b + "/target"));
+            assertEq(({"path": "target", "cert": False},), peer_b.take());
+        }
+    }
+
+    #! sendUrl() with the headers of a WebSocket upgrade takes its own path
+    webSocketTest() {
+        hash<auto> hdr = {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="};
+        HTTPClient hc = client({"ssl_verify_cert": False, "ssl_cert_data": pki.other_cert,
+            "ssl_key_data": pki.other_key});
+        on_exit hc.disconnect();
+        assertNotVerified(hc, url_b + "/ws", "WebSocket upgrade", NOTHING, hdr);
+        # the client's origin keeps the opt-out and gets the certificate; the server does not upgrade
+        hash<auto> resp = hc.sendUrl(NOTHING, "GET", url_a + "/ws", hdr);
+        assertEq(200, resp.status_code);
+        assertEq(({"path": "ws", "cert": True},), peer_a.take());
+        hc.disconnect();
+        # with the CA, the other origin is reached without the certificate
+        HTTPClient ca = client({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file, "ssl_cert_data":
+            pki.other_cert, "ssl_key_data": pki.other_key});
+        on_exit ca.disconnect();
+        resp = ca.sendUrl(NOTHING, "GET", url_b + "/ws", hdr);
+        assertEq(200, resp.status_code);
+        assertEq(({"path": "ws", "cert": False},), peer_b.take());
+    }
+
+    #! The TLS connection to another origin through a CONNECT tunnel is verified
+    proxyTest() {
+        string connect_b = sprintf("CONNECT 127.0.0.1:%d ", port_b);
+        # an HTTP proxy: the TLS connection to B through its tunnel is verified
+        string proxy_url = sprintf("http://127.0.0.1:%d", proxy.getPort());
+        HTTPClient hc = client({"ssl_verify_cert": False, "proxy": proxy_url});
+        on_exit hc.disconnect();
+        assertEq("A-OK", get(hc, url_a + "/target"));
+        assertNotVerified(hc, url_b + "/target", "through a proxy");
+        assertEq("A-OK", hc.get("/target"));
+        assertEq(2, peer_a.take().size());
+        # the tunnel to B was made: the refusal came from B's certificate
+        assertTrue((select proxy.getRequests(), $1.line.find(connect_b) == 0).size() > 0);
+
+        HTTPClient ca = client({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file, "proxy": proxy_url});
+        on_exit ca.disconnect();
+        assertEq("B-OK", get(ca, url_b + "/target"));
+        assertEq(({"path": "target", "cert": False},), peer_b.take());
+
+        # an HTTPS proxy, whose certificate is issued by the test's CA: the client's opt-out applies to it for the
+        # client's origin, and not for another origin, for which the proxy is verified too
+        string https_proxy_url = sprintf("https://127.0.0.1:%d", https_proxy.getPort());
+        HTTPClient hs = client({"ssl_verify_cert": False, "proxy": https_proxy_url});
+        on_exit hs.disconnect();
+        assertEq("A-OK", get(hs, url_a + "/target"));
+        assertEq(1, peer_a.take().size());
+        assertNotVerified(hs, url_b + "/target", "through an HTTPS proxy");
+        assertEq((), (select https_proxy.getRequests(), $1.line.find(connect_b) == 0),
+            "the unverified HTTPS proxy got no request for B");
+
+        HTTPClient hs_ca = client({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file, "proxy": https_proxy_url});
+        on_exit hs_ca.disconnect();
+        assertEq("B-OK", get(hs_ca, url_b + "/target"));
+        assertEq(({"path": "target", "cert": False},), peer_b.take());
+        assertTrue((select https_proxy.getRequests(), $1.line.find(connect_b) == 0).size() > 0);
+    }
+
+    #! Two threads use one client: one sends to the client's origin with the opt-out, the other to another origin,
+    #! which is verified
+    concurrencyTest() {
+        HTTPClient hc = client({"ssl_verify_cert": False, "ssl_ca_file": pki.ca_file, "ssl_cert_data":
+            pki.other_cert, "ssl_key_data": pki.other_key});
+        on_exit hc.disconnect();
+        HTTPClient no_ca = client({"ssl_verify_cert": False});
+        on_exit no_ca.disconnect();
+        int count = 20;
+        Counter done();
+        list<string> errors = ();
+        Mutex m();
+        code run = sub (code req) {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < count; ++i) {
+                    req();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(m);
+                errors += get_exception_string(ex);
+            }
+        };
+        list<code> reqs = (
+            sub () { if (hc.get("/target") != "A-OK") throw "ERR", "A"; },
+            sub () { if (get(hc, url_a + "/target") != "A-OK") throw "ERR", "A url"; },
+            sub () { if (get(hc, url_b + "/target") != "B-OK") throw "ERR", "B"; },
+            sub () { if (no_ca.get("/target") != "A-OK") throw "ERR", "no CA: A"; },
+            sub () {
+                try {
+                    get(no_ca, url_b + "/target");
+                    throw "ERR", "no CA: B was reached";
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!exists tls_verify_error(ex)) {
+                        rethrow;
+                    }
+                }
+            },
+        );
+        foreach code req in (reqs) {
+            done.inc();
+            background run(req);
+        }
+        done.waitForZero();
+        assertEq((), errors);
+        list<hash<auto>> b = peer_b.take();
+        assertEq(count, b.size());
+        assertEq((), select b, $1.cert || $1.path != "target");
+        list<hash<auto>> a = peer_a.take();
+        assertEq(count * 3, a.size());
+        assertEq(count * 2, (select a, $1.cert).size());
+    }
+}

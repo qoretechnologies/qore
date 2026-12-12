@@ -581,6 +581,28 @@ DLLLOCAL bool qore_has_thread_stack_error(const ExceptionSink& xsink);
 /** See qore_has_thread_stack_error() */
 DLLLOCAL const QoreException* qore_find_thread_stack_error(const ExceptionSink& xsink);
 
+//! Clears the thread-local failed-module load cache across all threads via generation bump (qore#8988)
+DLLLOCAL void qore_clear_module_load_fail_cache();
+
+//! Marks that user code ran and raised a failure during the active module load so the failure is not cached (qore#8988)
+DLLLOCAL void qore_module_load_mark_user_code_ran();
+
+#ifdef DEBUG
+//! Debug-only: resets per-module load attempt counters (qore#8988)
+DLLLOCAL void qore_dbg_reset_module_load_attempts();
+
+//! Debug-only: returns the number of loadModuleInternBody() attempts for \a name since the last reset (qore#8988)
+DLLLOCAL int64 qore_dbg_get_module_load_attempts(const char* name);
+#endif
+
+//! RAII scope enabling thread-local memoization of failed module loads during a parse or module-load tree (qore#8988)
+struct QoreModuleLoadFailCacheScope {
+    DLLLOCAL QoreModuleLoadFailCacheScope();
+    DLLLOCAL ~QoreModuleLoadFailCacheScope();
+    QoreModuleLoadFailCacheScope(const QoreModuleLoadFailCacheScope&) = delete;
+    QoreModuleLoadFailCacheScope& operator=(const QoreModuleLoadFailCacheScope&) = delete;
+};
+
 //! Parse-initializes a node that is not a level of nesting of its own
 /** For a node that parse initialization replaces with another node in the same place, and for a node that the
     expression containing it evaluates itself rather than through AbstractQoreNode::eval(), such as the method call
@@ -1840,6 +1862,38 @@ public:
 
 #include "qore/intern/NamedScope.h"
 #include "qore/intern/QoreTypeInfo.h"
+// the weak-borrow mark is declared here, before the headers below (LocalVar.h, QoreLValue.h, WeakReferenceNode.h,
+// ...), whose inline variable reads mark or clear it
+
+//! Tracks the QoreObject* most recently returned as a weak borrow (from NT_WEAKREF with needs_deref == false)
+//! so operand snapshot holders take a weak tRef() instead of upgrading it to a strong ref() (qore#8997)
+/** Invariants: every producer of a weak-borrowed object marks it (qore_mark_weak_object_borrow()); every producer
+    that returns a borrowed object strongly whose holder a later operand can release (a variable read, a new object
+    declaration, a background lvalue) clears the mark (qore_clear_weak_object_borrow()), so that a value read
+    strongly after a weak read of the same object in the same expression is pinned strongly; the mark is only matched
+    against a value of type NT_OBJECT (qore_take_weak_object_borrow() in QoreStatementTemps.h), so a non-object node
+    that reuses the address of a freed object can never be taken as a weak-borrowed object.
+
+    The producers whose holder no operand can release do not clear it: a constant node (a node that needs no
+    evaluation) is held by the code, an implicit argument by the argument list of the element or call, which no
+    expression of it can change, and the object that remove returns for a static assignment (<tt>remove self</tt>) by
+    the call of the method that runs on it; an object they give that is also the mark is kept alive by its holder
+    until the operator returns, so pinning it weakly instead of strongly cannot be observed (qore#8997).
+*/
+DLLLOCAL extern constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls;
+
+//! Records \a obj as the most recent weak-borrowed object on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_mark_weak_object_borrow(const QoreObject* obj) {
+    qore_last_weak_object_borrow_tls = obj;
+}
+
+//! Clears any recorded weak-borrowed object when a subsequent strong borrow is produced on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_clear_weak_object_borrow() {
+    if (qore_last_weak_object_borrow_tls) [[unlikely]] {
+        qore_last_weak_object_borrow_tls = nullptr;
+    }
+}
+
 #include "qore/intern/ParseNode.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/lvalue_ref.h"
@@ -3578,6 +3632,67 @@ private:
     QoreParseInitializerTarget* prev;
 };
 
+//! Records whether the initialization expression of a class member being parsed needs an object (qore#8987)
+/** The initialization expression of a member runs with the object being constructed; an expression needs it if it
+    refers to \c self, to a member of the object or to a method of the object (a call of a normal method or a call
+    reference to one; a call of a method that can be static or not counts, as does a call reference without the
+    class name, which is resolved with the object also for a static method), or if it starts a \c background
+    expression in the object's context, also in the code or the default values of a closure that it creates.  The
+    parse code of these elements calls parseUse(), which marks the recorder of the expression being parsed.
+
+    Code parsed on demand while the expression is parsed runs at another time and in another context: a function or
+    method body, or a constant, is parsed in a VariableBlockHelper, which hides the recorder, as does the parse of the
+    default values of a function or method (UserSignature::resolve(); not those of a closure, which are its code), and
+    the initialization expression of a member of another class has a recorder of its own.
+
+    AbstractMember::getDefaultValue() of the reflection module evaluates a member's initialization expression without
+    an object, and refuses one that needs it (see QoreExternalMemberBase::getDefaultValue())
+*/
+class QoreParseObjectUseRecorder {
+public:
+    DLLLOCAL QoreParseObjectUseRecorder() : prev(swapCurrent(this)) {
+    }
+
+    DLLLOCAL ~QoreParseObjectUseRecorder() {
+        swapCurrent(prev);
+    }
+
+    DLLLOCAL QoreParseObjectUseRecorder(const QoreParseObjectUseRecorder&) = delete;
+    DLLLOCAL QoreParseObjectUseRecorder& operator=(const QoreParseObjectUseRecorder&) = delete;
+
+    //! returns true if the expression parsed while the recorder was the current one needs an object
+    DLLLOCAL bool used() const {
+        return use;
+    }
+
+    //! records that the code being parsed needs an object, if an initialization expression is being parsed
+    DLLLOCAL static void parseUse();
+
+    //! sets the recorder of the current parse and returns the previous one (to hide it for a new scope)
+    DLLLOCAL static QoreParseObjectUseRecorder* swapCurrent(QoreParseObjectUseRecorder* recorder);
+
+private:
+    QoreParseObjectUseRecorder* prev;
+    bool use = false;
+};
+
+//! hides the recorder of the use of an object of the initialization expression being parsed for its scope (qore#8987)
+class QoreParseObjectUseRecorderHide {
+public:
+    DLLLOCAL QoreParseObjectUseRecorderHide() : saved(QoreParseObjectUseRecorder::swapCurrent(nullptr)) {
+    }
+
+    DLLLOCAL ~QoreParseObjectUseRecorderHide() {
+        QoreParseObjectUseRecorder::swapCurrent(saved);
+    }
+
+    DLLLOCAL QoreParseObjectUseRecorderHide(const QoreParseObjectUseRecorderHide&) = delete;
+    DLLLOCAL QoreParseObjectUseRecorderHide& operator=(const QoreParseObjectUseRecorderHide&) = delete;
+
+private:
+    QoreParseObjectUseRecorder* saved;
+};
+
 //! hides the initialization expressions being parsed for its scope (qore#526)
 /** For the initialization expression of a member or a static class variable, which can be parsed on demand while
     another initialization expression is parsed, and which runs at another time than that expression
@@ -3609,6 +3724,9 @@ private:
     ClosureParseEnvironment* closure_parse_env;
     //! the initialization expressions being parsed outside of the block (qore#526)
     QoreParseInitializerTarget* initializer_targets;
+    //! the recorder of the use of an object of the initialization expression being parsed outside of the block
+    //! (qore#8987)
+    QoreParseObjectUseRecorder* object_use_recorder;
 };
 
 //! Parses the initializer of a declaration (a class or hashdecl member, a class static variable) in its own scope
@@ -3666,6 +3784,10 @@ DLLLOCAL std::string qore_describe_source_domains(int64 dom);
 //! returns the functional domains of \a domain that the parse options \a po deny: a restricting domain that is set,
 //! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
 DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
+
+//! sets the functional domains that deleting an object of the builtin class needs (the qpp class property delete_dom,
+//! qore#9125); its subclasses inherit them
+DLLLOCAL void qore_class_set_delete_domain(QoreClass& cls, int64 dom);
 
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |

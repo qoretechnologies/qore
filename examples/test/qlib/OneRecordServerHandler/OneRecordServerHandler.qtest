@@ -620,15 +620,15 @@ class OneRecordTest inherits QUnit::Test {
     #! notifications are delivered to the callback URLs of matching subscriptions; failures are logged
     notificationDeliveryTest() {
         # the path and query of the callback URL are requested, and user information is sent as basic
-        # authentication
+        # authentication, percent-decoded (qore#9200)
         string type = CARGO_NS + "NotifyDeliveryOk";
-        subscribeToType(type, replace(callback_url, "http://", "http://user:pass@") + "/cb/ok?x=1");
+        subscribeToType(type, replace(callback_url, "http://", "http://user:p%40ss@") + "/cb/ok?x=1");
         string object_uri = client.createLogisticsObject({"@type": type}).headers.location;
         hash<auto> req = callback.requests.get(10000);
         assertEq("POST", req.method);
         assertEq("/cb/ok?x=1", req.path);
         assertEq(MimeTypeOneRecord, trim((req.content_type.split(";"))[0]));
-        assertEq("Basic " + make_base64_string("user:pass"), req.authorization);
+        assertEq("Basic " + make_base64_string("user:p@ss"), req.authorization);
         assertEq("api:Notification", req.body."@type");
         assertEq(object_uri, req.body."api:hasTopic");
         assertEq("api:" + OneRecordNotificationEventType::LogisticsObjectCreated,

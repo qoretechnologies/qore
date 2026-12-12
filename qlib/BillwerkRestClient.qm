@@ -96,8 +96,10 @@ printf("Response body: %Y\n", response.body);
 
     @subsection billwerkrestclientv1_2 BillwerkRestClient v1.2
     - @ref BillwerkRestClient::BillwerkRestConnection::getOAuth2Options() "BillwerkRestConnection::getOAuth2Options()"
-      raises \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code
-      is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      raises \c PERMISSION-DENIED for sandboxed, tenant, and \c PO_NO_EXTERNAL_INFO callers that do not own the
+      connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - added the @ref BillwerkRestClient::BillwerkRestClientIo "BillwerkRestClientIo" class, which makes the
@@ -395,8 +397,8 @@ public class BillwerkRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %CdsRestClient 2.0
     */

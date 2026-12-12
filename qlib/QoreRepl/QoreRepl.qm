@@ -53,6 +53,10 @@
 %requires(reexport) QoreCodeCompletion
 
 module QoreRepl {
+    # EMBEDDED_LOGIC: the Program of a REPL, which the module creates, or which QoreRepl::constructor() takes from
+    # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
+    # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "EMBEDDED_LOGIC";
     version = "1.0";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";

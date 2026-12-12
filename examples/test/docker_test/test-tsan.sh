@@ -103,6 +103,7 @@ examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-2.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-3.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-4.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest
+examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-6.qtest
 "
 TSAN_TESTS=$( (for t in ${FIXTURE_TESTS}; do echo "$t"; done;
     find examples/test/qore/threads examples/test/qore/debug -name '*.qtest') | sort -u)

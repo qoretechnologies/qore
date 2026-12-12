@@ -16,7 +16,7 @@
 
 %exec-class ParseStackBoundaryPart4
 
-#! runs part 4 of 5 of the cases of ParseStackBoundaryBase: chains of classes, with methods most derived first
+#! runs part 4 of 6 of the cases of ParseStackBoundaryBase: chains of classes, with methods most derived first
 class ParseStackBoundaryPart4 inherits ParseStackBoundaryBase {
     constructor() : ParseStackBoundaryBase("ParseStackBoundaryPart4", 4) {
     }

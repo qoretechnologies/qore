@@ -17,9 +17,12 @@
     names) from the code that it serves: the module's own nested functions and methods are skipped, a closure of
     restricted code that module code calls is restricted code, a call reference that restricted code created makes
     the code reached through it restricted, and so do a listener and a logger appender of restricted code that
-    library code calls back.  The checks are in immediate-caller/immediate-caller-worker.q, which is run in each
-    execution mode and on the IR tier, with the modules compiled to AOT modules, and as a program compiled with qcc;
-    the modules in immediate-caller/lib are library code (a trusted module directory).
+    library code calls back.  SandboxManager::getImmediateCallerPast() passes the frames of the named library modules
+    only, and fails closed where a callback of restricted code ran in a frame that it passes, and
+    SandboxManager::isCalledPastModulesFrom() tells whether the running code is still called from the caller that it
+    found (qore#8966).  The checks are in immediate-caller/immediate-caller-worker.q, which is run in each execution
+    mode and on the IR tier, with the modules compiled to AOT modules, and as a program compiled with qcc; the modules
+    in immediate-caller/lib are library code (a trusted module directory).
 */
 class ImmediateCallerTest inherits QUnit::Test {
     public {
@@ -28,7 +31,8 @@ class ImmediateCallerTest inherits QUnit::Test {
             "host", "host-frames", "nested", "method", "other-module", "other-module-program", "other-module-frame",
             "other-module-trusted-frame", "is-module-other", "is-module-other-name", "is-module-host", "called-back",
             "path-module", "is-module-path", "init", "module-thread", "grant-host-object",
-            "grant-host-object-reentry", "grant-not-taken-after-window",
+            "grant-host-object-reentry", "grant-not-taken-after-window", "past-host", "past-other",
+            "past-other-unnamed", "past-other-both", "past-path-module", "past-path-module-named", "past-thread",
         );
 
         #! the cases of the worker for each restricted tenant
@@ -38,7 +42,10 @@ class ImmediateCallerTest inherits QUnit::Test {
             "ref-called-by-module", "ref-called-by-module-own", "ref-called-by-host", "ref-is-module",
             "ref-via-other", "ref-via-other-run", "object-called-by-module", "object-called-by-host",
             "object-called-by-host-run", "object-reentry-host", "object-reentry-own", "grant-object",
-            "grant-object-reentry", "listener-count", "listener", "appender-count", "appender",
+            "grant-object-reentry", "listener-count", "listener", "appender-count", "appender", "past-direct",
+            "past-via", "past-via-unnamed", "past-closure", "past-closure-via", "past-ref", "past-callback-passed",
+            "past-callback-stops", "past-callback-own", "from-direct", "from-via", "from-own-closure-past",
+            "from-own-closure",
         );
 
         #! the cases of the worker for the unrestricted tenant

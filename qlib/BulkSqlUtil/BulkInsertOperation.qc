@@ -81,9 +81,13 @@ on_error ds.rollback();
         See the example above for more information.
     */
     public class BulkInsertOperation inherits BulkSqlUtil::AbstractBulkOperation {
-        private {
-            #! statement for DML
+        private:internal {
+            # statement for DML, of the table's connection; private:internal, as a subclass that restricted code
+            # declares over a table that it was lent would read it, and the statement runs any SQL (qore#8977)
             AbstractSQLStatement stmt;
+        }
+
+        private {
 
             #! per-row @ref closure or @ref call_reference for inserts
             *code rowcode;
@@ -222,19 +226,22 @@ inserter.setRowCode(rowcode);
             @ref SqlUtil::AbstractTable::InsertOptions "insert option".
         */
         private flushImpl() {
+            # the SQL that the table gives is prepared on the connection of the same table, which only the constructor
+            # sets (qore#8977)
+            SqlUtil::AbstractTable t = getTable();
             *hash rh;
             if (!stmt) {
                 string sql;
                 # insert the data
-                rh = table.insert(hbuf + cval + static_ret_expr, \sql,
+                rh = t.insert(hbuf + cval + static_ret_expr, \sql,
                     rowcode ? ("returning": returning_args + ret_args) : NOTHING);
                 # create the statement for future inserts
-                stmt = table.getDatasource().getSQLStatement();
+                stmt = t.getDatasource().getSQLStatement();
                 stmt.prepare(sql);
             } else {
                 # execute the statement on the args
-                if (table.hasArrayBind()) {
-                    stmt.execArgs(table.transformBulkBindArgs(hbuf + cval + static_ret_expr));
+                if (t.hasArrayBind()) {
+                    stmt.execArgs(t.transformBulkBindArgs(hbuf + cval + static_ret_expr));
                     rh = stmt.getOutput();
                 } else {
                     softlist args = (hbuf + cval + static_ret_expr).values();

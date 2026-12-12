@@ -301,6 +301,14 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
     }
 
     tlsOptionsForUrl() {
+        # an opt-out given for the implicit port 443 of a scheme of HTTP over TLS applies to that port only, not to
+        # port 80 of the same host (qore#9124)
+        foreach string scheme in (("https", "rests", "wss")) {
+            assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_verify_cert": False}, scheme + "://h",
+                scheme + "://h:80"), scheme);
+            assertEq({"ssl_verify_cert": False}, rest_tls_options_for_url({"ssl_verify_cert": False}, scheme + "://h",
+                scheme + "://h:443/x"), scheme);
+        }
         string pem = TestCertificates::CertPem;
         string client_url = "https://api.example.com";
         string other_url = "https://auth.example.com/token";
@@ -336,8 +344,22 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         }
         assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
             "accept_all_certs": "yes"}, client_url, other_url));
-        # the same origin, or no pin: the options are returned as they are, and the client that takes them reads them
+        # the same origin: the options are returned as they are, and the client that takes them reads them
         assertEq({"ssl_verify_cert": "no"}, rest_tls_options_for_url({"ssl_verify_cert": "no"}, client_url,
+            client_url + "/token"));
+        # no pin, another origin: an opt-out applies to the client's origin only, and the other server is verified;
+        # the values are read as boolean values (qore#9124)
+        foreach string str in (TrueStrings + FalseStrings) {
+            assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_verify_cert": str}, client_url,
+                other_url), sprintf("unpinned: %y", str));
+        }
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"accept_all_certs": "yes"}, client_url,
             other_url));
+        assertEq({}, rest_tls_options_for_url({"accept_all_certs": "no"}, client_url, other_url));
+        foreach auto val in (badValues()) {
+            checkRefused("RESTCLIENT-ERROR", moduleError("ssl_verify_cert", val), sub () {
+                rest_tls_options_for_url({"ssl_verify_cert": val}, client_url, other_url);
+            }, "unpinned: " + bool_option_label(val));
+        }
     }
 }

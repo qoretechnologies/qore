@@ -116,6 +116,9 @@
 #define QORE_CONST_HAVE_ZSTD 1
 #define QORE_CONST_HAVE_LZ4 1
 
+// TLS certificate pinning is always available (qore#8723)
+#define QORE_CONST_HAVE_SSL_PINNED_CERT 1
+
 #ifdef HAVE_PWD_H
 #define QORE_CONST_HAVE_PWD_H 1
 #else
@@ -311,6 +314,18 @@ const HAVE_ZSTD = bool(QORE_CONST_HAVE_ZSTD);
  */
 const HAVE_LZ4 = bool(QORE_CONST_HAVE_LZ4);
 
+//! Indicates if TLS certificate pinning is available
+/** Always @ref True "True": @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate)
+    "Socket::setSslPinnedCertificate()" and the \c ssl_pinned_cert option of
+    @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and WebSocket clients and
+    connections accept a TLS server only if its certificate is the pinned one.  Code that must fail closed without
+    certificate pinning can test the \c HAVE_SSL_PINNED_CERT parse define with @ref ifdef "%ifdef" or
+    @ref ifndef "%ifndef".
+
+    @since %Qore 3.0
+ */
+const HAVE_SSL_PINNED_CERT = bool(QORE_CONST_HAVE_SSL_PINNED_CERT);
+
 //! Indicates if the %Qore library supports the is_executable() function
 /** @note Currently this function is only available when running on UNIX or UNIX-like platforms
  */
@@ -499,6 +514,13 @@ const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
     @since %Qore 3.0 (qore#8320)
 */
 const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
+
+//! Indicates that @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()" is available
+/** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#9135)
+*/
+const HAVE_SANDBOX_RAW_SQL_POLICY = bool(true);
 
 //! Indicates that the file-system and network rules of a @ref Qore::SandboxManager "SandboxManager" can be changed while the manager is in use
 /** A rule changed in a manager in use governs the next check of every object and thread that the manager governs,

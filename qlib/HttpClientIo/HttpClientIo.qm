@@ -96,7 +96,12 @@ module HttpClientIo {
       and 308 redirects, resolving \c Location values according to RFC 3986; \c Authorization, \c Cookie, and
       \c Host request headers are only sent to the origin of the original request, and the response reports the
       effective URL and the redirects followed (see
-      @ref HttpClientIo::HttpClientResponseInfo "HttpClientResponseInfo")
+      @ref HttpClientIo::HttpClientResponseInfo "HttpClientResponseInfo"); a verification opt-out of the manager
+      (\c accept_all_certs, or an \c ssl_verify_mode without \c SSL_VERIFY_PEER) applies only to the origin of the
+      original request: the server of a redirect target of another origin is verified with the trust options of
+      the manager, on connections of its own, and a server that cannot be verified fails the request with the error
+      of its TLS handshake (see
+      @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() "verifiesRedirectTarget()")
     - <b>Response decoding</b>: response bodies are decoded once, by the rules shared by all HTTP clients, after
       any content encoding is decompressed; a request can receive a text body as octets instead (the
       \c decode_text argument and
@@ -712,7 +717,8 @@ public namespace HttpClientIo {
             draining connection finishes its requests and takes no new one).  When a host has this many, a request
             uses one of them or gets \c HTTPCLIENT-CAPACITY-ERROR if none can take it; a connection that a request or
             a race created while other connections filled the pool is closed before it carries a request.  0 means
-            no limit
+            no limit.  The connections of the targets of redirects to another origin, which verify the server whatever
+            the opt-out of the manager, are in a pool of their own, with a limit of their own (qore#9124)
         */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
@@ -1181,6 +1187,167 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
         }
         throw "HTTPCLIENT-OPTION-ERROR", sprintf("the \"ssl_pinned_cert\" option: expecting an SSLCertificate object "
             "or a certificate in PEM format (string) or DER format (binary); got type %y instead", v.fullType());
+    }
+
+    #! The TLS client options of a client, by the names of @ref Qore::HTTPClient "HTTPClient" and RestClientIo
+    /** A client that builds its own HTTP client, WebSocket client or connection manager from a selection of its
+        caller's options takes these options with @ref HttpClientIo::http_client_tls_client_options()
+        "http_client_tls_client_options()", so that none of them is dropped (qore#9124):
+        - \c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs: the verification of the server
+        - \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store: the CA certificates that the server is verified against
+        - \c ssl_pinned_cert: the certificate pinned for the server
+        - \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der, \c ssl_key_path, \c ssl_key_data, \c ssl_key_der,
+          \c ssl_key_password: the client certificate and its private key
+
+        @since HttpClientIo 1.0
+    */
+    public const HttpClientTlsOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs", "ssl_ca_file",
+        "ssl_ca_path", "ssl_trust_store", "ssl_pinned_cert", "ssl_cert_path", "ssl_cert_data", "ssl_cert_der",
+        "ssl_key_path", "ssl_key_data", "ssl_key_der", "ssl_key_password");
+
+    #! Returns the TLS client options of a caller's options, checked
+    /** A client that builds an HTTP client, a WebSocket client or a connection manager from a selection of its
+        caller's options adds the result to the options that it gives it, so that the caller's TLS settings are never
+        dropped (qore#9124); for a connection manager, see
+        @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()" and
+        \c ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(), which also loads the client certificate
+        and key.
+
+        Each option of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" that \a opts gives with a value
+        is returned:
+        - \c ssl_verify_cert, \c accept_all_certs, \c ssl_cert_der and \c ssl_key_der must be boolean values and are
+          returned as \c bool values (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        - \c ssl_verify_mode must be an \c int
+        - \c ssl_ca_file, \c ssl_ca_path, \c ssl_cert_path and \c ssl_key_path must be strings; an empty string (ex:
+          an empty form field) is no value and is not returned
+        - \c ssl_cert_data and \c ssl_key_data must be strings (PEM) or binary values (DER)
+        - \c ssl_key_password must be a string
+        - \c ssl_trust_store must be an @ref Qore::SSLTrustStore "SSLTrustStore" object
+        - \c ssl_pinned_cert must be a certificate (see
+          @ref HttpClientIo::http_client_ssl_pinned_cert() "http_client_ssl_pinned_cert()") and is returned as an
+          @ref Qore::SSLCertificate "SSLCertificate" object
+
+        Other options are not returned.  The exceptions name the option and, for a value of the wrong type, the type,
+        but never the value, as the value can be a credential (a key or its password).
+
+        The result takes the option names of RestClientIo; a connection manager takes them as
+        @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()" converts them,
+        without the client certificate and key, which \c HttpConnection::getAsyncTlsManagerOptions() of the
+        ConnectionProvider module also loads.  @ref Qore::HTTPClient "HTTPClient" takes neither
+        \c ssl_verify_mode, \c accept_all_certs, \c ssl_cert_der nor \c ssl_key_der: without \c ssl_verify_cert,
+        it verifies its server as the process-wide mode does.
+
+        @param opts the caller's options
+        @param allow_verify_opt_out if @ref False "False", the options that turn the verification of the server
+        off (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True", an \c ssl_verify_mode
+        without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER") raise an exception instead of being returned, for a
+        client that always verifies its server; the trust options, the pin and the client certificate are returned
+        as with @ref True "True"
+        @param err the code of the exceptions raised
+
+        @return the TLS client options that \a opts gives, checked
+
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) an option has a value of the wrong type or that is not a boolean
+        value or a certificate, as described above; with \a allow_verify_opt_out @ref False "False", an option turns
+        the verification of the server off
+
+        @par Example:
+        @code{.py}
+hash<auto> tls = http_client_tls_client_options({"url": url, "ssl_pinned_cert": pem, "timeout": 30s});
+# tls == {"ssl_pinned_cert": <SSLCertificate object>}
+RestClientIo rc({"url": url, "timeout": 30s} + tls);
+# a connection manager takes the options by its own names
+HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connections_per_host": 4}
+    + http_client_tls_manager_options(tls));
+        @endcode
+
+        @since HttpClientIo 1.0
+    */
+    public hash<auto> sub http_client_tls_client_options(*hash<auto> opts, bool allow_verify_opt_out = True,
+            string err = "HTTPCLIENT-OPTION-ERROR") {
+        hash<auto> rv = {};
+        foreach string opt in (HttpClientTlsOptions) {
+            auto v = opts{opt};
+            if (!exists v) {
+                continue;
+            }
+            switch (opt) {
+                case "ssl_verify_cert":
+                case "accept_all_certs":
+                case "ssl_cert_der":
+                case "ssl_key_der":
+                    rv{opt} = http_client_bool_option(opt, v, err);
+                    break;
+
+                case "ssl_verify_mode":
+                    if (v.typeCode() != NT_INT) {
+                        throw err, sprintf("option %y requires an int value; got type %y instead", opt, v.type());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_ca_file":
+                case "ssl_ca_path":
+                case "ssl_cert_path":
+                case "ssl_key_path":
+                    if (v.typeCode() != NT_STRING) {
+                        throw err, sprintf("option %y requires a string value; got type %y instead", opt, v.type());
+                    }
+                    # an empty string (ex: an empty form field) gives no location
+                    if (v !== "") {
+                        rv{opt} = v;
+                    }
+                    break;
+
+                case "ssl_cert_data":
+                case "ssl_key_data":
+                    if (v.typeCode() != NT_STRING && v.typeCode() != NT_BINARY) {
+                        throw err, sprintf("option %y requires a string (PEM) or binary (DER) value; got type %y "
+                            "instead", opt, v.type());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_key_password":
+                    if (v.typeCode() != NT_STRING) {
+                        throw err, sprintf("option %y requires a string value; got type %y instead", opt, v.type());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_trust_store":
+                    if (!(v instanceof SSLTrustStore)) {
+                        throw err, sprintf("option %y requires an SSLTrustStore object; got type %y instead", opt,
+                            v.fullType());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_pinned_cert":
+                    try {
+                        rv{opt} = http_client_ssl_pinned_cert(v);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the description names the option and the type only
+                        throw err, ex.desc;
+                    }
+                    break;
+            }
+        }
+        if (!allow_verify_opt_out) {
+            *string opt_out;
+            if (exists rv.ssl_verify_cert && !rv.ssl_verify_cert) {
+                opt_out = "ssl_verify_cert";
+            } else if (rv.accept_all_certs) {
+                opt_out = "accept_all_certs";
+            } else if (exists rv.ssl_verify_mode && !(rv.ssl_verify_mode & SSL_VERIFY_PEER)) {
+                opt_out = "ssl_verify_mode";
+            }
+            if (opt_out) {
+                throw err, sprintf("option %y turns the verification of the server's TLS certificate off, which "
+                    "this client does not allow", opt_out);
+            }
+        }
+        return rv;
     }
 
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain

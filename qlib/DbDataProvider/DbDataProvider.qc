@@ -161,14 +161,14 @@ public class DbDataProvider inherits DbDataProviderBase {
 
     #! Returns the data provider name
     string getName() {
-        return db.getDatasourceDesc();
+        return getDatabaseObject().getDatasourceDesc();
     }
 
     #! Returns the data provider description
     *string getDesc() {
         return sprintf("Data provider for database `%s`; use the search API with the `sql` and `args` arguments to "
             "execute record-based queries; note that generic filtering on SQL results is not supported by this "
-            "data provider and will result in an error if used", db.getDatasourceDesc());
+            "data provider and will result in an error if used", getDatabaseObject().getDatasourceDesc());
     }
 
     #! Returns the record type description from a describe hash
@@ -215,8 +215,10 @@ public class DbDataProvider inherits DbDataProviderBase {
         \a recordRequiresSearchOptions() is @ref True for this provider, otherwise any value provided in this argument
         is ignored
     */
-    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
-        AbstractDatasource ds = db.getDatasource();
+    final private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        # the "sql" search option is SQL text on the connection of the database object (qore#8977)
+        checkSqlOnConnection("the \"sql\" search option");
+        AbstractDatasource ds = getDatabaseObject().getDatasource();
         bool in_trans = ds.currentThreadInTransaction();
         on_error {
             if (!in_trans) {
@@ -229,7 +231,6 @@ public class DbDataProvider inherits DbDataProviderBase {
             }
         }
 
-        DbDataProviderBase::checkRawSqlAllowed("the \"sql\" search option");
         AbstractSQLStatement stmt = ds.getSQLStatement();
         stmt.prepare(search_options.sql);
         if (search_options.args) {
@@ -246,9 +247,12 @@ public class DbDataProvider inherits DbDataProviderBase {
         @throw INVALID-BLOCK-SIZE the block size must be a positive number
         @throw INVALID-OPERATION the data provider does not support reading
     */
-    private AbstractDataProviderBulkRecordInterface searchRecordsBulkImpl(int block_size = 1000,
+    final private AbstractDataProviderBulkRecordInterface searchRecordsBulkImpl(int block_size = 1000,
             *hash<auto> where_cond, *hash<auto> search_options) {
-        return new DbSelectBulkRecordInterface(block_size, db.getDatasource(), where_cond, search_options);
+        # the "sql" search option is SQL text on the connection of the database object (qore#8977)
+        checkSqlOnConnection("the \"sql\" search option");
+        return new DbSelectBulkRecordInterface(block_size, getDatabaseObject().getDatasource(), where_cond,
+            search_options);
     }
 
     #! Returns an iterator for zero or more records matching the search options
@@ -257,8 +261,11 @@ public class DbDataProvider inherits DbDataProviderBase {
 
         @see requestSearchRecordsImpl()
     */
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        return new DbSelectRecordIterator(db.getDatasource(), where_cond, search_options);
+    final private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        # the "sql" search option is SQL text on the connection of the database object (qore#8977)
+        checkSqlOnConnection("the \"sql\" search option");
+        return new DbSelectRecordIterator(getDatabaseObject().getDatasource(), where_cond, search_options);
     }
 
     #! Return data provider summary info
@@ -279,7 +286,7 @@ public class DbDataProvider inherits DbDataProviderBase {
     #! Returns the classes of the children of this provider keyed by child name
     private hash<string, Class> getChildClassMap() {
         hash<string, Class> rv = ChildMap;
-        if (db.supportsMaterializedViews()) {
+        if (getDatabaseObject().supportsMaterializedViews()) {
             rv{MaterializedViewsChild} = MaterializedViewsClass;
         }
         return rv;
@@ -294,16 +301,16 @@ public class DbDataProvider inherits DbDataProviderBase {
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
         if (*Class cls = ChildMap{name}) {
-            return cls.newObject(db, logger);
+            return cls.newObject(getDatabaseObject(), logger);
         }
-        if (name == MaterializedViewsChild && db.supportsMaterializedViews()) {
-            return MaterializedViewsClass.newObject(db, logger);
+        if (name == MaterializedViewsChild && getDatabaseObject().supportsMaterializedViews()) {
+            return MaterializedViewsClass.newObject(getDatabaseObject(), logger);
         }
         # for backwards compatibility, we try to get a table object; views are only provided by the "views" and
         # "materialized-views" children
         *AbstractTable table;
         try {
-            table = db.getTable(name);
+            table = getDatabaseObject().getTable(name);
             if (!table) {
                 return;
             }
@@ -331,7 +338,7 @@ public class DbDataProvider inherits DbDataProviderBase {
     private AbstractDataProvider createChildProviderImpl(string name, hash<string, AbstractDataField> fields,
             *hash<auto> child_create_options) {
         hash<auto> table_desc = makeTableDesc(name, fields, child_create_options);
-        AbstractTable table = db.makeTable(name, table_desc);
+        AbstractTable table = getDatabaseObject().makeTable(name, table_desc);
         DbTableTransactionHelper th(table);
         th.create();
         info("DbDataProvider %y DDL: %s", name, table.getCreateSqlString());
@@ -347,7 +354,7 @@ public class DbDataProvider inherits DbDataProviderBase {
         @since DataProvider 2.0
     */
     private deleteChildProviderImpl(string name, *hash<auto> child_delete_options) {
-        *AbstractTable t = db.getTable(name);
+        *AbstractTable t = getDatabaseObject().getTable(name);
         if (!t) {
             throw "NO-CHILD", sprintf("%s has no child %y", getName(), name);
         }

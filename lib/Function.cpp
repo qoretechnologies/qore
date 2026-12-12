@@ -1836,7 +1836,7 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         qore_report_flag_violation(dbg_variant, xsink, name);
     }
 #endif
-    if (restore_foreign_call_ref_frame) [[unlikely]] {
+    if (call_ref_foreign && restore_stack) [[unlikely]] {
         qore_leave_foreign_call_reference_frame(old_foreign_call_ref_frame);
     }
     if (restore_stack) {
@@ -2635,13 +2635,17 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         stack_loc = update_get_runtime_stack_builtin_location(this, stmt, pgm, old_runtime_loc, frame_pgm);
     } else {
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, frame_pgm);
-        // the frame of a call that library code made for a call reference that other code created (qore#9172)
-        if (call_ref_foreign) [[unlikely]] {
-            old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
-            restore_foreign_call_ref_frame = true;
-        }
     }
     restore_stack = true;
+    // the frame of a call that library code made for a call reference that other code created (qore#9172), of Qore
+    // code or of a builtin function or method: the frame of a builtin that the reference names (a reference to
+    // Datasource::exec()) records the Program of the library code that runs the reference, which did not make the
+    // call (qore#9135); the destructor restores the previous frame when call_ref_foreign and restore_stack are set.
+    // call_ref_po, which shares its storage, is read only by the variant search, which is done before the frame is
+    // pushed
+    if (call_ref_foreign) [[unlikely]] {
+        old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
+    }
 }
 
 void CodeEvaluationHelper::init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
@@ -3938,6 +3942,14 @@ int UserSignature::resolve() {
     int err = resolveTypes();
     UserSignatureTypeParamContextHelper type_param_context(this);
 
+    // the default values of a function or method run with its call, not with the code that makes it parse them on
+    // demand, such as a member initialization expression, whose use of an object they are not; those of a closure are
+    // parsed with its code (qore#8987)
+    std::optional<QoreParseObjectUseRecorderHide> object_use_hide;
+    if (!closure) {
+        object_use_hide.emplace();
+    }
+
     // now resolve default args
     for (unsigned i = 0; i < parseTypeList.size(); ++i) {
         // initialize default arguments
@@ -4614,11 +4626,6 @@ struct qore_no_named_positions {
         return false;
     }
 };
-
-// true for a call with positional arguments, whose arguments are at their own positions
-static constexpr bool qore_named_position_filled(const qore_no_named_positions&, size_t) {
-    return true;
-}
 
 // true if an argument of a named call is bound to the parameter position
 static bool qore_named_position_filled(const std::vector<size_t>& source_to_param, size_t pi) {
@@ -5343,16 +5350,35 @@ static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po) {
     return (neg & opts) | (pos & ~opts);
 }
 
+// returns true if \a variant, a user variant, is a variant of a static method
+static bool is_user_static_method_variant(const AbstractQoreFunctionVariant* variant) {
+    assert(variant->isUser());
+    const MethodVariantBase* mvb = variant->getMethodVariantBase();
+    return mvb && mvb->method()->isStatic();
+}
+
 int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
-        const QoreCallerCode* caller_code, const QoreProgram* run_pgm) {
+        const QoreCallerCode* caller_code, const QoreProgram* run_pgm,
+        const QoreCallRefCreatorOptions* call_ref_creator) {
     assert(vflags);
+    // a call through a call reference is checked against the creator's options and has no code for them
+    assert(!call_ref_creator || (user_dom_po == &call_ref_creator->po && !user_dom_code));
     int64 rv = QDOM_DEFAULT;
     // the domains declared on a user variant in Qore source are checked against the restrictions of the caller (or,
     // for a call through a call reference, of the context that created the reference), not against the options of
     // the Program that defines the variant
     if (variant->isUser()) {
         int64 declared = variant->getUserVariantBase()->getDeclaredDomain();
+        // a static method of a Qore class that inherits functional domains from a builtin class: the class domain is
+        // checked against the restrictions of the caller as well, as the parse-time check of a call of the method
+        // checks it against the options of the calling code; a static method has no object, which, when the caller
+        // holds one, is a capability given to the caller (the constructor checks the class domain against the
+        // restrictions of the creator).  Its own options are those of the module that defines the class, which allow
+        // the domain (qore#9125)
+        if ((vflags & ~declared) && is_user_static_method_variant(variant)) {
+            declared = vflags;
+        }
         if (declared) {
             const QoreParseOptions& dom_po = user_dom_po ? *user_dom_po : ppo;
             // code of a module that declares a domain may use it, also in a call resolved at run time
@@ -5371,14 +5397,16 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
         ? runtime_get_own_program_state_parse_options(ppo) : ppo);
     // code of a module that declares a domain may use the builtin functionality of the domain, also in a call resolved
     // at run time, through a call reference, and for a sandboxed caller, whose restrictions the module code runs with
-    // (qore#8523, qore#8553); only for a call that runs in the Program of that code (run_pgm):
-    // - when the calling code is in run_pgm (caller_code->pgm == run_pgm, qore#8523), with the domains that the
-    //   decision read (qore#8778), or
-    // - when Qore code calls a builtin call reference created by run_pgm (!variant->isUser() && user_dom_po &&
-    //   !user_dom_code, qore#8553); requiring a Program for caller_code ensures this matches only a call-reference
-    //   call (where qore_get_runtime_variant_denied_domains() sets user_dom_code = nullptr while caller_code has a
-    //   Program) and not a direct call with no calling Program (e.g. a foreign thread or QoreProgram::callFunction()
-    //   from C++).
+    // (qore#8523, qore#8553); only for a call that runs in the Program of that code (run_pgm), with the domains that
+    // the decision on that code read (qore#8778):
+    // - when the calling code is in run_pgm (caller_code->pgm == run_pgm, qore#8523), or
+    // - when Qore code calls a builtin call reference that the own code of run_pgm created (qore#8553): the decision
+    //   on the code that created it, taken when it was created (call_ref_creator->code, qore#9013), so that a
+    //   reference that code of another Program running in run_pgm created is not relieved, nor by domains applied
+    //   to run_pgm after it was created; only a call through a call reference passes its creator, and a check that
+    //   passes none gets no relief for one (fails closed); requiring a Program for caller_code ensures this matches
+    //   only a call-reference call made by Qore code and not a direct call with no calling Program (e.g. a foreign
+    //   thread or QoreProgram::callFunction() from C++).
     // A caller-created reference to a builtin method (including a static or instance method inherited by a
     // Qore class of a module) runs in the caller's Program, so run_pgm is the caller's Program and this relief
     // does not apply to it; qore_get_entered_builtin_method_denied_domains() provides defence in depth against
@@ -5389,9 +5417,8 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     if (run_pgm && caller_code && caller_code->pgm) {
         if (caller_code->pgm == run_pgm) {
             po = qore_relieve_module_declared_domains(po, caller_code);
-        } else if (!variant->isUser() && user_dom_po && !user_dom_code) {
-            // no decision was taken on the domains of run_pgm, which are read once here
-            po = qore_relieve_program_declared_domains(po, run_pgm);
+        } else if (call_ref_creator && !variant->isUser() && call_ref_creator->code.pgm == run_pgm) {
+            po = qore_relieve_module_declared_domains(po, &call_ref_creator->code);
         }
     }
     rv |= qore_denied_domains(vflags, po);
@@ -5523,7 +5550,7 @@ static QORE_INTERN_NOINLINE int64 qore_get_runtime_variant_denied_domains(const 
         user_dom_code = nullptr;
     }
     int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code,
-        caller_code, pgm);
+        caller_code, pgm, call_ref_creator);
     // a call that did not enter another Program has the Program of the code that makes it (pgm is not nullptr, so a
     // call through a call reference, which has no user_dom_code, is included; qore#7543)
     if (qore_caller_code_pgm(user_dom_code) != pgm && user_dom_po) {
@@ -5556,7 +5583,8 @@ int qore_check_fixed_call_variant_domains(const QoreFunction* func, const Abstra
     // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program; the
     // domains that the module of caller_pgm declares are allowed only to the module's own code (qore#8634)
     const QoreCallerCode code = runtime_caller_code_program(caller_pgm);
-    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, &code, &code, pgm);
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, &code, &code, pgm,
+        nullptr);
     if (pgm && caller_pgm != pgm) {
         denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, nullptr, &code, pgm);
     }
@@ -6305,7 +6333,8 @@ DLLLOCAL const AbstractQoreFunctionVariant* QoreFunction::checkVariantDomain(Exc
     if (int64 vflags = variant->getFunctionality()) {
         QoreProgram* pgm = ::getProgram();
         const QoreCallerCode code = runtime_caller_code_program(pgm);
-        if (int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, nullptr, &code, &code, pgm)) {
+        if (int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, nullptr, &code, &code, pgm,
+                nullptr)) {
             raise_invalid_function_access(xsink, this, variant, denied);
             return nullptr;
         }
@@ -8993,17 +9022,14 @@ QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po
     return code && code->pgm && code->dom ? po & ~QoreParseOptions(code->dom) : po;
 }
 
-QoreParseOptions qore_relieve_program_declared_domains(const QoreParseOptions& po, const QoreProgram* pgm) {
-    if (!pgm) {
-        return po;
-    }
-    int64 trusted = qore_program_private::getModuleTrustedDomains(*pgm);
-    return trusted ? po & ~QoreParseOptions(trusted) : po;
-}
-
 QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
         const ThreadData* td, const QoreProgram* pgm) {
-    return pgm && runtime_get_module_call_program(td) == pgm ? qore_relieve_program_declared_domains(po, pgm) : po;
+    if (!pgm || runtime_get_module_call_program(td) != pgm) {
+        return po;
+    }
+    // the code running is decided now, and the relief lifts only the domains that the decision read (qore#9013)
+    const QoreCallerCode code = runtime_caller_code_program(td, pgm);
+    return qore_relieve_module_declared_domains(po, &code);
 }
 
 bool qore_program_is_module(const QoreProgram* pgm) {

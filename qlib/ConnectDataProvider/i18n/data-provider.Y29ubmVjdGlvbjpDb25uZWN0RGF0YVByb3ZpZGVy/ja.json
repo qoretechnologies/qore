@@ -48,8 +48,8 @@
           "message": "シリアル化コーデック"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "サーバーのTLS証明書を検証せずにすべて受け入れる（テスト用のみ；デフォルト：True）"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "サーバーのTLS証明書を検証せずにすべて受け入れる（テスト用のみ；デフォルトではサーバーを検証します）"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
           "source": "Accept all certs",

@@ -150,9 +150,29 @@ rc.bulkJobClose(h.id);
 
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
     - @ref SalesforceRestClient::SalesforceRestConnection::getOAuth2Options()
-      "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed and tenant callers that
-      do not own the connection (trusted library code is allowed;
-      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed, tenant, and
+      \c PO_NO_EXTERNAL_INFO callers that do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
+    - the instance URL of the login response is another origin than the login URL of the client unless it is on its
+      origin: the requests to the instance, also of the API client of
+      @ref SalesforceRestClient::SalesforceRestClientIo::getApiClient() "SalesforceRestClientIo::getApiClient()",
+      are verified with the trust options of the client, without its verification opt-out and its pin, and a client
+      with a client certificate refuses it (\c REST-ORIGIN-TLS-ERROR); the token requests to the login server keep the
+      settings of its origin, also those set with the TLS methods after the client was pointed at the instance;
+      behaviour change: the instance URL of another origin is no longer given as the \c url of the client or
+      connection to update (it is kept in \c instance_url), as an opt-out added to the options later would apply to
+      it; options without a \c url, with a token and an \c instance_url, give the client the login URL, and the
+      instance is reached as another origin; the
+      bulk API URL is derived from the path of the URL only (@ref SalesforceRestClient::SalesforceRestClient::getBulkUrl()
+      "getBulkUrl()"); @ref SalesforceRestClient::SalesforceRestPingPollOperation "SalesforceRestPingPollOperation"
+      points its client at the instance with the new
+      @ref SalesforceRestClient::SalesforceRestClient::useInstanceUrl() "useInstanceUrl()"; a connection or option
+      set saved before with the instance URL as its \c url keeps it as its
+      configured origin: give the login URL as its \c url to get this behaviour; a
+      @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo" without a \c url makes its request
+      of the API versions (\c /services/data) to the login host
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - errors and debug messages give the instance URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - the token revocation request of @ref SalesforceRestClient::SalesforceRestClient::logout() "logout()" does not
@@ -503,20 +523,13 @@ public class SalesforceRestClientBase {
             "oauth2_client_id": opts.oauth2_client_id,
             "oauth2_client_secret": opts.oauth2_client_secret,
         } + Defaults + opts + {
-            # The target URL is resolved last so that the whole rule is visible in one place, in
-            # precedence order: an explicitly-supplied URL always wins; failing that, a client
-            # that already holds a token targets the org's own instance rather than the login
-            # host; failing that, the login host, which is where the OAuth2 flow starts.
-            #
-            # The instance-URL step is a *default*, not an override: it exists so that
-            # SalesforceRestClient({"token": ..., "instance_url": ...}) with no "url" reaches the
-            # org instead of the login host.  It used to be written as an unconditional
-            # assignment to opts.url before this merge, which silently discarded any URL the
-            # caller did supply -- and made it impossible to build a client that carries the org
-            # identity while targeting a different URL, which is what retargeting via
-            # AbstractRestClient::copyWithUrl() requires.
-            "url": opts.url ?? (opts.token ? opts.instance_url : NOTHING)
-                ?? opts.oauth2_auth_url ?? Defaults.oauth2_auth_url,
+            # The target URL is resolved last: an explicitly-supplied URL always wins (so that a client that carries
+            # the org identity can target another URL, as AbstractRestClient::copyWithUrl() requires); failing that,
+            # the login host, which is where the OAuth2 flow starts.  The instance URL is given by the login server:
+            # options without a URL keep the login host as the URL of the client, whatever their TLS options, which
+            # can be changed later, and a client with a token and an instance_url is pointed at the instance as at a
+            # URL that a server gives it (setApi(); qore#9124)
+            "url": opts.url ?? opts.oauth2_auth_url ?? Defaults.oauth2_auth_url,
             "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers,
                 "X-SFDC-Session"),
         };
@@ -785,6 +798,26 @@ hash<auto> ans = rest.doRequest("GET", "sobjects");
         return RestClient::doRequest(m, path, body, \info, decode_errors, hdr);
     }
 
+    #! Returns the URL of the bulk API for the URL of the REST API: only the path of the URL is changed
+    /** The scheme, the host and the port of the URL are kept, so that the bulk API is on the origin of the REST API
+        (ex: <tt>https://mydata.my.salesforce.com/services/data/v60.0</tt> gives
+        <tt>https://mydata.my.salesforce.com/services/async/60.0</tt>; qore#9124)
+
+        @param url the URL of the REST API
+
+        @return the URL of the bulk API
+
+        @since %SalesforceRestClient 2.1
+    */
+    static string getBulkUrl(string url) {
+        *list<*string> m = (url =~ x/^([^:\/?#]+:\/\/[^\/?#]*)(.*)$/s);
+        string prefix = m ? m[0] : "";
+        string path = m ? (m[1] ?? "") : url;
+        path =~ s/data/async/;
+        path =~ s/\/v([0-9])/\/$1/;
+        return prefix + path;
+    }
+
     #! sends a Bulk API REST request to the Salesforce.com server using \c "rawxml" serialization and returns the response; performs an implicit login to Salesforce.com if necessary
     /** @par Example:
         @code{.py}
@@ -858,11 +891,9 @@ hash<auto> ans = rest.doBulkRequest("POST", "job", job);
         on_exit
             setURL(old_url);
 
-        # create the async URL
-        string url = old_url;
-        url =~ s/data/async/;
-        url =~ s/\/v([0-9])/\/$1/;
-        setURL(url);
+        # create the async URL: only its path is changed, and a URL on an origin that a server gave the client stays a
+        # URL that the server gave it (qore#9124)
+        setDerivedURL(SalesforceRestClient::getBulkUrl(old_url));
 
         # setup the headers for bulk REST
         hdr += {
@@ -1076,11 +1107,9 @@ printf("batch ID: %y batch state: %y\n", h.id, h.state);
         on_exit
             setURL(old_url);
 
-        # create the async URL
-        string url = old_url;
-        url =~ s/data/async/;
-        url =~ s/\/v([0-9])/\/$1/;
-        setURL(url);
+        # create the async URL: only its path is changed, and a URL on an origin that a server gave the client stays a
+        # URL that the server gave it (qore#9124)
+        setDerivedURL(SalesforceRestClient::getBulkUrl(old_url));
 
         # setup the headers for bulk REST
         hdr += (
@@ -1262,10 +1291,31 @@ sfrest.logout();
             ah = aah;
         }
 
-        # set the URL to the Salesforce.com URL for REST API calls
-        setURL(instance_url + ah.url);
+        # set the URL to the Salesforce.com URL for REST API calls; the instance URL, which the login response gave,
+        # is another origin than the login URL of the client unless it is on its origin (qore#9124)
+        setServerGivenURL(instance_url + ah.url);
 
         debug("SalesforceRestClient: API set to %y %y URL: %y", api_used, ah, getSafeURL());
+    }
+
+    #! Points the client at the instance URL that the login response gave it
+    /** The instance URL, which the login response gives, is another origin than the login URL of the client unless it
+        is on its origin: the TLS settings of the client that apply only to the origin of its URL (a verification
+        opt-out, a pin) are not used for it, and a client with a client certificate refuses it (see
+        @ref RestClient::RestClient::setServerGivenURL() "RestClient::setServerGivenURL()"; qore#9124)
+
+        @throw SALESFORCE-INSTANCE-ERROR the instance URL is not known; a login must be made first
+        @throw REST-ORIGIN-TLS-ERROR the instance URL is on another origin than the URL of the client, which has a
+        client certificate
+
+        @since %SalesforceRestClient 2.1
+    */
+    useInstanceUrl() {
+        if (!instance_url.val()) {
+            throw "SALESFORCE-INSTANCE-ERROR", "the Salesforce org instance URL is not known; a login must be "
+                "performed first";
+        }
+        setServerGivenURL(instance_url);
     }
 
     #! Return OAuth2 options
@@ -1287,8 +1337,8 @@ sfrest.logout();
     private setApi() {
         setHeaders();
         if (!api_hash) {
-            # set the URL to the Salesforce.com URL for REST API calls
-            setURL(instance_url);
+            # set the URL to the Salesforce.com URL for REST API calls; see setVerifyApi()
+            setServerGivenURL(instance_url);
             processApis(RestClient::doRequestIntern("GET", "services/data", NOTHING, NOTHING, NOTHING,
                 {"Accept": MimeTypeJson}).body);
         }
@@ -1338,8 +1388,9 @@ sfrest.logout();
     private hash<auto> loginIntern(*reference<hash> info) {
         setHeaders();
 
-        # must set the final URL after login; RestClient::loginIntern() will reset the original URL
-        on_success setURL(instance_url + api_hash{api_used}.url);
+        # must set the final URL after login; RestClient::loginIntern() will reset the original URL; see
+        # setVerifyApi()
+        on_success setServerGivenURL(instance_url + api_hash{api_used}.url);
         return RestClient::loginIntern(\info);
     }
 
@@ -1357,7 +1408,10 @@ sfrest.logout();
                 new_opts.id_service_url = h.id;
                 id_service_url = h.id;
             }
-            if (h.instance_url != getURL()) {
+            # the instance URL is given as the URL of the client only on the origin of the client's URL: a client
+            # made from the options would take it for its configured origin, to which an opt-out added to the
+            # options later would apply; the instance_url option keeps it (qore#9124)
+            if (h.instance_url != getURL() && !isOtherOrigin(h.instance_url)) {
                 new_opts.url = h.instance_url;
                 # use sfrest:// as scheme
                 new_opts.url =~ s/^https:/sfrests:/;
@@ -1597,8 +1651,8 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %SalesforceRestClient 2.0
     */
@@ -1633,7 +1687,10 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
             if (resp.id != real_opts.id_service_url) {
                 new_opts.id_service_url = resp.id;
             }
-            if (resp.instance_url != real_opts.url) {
+            # the instance URL, which the login response gives, is given as the URL of the connection only on the
+            # origin of the connection's URL: a client of the connection would take it for its configured origin, to
+            # which an opt-out added to the options later would apply; the instance_url option keeps it (qore#9124)
+            if (resp.instance_url != real_opts.url && isSameOriginUrl(real_url, resp.instance_url)) {
                 new_opts.url = resp.instance_url;
                 # use sfrest:// as scheme
                 new_opts.url =~ s/^https:/sfrests:/;
@@ -1647,6 +1704,18 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
             }
         }
         return new_opts;
+    }
+
+    #! Returns @ref True if two URLs have the same origin; a URL that cannot be compared is another origin
+    private static bool isSameOriginUrl(*string url1, string url2) {
+        if (!url1.val()) {
+            return False;
+        }
+        try {
+            return HttpRedirectFollower::isSameOrigin(url1, url2);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return False;
     }
 
     #! Sets the auth code feature if supported
@@ -1731,8 +1800,9 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
     private gotOAuth2LoginInfo(hash<auto> h) {
         SalesforceRestClient src = cast<SalesforceRestClient>(rc);
         src.gotOAuth2LoginInfo(h, True);
-        # set the URL to the Salesforce.com URL for REST API calls
-        src.setURL(h.instance_url);
+        # set the URL to the Salesforce.com URL for REST API calls: the instance URL, which the login response gave,
+        # is another origin than the login URL of the client unless it is on its origin (qore#9124)
+        src.useInstanceUrl();
 
         # get APIs if necessary
         if (!src.getApis()) {
@@ -1938,7 +2008,10 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
             ah = found;
         }
 
-        SalesforceRestClientIo c = cast<SalesforceRestClientIo>(copyWithUrl(base + ah.url));
+        # the instance URL, which the login response gave, is another origin than the URL of this client unless it
+        # is on its origin: the copy for it does not have the TLS settings that apply only to the origin of this
+        # client (qore#9124)
+        SalesforceRestClientIo c = cast<SalesforceRestClientIo>(copyForOtherOrigin(base + ah.url));
 
         AutoLock al(api_lock);
         # another thread may have resolved the version concurrently; keep whichever client was

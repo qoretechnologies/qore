@@ -7047,6 +7047,35 @@ BinaryNode* qore_tls_export_keying_material(SSL* ssl, const QoreTlsExporterArgs&
             SSL_get_version(ssl));
         return nullptr;
     }
+    if (version != TLS1_3_VERSION) {
+        // a renegotiation gives a TLS 1.2 connection new exporter values, and RFC 9266 does not define
+        // the tls-exporter channel binding for a connection that can be renegotiated: a connection that was
+        // renegotiated is refused, and renegotiation is disabled on the connection from its first value on, so that
+        // its values cannot change after one was given (qore#9152); TLS 1.3 has no renegotiation.  Libqore never
+        // renegotiates itself.  SSL_total_renegotiations() counts the renegotiations that the end requested or
+        // accepted at the request of its peer, but not one that a server accepted at the start of the client: a
+        // server refuses those unless SSL_OP_ALLOW_CLIENT_RENEGOTIATION is set, which libqore never sets, but which
+        // the OpenSSL configuration file can set (Options = ClientRenegotiation); as OpenSSL does not count such a
+        // renegotiation, a server with that option gives no value (unless the configuration also disables
+        // renegotiation with SSL_OP_NO_RENEGOTIATION).
+        // This runs where the I/O of the connection runs (the I/O thread of the socket, or the thread that holds
+        // the socket for a synchronous operation), like SSL_export_keying_material() below
+        if (SSL_total_renegotiations(ssl) > 0) {
+            xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the %s connection was renegotiated; RFC 9266 does not "
+                "define exporter values as channel bindings for a connection that can be renegotiated, and its "
+                "values would not be those of the original handshake", mname, SSL_get_version(ssl));
+            return nullptr;
+        }
+        uint64_t options = SSL_get_options(ssl);
+        if (SSL_is_server(ssl) && (options & SSL_OP_ALLOW_CLIENT_RENEGOTIATION)
+                && !(options & SSL_OP_NO_RENEGOTIATION)) {
+            xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): the %s server connection accepts renegotiations that "
+                "the client starts (SSL_OP_ALLOW_CLIENT_RENEGOTIATION, as set by the OpenSSL configuration), whose "
+                "occurrence OpenSSL does not count; RFC 9266 does not define exporter values as channel bindings for a "
+                "connection that can be renegotiated", mname, SSL_get_version(ssl));
+            return nullptr;
+        }
+    }
 
     SimpleRefHolder<BinaryNode> b(new BinaryNode);
     if (b->preallocate(args.length)) {
@@ -7067,6 +7096,10 @@ BinaryNode* qore_tls_export_keying_material(SSL* ssl, const QoreTlsExporterArgs&
         }
         xsink->raiseException("TLS-EXPORTER-ERROR", "%s(): SSL_export_keying_material() failed: %s", mname, buf);
         return nullptr;
+    }
+    if (version != TLS1_3_VERSION) {
+        // from the first value given on, the values of the connection cannot change (see above)
+        SSL_set_options(ssl, SSL_OP_NO_RENEGOTIATION);
     }
     b->setSize(args.length);
     return b.release();

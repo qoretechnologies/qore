@@ -2121,8 +2121,7 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
     |!err|!desc
     |\c INVALID-ENCODING|the \a lvalue string is not valid in its encoding: such a string cannot be matched, and the operator does not leave it unchanged as if nothing in it matched, so that a substitution that escapes or removes text cannot let it through unprocessed; the \a lvalue is not changed
     |\c ENCODING-CONVERSION-ERROR|the \a lvalue string is not in UTF-8 and cannot be converted to it
-    |\c REGEX-SUBST-ERROR|infinite recursion detected: an empty pattern matched with the global option
-    |\c REGEX-ERROR|the regular expression engine gave up before it could determine a result (match, depth or heap limit)
+    |\c REGEX-ERROR|the regular expression engine gave up before it could determine a result (match, depth or heap limit), or, with PCRE2 before 10.38 only, \c \\K in a lookaround assertion set the start of a match after its end or before the position at which the search found it (see @ref qore_regex_global_matches)
 
     <hr>
     @subsection regex_extract_operator Regular Expression Pattern Extraction Operator

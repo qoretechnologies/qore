@@ -38,7 +38,7 @@ static QoreNeverDestroyed<QoreString> QoreShiftRightOperatorNode_op_str_storage(
 QoreString& QoreShiftRightOperatorNode::op_str = QoreShiftRightOperatorNode_op_str_storage.value;
 
 QoreValue QoreShiftRightOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
-    QoreOperandEvalHolder lh(left, xsink, this->snapshotLeft());
+    QoreLeftOperandEvalHolder lh(left, xsink, this->snapshotLeft());
     if (*xsink) return QoreValue();
     QoreOperandEvalHolder rh(right, xsink);
     if (*xsink) return QoreValue();

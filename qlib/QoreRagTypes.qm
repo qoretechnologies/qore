@@ -268,6 +268,11 @@ public hashdecl EmbedderConfig {
     */
     timeout rate_limit_timeout = 60s;
     #! Free-form backend-specific options
+    /** The HTTP embedders take the TLS client options of \c options.restclient_options for their REST client (see
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions": the CA certificates, the trust store, the
+        pinned certificate, the client certificate and key, and an explicit verification opt-out); its other options
+        are ignored, and the server's TLS certificate and host name are verified unless they opt out (qore#9124)
+    */
     *hash<auto> options;
     #! Optional observer for direct embedder usage
     *hash<RagTelemetryObserver> telemetry_observer;

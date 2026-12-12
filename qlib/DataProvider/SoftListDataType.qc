@@ -46,7 +46,7 @@ public class SoftListDataType inherits ListDataType {
     constructor(Type element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
             : ListDataType(sprintf("%ssoftlist<%s>", or_nothing ? "*" : "", element_type.getName()),
-            SoftListDataType::getQoreType(element_type, or_nothing), AbstractDataProviderType::get(element_type),
+            SoftListDataType::getQoreType(element_type, or_nothing), Priv::get_data_type(element_type),
             or_nothing, options, tags, default_value, attr) {
     }
 
@@ -61,7 +61,7 @@ public class SoftListDataType inherits ListDataType {
     constructor(string name, Type element_type, bool or_nothing = False, *hash<auto> options, *hash<auto> tags,
             *list<auto> default_value, *hash<NameDescInfo> attr)
             : ListDataType(name,
-            SoftListDataType::getQoreType(element_type, or_nothing), AbstractDataProviderType::get(element_type),
+            SoftListDataType::getQoreType(element_type, or_nothing), Priv::get_data_type(element_type),
             or_nothing, options, tags, default_value, attr) {
     }
 

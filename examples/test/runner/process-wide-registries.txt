@@ -16,6 +16,7 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDir
 entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDirList
 gate - lib/ModuleManager.cpp QoreModuleManager::checkShadowingLoad
 gate - lib/ModuleManager.cpp QoreModuleManager::issueRuntimeCmd
+gate - lib/ModuleManager.cpp QoreModuleManager::loadModuleIntern
 gate - lib/ModuleManager.cpp QoreModuleManager::loadSeparatedModule
 gate - lib/ModuleManager.cpp QoreModuleManager::loadUserModuleFromPath
 entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
@@ -107,6 +108,7 @@ entry data-only lib/ql_thread.qpp set_default_thread_stack_size
 gate - lib/thread.cpp QoreCallerSandboxHelper::QoreCallerSandboxHelper
 gate - lib/thread.cpp QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper
 gate - lib/thread.cpp QoreSandboxContext::QoreSandboxContext
+gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program
 gate - lib/thread.cpp qore_caller_created_object
@@ -207,7 +209,6 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerServerStream
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCallerFileRefusalOf  # the caller's file system policy decides which error it gets
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkPingStateOwner  # the ping state of one connection, which only its owner changes (qore#9213)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
@@ -215,7 +216,6 @@ entry never-handed-out+code qlib/ConnectionProvider/AbstractConnection.qc Abstra
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::get
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getAsync
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorLentRestrictions  # the connection domains only
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isCallerPolicyRefusal  # the caller's sandbox policy decides whether a refusal changes the connection's state
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorMayLoadClasses
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorRestrictions  # the connection domains only
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getFileLocationHandler
@@ -242,7 +242,6 @@ entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc Co
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
-gate - qlib/ConnectionProvider/FilesystemConnection.qc FilesystemConnection::getImpl  # the caller decides what an error of the host directory says
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::clearGenericApiCallChildBuilder
@@ -251,7 +250,11 @@ entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDa
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setGenericApiCallChildBuilder
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setTemplateCallbacks
 gate - qlib/DataProvider/AbstractDataProviderFactory.qc AbstractDataProviderFactory::checkSandboxCreate
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::buildsForCallerTenant
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkChange
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
+gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistration
@@ -375,6 +378,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderPipeline.qc DataProvid
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistrationOf
@@ -383,6 +387,8 @@ gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::i
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear
 gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getLock
@@ -430,7 +436,6 @@ gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
 gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed
-gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::makeTableDesc
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
@@ -473,6 +478,7 @@ getter handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::load
 entry handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::registerSchema
 gate - qlib/HttpClientIo/Http1ClientPollOperationImpl.qc Http1ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/Http2ClientPollOperationImpl.qc Http2ClientPollOperation::getSocket
+entry never-handed-out+code qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook
 gate - qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwnsConnection
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
@@ -484,6 +490,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
+entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection
 gate - qlib/HttpServer.qm Http1HandlerSocket::applyChunkedLimit
@@ -654,6 +661,7 @@ entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::reg
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
+gate - qlib/RestClient.qm AbstractRestConnection::checkCaFile
 gate - qlib/RestClientDataProvider/RestClientDataProvider.qm module::init
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec
@@ -671,6 +679,7 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::g
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getField rest-schema-types
 entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
@@ -684,6 +693,7 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc 
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
+gate - qlib/SqlUtil/AbstractSqlUtilBase.qc AbstractSqlUtilBase::checkCallerSqlMayUseConnection
 gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromObject
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get
@@ -692,10 +702,15 @@ entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_lacks_host_data_access
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql_intern
+helper - qlib/SqlUtil/SqlUtil.qm sqlutil_check_lending_caller
+entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_lend_datasource lent-datasources
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_credential_resolver
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_deserializer
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_serializer
 entry handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_table_resolver table-resolver
+entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_return_datasource lent-datasources
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRecordTypeImpl rest-schema-types
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRequestTypeImpl rest-schema-types
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getResponseTypeImpl rest-schema-types

@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.14
 %requires(reexport) RestSchemaActions
 %requires GitHubRestClient
 %requires RestClientIo

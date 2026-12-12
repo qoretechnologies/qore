@@ -32,7 +32,7 @@
 %requires JsonRpcHandler
 %requires Logger
 %requires HttpClientIo
-%requires RestClient
+%requires RestClient >= 2.7
 %requires DataProvider
 %requires(reexport) A2aClient
 %try-module uuid

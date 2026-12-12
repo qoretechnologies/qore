@@ -120,8 +120,9 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
                 "display_name": "Accept all certs",
                 "short_desc": "Accept all TLS certificates",
                 "type": AbstractDataProviderTypeMap."bool",
-                "desc": "Accept all server TLS certificates without validation (for testing)",
-                "default_value": True,
+                "desc": "Accept all server TLS certificates without validation (for testing only; by default "
+                    "the server is verified)",
+                "default_value": False,
             },
             "protocol": <DataProviderOptionInfo>{
                 "display_name": "Protocol",
@@ -272,7 +273,7 @@ public class ConnectDataProvider inherits DataProvider::AbstractDataProvider {
         Connect::AbstractConnectCodec codec = ConnectMethodDataProvider::createCodecStatic(m_opts);
         return new Connect::ConnectClient(m_opts.url, codec,
             <Connect::ConnectClientOptions>{
-                "accept_all_certs": m_opts.accept_all_certs ?? True,
+                "accept_all_certs": m_opts.accept_all_certs ?? False,
                 "protocol": m_opts.protocol,
             });
     }

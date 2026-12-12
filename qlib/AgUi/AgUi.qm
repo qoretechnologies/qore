@@ -31,7 +31,7 @@
 %requires Util
 %requires Mime
 %requires(reexport) JsonPatch
-%requires ConnectionProvider
+%requires ConnectionProvider >= 3.2
 %requires HttpClientIo
 %requires HttpClientStreamingIo
 

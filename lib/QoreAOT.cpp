@@ -6818,8 +6818,12 @@ static bool validateModuleInitVariant(const AbstractQoreFunctionVariant* variant
 }
 
 static UserVariantBase* getModuleInitUserVariant(const QoreValue& init_c, const char* mod_name,
-        const char* module_path, const QoreFunction*& source_qf, std::string& error) {
+        const char* module_path, const QoreFunction*& source_qf, std::string& error,
+        const AbstractQoreFunctionVariant** selected_variant = nullptr) {
     source_qf = nullptr;
+    if (selected_variant) {
+        *selected_variant = nullptr;
+    }
 
     if (init_c.getType() == NT_CLOSURE) {
         const QoreClosureParseNode* cpn = dynamic_cast<const QoreClosureParseNode*>(
@@ -6899,6 +6903,9 @@ static UserVariantBase* getModuleInitUserVariant(const QoreValue& init_c, const 
         }
 
         source_qf = qf;
+        if (selected_variant) {
+            *selected_variant = variant;
+        }
         return uvb;
     }
 
@@ -6910,7 +6917,9 @@ static UserVariantBase* getModuleInitUserVariant(const QoreValue& init_c, const 
 //! Compile a module init closure or call reference body as an AOT init function.
 /** At qcc time, the module init closure/call reference has been fully parsed. We extract its
     UserVariantBase, lower its statement
-    block to IR using tryLowerFunction, compile to LLVM, and record an
+    block to IR using tryLowerFunction (for a call reference to a static method, a call of the method is lowered
+    instead with tryLowerInitExpression, so that the method runs in the context of its class), compile to LLVM, and
+    record an
     AOTCompiledInitFunc with target_type=MODULE_INIT. At runtime, the init-func
     execution loop in qore_aot_module_init_v3 will invoke this function and
     discard the return value — the closure body runs for its side effects.
@@ -6940,7 +6949,8 @@ static bool compileModuleInitClosureAsInitFunc(const QoreValue& init_c, const ch
         const AOTConstantReverseMap* const_reverse_map,
         std::string& error, const char* module_path = nullptr, bool is_del = false) {
     const QoreFunction* source_qf = nullptr;
-    UserVariantBase* uvb = getModuleInitUserVariant(init_c, mod_name, module_path, source_qf, error);
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    UserVariantBase* uvb = getModuleInitUserVariant(init_c, mod_name, module_path, source_qf, error, &variant);
     if (!uvb) {
         if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
             fprintf(stderr, "AOT: %s\n", error.c_str());
@@ -6952,10 +6962,32 @@ static bool compileModuleInitClosureAsInitFunc(const QoreValue& init_c, const ch
     // qore_aot_module_delete() (#6015)
     std::string init_name = std::string(is_del ? "__module_del::" : "__module_init::") + mod_name;
 
+    // A call reference to a static method (init = \C::init();) is compiled as a call of the method, as the source
+    // module calls it through the reference (QoreModuleDefContext::init()): the init function runs with no class
+    // context, and the method's own code needs the context of its class, which only the call sets up; lowering the
+    // method's body as the init function would run it outside its class, where for example a call reference that it
+    // takes to a private static method of its class is refused (qore#9237)
+    const LocalStaticMethodCallReferenceNode* static_ref = init_c.getType() == NT_FUNCREF
+        ? dynamic_cast<const LocalStaticMethodCallReferenceNode*>(init_c.getInternalNode()) : nullptr;
+    if (static_ref && (!static_ref->getMethod() || !static_ref->getMethod()->isStatic())) {
+        static_ref = nullptr;
+    }
+    StaticMethodCallNode* static_call = static_ref
+        ? new StaticMethodCallNode(static_ref->loc, static_ref->getMethod(), nullptr) : nullptr;
+    // the call is only needed while its init function is lowered: the slot identities record it by name
+    ValueHolder static_call_holder(static_call, nullptr);
+    if (static_call) {
+        static_call->setVariant(variant);
+        static_call->setReceiverTypeInfo(static_ref->getReceiverTypeInfo());
+    }
+    UserVariantBase* slot_uvb = static_call ? nullptr : uvb;
+
     QoreIRFunction* ir_func = nullptr;
     std::string lower_error;
-    if (tryLowerFunction(uvb, init_name.c_str(), pgm, ir_func, lower_error,
-            source_qf, nullptr, nullptr, const_reverse_map) != 0 || !ir_func) {
+    if ((static_call
+            ? tryLowerInitExpression(static_call, init_name.c_str(), pgm, ir_func, lower_error, const_reverse_map)
+            : tryLowerFunction(uvb, init_name.c_str(), pgm, ir_func, lower_error,
+                source_qf, nullptr, nullptr, const_reverse_map)) != 0 || !ir_func) {
         error = makeModuleInitCompileError(mod_name, module_path,
             "IR lowering failed for '" + init_name + "': " + lower_error);
         if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
@@ -7007,7 +7039,7 @@ static bool compileModuleInitClosureAsInitFunc(const QoreValue& init_c, const ch
     cif.num_exprs = slots.getNumExprSlots();
     cif.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
     cif.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
-    extractAOTSlotIdentities(*ir_func, slots, uvb, cif.slot_ids, const_reverse_map, pgm);
+    extractAOTSlotIdentities(*ir_func, slots, slot_uvb, cif.slot_ids, const_reverse_map, pgm);
     cif.num_exprs = static_cast<int>(cif.slot_ids.exprs.size());
     cif.num_locals = static_cast<int>(cif.slot_ids.locals.size());
     cif.num_globals = static_cast<int>(cif.slot_ids.globals.size());

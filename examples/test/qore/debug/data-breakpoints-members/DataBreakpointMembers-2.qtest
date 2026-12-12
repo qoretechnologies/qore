@@ -1,0 +1,21 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - the write gate of objects and the debugger events of JIT and AOT native frames that report the changes of watched members
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include DataBreakpointMembers.qc
+
+%exec-class DataBreakpointMembersPart2
+
+#! runs part 2 of 3 of the cases of DataBreakpointMembersBase: the JIT and tiered execution modes
+class DataBreakpointMembersPart2 inherits DataBreakpointMembersBase {
+    constructor() : DataBreakpointMembersBase("DataBreakpointMembersPart2", 2) {
+    }
+}

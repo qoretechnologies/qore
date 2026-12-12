@@ -98,6 +98,9 @@ class TabularProfilerEncodingTest inherits QUnit::Test {
 
         #! the profiles that profile-unrepresentable.q printed by process encoding
         hash<string, hash<string, string>> profiles;
+
+        #! the file that a plain child loads DataProvider from, once it is known
+        *string reference_file;
     }
 
     constructor() : Test("TabularProfilerEncodingTest", "1.0") {
@@ -110,19 +113,30 @@ class TabularProfilerEncodingTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    # The file that a plain child of this run loads DataProvider from, (what the helpers must load too): the loader
+    # The file that a plain child of this run loads DataProvider from (what the helpers must load too): the loader
     # decides it (the module path of the run, which run_tests.sh starts with the AOT modules of the build; a link of the
     # source qlib directory to the qmod of another build, which the loader replaces with this build's module or skips;
     # QORE_TEST_SOURCE_MODULES=1; a direct run with no module path of its own), so it is not worked out here.  A helper
-    # that changed the module path of its own (a %prepend-module-path of the source qlib) loads another file.
-    static string getReferenceModuleFile() {
+    # that changed the module path of its own (a %prepend-module-path of the source qlib) loads another file.  One child
+    # gives it for the run.
+    private string getReferenceModuleFile() {
+        if (reference_file) {
+            return reference_file;
+        }
         string helper = get_script_dir() + "profiler-encoding" + DirSep + "module-file.q";
         int rc;
-        string output = backquote(sprintf("%s %s 2>/dev/null", TestInterpreter::qore_interpreter(), helper), \rc);
-        if (rc) {
-            throw "REFERENCE-ERROR", sprintf("the reference child failed with exit code %d: %s", rc, output);
+        string output = backquote(sprintf("%s %s 2>&1", TestInterpreter::qore_interpreter(), helper), \rc);
+        *string file = (select output.split("\n"), $1 =~ /^file: /)[0];
+        if (rc || !file) {
+            throw "REFERENCE-ERROR", sprintf("the reference child failed (exit code %d): %s", rc, output);
         }
-        return (select output.split("\n"), $1 =~ /^file: /)[0] ?? "";
+        return reference_file = file;
+    }
+
+    #! checks that a helper loaded DataProvider from the file that a plain child of this run loads it from
+    private checkModuleFile(string output) {
+        string file = (select output.split("\n"), $1 =~ /^file: /)[0] ?? "";
+        assertEq(getReferenceModuleFile(), file, output);
     }
 
     profileTest(string charset) {
@@ -139,10 +153,8 @@ class TabularProfilerEncodingTest inherits QUnit::Test {
         list<string> lines = select output.split("\n"), $1 =~ /^(module:|markers |type |default )/;
         # the child must load the module that a plain child of the run loads: the AOT module of the build when the run
         # provides one
-        string file = (select output.split("\n"), $1 =~ /^file: /)[0] ?? "";
-        string ref = getReferenceModuleFile();
-        assertEq(ref, file, output);
-        assertEq("module: " + (ref =~ /\.qmod$/ ? "qmod" : "source"), lines[0] ?? "", output);
+        checkModuleFile(output);
+        assertEq("module: " + (getReferenceModuleFile() =~ /\.qmod$/ ? "qmod" : "source"), lines[0] ?? "", output);
         assertEq(Expected, lines[1..8], charset);
         assertEq("default " + charset, lines[9], "the helper's default encoding");
     }
@@ -191,6 +203,7 @@ class TabularProfilerEncodingTest inherits QUnit::Test {
         assertEq(0, rc, output);
         assertNRegex("BINARY-MODULE-SOURCE-FALLBACK.*DataProvider|ENCODING-CONVERSION-ERROR", output);
         assertRegex("(?m)^default " + charset + "$", output, "the helper's default encoding");
+        checkModuleFile(output);
         hash<string, string> rv = {};
         foreach string line in (output.split("\n")) {
             *list<*string> m = (line =~ x/^(\w+) ([0-9a-f]+)$/);

@@ -1429,6 +1429,8 @@ auto Datasource::execRaw(string sql) [flags=NAMED_ARGS] {
     @param options optional driver-specific options
     @return @ref True when the native operation was started; @ref False when it is dynamically unavailable
     @throw DBI-BULK-LOAD-ERROR the driver does not support the operation or the protocol is used out of order
+    @throw DB-SANDBOX-ERROR the sandboxes of the calling code refuse it SQL text (see @ref sandbox_raw_sql), and
+    the table name or a column name is not only a name, with an optional schema
 
     @since %Qore 3.0
 */

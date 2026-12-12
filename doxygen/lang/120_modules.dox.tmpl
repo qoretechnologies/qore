@@ -1455,34 +1455,15 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     declares their namespace @ref mod_public "public", as they are not the module's own declarations.  A module whose
     declarations the @ref Qore::Program "Program" inherited, reinjected into it, declares them again in its source:
     the @ref Qore::Program "Program" keeps the inherited classes, constants, enums and typedefs, and the module exports
-    them as its own.  A class, constant or enum in the source is not compared with the inherited one: when it
-    differs, the inherited declaration is kept and the parsed one dropped without an error, and the difference only
-    shows where the declaration is used.  A typedef in the source must have the type of the inherited typedef (an
-    inherited enum, a copy of the module's, is the same enum as the module's in this comparison): a typedef of another
-    type is a parse error, as the module's code would otherwise use a type that it does not declare.
-    The same applies when code outside a module declares again a declaration that the parent
-    @ref Qore::Program "Program's" own code made.  A public constant or enum of
-    another module that a @ref Qore::Program "Program" has, because it requires that module, with or without
+    them as its own.  The declaration in the source is not compared with the inherited one: when it differs, for
+    example a typedef of another type, the inherited declaration is kept and the parsed one dropped without an error,
+    and the difference only shows where the declaration is used.  The same applies when code outside a module declares
+    again a declaration that the parent @ref Qore::Program "Program's" own code made.  A public class, constant or
+    enum of another module that a @ref Qore::Program "Program" has, because it requires that module, with or without
     \c reexport, or because it inherited it, is kept in the same way when a module's source or code outside a module
-    declares it again as public; the module does not export it, as it is not its own declaration.  A constant declared
-    again in this way must have the value of the other module's constant: they are compared once the constants of the
-    parse are initialized, and a redeclaration with another value is a parse error that names both modules.  The
-    values are compared as the \c === operator compares them (the same type and value: the keys of a hash in any
-    order, a date the same instant in any time zone, a string the same characters in any encoding, \c 0.0 and
-    \c -0.0 the same), except that <tt>\@nan\@</tt> is the same as <tt>\@nan\@</tt>, also in a list or a hash; lists and hashes nested
-    more than 256 levels deep are not compared, and such a redeclaration cannot be compared at parse time.  The
-    value of the redeclaration must be known at parse time: an expression of literals, other constants, operators and
-    builtin pseudo-methods that have no side effects (such as \c val()) on such values is evaluated for the
-    comparison (only the redeclaration, which is not used afterwards; no other constant is evaluated earlier than
-    before); a redeclaration whose value is not known at parse time (ex: a call of a function, or of a pseudo-method
-    that may raise an exception, such as \c find()) cannot be compared at parse time and is a parse error, also when it
-    would be the same value.  An enum declared again in this way must have the base type of the other module's enum and
-    its members with their values in the same order; it is compared when the namespace that declares it is merged, and
-    another enum is a parse error that names both modules.  A class of another module declared again is a
-    parse error that names both modules, also when the declaration is the same, as in Qore 2.2.1: a class cannot be
-    compared with another one (the same API can have other code), so a module uses the other module's class instead
-    of declaring it again.  A hashdecl, typedef or function of another module that is declared again is a duplicate,
-    and the parse fails.
+    declares it again as public, also when the declaration differs; the module does not export it, as it is not its
+    own declaration.  A hashdecl, typedef or function of another module that is declared again is a duplicate, and
+    the parse fails.
 
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's

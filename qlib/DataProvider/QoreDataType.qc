@@ -319,7 +319,7 @@ public class QoreDataType inherits AbstractDataProviderType {
     #! returns the subtype (for lists or hashes) if there is only one
     *AbstractDataProviderType getElementType() {
         if (*Type elementType = type.getElementType()) {
-            return AbstractDataProviderType::get(elementType);
+            return Priv::get_data_type(elementType);
         }
     }
 

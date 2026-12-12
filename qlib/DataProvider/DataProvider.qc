@@ -2191,7 +2191,7 @@ if (action.data_provider_info) {
         foreach string key in (DataProviderInfoOptionMembers) {
             rv{key} = exists info{key} ? (map {
                 $1.key: cast<hash<DataProviderOptionInfo>>(getMembersExcept($1.value, "type_info") + {
-                    "type": (map AbstractDataProviderType::get($1), $1.value.type_info),
+                    "type": (map Priv::get_data_type($1), $1.value.type_info),
                 }),
             }, info{key}.pairIterator()) : NOTHING;
         }
@@ -2199,17 +2199,17 @@ if (action.data_provider_info) {
             $1.key: cast<hash<DataProviderExpressionInfo>>(
                 getMembersExcept($1.value, ("args", "return_type_info")) + {
                 "args": (map <DataProviderSignatureTypeInfo>{
-                    "type": AbstractDataProviderType::get($1.type_info),
+                    "type": Priv::get_data_type($1.type_info),
                     "type_code": $1.type_code,
                 }, $1.value.args),
-                "return_type": AbstractDataProviderType::get($1.value.return_type_info),
+                "return_type": Priv::get_data_type($1.value.return_type_info),
             }),
         }, info.expressions.pairIterator()) : NOTHING;
         foreach string key in ("events", "messages") {
             rv{key} = exists info{key} ? (map {
                 $1.key: <DataProviderMessageInfo>{
                     "desc": $1.value.desc,
-                    "type": AbstractDataProviderType::get($1.value.type_info),
+                    "type": Priv::get_data_type($1.value.type_info),
                 },
             }, info{key}.pairIterator()) : NOTHING;
         }
@@ -2448,7 +2448,8 @@ if (action.data_provider_info) {
         list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
         if (pl) {
             foreach string mod in (pl) {
-                *Program p;
+                # a typed receiver: the calls are resolved when the module is parsed
+                Program p;
                 try {
                     p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2533,7 +2534,8 @@ if (action.data_provider_info) {
                     }
                     continue;
                 }
-                *Program p;
+                # a typed receiver: the calls are resolved when the module is parsed
+                Program p;
                 try {
                     p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {

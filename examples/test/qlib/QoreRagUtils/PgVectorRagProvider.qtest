@@ -154,6 +154,8 @@ public class PgVectorRagProviderTest inherits QUnit::Test {
             \constructorValidationTest());
         addTestCase("constructor accepts distance variants",
             \distanceModesTest());
+        addTestCase("a distance that is not valid in its encoding (#9006)",
+            \distanceEncodingTest());
         addTestCase("upsert issues ON CONFLICT INSERT per record",
             \upsertTest());
         addTestCase("deleteByIds issues DELETE WHERE id = ANY(...)",
@@ -247,6 +249,38 @@ public class PgVectorRagProviderTest inherits QUnit::Test {
                 "options": {"datasource": ds, "distance": "bogus"},
             });
         });
+    }
+
+    private distanceEncodingTest() {
+        FakePgsqlDatasource ds();
+        foreach string str in (binary_to_string(<61ff>, "UTF-8"),
+                binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE")) {
+            try {
+                new QoreRagUtils::PgVectorRagProvider(<QoreRagUtils::VectorStoreConfig>{
+                    "backend": "pgvector",
+                    "collection": "embeddings",
+                    "options": {"datasource": ds, "distance": str},
+                });
+                assertTrue(False, str.encoding() + ": no error");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("VECTOR-STORE-CONFIG-ERROR", ex.err, str.encoding());
+                assertTrue(ex.desc.isEncodingValid(), str.encoding() + ": the message is valid in its encoding");
+                if (ex.desc.isEncodingValid()) {
+                    assertRegex("^PgVectorRagProvider 'options.distance' must be one of .*, got a string that is not "
+                        "valid in its encoding$", ex.desc, str.encoding());
+                }
+            }
+        }
+        try {
+            new QoreRagUtils::PgVectorRagProvider(<QoreRagUtils::VectorStoreConfig>{
+                "backend": "pgvector",
+                "collection": "embeddings",
+                "options": {"datasource": ds, "distance": "bogus"},
+            });
+            assertTrue(False, "valid: no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex(", got \"bogus\"$", ex.desc, "valid");
+        }
     }
 
     private upsertTest() {

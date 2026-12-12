@@ -97,9 +97,12 @@ printf("%Y\n", ans.body);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section JinaRestClientRelnotes Release Notes
 
@@ -534,6 +537,9 @@ public class JinaEmbedder inherits AbstractEmbedder {
         if (exists effective_connect) {
             opts.connect_timeout = effective_connect;
         }
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         return opts;
     }
 
@@ -564,6 +570,13 @@ public class JinaEmbedderFactory inherits AbstractEmbedderFactory {
 }
 
 #! Jina AI-backed reranker — calls the Jina <tt>/rerank</tt> endpoint
+/** The @ref RerankerConfig fields: \c api_key (required), \c url and \c model (optional), and:
+    - \c options.restclient_options (optional): options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
+*/
 public class JinaReranker inherits AbstractReranker {
     public {
         const DefaultModel = JinaRestClient::JinaRestClientBase::DefaultRerankModel;
@@ -633,12 +646,17 @@ public class JinaReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                hash<auto> opts = {
+                # the options have values of different types (the TLS options), so the hash must not take the narrow
+                # type of its initial value
+                hash<auto!> opts = {
                     "apikey": config.api_key,
                 };
                 if (config.url.val()) {
                     opts.url = config.url;
                 }
+                # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+                # verified unless they opt out (qore#9124)
+                opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
                 rest_client = new JinaRestClient::JinaRestClientIo(opts);
             }
         }

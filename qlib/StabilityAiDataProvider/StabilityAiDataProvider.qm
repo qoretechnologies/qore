@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.14
 %requires(reexport) StabilityAiRestClient
 %requires RestClientIo
 %requires QoreAsyncJobUtils

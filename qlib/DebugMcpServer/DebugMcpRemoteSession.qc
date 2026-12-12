@@ -82,6 +82,7 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         if (token.val()) {
             headers.Authorization = "Bearer " + token;
         }
+        # the URL of the debug server is the caller's, and the session takes no TLS options yet (qore#9130)
         wsc = new WebSocketClient(\wscEvent(), {"url": url});
     }
 

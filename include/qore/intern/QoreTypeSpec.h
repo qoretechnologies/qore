@@ -735,21 +735,4 @@ DLLLOCAL bool typespec_vec_compare(const T& a, const T& b);
 DLLLOCAL bool accept_vec_compare(const q_accept_vec_t& a, const q_accept_vec_t& b);
 DLLLOCAL bool return_vec_compare(const q_return_vec_t& a, const q_return_vec_t& b);
 
-//! While an object of this class exists in a thread, an enum type (QTS_ENUM) is the same as another one in that thread
-//! whose declaration is a copy of the same original declaration (they share its serial number,
-//! qore_enum_decl_private::getDeclSeq()), as QoreTypeSpec::operator==() compares them
-/** A copy of a namespace makes a new declaration of each enum that it copies, so the enum types of a Program and of
-    the Program that inherited them have different declarations.  Only a check that compares types of different
-    Programs uses it (the redeclaration of an inherited typedef, qore#8975); everywhere else an enum type is the same
-    only as one with the same declaration
-*/
-class QoreEnumCopyIdentityHelper {
-public:
-    DLLLOCAL QoreEnumCopyIdentityHelper();
-    DLLLOCAL ~QoreEnumCopyIdentityHelper();
-
-    QoreEnumCopyIdentityHelper(const QoreEnumCopyIdentityHelper&) = delete;
-    QoreEnumCopyIdentityHelper& operator=(const QoreEnumCopyIdentityHelper&) = delete;
-};
-
 #endif

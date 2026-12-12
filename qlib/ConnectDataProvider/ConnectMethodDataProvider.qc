@@ -252,7 +252,7 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             Connect::AbstractConnectCodec codec = createCodecStatic(m_opts);
             m_client = new Connect::ConnectClient(m_opts.url, codec,
                 <Connect::ConnectClientOptions>{
-                    "accept_all_certs": m_opts.accept_all_certs ?? True,
+                    "accept_all_certs": m_opts.accept_all_certs ?? False,
                     "protocol": m_opts.protocol,
                 });
         }

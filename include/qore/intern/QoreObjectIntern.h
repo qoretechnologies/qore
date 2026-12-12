@@ -600,6 +600,15 @@ DLLLOCAL bool qore_removed_object_needs_scan(RObject* o, RObject* root);
 */
 DLLLOCAL int qore_check_object_delete(const QoreObject& obj, const char* action, ExceptionSink* xsink);
 
+//! Checks the functional domains that deleting an object of its class needs (the qpp class property delete_dom)
+/** Raises \c INVALID-FUNCTION-ACCESS if the current code is restricted from one of them (qore#9125); the check of
+    qore_check_object_delete() and of the delete operator, for the other paths that delete an object for the calling
+    code (qore_check_caller_deletes_object())
+
+    @return 0 if the deletion is allowed, -1 if not (exception raised)
+*/
+DLLLOCAL int qore_check_object_delete_domain(const QoreObject& obj, const char* action, ExceptionSink* xsink);
+
 //! Deletes an object for the delete operator: refused for sandboxed code if its sandbox does not own it (qore#6842)
 /** Code that is restricted or acts for restricted code cannot delete a shared object (\c SHARED-OBJECT-ERROR,
     qore#6843), checked first; then sandboxed code (the code of a sandboxed Program or of a class that sandboxed code

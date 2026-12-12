@@ -219,6 +219,31 @@ on_error table1.rollback();
 
 
     @section tablemapperv1_3_1 TableMapper v1.3.1
+    - code whose sandbox refuses SQL text creates no object of a subclass of the module's table and statement
+      mappers and their iterators that sandboxed code declares (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - the statement, arguments and connection of
+      @ref TableMapper::RawSqlStatementOutboundMapper "RawSqlStatementOutboundMapper" are \c private:internal and its
+      \c initOptions() is final, so that a subclass does not replace the statement that the constructor checked (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - restricted code and code of a tenant that was only lent a mapper gets no connection from it, nor a statement of
+      the connection (@ref TableMapper::AbstractSqlStatementOutboundMapper::getStatement() "getStatement()",
+      @ref TableMapper::AbstractSqlStatementOutboundMapper::getRowIterator() "getRowIterator()"), unless it owns the
+      connection: raises \c PERMISSION-DENIED (see @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+    - the tables, statements and database objects that the mappers hold on the connection of their table are
+      \c private:internal (\c table, \c stmt and \c db of InboundTableMapper, \c m_stmt of
+      AbstractSqlStatementOutboundMapper, \c m_table and \c m_sh of SqlStatementOutboundMapper), and the
+      \c getTable() methods are final, so that a subclass that restricted code or a tenant declares over a table that
+      it was lent gets no statement of the table's connection and puts no lent table in place of its own: a subclass of
+      @ref TableMapper::AbstractSqlStatementOutboundMapper "AbstractSqlStatementOutboundMapper" sets the statement of
+      its \c initStatement() with the private method \c setStatement(), the statement of a
+      @ref TableMapper::SqlStatementOutboundMapper "SqlStatementOutboundMapper" is made from the table that its
+      constructor was given, whose owner decides who gets it, and the input iterator that
+      @ref TableMapper::SqlStatementMapperIterator "SqlStatementMapperIterator" gives its base class gives the rows of
+      its statement, not the statement; the database object of the sequences of an
+      @ref TableMapper::InboundTableMapper "InboundTableMapper" belongs to its table's owner (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
     - @ref TableMapper::SqlStatementMapperIterator::mapBulk() "SqlStatementMapperIterator::mapBulk()" is declared to
       return \c list<hash<auto>>, as the method that it overrides (see @ref override_return_types)
     - fixed @ref TableMapper::InboundTableMapper "InboundTableMapper" inserts of rows after the first with a
@@ -337,12 +362,22 @@ public namespace TableMapper {
             };
         }
 
-        private {
-            #! the target table object
-            SqlUtil::AbstractTable table;
-
-            #! the target Database object in case sequence value need to be acquired
+        private:internal {
+            # the database object of the table's connection, in case sequence values need to be acquired; it belongs
+            # to the table's owner, and it is private:internal, as are the statement and the connection, because a
+            # subclass that restricted code declares over a table that it was lent would read them (qore#8977)
             SqlUtil::AbstractDatabase db;
+
+            # statement for inserts/upserts, of the table's connection (see above)
+            Qore::SQL::AbstractSQLStatement stmt;
+
+            # the target table object; private:internal, as the library prepares the SQL that the table's insert()
+            # gives on the table's connection: a subclass that put a table that it was lent in place of a table of a
+            # class of its own would have its SQL run on the lent table's connection (qore#8977)
+            SqlUtil::AbstractTable table;
+        }
+
+        private {
 
             #! if the AbstractTable object supports the "returning" clause
             bool has_returning;
@@ -355,9 +390,6 @@ public namespace TableMapper {
 
             #! "unstable input" option for non-optimized inserts/upserts (~33% performance reduction in insert/upsert speed)
             bool unstable_input = False;
-
-            #! statement for inserts/upserts
-            Qore::SQL::AbstractSQLStatement stmt;
 
             #! bulk DML block size (also valid for upserts despite the name)
             int insert_block;
@@ -417,6 +449,8 @@ InboundTableMapper mapper(table, DbMapper);
             @see setRowCode()
         */
         constructor(SqlUtil::Table target, hash<auto> mapv, *hash<auto> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             table = target.getTable();
             init(mapv, opts);
         }
@@ -456,6 +490,8 @@ InboundTableMapper mapper(table, DbMapper);
             @see setRowCode()
         */
         constructor(SqlUtil::AbstractTable target, hash<auto> mapv, *hash<auto> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             table = target;
             init(mapv, opts);
         }
@@ -598,7 +634,7 @@ InboundTableMapper mapper(table, DbMapper);
 
                 if (!has_returning) {
                     if (!db)
-                        db = AbstractDatabase::getDatabase(table.getDatasource());
+                        db = getTableDatabase();
 
                     if (fh.type) {
                         if (fh.type != "number" && fh.type != "integer")
@@ -617,7 +653,7 @@ InboundTableMapper mapper(table, DbMapper);
 
                 if (!has_returning) {
                     if (!db)
-                        db = AbstractDatabase::getDatabase(table.getDatasource());
+                        db = getTableDatabase();
 
                     if (fh.type) {
                         if (fh.type != "number" && fh.type != "integer")
@@ -688,8 +724,11 @@ InboundTableMapper mapper(table, DbMapper);
                         string sql;
                         # the sequence columns are the same in every row; the table gives the values bound for them
                         out_args = map Type::Number, ret_args;
-                        rh = table.insert(h, \sql, ("returning": getReturning()));
-                        stmt = table.getDatasource().getSQLStatement();
+                        # the SQL that the table gives is prepared on the connection of the same table, which only
+                        # the constructor sets (qore#8977)
+                        AbstractTable t = table;
+                        rh = t.insert(h, \sql, ("returning": getReturning()));
+                        stmt = t.getDatasource().getSQLStatement();
                         stmt.prepare(sql);
                     } else {
                         # the values that the insert's SQL binds, in its order (a sequence's name where the database
@@ -1205,9 +1244,12 @@ on_error table_mapper.rollback();
                         }
                         # the sequence columns are the same in every row; the table gives the values bound for them
                         out_args = map Type::Number, ret_args;
-                        rh = table.insert(hbuf, \sql, ("returning": getReturning()));
+                        # the SQL that the table gives is prepared on the connection of the same table (see
+                        # insertRow())
+                        AbstractTable t = table;
+                        rh = t.insert(hbuf, \sql, ("returning": getReturning()));
                         # create the statement for future inserts
-                        stmt = table.getDatasource().getSQLStatement();
+                        stmt = t.getDatasource().getSQLStatement();
                         stmt.prepare(sql);
                     } else {
                         # the values that the insert's SQL binds, in its order (see insertRow())
@@ -1301,12 +1343,41 @@ on_error table_mapper.rollback();
         }
 
         #! returns the underlying SqlUtil::AbstractTable object
-        SqlUtil::AbstractTable getTable() {
+        /** @note final since %TableMapper 1.3.1: the library's code of the class uses the table that the constructor
+            was given, not a table that a subclass returns (qore#8977)
+        */
+        final SqlUtil::AbstractTable getTable() {
             return table;
         }
 
+        # the database object of the table's connection, which belongs to the table's owner from its creation, as a
+        # table of a database object belongs to the database's owner (qore#8977); the connection and the owner are
+        # those of the same table
+        private:internal SqlUtil::AbstractDatabase getTableDatabase() {
+            SqlUtil::AbstractTable t = table;
+            SqlUtil::AbstractDatabase tdb = AbstractDatabase::getDatabase(t.getDatasource());
+            tdb.setDatasourceOwner(t.getDatasourceOwner());
+            return tdb;
+        }
+
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, owns neither the table of the object
+            nor its datasource (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+            "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code: the connection is not
+            given to code that was only lent the object or its table (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            # the connection is the table's: it belongs to the table's owner, which is the code that created the table
+            # or the owner of the object that the table was created with, and to code whose sandbox created its
+            # datasource (see SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner())
+            *int owner = table.getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return table.getDatasource();
         }
 
@@ -1374,7 +1445,7 @@ InboundIdentityTableMapper mapper(table, DbMapper);
         private init(hash<auto> mapv, *hash<auto> opts) {
             # setup input description as equal to the output
             hash<auto> new_opts = {
-                "input": getInputRecord(table, opts),
+                "input": getInputRecord(getTable(), opts),
             } + (opts - "input");
             new_opts.output = new_opts.input;
             mapv = (map {$1: {"name": $1}}, keys new_opts.input) + mapv;
@@ -1416,6 +1487,8 @@ InboundIdentityTableMapper mapper(table, DbMapper);
             @since %TableMapper 1.1.1
          */
         constructor(Qore::AbstractIterator i, InboundTableMapper mapper) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = mapper;
         }
 
@@ -1449,6 +1522,8 @@ InboundTableMapperIterator i(input, table, DbMapper);
             have to be commited explicitly externally
         */
         constructor(Qore::AbstractIterator i, SqlUtil::Table target, hash<auto> mapv, *hash<auto> opts, int commit_limit = 0) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = new TableMapper::InboundTableMapper(target, mapv, opts);
             commit_limit = commit_limit > 0 ? commit_limit : 0;
         }
@@ -1483,6 +1558,8 @@ InboundTableMapperIterator i(input, table, DbMapper);
             have to be commited explicitly externally
         */
         constructor(Qore::AbstractIterator i, SqlUtil::AbstractTable target, hash<auto> mapv, *hash<auto> opts, int commit_limit = 0) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = new TableMapper::InboundTableMapper(target, mapv, opts);
             commit_limit = commit_limit > 0 ? commit_limit : 0;
         }
@@ -1512,6 +1589,8 @@ InboundTableMapperIterator i(input, mapper);
             @param commit_limit row count before a commit is made; if <= 0 then no commits are made by this object, otherwise a commit is made for each \a commit_limit rows processed by this object, commits are made in calls to @ref next()
         */
         constructor(Qore::AbstractIterator i, TableMapper::InboundTableMapper mapv, int commit_limit) : Mapper::AbstractMapperIterator(i) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             mapc = mapv;
             commit_limit = commit_limit > 0 ? commit_limit : 0;
         }
@@ -1579,7 +1658,20 @@ InboundTableMapperIterator i(input, mapper);
         }
 
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, does not own the table of the object
+            and is not library code (see @ref TableMapper::InboundTableMapper::getDatasource())
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            # the connection is the table's: it belongs to the table's owner, which is the code that created the table
+            # or the owner of the object that the table was created with, and to code whose sandbox created its
+            # datasource (see SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner())
+            *int owner = mapc.getTable().getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return mapc.getDatasource();
         }
 
@@ -1646,6 +1738,37 @@ InboundTableMapperIterator i(input, mapper);
         }
     }
 
+    # the input iterator that SqlStatementMapperIterator gives its base class: it gives the rows of the statement, not
+    # the statement, which runs any SQL on its connection (AbstractSQLStatement::prepare()): the base class keeps its
+    # input iterator in a member that a subclass reads, also one that restricted code declares over a table that it was
+    # lent (qore#8977); the class is not public, and its statement is private:internal
+    class SqlStatementInputIterator inherits Qore::AbstractIterator {
+        private:internal {
+            AbstractSQLStatement stmt;
+        }
+
+        constructor(AbstractSQLStatement stmt) {
+            self.stmt = stmt;
+        }
+
+        bool next() {
+            return stmt.next();
+        }
+
+        bool valid() {
+            return stmt.valid();
+        }
+
+        auto getValue() {
+            return stmt.getValue();
+        }
+
+        # the next rows, up to the given number, as a hash of lists (for SqlStatementMapperIterator::mapBulk())
+        *hash<auto> fetchColumns(int size) {
+            return stmt.fetchColumns(size);
+        }
+    }
+
     #! provides a hash iterator based on a mapper object and an SQLStatement or SqlUtil select hash
     /** provides support for bulk DML:
         - @ref hasBulk() returns @ref True
@@ -1664,7 +1787,9 @@ InboundTableMapperIterator i(input, mapper);
         /** @param mapper the mapper to iterate
          */
         constructor(TableMapper::AbstractSqlStatementOutboundMapper mapper)
-            : Mapper::AbstractMapperIterator(mapper.getStatement()) {
+            : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(mapper.getStatement())) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             m_mapper = mapper;
         }
 
@@ -1677,7 +1802,9 @@ InboundTableMapperIterator i(input, mapper);
             @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
          */
         constructor(SqlUtil::AbstractTable table, hash<auto> sh, hash<auto> mapv, *hash<auto> opts)
-            : Mapper::AbstractMapperIterator(table.getStatement(sh)) {
+            : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(table.getStatement(sh))) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             setup(mapv, opts);
         }
 
@@ -1690,7 +1817,9 @@ InboundTableMapperIterator i(input, mapper);
             @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
          */
         constructor(SqlUtil::Table table, hash<auto> sh, hash<auto> mapv, *hash<auto> opts)
-            : Mapper::AbstractMapperIterator(table.getStatement(sh)) {
+            : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(table.getStatement(sh))) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             setup(mapv, opts);
         }
 
@@ -1700,7 +1829,9 @@ InboundTableMapperIterator i(input, mapper);
             @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
         */
         constructor(Qore::SQL::AbstractSQLStatement stmt, hash<auto> mapv, *hash<auto> opts)
-            : Mapper::AbstractMapperIterator(stmt) {
+            : Mapper::AbstractMapperIterator(new SqlStatementInputIterator(stmt)) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             setup(mapv, opts);
         }
 
@@ -1746,8 +1877,7 @@ InboundTableMapperIterator i(input, mapper);
             @return a list of mapped hashes with a maximum number of rows corresponding to the \a size argument; in case there is less input data than requested, the list returned could have fewer rows than requested; in case there is no more data, the return value is an empty list
          */
         list<hash<auto>> mapBulk(int size) {
-            AbstractSQLStatement stmt = cast<AbstractSQLStatement>(i);
-            *hash h = stmt.fetchColumns(size);
+            *hash h = cast<SqlStatementInputIterator>(i).fetchColumns(size);
             return !h ? () : m_mapper.mapAll(h);
         }
 
@@ -1834,9 +1964,21 @@ InboundTableMapperIterator i(input, mapper);
             };
         }
 
-        private {
-            # internal SQLStatement
+        private:internal {
+            # internal SQLStatement; private:internal, as a subclass that restricted code declares over a table that it
+            # was lent would read the statement of the table's connection, which runs any SQL (qore#8977): a subclass
+            # sets it with setStatement()
             AbstractSQLStatement m_stmt;
+            # the ID of the Program that owns the connection of the statement, to which getStatement() gives it: the
+            # owner of the table given with the "table" option, otherwise the code that created the object, which
+            # gave the connection (qore#8977); it is not a method that a subclass could reimplement
+            *int conn_owner;
+            # the datasource of the table given with the "table" option: code whose sandbox created it owns the
+            # connection of the statement as well (see SqlUtil::sqlutil_connection_owner())
+            *Qore::SQL::AbstractDatasource conn_ds;
+        }
+
+        private {
             # a select_block size. Taken from options
             int select_block;
             # original option hash
@@ -1855,6 +1997,15 @@ InboundTableMapperIterator i(input, mapper);
             @throw MAP-ERROR invalid select_block size; must be >= 1 if present
         */
         constructor(hash<auto> mapv, *hash<auto> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
+            if (opts.table instanceof SqlUtil::AbstractSqlUtilBase) {
+                SqlUtil::AbstractSqlUtilBase t = cast<SqlUtil::AbstractSqlUtilBase>(opts.table);
+                conn_owner = t.getDatasourceOwner();
+                conn_ds = t.getDatasource();
+            } else {
+                conn_owner = SandboxManager::getCallerProgramId();
+            }
             m_orig_opts = opts;
             initOptions(\opts);
 
@@ -1904,12 +2055,34 @@ InboundTableMapperIterator i(input, mapper);
         #! re-implement to initialize Qore::SQL::AbstractSQLStatement on demand
         abstract private initStatement();
 
+        #! sets the statement that getStatement() returns; for the initStatement() of a subclass
+        /** @param stmt the statement of the object's connection
+
+            @since %TableMapper 1.3.1
+        */
+        final private setStatement(AbstractSQLStatement stmt) {
+            m_stmt = stmt;
+        }
+
         #! returns a row iterator for the underlying SQL statement for this object
         /** @since TableMapper 1.1.1
 
             @deprecated use getStatement() instead; this method is a legacy alias
+
+            @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access,
+            does not own the connection of the object (see getDatasource()) and is not library code (since
+            %TableMapper 1.3.1)
          */
         Qore::SQL::AbstractSQLStatement getRowIterator() {
+            # the statement of the connection runs any SQL (AbstractSQLStatement::prepare()): it is given only to
+            # code that may take the connection (see getDatasource(); qore#8977); the check is in this method itself,
+            # as it reads the frame of the method that calls it
+            *int owner = SqlUtil::sqlutil_connection_owner(conn_owner, conn_ds);
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             if (!m_stmt)
                 initStatement();
             return m_stmt;
@@ -1917,8 +2090,21 @@ InboundTableMapperIterator i(input, mapper);
 
         #! returns a row iterator for the underlying SQL statement for this object
         /** @since TableMapper 1.3
+
+            @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access,
+            does not own the connection of the object (see getDatasource()) and is not library code (since
+            %TableMapper 1.3.1)
          */
         Qore::SQL::AbstractSQLStatement getStatement() {
+            # the statement of the connection runs any SQL (AbstractSQLStatement::prepare()): it is given only to
+            # code that may take the connection (see getDatasource(); qore#8977); the check is in this method itself,
+            # as it reads the frame of the method that calls it
+            *int owner = SqlUtil::sqlutil_connection_owner(conn_owner, conn_ds);
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             if (!m_stmt)
                 initStatement();
             return m_stmt;
@@ -2016,11 +2202,16 @@ InboundTableMapperIterator i(input, mapper);
 
     #! provides an outbound data mapper to a Table with SqlUtil select hash as a asource
     public class SqlStatementOutboundMapper inherits AbstractSqlStatementOutboundMapper {
-        private {
-            # the target table object
+        private:internal {
+            # the source table object and the SqlUtil select hash of its statement; private:internal, as a subclass that
+            # restricted code declares would put a table that it was lent in place of the table that decided the owner
+            # of the statement (see AbstractSqlStatementOutboundMapper::getStatement()) and get the statement of the
+            # lent table's connection (qore#8977): the table is the one given to the constructor
             SqlUtil::AbstractTable m_table;
-            # SqlUtil select hash
             *hash m_sh;
+        }
+
+        private {
 
             #! option keys for this class
             const OptionKeys = AbstractSqlStatementOutboundMapper::OptionKeys
@@ -2051,6 +2242,9 @@ InboundTableMapperIterator i(input, mapper);
         */
         constructor(SqlUtil::Table source, *hash<auto> sh, hash<auto> mapv, *hash<auto> opts)
             : AbstractSqlStatementOutboundMapper(mapv, opts + ("table": source.getTable(), "sh": sh)) {
+            # the table that decided the owner of the statement, whatever a subclass's initOptions() made of the options
+            # (qore#8977)
+            m_table = source.getTable();
         }
 
         #! builds the object based on an optional hash providing field mappings, data constraints, and optionally custom mapping logic
@@ -2066,6 +2260,9 @@ InboundTableMapperIterator i(input, mapper);
         */
         constructor(SqlUtil::AbstractTable source, *hash<auto> sh, hash<auto> mapv, *hash<auto> opts)
             : AbstractSqlStatementOutboundMapper(mapv, opts + ("table": source, "sh": sh)) {
+            # the table that decided the owner of the statement, whatever a subclass's initOptions() made of the options
+            # (qore#8977)
+            m_table = source;
         }
 
         #! returns the table name
@@ -2077,19 +2274,36 @@ InboundTableMapperIterator i(input, mapper);
 
         #! returns the underlying SqlUtil::AbstractTable object
         /** @return SqlUtil::AbstractTable provided in constructor
+
+            @note final since %TableMapper 1.3.1: the library's code of the class uses the table that the constructor
+            was given, not a table that a subclass returns (qore#8977)
          */
-        SqlUtil::AbstractTable getTable() {
+        final SqlUtil::AbstractTable getTable() {
             return m_table;
         }
 
+
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, does not own the table of the object
+            and is not library code (see @ref TableMapper::InboundTableMapper::getDatasource())
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            # the connection is the table's: it belongs to the table's owner, which is the code that created the table
+            # or the owner of the object that the table was created with, and to code whose sandbox created its
+            # datasource (see SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner())
+            *int owner = m_table.getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return m_table.getDatasource();
         }
 
         #! initializes the internal statement object
         initStatement() {
-            m_stmt = m_table.getStatement(m_sh);
+            setStatement(m_table.getStatement(m_sh));
         }
 
         #! returns a list of valid constructor options for this class (can be overridden in subclasses)
@@ -2132,10 +2346,15 @@ InboundTableMapperIterator i(input, mapper);
 
     #! provides an outbound data mapper to a raw SQL statement
     public class RawSqlStatementOutboundMapper inherits AbstractSqlStatementOutboundMapper {
-        private {
+        private:internal {
+            # the connection, the SQL statement and its arguments, which the constructor checked: a subclass does
+            # not set them (qore#9135)
             AbstractDatasource m_ds;
             string m_sql;
             *list m_sqlargs;
+        }
+
+        private {
 
             #! option keys for this class
             const OptionKeys = AbstractSqlStatementOutboundMapper::OptionKeys
@@ -2188,11 +2407,30 @@ printf("%Y\n", m.getDataRows());
         @endcode
          */
         constructor(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> sqlargs, hash<auto> mapv, *hash<auto> opts)
-            : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds, "select": sql, "bind": sqlargs))  {
+            : AbstractSqlStatementOutboundMapper(mapv, opts + ("datasource": ds,
+                "select": sql, "bind": sqlargs))  {
+            # the SQL text of code whose sandbox refuses SQL text is refused by getStaticInputRecord(), which the
+            # constructor calls for the same caller (qore#9135)
         }
 
+        private:internal {
+            # the ID of the Program whose code created the object, which getDatasource() needs (qore#8977)
+            transient *int ds_owner = SandboxManager::getCallerProgramId();
+        }
+
+
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
+            datasource and is not library code (see @ref TableMapper::InboundTableMapper::getDatasource())
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, m_ds);
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return m_ds;
         }
 
@@ -2210,14 +2448,17 @@ printf("%Y\n", m.getDataRows());
 
         #! initializes the internal statement object
         private initStatement() {
-            m_stmt = m_ds.getSQLStatement();
-            m_stmt.prepare(m_sql);
+            AbstractSQLStatement stmt = m_ds.getSQLStatement();
+            stmt.prepare(m_sql);
             if (m_sqlargs)
-                m_stmt.bindArgs(m_sqlargs);
+                stmt.bindArgs(m_sqlargs);
+            setStatement(stmt);
         }
 
         #! initializes options
-        private initOptions(reference<hash<auto>> opts) {
+        /** final: the SQL statement is the one that the constructor checked (qore#9135)
+        */
+        private final initOptions(reference<hash<auto>> opts) {
             m_ds = opts.datasource;
             m_sql = opts."select";
             m_sqlargs = opts.bind;
@@ -2232,6 +2473,11 @@ printf("%Y\n", m.getDataRows());
 
         #! returns a description of the input record based on @ref Qore::SQL::AbstractSQLStatement::describe()
         static *hash<string, AbstractDataField> getStaticInputRecord(Qore::SQL::AbstractDatasource ds, string sql, *softlist<auto> args, *hash<auto> input) {
+            # the SQL text of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds,
+                    SandboxManager::getImmediateCaller(), "an SQL statement of a mapper");
+            }
             # AbstractSQLStatement::describe() implicitly starts a transaction,
             # and we have to ensure that no transaction is started here if one is not already in progress
             bool trans = ds.currentThreadInTransaction();

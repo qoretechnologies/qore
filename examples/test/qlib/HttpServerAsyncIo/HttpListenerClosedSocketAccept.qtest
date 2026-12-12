@@ -9,7 +9,9 @@
     accept operations fails once, and no other result follows.
 
     qore#8666: the listener's accepts are stopped then, and the listener is told once, so that its owner stops it
-    and does not keep it registered while it accepts nothing.
+    and does not keep it registered while it accepts nothing.  The stop is made at the first failure: addListener()
+    submits the operations one after the other, and an operation that it has not submitted when the stop is made is
+    not submitted, so one or all of them fail; one that was submitted and has not failed by then is canceled.
 */
 
 %modern
@@ -86,11 +88,17 @@ class CountingController inherits HttpServerAsyncIo::HttpAsyncSocketIoController
         return stopsAccepting(lhash);
     }
 
+    #! returns the number of accept operations that were submitted
+    int submitted() {
+        AutoReadLock al(m);
+        return accept_seq;
+    }
+
     handleAcceptResult(hash<SocketPollResultInfo> result, Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
         results.inc();
-        errors.push(result.ex.err ?? "none");
+        errors.push(result.canceled ? "canceled" : (result.ex.err ?? "none"));
         HttpServerAsyncIo::HttpAsyncSocketIoController::handleAcceptResult(result, listener, target, ssl, cert, key,
             http_version, owner, registration);
     }
@@ -112,10 +120,8 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
         RecordingListener rl();
         ctl.addListener(ls, new NoTarget(), False, NOTHING, NOTHING, "auto", 0, True, False, 0, rl);
 
-        # each of the listener's accept operations fails once
-        for (int i = 0; i < HttpAsyncSocketIoController::DefaultAcceptOps; ++i) {
-            assertEq("SOCKET-NOT-OPEN", ctl.errors.get(HangGuard), "an accept on a socket that is not open fails");
-        }
+        # the first failure stops the listener's accepts, and the listener is told (qore#8666)
+        assertEq("its listening socket is not open", rl.stops.get(HangGuard), "the listener is told");
         # no accept is pending: the callbacks are flushed (a loop of accepts would keep the flush from ending), and
         # no other result follows
         Queue flushed();
@@ -128,12 +134,25 @@ class HttpListenerClosedSocketAcceptTest inherits QUnit::Test {
             }
         }();
         assertEq("flushed", flushed.get(HangGuard), "the callbacks are flushed");
-        assertEq(HttpAsyncSocketIoController::DefaultAcceptOps, ctl.results.getCount(),
-            "no accept is submitted again");
-        # the listener's accepts were stopped, and the listener was told once (qore#8666); the results are handled
-        # before the flush ends
+        # each accept operation that was submitted has one result, and none is submitted again: the operations that
+        # addListener() submitted before the stop (at least the first one, at most all of them)
+        int n = ctl.submitted();
+        assertTrue(n >= 1 && n <= HttpAsyncSocketIoController::DefaultAcceptOps,
+            sprintf("one to %d accept operations were submitted: %d", HttpAsyncSocketIoController::DefaultAcceptOps,
+                n));
+        assertEq(n, ctl.results.getCount(), "each submitted accept operation has one result");
+        list<string> errs = ();
+        for (int i = 0; i < n; ++i) {
+            push errs, ctl.errors.get(HangGuard);
+        }
+        assertEq("SOCKET-NOT-OPEN", errs[0], "the first accept fails because the socket is not open");
+        foreach string err in (errs[1..]) {
+            assertTrue(err == "SOCKET-NOT-OPEN" || err == "canceled",
+                sprintf("a later accept fails the same way or is canceled by the stop: %y", err));
+        }
+        assertEq(0, ctl.errors.size(), "no other result follows");
+        # the listener's accepts were stopped, and the listener was told once
         assertTrue(ctl.stopped(ls.uniqueHash()), "the listener's accepts are stopped");
-        assertEq("its listening socket is not open", rl.stops.get(HangGuard), "the listener is told");
         assertEq(0, rl.stops.size(), "the listener is told once");
     }
 }

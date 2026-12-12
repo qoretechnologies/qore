@@ -1,0 +1,983 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# borrowed-operand-lifetime.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A borrowed operand of a binary operator (read from a variable, directly or through ??, ?*, ?: or a cast) stays
+# alive while a later operand or lvalue path is evaluated, so reassigning or removing the source variable cannot
+# free the value while the operator still uses it (qoretechnologies/qore#8997); weak-borrowed objects keep weak
+# semantics without upgrading to a strong reference.
+
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BorrowedOperandLifetimeTest
+
+our list<string> g_dtor_log;
+# a global variable that holds a weak reference (testWeakClosureBoundLeftOperand())
+our auto g_weak_operand;
+
+class LifetimeObj {
+    public {
+        int v = 42;
+        timeout t = 100ms;
+        string tag;
+    }
+
+    constructor(string tag = "default") {
+        self.tag = tag;
+    }
+
+    destructor() {
+        push g_dtor_log, "dtor:" + tag;
+    }
+
+    int m(auto ignored) {
+        return 1;
+    }
+
+    hash<auto> mkHash(auto ignored) {
+        return {"extra": 99};
+    }
+}
+
+class GateTrigger {
+    public {
+        code fn;
+    }
+
+    constructor(code fn) {
+        self.fn = fn;
+    }
+
+    auto memberGate(string name) {
+        return fn();
+    }
+}
+
+# reads a weak reference to the new object as the last read of its constructor, so that the object is the most
+# recently weak-borrowed object of the thread when the declaration that constructs it gives it as an operand
+class WeakSelfReader {
+    public {
+        string tag;
+        bool seen;
+    }
+
+    constructor(string tag) {
+        self.tag = tag;
+        auto w := self;
+        seen = exists w;
+    }
+
+    destructor() {
+        push g_dtor_log, "dtor:" + tag;
+    }
+}
+
+class GuardDtor {
+    public {
+        code fn;
+    }
+
+    constructor(code fn) {
+        self.fn = fn;
+    }
+
+    destructor() {
+        fn();
+    }
+}
+
+# iterates 1 and 2 and logs its destruction (testOperandsBorrowedAcrossLaterOperands())
+class LifetimeIterator inherits AbstractIterator {
+    public {
+        int i = 0;
+        string tag;
+    }
+
+    constructor(string tag) {
+        self.tag = tag;
+    }
+
+    destructor() {
+        push g_dtor_log, "dtor:" + tag;
+    }
+
+    bool next() {
+        return ++i <= 2;
+    }
+
+    auto getValue() {
+        return i;
+    }
+
+    bool valid() {
+        return i > 0 && i <= 2;
+    }
+}
+
+string sub mark_log(string label) {
+    push g_dtor_log, "mark:" + label;
+    return "";
+}
+
+class BorrowedOperandLifetimeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("BorrowedOperandLifetime", "1.0", \ARGV) {
+        addTestCase("coalescing and ternary object +", \testCoalescingObjectPlus());
+        addTestCase("object destructor timing", \testObjectDestructorTiming());
+        addTestCase("weakref borrow preservation", \testWeakRefBorrowPreservation());
+        addTestCase("scoped temp destructor and new-object borrow", \testScopedTempAndNewObjectBorrow());
+        addTestCase("all binary operators with borrowed object", \testAllBinaryOperatorsBorrowedObject());
+        addTestCase("other borrowed heap node types", \testOtherBorrowedNodeTypes());
+        addTestCase("reference RHS memberGate side effect", \testReferenceRhsMemberGate());
+        addTestCase("list assignment with borrowed RHS", \testListAssignmentBorrowedRhs());
+        addTestCase("compound assignment with borrowed RHS", \testCompoundAssignmentBorrowedRhs());
+        addTestCase("hash literal key borrowed across its value", \testHashLiteralKeyBorrowed());
+        addTestCase("weak closure-bound left operand", \testWeakClosureBoundLeftOperand());
+        addTestCase("operands borrowed across later operands", \testOperandsBorrowedAcrossLaterOperands());
+        set_return_value(main());
+    }
+
+    private static list<int> ownList(list<int> l) {
+        list<int> rv = ();
+        foreach int i in (l) {
+            push rv, i;
+        }
+        return rv;
+    }
+
+    private static date ownDate(int year) {
+        return date(sprintf("%04d-01-02T00:00:00Z", year));
+    }
+
+    private static date ownRelativeDate(int ms) {
+        return milliseconds(ms) + 0ms;
+    }
+
+    private static number ownNumber(int n) {
+        return number(sprintf("%d", n)) + 0n;
+    }
+
+    testCoalescingObjectPlus() {
+        # exact repro of #8997
+        {
+            auto o = new LifetimeObj("nc");
+            auto x = (o ?? 0) + o.m(o = NOTHING);
+            assertEq(1, x, "(o ?? 0) + o.m(o = NOTHING)");
+        }
+        # direct variable read
+        {
+            auto o = new LifetimeObj("direct");
+            auto x = o + o.m(o = NOTHING);
+            assertEq(1, x, "o + o.m(o = NOTHING)");
+        }
+        # value coalescing (?*)
+        {
+            auto o = new LifetimeObj("vc");
+            auto x = (o ?* 0) + o.m(o = NOTHING);
+            assertEq(1, x, "(o ?* 0) + o.m(o = NOTHING)");
+        }
+        # ternary (?:) both branches
+        {
+            auto o = new LifetimeObj("t1");
+            auto x = (True ? o : 0) + o.m(o = NOTHING);
+            assertEq(1, x, "(True ? o : 0) + o.m(o = NOTHING)");
+        }
+        {
+            auto o = new LifetimeObj("t2");
+            auto x = (False ? 0 : o) + o.m(o = NOTHING);
+            assertEq(1, x, "(False ? 0 : o) + o.m(o = NOTHING)");
+        }
+        # chained ??
+        {
+            auto o = new LifetimeObj("chain");
+            auto x = ((o ?? 0) ?? 0) + o.m(o = NOTHING);
+            assertEq(1, x, "((o ?? 0) ?? 0) + o.m(o = NOTHING)");
+        }
+        # cast forwarding a borrowed value
+        {
+            auto o = new LifetimeObj("cast");
+            auto x = (cast<object>(o)) + o.m(o = NOTHING);
+            assertEq(1, x, "(cast<object>(o)) + o.m(o = NOTHING)");
+        }
+        # object + hash reads the left object's members after o = NOTHING
+        {
+            auto o = new LifetimeObj("objhash");
+            auto h = (o ?? 0) + o.mkHash(o = NOTHING);
+            assertEq({"v": 42, "t": 100, "tag": "objhash", "extra": 99}, h, "(o ?? 0) + o.mkHash(o = NOTHING)");
+        }
+        # object + NOTHING returns the object still alive
+        {
+            auto o = new LifetimeObj("objnothing");
+            auto r = (o ?? 0) + ((o = NOTHING) ?? NOTHING);
+            assertEq("objnothing", r.tag, "(o ?? 0) + NOTHING keeps object alive");
+            assertEq(42, r.v);
+        }
+    }
+
+    testObjectDestructorTiming() {
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("timing");
+            # o = NOTHING runs while + evaluates its right operand; the snapshot ref keeps o alive across the rest of
+            # the right operand (mark:during_rhs runs before dtor:timing) and releases o by the end of the statement
+            # (dtor:timing runs before mark:next_stmt) in every execution mode
+            auto x = (o ?? 0) + ((o = NOTHING) ?? (mark_log("during_rhs") + "1"));
+            mark_log("next_stmt");
+            assertEq("1", x);
+        }
+        assertEq(("mark:during_rhs", "dtor:timing", "mark:next_stmt"), g_dtor_log,
+            "snapshot ref keeps object alive through right operand and releases it by statement end");
+    }
+
+    testWeakRefBorrowPreservation() {
+        # weak local w MUST NOT be upgraded to a strong reference: o = NOTHING destroys o before mark_log() runs
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("w1");
+            auto w := o;
+            auto x = w == ((o = NOTHING) ?? (mark_log("during_rhs") + "1"));
+            assertFalse(x);
+        }
+        assertEq(("dtor:w1", "mark:during_rhs"), g_dtor_log, "weak local borrow preserves weak destruction order");
+
+        # weak local through ??: zero UAF and deterministic destruction in every mode
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("w2");
+            auto w := o;
+            auto x = (w ?? 0) == ((o = NOTHING) ?? (mark_log("during_rhs") + "1"));
+            assertFalse(x);
+        }
+        assertEq(2, g_dtor_log.size(), "weak local through ?? ran both mark and destructor");
+        assertTrue(inlist("dtor:w2", g_dtor_log), "weak local through ?? destroyed object");
+        assertTrue(inlist("mark:during_rhs", g_dtor_log), "weak local through ?? ran RHS mark");
+
+        # weak condition followed by strong branch in ?: MUST keep strong snapshot semantics
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcond_strong");
+            auto w := o;
+            auto x = (w ? o : 0) + ((o = NOTHING) ?? (mark_log("during_rhs") + "1"));
+            mark_log("next_stmt");
+            assertEq("1", x);
+        }
+        assertEq(("mark:during_rhs", "dtor:wcond_strong", "mark:next_stmt"), g_dtor_log,
+            "strong branch after weak condition keeps strong snapshot semantics");
+    }
+
+    testScopedTempAndNewObjectBorrow() {
+        # 1. Temporary GuardDtor inside QoreMutationOperandHolder clears both o and w before pinBorrowed
+        {
+            auto o = new LifetimeObj("guard_uaf");
+            auto w := o;
+            hash<auto> h = {"a": 10};
+            h.a -= (new GuardDtor(sub () { o = NOTHING; w = NOTHING; }) ? w : 0);
+            assertEq(10, h.a, "GuardDtor clearing weakref inside QoreMutationOperandHolder does not UAF");
+        }
+        # 1b. the operand of an assignment or push to a path (evaluated in a statement scope of its own) is pinned
+        # before its temporaries are released: GuardDtor's destructor clears the last references to the object that
+        # the operand borrowed through the weak reference (without the pin, the value is used after it is freed)
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("guard_assign");
+            auto w := o;
+            hash<auto> h = {};
+            h.a = (new GuardDtor(sub () { o = NOTHING; w = NOTHING; }) ? w : 0);
+            assertEq("object", type(h.a), "assignment to a path pins the operand before its temporaries end");
+        }
+        assertEq(("dtor:guard_assign",), g_dtor_log, "assignment to a path: the object is destroyed once");
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("guard_push");
+            auto w := o;
+            hash<auto> h = {"l": ()};
+            push h.l, (new GuardDtor(sub () { o = NOTHING; w = NOTHING; }) ? w : 0);
+            assertEq("object", type(h.l[0]), "push to a path pins the operand before its temporaries end");
+        }
+        assertEq(("dtor:guard_push",), g_dtor_log, "push to a path: the object is destroyed once");
+        # 2. Temporary GuardDtor reading a strong local must not upgrade weak w to strong ref
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("guard_weak");
+            auto w := o;
+            hash<auto> h = {"a": 10};
+            h{(o = NOTHING) ?? (mark_log("during_key") + "a")} -= (new GuardDtor(sub () {
+                push g_dtor_log, "guard_dtor";
+                string s = sprintf("%s", "clear_tls_long_string");
+                auto t = s;
+            }) ? w : 0);
+            assertEq(10, h.a);
+        }
+        assertEq(3, g_dtor_log.size(), "GuardDtor weak case ran guard, dtor, and key mark");
+        assertEq("guard_dtor", g_dtor_log[0], "GuardDtor ran before key evaluation");
+        assertTrue(inlist("dtor:guard_weak", g_dtor_log), "weak object destroyed");
+        assertTrue(inlist("mark:during_key", g_dtor_log), "key mark ran");
+        # 3. Temporary GuardDtor reading a weak local must not downgrade strong o to weak tRef
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("guard_strong");
+            auto w := o;
+            code touch_w = sub () {
+                push g_dtor_log, "guard_dtor";
+                bool b = exists w;
+            };
+            hash<auto> h = {"a": 10};
+            h{(o = NOTHING) ?? (mark_log("during_key") + "a")} -= (new GuardDtor(touch_w) ? o : 0);
+            mark_log("next_stmt");
+            assertEq(10, h.a);
+        }
+        assertEq(("guard_dtor", "mark:during_key", "dtor:guard_strong", "mark:next_stmt"), g_dtor_log,
+            "GuardDtor weak read does not downgrade strong borrow to weak ref");
+        # 4. a new object declaration (VarRefNewObjectNode) gives a strong borrow, even when the object's constructor
+        # read a weak reference to it last: the snapshot keeps the object alive through the right operand
+        g_dtor_log = ();
+        {
+            auto x = (WeakSelfReader n("vrno")) === ((n = new WeakSelfReader("vrno2")) ? mark_log("during_rhs") : "");
+            mark_log("next_stmt");
+            assertFalse(x);
+            assertTrue(n.seen);
+        }
+        assertEq(("mark:during_rhs", "dtor:vrno", "mark:next_stmt", "dtor:vrno2"), g_dtor_log,
+            "new object declaration keeps strong snapshot after a weak read of the object in its constructor");
+    }
+
+    testAllBinaryOperatorsBorrowedObject() {
+        # arithmetic: +, -, *, /, %
+        {
+            auto o = new LifetimeObj();
+            assertEq(1, (o ?? 0) + o.m(o = NOTHING), "+");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(-1, (o ?? 0) - o.m(o = NOTHING), "-");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(0, (o ?? 0) * o.m(o = NOTHING), "*");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(0.0, (o ?? 0) / o.m(o = NOTHING), "/");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(0, (o ?? 0) % o.m(o = NOTHING), "%");
+        }
+        # bitwise & shift: &, |, ^, <<, >>
+        {
+            auto o = new LifetimeObj();
+            assertEq(0, (o ?? 0) & o.m(o = NOTHING), "&");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(1, (o ?? 0) | o.m(o = NOTHING), "|");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(1, (o ?? 0) ^ o.m(o = NOTHING), "^");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(0, (o ?? 0) << o.m(o = NOTHING), "<<");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(0, (o ?? 0) >> o.m(o = NOTHING), ">>");
+        }
+        # comparisons: ==, !=, <, <=, >, >=, <=>, ===, !==
+        {
+            auto o = new LifetimeObj();
+            assertFalse((o ?? 0) == o.m(o = NOTHING), "==");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertTrue((o ?? 0) != o.m(o = NOTHING), "!=");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertTrue((o ?? 0) < o.m(o = NOTHING), "<");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertTrue((o ?? 0) <= o.m(o = NOTHING), "<=");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertFalse((o ?? 0) > o.m(o = NOTHING), ">");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertFalse((o ?? 0) >= o.m(o = NOTHING), ">=");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertEq(-1, (o ?? 0) <=> o.m(o = NOTHING), "<=>");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertFalse((o ?? 0) === o.m(o = NOTHING), "===");
+        }
+        {
+            auto o = new LifetimeObj();
+            assertTrue((o ?? 0) !== o.m(o = NOTHING), "!==");
+        }
+        # object === same object removed in right operand (remove returns o, still identical) and freed via = NOTHING
+        {
+            auto o = new LifetimeObj();
+            auto o2 = new LifetimeObj();
+            assertTrue((o ?? 0) === ((remove o) ?? o2), "=== after remove");
+        }
+        {
+            auto o = new LifetimeObj();
+            auto o2 = new LifetimeObj();
+            assertFalse((o ?? 0) === ((o = NOTHING) ?? o2), "=== after reassign");
+        }
+    }
+
+    testOtherBorrowedNodeTypes() {
+        # date
+        {
+            auto d = ownDate(2026);
+            assertEq(2026-01-02T00:00:01Z, (d ?? 0) + ((d = NOTHING) ?? 1), "date ?? +");
+        }
+        {
+            auto d = ownDate(2026);
+            assertEq(2026-01-01T23:59:59Z, (d ?? 0) - ((d = NOTHING) ?? 1), "date ?? -");
+        }
+        {
+            auto d = ownDate(2026);
+            date d2 = ownDate(2026);
+            assertTrue((d ?? 0) == ((d = NOTHING) ?? d2), "date ?? ==");
+        }
+        {
+            auto d = ownDate(2026);
+            date d2 = ownDate(2027);
+            assertTrue((d ?? 0) < ((d = NOTHING) ?? d2), "date ?? <");
+        }
+        {
+            auto d = ownDate(2026);
+            date d2 = ownDate(2026);
+            assertEq(0, (d ?? 0) <=> ((d = NOTHING) ?? d2), "date ?? <=>");
+        }
+        {
+            auto d = ownDate(2026);
+            date d2 = ownDate(2026);
+            assertTrue((d ?? 0) === ((d = NOTHING) ?? d2), "date ?? ===");
+        }
+        # closure
+        {
+            auto c = int sub (int a) { return a + 1; };
+            assertFalse((c ?? 0) == ((c = NOTHING) ?? 1), "closure ?? ==");
+        }
+        {
+            auto c = int sub (int a) { return a + 1; };
+            assertTrue((c ?? 0) !== ((c = NOTHING) ?? 1), "closure ?? !==");
+        }
+        # bound object method callref
+        {
+            auto o = new LifetimeObj("cr");
+            auto cr = \o.m();
+            o = NOTHING;
+            assertFalse((cr ?? 0) === ((cr = NOTHING) ?? 1), "callref ?? ===");
+        }
+        # large integer (>48-bit QoreBigIntNode) and tag-colliding float (QoreBigFloatNode)
+        {
+            auto bi = (1 << 50) + int(sprintf("%d", 3));
+            assertEq((1 << 50) + 4, (bi ?? 0) + ((bi = NOTHING) ?? 1), "QoreBigIntNode ?? +");
+        }
+        {
+            auto bf = float(sprintf("%s", "-3.0e307"));
+            assertTrue((bf ?? 0.0) < ((bf = NOTHING) ?? 0.0), "QoreBigFloatNode ?? <");
+        }
+        # string, list, hash, binary, number through ??
+        {
+            auto s = sprintf("%s", "hello_world_long");
+            assertEq("hello_world_long!", (s ?? "") + ((s = NOTHING) ?? "!"), "string ?? +");
+        }
+        {
+            auto l = ownList((1, 2));
+            assertEq((1, 2, 3), (l ?? ()) + ((l = NOTHING) ?? 3), "list ?? +");
+        }
+        {
+            auto h = {"a": 1};
+            h.b = 2;
+            assertEq({"a": 1, "b": 2, "c": 3}, (h ?? {}) + ((h = NOTHING) ?? {"c": 3}), "hash ?? +");
+        }
+        {
+            auto b = binary(sprintf("%s", "abcdefghi"));
+            assertEq(binary("abcdefghi!"), (b ?? binary()) + ((b = NOTHING) ?? binary("!")), "binary ?? +");
+        }
+        {
+            auto n = ownNumber(10);
+            assertEq(15n, (n ?? 0n) + ((n = NOTHING) ?? 5n), "number ?? +");
+        }
+    }
+
+    testReferenceRhsMemberGate() {
+        # right operand is a plain NT_VARREF holding a ReferenceNode whose evaluation runs memberGate(): the left
+        # operand is a closure-bound local, which the AST reads as a temporary of its own (a regression guard; it passes
+        # before the fix too)
+        {
+            auto o = new LifetimeObj("refgate");
+            GateTrigger gt(int sub () { o = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (o ?? 0) + r;
+            assertEq(5, x, "(o ?? 0) + reference_to_memberGate");
+        }
+    }
+
+    testListAssignmentBorrowedRhs() {
+        # (l, b) = l where l owns the only reference to the list
+        {
+            auto l = ownList((10, 20));
+            auto b;
+            auto ret = ((l, b) = l);
+            assertEq(10, l, "(l, b) = l first element");
+            assertEq(20, b, "(l, b) = l second element");
+            assertEq((10, 20), ret, "(l, b) = l return value");
+        }
+        # via ??
+        {
+            auto l = ownList((30, 40));
+            auto b;
+            (l, b) = (l ?? ());
+            assertEq(30, l, "(l, b) = (l ?? ()) first");
+            assertEq(40, b, "(l, b) = (l ?? ()) second");
+        }
+        # lvalue path key frees borrowed RHS before assignment
+        {
+            auto l = ownList((50, 60));
+            hash<auto> h = {};
+            auto b;
+            (h{(l = NOTHING) ?? "a"}, b) = l;
+            assertEq(50, h.a, "lvalue key frees RHS first");
+            assertEq(60, b, "lvalue key frees RHS second");
+        }
+        # non-list borrowed object RHS freed by lvalue path key
+        {
+            auto o = new LifetimeObj("list_obj");
+            hash<auto> h = {};
+            auto b;
+            auto ret = ((h{(o = NOTHING) ?? "a"}, b) = o);
+            assertEq("list_obj", h.a.tag, "non-list borrowed object assigned");
+            assertEq(NOTHING, b, "non-list second target gets NOTHING");
+            assertEq("list_obj", ret.tag, "non-list return value alive");
+        }
+    }
+
+    testCompoundAssignmentBorrowedRhs() {
+        # -= (generic)
+        {
+            auto o = new LifetimeObj("me");
+            hash<auto> h = {"a": 10};
+            h{(o = NOTHING) ?? "a"} -= o;
+            assertEq(10, h.a, "-= borrowed object freed by key");
+        }
+        {
+            auto n = ownNumber(3);
+            hash<auto> h = {"a": 10n};
+            h{(n = NOTHING) ?? "a"} -= n;
+            assertEq(7n, h.a, "-= borrowed number freed by key");
+        }
+        {
+            auto d = ownRelativeDate(1000);
+            hash<auto> h = {"a": ownDate(2026)};
+            h{(d = NOTHING) ?? "a"} -= d;
+            assertEq(2026-01-01T23:59:59Z, h.a, "-= borrowed date freed by key");
+        }
+        # *= (generic)
+        {
+            auto o = new LifetimeObj("mule");
+            hash<auto> h = {"a": 10};
+            h{(o = NOTHING) ?? "a"} *= o;
+            assertEq(0, h.a, "*= borrowed object freed by key");
+        }
+        {
+            auto n = ownNumber(4);
+            hash<auto> h = {"a": 5n};
+            h{(n = NOTHING) ?? "a"} *= n;
+            assertEq(20n, h.a, "*= borrowed number freed by key");
+        }
+        {
+            auto d = ownRelativeDate(2000);
+            hash<auto!> h = {"a": 3};
+            h{(d = NOTHING) ?? "a"} *= d;
+            assertEq(6s, h.a, "*= borrowed date freed by key");
+        }
+        # /= (generic)
+        {
+            auto n = ownNumber(2);
+            hash<auto> h = {"a": 10n};
+            h{(n = NOTHING) ?? "a"} /= n;
+            assertEq(5n, h.a, "/= borrowed number freed by key");
+        }
+        {
+            auto o = new LifetimeObj("dive");
+            hash<auto> h = {"a": 10};
+            assertThrows("DIVISION-BY-ZERO", sub () { h{(o = NOTHING) ?? "a"} /= o; }, (),
+                "/= borrowed object freed by key raises DIVISION-BY-ZERO cleanly");
+        }
+        # &=
+        {
+            auto o = new LifetimeObj("ae");
+            hash<auto> h = {"a": 7};
+            h{(o = NOTHING) ?? "a"} &= o;
+            assertEq(0, h.a, "&= borrowed object freed by key");
+        }
+        {
+            auto n = ownNumber(6);
+            hash<auto> h = {"a": 7};
+            h{(n = NOTHING) ?? "a"} &= n;
+            assertEq(6, h.a, "&= borrowed number freed by key");
+        }
+        # specialized QoreIntPlusEqualsOperatorNode: single non-optional int member on cast<LifetimeObj>
+        {
+            auto o = new LifetimeObj("ipe");
+            LifetimeObj target("ipe_target");
+            hash<auto> h = {"a": target};
+            cast<LifetimeObj>(h{(o = NOTHING) ?? "a"}).v += o;
+            assertEq(42, target.v, "QoreIntPlusEquals borrowed object freed by key");
+        }
+        {
+            auto d = ownRelativeDate(5000);
+            LifetimeObj target("ipe_int_date");
+            hash<auto> h = {"a": target};
+            cast<LifetimeObj>(h{(d = NOTHING) ?? "a"}).v += d;
+            assertEq(47, target.v, "QoreIntPlusEquals int += borrowed date freed by key");
+        }
+        # generic QorePlusEqualsOperatorNode on timeout lvalue (timeoutTypeInfo is excluded from int specialization)
+        {
+            auto d = ownRelativeDate(250);
+            LifetimeObj target("pe_timeout");
+            hash<auto> h = {"a": target};
+            cast<LifetimeObj>(h{(d = NOTHING) ?? "a"}).t += d;
+            assertEq(350, target.t, "QorePlusEquals timeout += borrowed date freed by key");
+        }
+        # specialized QoreIntMinusEqualsOperatorNode: single non-optional int member on cast<LifetimeObj>
+        {
+            auto o = new LifetimeObj("ime");
+            LifetimeObj target("ime_target");
+            hash<auto> h = {"a": target};
+            cast<LifetimeObj>(h{(o = NOTHING) ?? "a"}).v -= o;
+            assertEq(42, target.v, "QoreIntMinusEquals borrowed object freed by key");
+        }
+        # generic QoreMinusEqualsOperatorNode on timeout lvalue (timeoutTypeInfo is excluded from int specialization)
+        {
+            auto d = ownRelativeDate(40);
+            LifetimeObj target("me_timeout");
+            hash<auto> h = {"a": target};
+            cast<LifetimeObj>(h{(d = NOTHING) ?? "a"}).t -= d;
+            assertEq(60, target.t, "QoreMinusEquals timeout -= borrowed date freed by key");
+        }
+        {
+            auto d = ownRelativeDate(5000);
+            LifetimeObj target("ime_int_date");
+            hash<auto> h = {"a": target};
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { cast<LifetimeObj>(h{(d = NOTHING) ?? "a"}).v -= d; }, (),
+                "QoreIntMinusEquals int -= borrowed date freed by key raises RUNTIME-TYPE-ERROR cleanly");
+        }
+    }
+
+    testHashLiteralKeyBorrowed() {
+        # the key is read from a variable that the value expression reassigns: the key must stay alive until it is used
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = {k: ((k = NOTHING) ?? 1)};
+            assertEq({"key_read_from_a_variable": 1}, h, "string key freed by its value");
+            assertEq(NOTHING, k);
+        }
+        # a new string of the same size made in the value expression after the key was freed
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = {k: ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))};
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value"}, h, "string key, new value string");
+        }
+        # a non-string key (converted to a string after the value is evaluated)
+        {
+            auto d = date("2026-01-02T00:00:00Z");
+            auto h = {d: ((d = NOTHING) ?? 1)};
+            assertEq(1, h.size(), "date key freed by its value");
+            assertEq(1, h.firstValue(), "date key freed by its value: value");
+        }
+        # the key through ?? and later keys of the same literal
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = {(k ?? "x"): ((k = NOTHING) ?? 1), "b": 2};
+            assertEq({"key_read_from_a_variable": 1, "b": 2}, h, "key through ?? freed by its value");
+        }
+    }
+
+    testWeakClosureBoundLeftOperand() {
+        # the left operand is an object read through a weak reference from a closure-bound variable; the right
+        # operand is a plain variable holding a reference whose read runs memberGate(), whose closure clears the weak
+        # reference and the only strong reference: the object is deleted while the operator uses it, which must not
+        # free its memory (qore#8997)
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_plus");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (w ?? 0) + r;
+            assertEq(("dtor:wcl_plus",), g_dtor_log, "(w ?? 0) + r: the object is destroyed by the right operand");
+            assertEq(NOTHING, w);
+            assertEq(Type::Int, x.type(), "(w ?? 0) + r gives the sum of a deleted object and 5");
+        }
+        # the statement holds the object weakly: it is destroyed when the right operand clears its last strong
+        # reference, during the statement, not when the statement ends; the right operand gives the number of objects
+        # destroyed so far.  The condition of a ternary operator is not an operand that the operator keeps, so this
+        # holds in every execution mode
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_weak_hold_ternary");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return g_dtor_log.size(); });
+            reference r = \gt.prop;
+            assertEq(1, w ? r : -1, "w ? r : -1: the weak hold does not delay the destructor");
+        }
+        # a weak local read directly as an operand: the IR interpreter and native code read it without a reference of
+        # their own (qore#9249), so these forms are run by the AST interpreter only
+        if ((new Program(get_parse_options())).getExecMode() == EM_AST) {
+            testWeakClosureBoundDirectOperand();
+            testWeakClosureBoundWeakHold();
+        }
+        # the weak reference is a local variable that a reference was taken to, cleared through the reference
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_ref");
+            auto w := o;
+            reference rw = \w;
+            GateTrigger gt(int sub () { o = NOTHING; rw = NOTHING; return 5; });
+            reference r = \gt.prop;
+            assertFalse((w ?? 0) === r, "local weak reference cleared through a reference");
+            assertEq(("dtor:wcl_ref",), g_dtor_log, "local weak reference cleared through a reference: destroyed");
+        }
+        # the weak reference read through a reference
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_via_ref");
+            auto w := o;
+            reference rw = \w;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (rw ?? 0) + r;
+            assertEq(Type::Int, x.type(), "weak reference read through a reference: the sum of a deleted object and 5");
+            assertEq(("dtor:wcl_via_ref",), g_dtor_log, "weak reference read through a reference: destroyed");
+        }
+        # the weak reference is read in the body of a closure that it is bound to
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_in_closure");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            code f = auto sub () { return (w ?? 0) + r; };
+            auto x = f();
+            assertEq(Type::Int, x.type(), "weak reference read in a closure: the sum of a deleted object and 5");
+            assertEq(("dtor:wcl_in_closure",), g_dtor_log, "weak reference read in a closure: destroyed");
+        }
+        # the weak reference is a global variable, whose read gives a reference of its own
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_global");
+            g_weak_operand := o;
+            GateTrigger gt(int sub () { o = NOTHING; g_weak_operand = NOTHING; return 5; });
+            reference r = \gt.prop;
+            auto x = (g_weak_operand ?? 0) + r;
+            assertEq(Type::Int, x.type(), "global weak reference: the sum of a deleted object and 5");
+            assertEq(("dtor:wcl_global",), g_dtor_log, "global weak reference: destroyed");
+        }
+        # a weak read in a loop condition: each iteration replaces the weak reference that the statement holds
+        {
+            auto o = new LifetimeObj("wcl_loop");
+            auto w := o;
+            int n = 0;
+            code clear = int sub () { if (++n == 3) { o = NOTHING; w = NOTHING; } return n; };
+            GateTrigger gt(clear);
+            reference r = \gt.prop;
+            while ((w ?? 0) !== r && n < 5) {
+            }
+            assertEq(5, n, "a weak read in a loop condition");
+            assertEq(NOTHING, w);
+        }
+    }
+
+    # the statement holds an object read weakly as the left operand weakly: it is destroyed when the right operand
+    # clears its last strong reference, during the statement, not when the operator or the statement ends; the right
+    # operand gives the number of objects destroyed so far.  Run by the AST interpreter only: the IR interpreter and
+    # native code read a closure-bound weak variable with a strong reference of their own, which the operator keeps
+    # until it returns
+    testWeakClosureBoundWeakHold() {
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_weak_hold");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return g_dtor_log.size(); });
+            reference r = \gt.prop;
+            assertEq(1, (w ?? 0) + r, "(w ?? 0) + r: the weak hold does not delay the destructor");
+        }
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_via_ref_weak_hold");
+            auto w := o;
+            reference rw = \w;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return g_dtor_log.size(); });
+            reference r = \gt.prop;
+            assertEq(1, (rw ?? 0) + r, "weak reference read through a reference: the weak hold does not delay the "
+                "destructor");
+        }
+    }
+
+    testWeakClosureBoundDirectOperand() {
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_eq");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            assertFalse(w === r, "w === r: a deleted object is not identical to 5");
+            assertEq(("dtor:wcl_eq",), g_dtor_log, "w === r: the object is destroyed by the right operand");
+        }
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_ne");
+            auto w := o;
+            GateTrigger gt(int sub () { o = NOTHING; w = NOTHING; return 5; });
+            reference r = \gt.prop;
+            assertTrue(w != r, "w != r");
+            assertEq(("dtor:wcl_ne",), g_dtor_log, "w != r: the object is destroyed by the right operand");
+        }
+    }
+
+    testOperandsBorrowedAcrossLaterOperands() {
+        # each operand below is read from a variable (borrowed) and freed by a later operand of the same expression;
+        # the later operand makes a new value of the same size, which reuses the memory of the freed one
+        # [a..b]: the start index
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            assertEq((1, 2, 3), l[n..((n = NOTHING) ?? ownNumber(3))], "range start index freed by the stop index");
+        }
+        # [a..b] in a foreach statement (functional iterator)
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            list<int> got = ();
+            foreach int i in (l[n..((n = NOTHING) ?? ownNumber(3))]) {
+                push got, i;
+            }
+            assertEq((1, 2, 3), got, "foreach range start index freed by the stop index");
+        }
+        # extract: the offset freed by the length, the length freed by the new value
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            assertEq((1, 2), (extract l, n, ((n = NOTHING) ?? ownNumber(2))), "extract offset freed by the length");
+            assertEq((0, 3, 4), l);
+        }
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(2);
+            assertEq((1, 2), (extract l, 1, n, ((n = NOTHING) ?? int(ownNumber(9)))),
+                "extract length freed by the value");
+            assertEq((0, 9, 3, 4), l);
+        }
+        # extract: the offset freed by the access path of the lvalue
+        {
+            hash<auto> h = {"a": ownList((0, 1, 2, 3))};
+            auto n = ownNumber(1);
+            assertEq((1, 2, 3), (extract h{(n = NOTHING) ?? "a"}, n), "extract offset freed by the lvalue's path");
+            assertEq((0,), h.a);
+        }
+        # extract: the new value freed by the access path of the lvalue
+        {
+            hash<auto> h = {"a": ownList((0, 1, 2, 3))};
+            auto v = ownList((7, 8));
+            assertEq((1, 2), (extract h{(v = NOTHING) ?? "a"}, 1, 2, v), "extract value freed by the lvalue's path");
+            assertEq((0, 7, 8, 3), h.a);
+        }
+        # splice: the offset freed by the length
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(1);
+            splice l, n, ((n = NOTHING) ?? ownNumber(2));
+            assertEq((0, 3, 4), l, "splice offset freed by the length");
+        }
+        # splice: the length freed by the new value, the new value freed by the access path of the lvalue
+        {
+            list<int> l = ownList((0, 1, 2, 3, 4));
+            auto n = ownNumber(2);
+            splice l, 1, n, ((n = NOTHING) ?? int(ownNumber(9)));
+            assertEq((0, 9, 3, 4), l, "splice length freed by the value");
+        }
+        {
+            hash<auto> h = {"a": ownList((0, 1, 2, 3))};
+            auto v = ownList((7, 8));
+            splice h{(v = NOTHING) ?? "a"}, 1, 2, v;
+            assertEq((0, 7, 8, 3), h.a, "splice value freed by the lvalue's path");
+        }
+        # hmap: the key of a single value freed by the value
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {k: ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, 1;
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value"}, h, "hmap single value key");
+        }
+        # hmap: the key of a list element freed by the value
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {(k ?? "z"): ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, (1, 2);
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value", "z": "value_made_in_the_value"}, h,
+                "hmap list element key");
+        }
+        # hmap: the list freed by the value of an element
+        {
+            *list<string> l = map sprintf("%s", $1), ("a", "b");
+            auto h = map {$1: ((l = NOTHING) ?? $1)}, l;
+            assertEq({"a": "a", "b": "b"}, h, "hmap list freed by an element's value");
+            assertEq(NOTHING, l);
+        }
+        # hmap select: the key of a single value and the list, freed by the value
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {k: ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, 1, True;
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value"}, h, "hmap select single value key");
+        }
+        {
+            auto k = sprintf("%s", "key_read_from_a_variable");
+            auto h = map {(k ?? "z"): ((k = NOTHING) ?? sprintf("%s", "value_made_in_the_value"))}, (1, 2), True;
+            assertEq({"key_read_from_a_variable": "value_made_in_the_value", "z": "value_made_in_the_value"}, h,
+                "hmap select list element key");
+        }
+        {
+            *list<string> l = map sprintf("%s", $1), ("a", "b");
+            auto h = map {$1: ((l = NOTHING) ?? $1)}, l, True;
+            assertEq({"a": "a", "b": "b"}, h, "hmap select list freed by an element's value");
+        }
+        # hmap and hmap select: an iterator object freed by the value or the predicate of an element; the operator
+        # keeps the iterator alive to its end, as the map operator does: no element sees it destroyed
+        {
+            auto it = new LifetimeIterator("hmap_it");
+            g_dtor_log = ();
+            auto h = map {"k" + $1: ((it = NOTHING) ?? ($1 + 10 * g_dtor_log.size()))}, it;
+            assertEq({"k1": 1, "k2": 2}, h, "hmap iterator freed by an element's value");
+            assertEq(("dtor:hmap_it",), g_dtor_log, "hmap iterator: destroyed when the operator ends");
+        }
+        {
+            auto it = new LifetimeIterator("hmap_select_it");
+            g_dtor_log = ();
+            auto h = map {"k" + $1: ((it = NOTHING) ?? ($1 + 10 * g_dtor_log.size()))}, it, True;
+            assertEq({"k1": 1, "k2": 2}, h, "hmap select iterator freed by an element's value");
+            assertEq(("dtor:hmap_select_it",), g_dtor_log, "hmap select iterator: destroyed when the operator ends");
+        }
+        {
+            auto it = new LifetimeIterator("hmap_select_pred_it");
+            g_dtor_log = ();
+            auto h = map {"k" + $1: $1 + 10 * g_dtor_log.size()}, it, ((it = NOTHING) ?? True);
+            assertEq({"k1": 1, "k2": 2}, h, "hmap select iterator freed by an element's predicate");
+            assertEq(("dtor:hmap_select_pred_it",), g_dtor_log,
+                "hmap select iterator freed by the predicate: destroyed when the operator ends");
+        }
+    }
+}

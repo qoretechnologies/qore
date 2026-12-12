@@ -56,6 +56,7 @@ class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
     constructor() : QUnit::Test("WebSocketClientSslVerifyCertStrings", "1.0") {
         addTestCase("strings that are not boolean values are refused", \badStrings());
         addTestCase("values of other types are refused", \otherTypes());
+        addTestCase("invalid TLS options are refused at creation", \invalidTlsOptions());
         addTestCase("the opt-out follows the value read", \optOut());
         addTestCase("the verification follows the value read", \verification());
         set_return_value(main());
@@ -114,6 +115,30 @@ class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
                 assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %y", opt, val));
             }
         }
+    }
+
+    #! a client created directly refuses invalid values of the TLS options that its connection manager takes, when
+    #! it is created; the error names the option, never the value (qore#9124)
+    invalidTlsOptions() {
+        foreach hash<auto> i in (
+                {"opts": {"ssl_verify_mode": "SENTINEL"}, "err": "WEBSOCKET-ERROR", "opt": "ssl_verify_mode"},
+                {"opts": {"ssl_verify_mode": -1}, "err": "WEBSOCKET-ERROR", "opt": "ssl_verify_mode"},
+                {"opts": {"ssl_ca_file": ("SENTINEL",)}, "err": "WEBSOCKET-ERROR", "opt": "ssl_ca_file"},
+                {"opts": {"ssl_ca_path": {"SENTINEL": 1}}, "err": "WEBSOCKET-ERROR", "opt": "ssl_ca_path"},
+                {"opts": {"ssl_trust_store": "SENTINEL"}, "err": "WEBSOCKET-ERROR", "opt": "ssl_trust_store"},
+                {"opts": {"ssl_pinned_cert": "SENTINEL"}, "err": "HTTPCLIENT-OPTION-ERROR", "opt": "ssl_pinned_cert"},
+                {"opts": {"ssl_pinned_cert": 1}, "err": "HTTPCLIENT-OPTION-ERROR", "opt": "ssl_pinned_cert"},
+            ) {
+            string what = sprintf("%y", i.opts);
+            *hash<ExceptionInfo> ex = createError(i.opts);
+            assertEq(i.err, ex.err, what + ": " + (ex.desc ?? ""));
+            assertRegex(i.opt, ex.desc ?? "", what);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), what);
+        }
+        # valid values are accepted
+        WebSocketClient ws(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": "/ca.pem", "ssl_ca_path": "/ca", "ssl_pinned_cert": TestCertificates::CertPem});
+        assertFalse(ws.isAcceptAllCerts());
     }
 
     optOut() {

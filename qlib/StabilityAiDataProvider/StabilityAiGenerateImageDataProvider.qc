@@ -93,7 +93,8 @@ public class StabilityAiGenerateImageDataProvider inherits StabilityAiDataProvid
         if (req.typeCode() != NT_HASH) { throw "STABILITYAI-INPUT-ERROR", "action options must be an object"; }
         foreach hash<auto> item in (req.pairIterator()) {
             if (!requestType().getFields().hasKey(item.key) || !exists item.value || item.value.typeCode() == NT_NULL) {
-                throw "STABILITYAI-INPUT-ERROR", sprintf("unknown or null option %y", item.key);
+                throw "STABILITYAI-INPUT-ERROR", sprintf("unknown or null option %s",
+                    DataProvider::AbstractDataProvider::getErrorName(item.key));
             }
         }
         if (req.hasKey("seed") && (req.seed.typeCode() == NT_BOOLEAN

@@ -4357,7 +4357,7 @@ load_user_module_with_program("MyModule", p);
 
     @since %Qore 0.8.12
  */
-nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] program) [dom=MODULES;flags=NAMED_ARGS] {
+nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] program) [dom=MODULES,EMBEDDED_LOGIC;flags=NAMED_ARGS] {
     // the container is taken from its object, which is deleted, only if it is not another tenant's Program
     // (qore#6536)
     QoreProgram* container = qore_take_module_container(obj_program, *program, xsink);

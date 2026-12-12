@@ -66,6 +66,12 @@ int QoreBackgroundOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         err = -1;
     }
 
+    // a background expression in the context of an object runs with the object: a closure in it is bound to the
+    // object, and a call of a method of the object is made with it in the new thread (qore#8987)
+    if (parse_context.oflag) {
+        QoreParseObjectUseRecorder::parseUse();
+    }
+
     // issue #2993: turn on "return value ignored" flag when parsing background expressions
     QoreParseContextFlagHelper fh(parse_context);
     fh.setFlags(PF_BACKGROUND | PF_BACKGROUND_EXPR | PF_RETURN_VALUE_IGNORED);

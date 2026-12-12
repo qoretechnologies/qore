@@ -16,7 +16,8 @@
 
 %exec-class ParseStackBoundaryPart5
 
-#! runs part 5 of 5 of the cases of ParseStackBoundaryBase: chains of AOT modules
+#! runs part 5 of 6 of the cases of ParseStackBoundaryBase: a chain of optional AOT modules, a module compiled
+#! without an optional module
 class ParseStackBoundaryPart5 inherits ParseStackBoundaryBase {
     constructor() : ParseStackBoundaryBase("ParseStackBoundaryPart5", 5) {
     }

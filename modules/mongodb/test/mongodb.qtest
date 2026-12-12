@@ -55,6 +55,7 @@ public class MongoDbTest inherits QUnit::Test {
 
     constructor() : Test("MongoDbTest", "1.0") {
         mongodb_url = LiveProvider::getService("mongodb", "MONGODB_URL") ?? "mongodb://localhost:27017";
+        addTestCase("driver version", \driverVersionTest());
         addTestCase("ObjectId tests", \objectIdTests());
         addTestCase("ObjectId edge cases", \objectIdEdgeCaseTests());
         addTestCase("Connection tests", \connectionTests());
@@ -119,6 +120,13 @@ public class MongoDbTest inherits QUnit::Test {
         MongoDatabase db = client.getDatabase(test_db);
         try { db.getCollection(coll_name).drop(); } catch () {}
         return db.createCollection(coll_name);
+    }
+
+    #! the module's function gives the version of the driver that it was loaded with
+    driverVersionTest() {
+        string version = mongodb_get_driver_version();
+        assertTrue(version =~ /^[0-9]+\.[0-9]+\.[0-9]+/, "not a version: " + version);
+        assertGe(1, version.split(".")[0].toInt(), "the major version");
     }
 
     objectIdTests() {

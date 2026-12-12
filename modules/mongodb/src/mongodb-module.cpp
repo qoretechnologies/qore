@@ -34,12 +34,17 @@
 #include "QC_MongoDatabase.h"
 #include "QC_MongoCollection.h"
 #include "QC_MongoCursor.h"
+#include "QoreMongoErrorMask.h"
+#include "QoreMongoStream.h"
 
 static void mongodb_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 static void mongodb_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
 static void mongodb_module_delete();
 
 extern QoreNamespace MongoDBNS;
+
+// the module's functions (ql_mongodb.qpp)
+DLLLOCAL void init_mongodb_functions(QoreNamespace& ns);
 
 extern "C" DLLEXPORT void mongodb_qore_module_desc(QoreModuleInfo& mod_info) {
     mod_info.name = "mongodb";
@@ -63,6 +68,18 @@ QoreNamespace MongoDBNS("Qore::mongodb");
 static bool mongoc_initialized = false;
 
 static void mongodb_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+    // a module built with the headers of a libmongoc before 1.30.0 cannot give the driver's structured log its masking
+    // handler; run with a library of 1.30.0 or later (an ABI-compatible upgrade without a rebuild), the driver's
+    // default handler would write its entries (warnings by default, more with MONGODB_LOG_*) unmasked: the module is
+    // not loaded then (qoretechnologies/qore#8944)
+    if (qore_mongo_structured_log_unmasked(mongoc_get_major_version(), mongoc_get_minor_version(),
+            qore_mongo_built_with_structured_log())) {
+        xsink.raiseException("MONGODB-DRIVER-ERROR", "the mongodb module was built with the headers of a libmongoc "
+            "before 1.30.0, but runs with libmongoc %s, whose structured log it cannot mask: rebuild the module with "
+            "the headers of the libmongoc it runs with", mongoc_get_version());
+        return;
+    }
+
     // Initialize libmongoc
     mongoc_init();
     mongoc_initialized = true;
@@ -82,6 +99,8 @@ static void mongodb_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     MongoDBNS.addSystemClass(initMongoDatabaseClass(MongoDBNS));
     MongoDBNS.addSystemClass(initMongoCollectionClass(MongoDBNS));
     MongoDBNS.addSystemClass(initMongoCursorClass(MongoDBNS));
+
+    init_mongodb_functions(MongoDBNS);
 }
 
 static void mongodb_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

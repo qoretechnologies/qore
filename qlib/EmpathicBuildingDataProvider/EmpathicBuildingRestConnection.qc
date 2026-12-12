@@ -320,9 +320,10 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         if ((!rv.username.val() || !rv.password.val()) && opts.url.typeCode() == NT_STRING) {
             hash<UrlInfo> url_info = parse_url(opts.url);
             if (url_info.username.val() && url_info.password.val()) {
-                # the user information in a URL is percent-encoded
-                rv.username = decode_url(url_info.username);
-                rv.password = decode_url(url_info.password);
+                # the user information in a URL is percent-decoded with the rules of HTTPClient: credentials that
+                # cannot be sent are refused (qore#9200)
+                rv.username = decode_url_userinfo(url_info.username);
+                rv.password = decode_url_userinfo(url_info.password, True);
             }
         }
         return rv;

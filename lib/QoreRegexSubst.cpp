@@ -360,63 +360,39 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
     SimpleRefHolder<QoreStringNode> tstr(new QoreStringNode(nullptr, QCS_UTF8));
 
     TempEncodingHelper replacement;
-    const char* ptr = subject;
-    // detect infinite recursion (empty pattern matches)
-    PCRE2_SIZE last_match = PCRE2_UNSET;
+    // the end of the last match: the subject is copied to the result from there
+    PCRE2_SIZE copied = 0;
+    bool matched = false;
 
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
-    // Validate the immutable UTF-8 subject on the first match only. Revalidating the whole
-    // subject for every global replacement makes dense substitutions quadratic.
-    uint32_t match_options = 0;
 
-    //printd(5, "QoreRegexSubst::exec(%s) this=%p: global=%s\n", ptr, this, global ? "true" : "false");
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the matches as PCRE2's global match loop finds them, as for the other regular expression functions: a global
+    // substitution also replaces empty matches, also at the end of the subject (qore#8957); the first match checks
+    // the subject for valid UTF-8 (a subject that is not is not given back unchanged as if nothing matched,
+    // qore#6553), and the others do not check it again
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
     while (true) {
         // a global substitution over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression substitution")) {
             return nullptr;
         }
 
-        PCRE2_SIZE offset = ptr - subject;
-        if (offset >= subject_len) {
+        int rc = matches.next(xsink);
+        if (rc < 0) {
+            assert(*xsink);
+            return nullptr;
+        }
+        if (!rc) {
             break;
         }
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md, &scan);
-        //int rc = pcre_exec(p, 0, subject, t->strlen(), offset, 0, ovector, SUBST_OVECSIZE);
-
-        //printd(5, "QoreRegexSubst::exec() prec_exec() rc: %d ovector[0]: %d\n", rc, ovector[0]);
-        // rc == 0 means the ovector was not large enough, which cannot happen when it is allocated
-        // with pcre2_match_data_create_from_pattern(); it is reported as an error below rather than
-        // being silently treated as "no match"
-        if (rc < 1) {
-            // a subject that is not valid UTF-8 is not given back unchanged as if nothing matched (qore#6553)
-            if (qore_pcre2_invalid_utf_error(rc)) {
-                qore_pcre2_raise_invalid_subject(rc, md, "regular expression substitution", xsink);
-                return nullptr;
-            }
-            if (qore_pcre2_check_match_error(rc, xsink)) {
-                assert(*xsink);
-                return nullptr;
-            }
-            break;
-        }
+        matched = true;
 
         PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
-
-        // detect infinite recursion
-        if (ovector[0] == last_match) {
-            xsink->raiseException("REGEX-SUBST-ERROR", "Infinite recursion detected in regex substitution string; "
-                "this normally happens with an empty pattern with use with the global option (RE_GLOBAL)");
-            return nullptr;
-        } else {
-            last_match = ovector[0];
-        }
-
-        if (ovector[0] > offset) {
-            tstr->concat(ptr, ovector[0] - offset);
+        // a match does not start before the end of the previous one (see QoreRegexGlobalMatch::next())
+        assert(ovector[0] >= copied && ovector[1] >= ovector[0]);
+        if (ovector[0] > copied) {
+            tstr->concat(subject + copied, ovector[0] - copied);
         }
 
         // The replacement and captured bytes share PCRE2's UTF-8 working encoding.
@@ -429,24 +405,18 @@ QoreStringNode* QoreRegexSubst::exec(const QoreString* target, const QoreString*
             return nullptr;
         }
 
-        //printd(5, "QoreRegexSubst::exec() '%s' =~ s/?/%s/%s offset=%d, 0=%d, 1=%d ('%s')\n", subject, nstr->c_str(), global ? "g" : "", offset, ovector[0], ovector[1], tstr->c_str());
-
-        ptr = subject + ovector[1];
-        // A byte-matching pattern such as \C can end inside a UTF-8 character. In that case,
-        // retain PCRE2's offset validation (and BADUTFOFFSET error) on the next match.
-        match_options = (static_cast<unsigned char>(*ptr) & 0xc0) == 0x80 ? 0 : PCRE2_NO_UTF_CHECK;
+        copied = ovector[1];
 
         if (!global) {
             break;
         }
     }
 
-    //printd(5, "QoreRegexSubst::exec() *ptr=%d ('%s') tstr='%s'\n", *ptr, ptr, tstr->c_str());
-    if (last_match == PCRE2_UNSET) {
+    if (!matched) {
         // Preserve the exact input bytes, including redundant shift sequences in a stateful encoding.
         return new QoreStringNode(*target);
     }
-    tstr->concat(ptr, subject_len - static_cast<size_t>(ptr - subject));
+    tstr->concat(subject + copied, subject_len - copied);
 
     //printd(5, "QoreRegexSubst::exec() this=%p: returning '%s'\n", this, tstr->c_str());
     return qore_regex_subject_result(tstr.release(), subject_encoding, xsink);
@@ -478,56 +448,38 @@ QoreStringNode* QoreRegexSubst::execWithCallback(const QoreString* target,
     }
 
     SimpleRefHolder<QoreStringNode> tstr(new QoreStringNode(nullptr, QCS_UTF8));
-    const char* ptr = subject;
-    PCRE2_SIZE last_match = (PCRE2_SIZE)-1;
+    // the end of the last match: the subject is copied to the result from there
+    PCRE2_SIZE copied = 0;
+    bool matched = false;
 
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
-    // The first successful match validates the complete UTF-8 subject. Without this flag on
-    // subsequent global matches, PCRE2 rescans from byte zero for every callback invocation,
-    // making substitutions with many matches quadratic in the subject size.
-    uint32_t match_options = 0;
 
-    // the matches of the loop look for the code unit that a match needs once (qore#8508)
-    QorePcre2SubjectScan scan;
+    // the matches as in exec(): PCRE2's global match loop (qore#8957)
+    QoreRegexGlobalMatch matches(p, subject, subject_len, md);
     while (true) {
         // a global substitution over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression substitution with callback")) {
             return nullptr;
         }
 
-        PCRE2_SIZE offset = ptr - subject;
-        if (offset >= subject_len) {
-            break;
-        }
-        int rc = qore_pcre2_match(p, reinterpret_cast<PCRE2_SPTR8>(subject), subject_len, offset,
-            match_options, md, &scan);
-        if (rc < 1) {
-            // a subject that is not valid UTF-8 is not given back unchanged as if nothing matched (qore#6553)
-            if (qore_pcre2_invalid_utf_error(rc)) {
-                qore_pcre2_raise_invalid_subject(rc, md, "regular expression substitution", xsink);
-                return nullptr;
-            }
-            if (qore_pcre2_check_match_error(rc, xsink)) {
-                assert(*xsink);
-                return nullptr;
-            }
-            break;
-        }
-
-        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
-
-        // detect infinite recursion
-        if (ovector[0] == last_match) {
-            xsink->raiseException("REGEX-SUBST-ERROR", "Infinite recursion detected in regex substitution with "
-                "callback; this normally happens with an empty pattern with use with the global option (RE_GLOBAL)");
+        int rc = matches.next(xsink);
+        if (rc < 0) {
+            assert(*xsink);
             return nullptr;
         }
-        last_match = ovector[0];
+        if (!rc) {
+            break;
+        }
+        matched = true;
+
+        PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+        // a match does not start before the end of the previous one (see QoreRegexGlobalMatch::next())
+        assert(ovector[0] >= copied && ovector[1] >= ovector[0]);
 
         // copy text before match
-        if (ovector[0] > offset) {
-            tstr->concat(ptr, ovector[0] - offset);
+        if (ovector[0] > copied) {
+            tstr->concat(subject + copied, ovector[0] - copied);
         }
 
         // build RegexMatchInfo hash for callback
@@ -596,21 +548,18 @@ QoreStringNode* QoreRegexSubst::execWithCallback(const QoreString* target,
             return nullptr;
         }
 
-        ptr = subject + ovector[1];
-        // as in exec(): a byte-matching pattern such as \C can end inside a UTF-8 character, where the next match keeps
-        // PCRE2's offset validation
-        match_options = (static_cast<unsigned char>(*ptr) & 0xc0) == 0x80 ? 0 : PCRE2_NO_UTF_CHECK;
+        copied = ovector[1];
 
         if (!global) {
             break;
         }
     }
 
-    if (last_match == PCRE2_UNSET) {
+    if (!matched) {
         // Preserve the exact input bytes, including redundant shift sequences in a stateful encoding.
         return new QoreStringNode(*target);
     }
-    tstr->concat(ptr, subject_len - static_cast<size_t>(ptr - subject));
+    tstr->concat(subject + copied, subject_len - copied);
 
     return qore_regex_subject_result(tstr.release(), subject_encoding, xsink);
 }

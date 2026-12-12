@@ -1,0 +1,685 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%exec-class DomainTenantTypesTest
+
+#! A data type or field that library code creates for code that the sandbox of an isolation domain governs belongs to
+#! that tenant (qore#8966): the tenant changes it, also when a static factory created it (which leaves an object owned
+#! by no sandbox), and another tenant cannot; such a type is not shared, and it cannot be published.  The types that
+#! other callers create are classified as before
+public class DomainTenantTypesTest inherits QUnit::Test {
+    private {
+        const TenantSource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# calls code that the tenant's code was given, such as a closure of trusted code
+auto sub call_code(code c, auto arg) {
+    return c(arg);
+}
+
+# a type that a static library factory creates, with options that its constructor sets
+AbstractDataProviderType sub factory_type() {
+    return AbstractDataProviderType::get(SoftStringType, {'string.max_size_chars': 10});
+}
+
+# a type whose fields library code creates in the type's own methods
+AbstractDataProviderType sub factory_hashdecl_type() {
+    return AbstractDataProviderType::get('hash<ExceptionInfo>');
+}
+
+# a hash type that the tenant's code creates
+HashDataType sub own_hash_type() {
+    return new HashDataType();
+}
+
+# a field of a hashdecl type, which the type creates in a method of its own when the tenant asks for its fields
+AbstractDataField sub hashdecl_field() {
+    return factory_hashdecl_type().getFields().err;
+}
+
+# a type that the static factory restores from a description, with the fields that it creates for the tenant
+AbstractDataProviderType sub restore(hash<DataTypeInfo> info) {
+    return AbstractDataProviderType::get(info);
+}
+
+# a hash type that the tenant's code creates with a field and a type of its own, and freezes
+string sub own_frozen() {
+    return run(auto sub () {
+        HashDataType h();
+        h.addField(new QoreDataField('x', 'a field', new QoreDataType(StringType)));
+        h.freeze();
+        return 'frozen';
+    });
+}
+
+# a type of a static factory that fails in the factory: the factory's scope ends with it
+string sub failed_factory() {
+    string err = run(auto sub () { return AbstractDataProviderType::get('hash<NoSuchQ8966Decl>'); });
+    return sprintf('%s %y', err, AbstractDataProviderType::inTenantTypeBuild());
+}
+
+# the entry of the type builds of the schema modules, which the tenant's code cannot call
+string sub direct_build() {
+    return run(auto sub () { return AbstractDataProviderType::runTenantTypeBuild(int sub () { return 1; }); });
+}
+
+# a type of a module's process-wide cache that the module does not freeze (as AssemblyAiTranscribeRequestDataType)
+string sub unfrozen_cached(string key) {
+    return run(auto sub () { return DomainTenantTypeCache::getUnfrozen(key).getFields().poll.getDefaultValue(); });
+}
+
+string sub poison_unfrozen(string key) {
+    return run(auto sub () {
+        AbstractDataField f = DomainTenantTypeCache::getUnfrozen(key).getFields().poll;
+        f.setDefaultValue(1);
+        return f.getDefaultValue();
+    });
+}
+
+# a type built the way a schema builds its types: a hash type with fields whose types have options
+string sub build() {
+    return run(auto sub () {
+        HashDataType h();
+        h.addField(new QoreDataField('id', 'an id', AbstractDataProviderType::get(IntType,
+            {'number.range_min': 1})));
+        h.addField(new QoreDataField('name', 'a name', AbstractDataProviderType::get(SoftStringType,
+            {'string.max_size_chars': 40})));
+        return keys h.getFields();
+    });
+}
+
+string sub change_options(AbstractDataProviderType t) {
+    return run(auto sub () {
+        t.setOptions({'string.max_size_chars': 20});
+        return t.getOptionValue('string.max_size_chars');
+    });
+}
+
+# adds a field whose type a static library factory creates
+string sub add_field(HashDataType h, string name) {
+    return run(auto sub () {
+        h.addField(new QoreDataField(name, 'a field', AbstractDataProviderType::get(StringType)));
+        return keys h.getFields();
+    });
+}
+
+string sub change_field(AbstractDataField f) {
+    return run(auto sub () { f.setDefaultValue('x'); return f.getDefaultValue(); });
+}
+
+string sub owned(object o) {
+    return run(auto sub () { return SandboxManager::isObjectOwnedByCaller(o); });
+}
+
+string sub register(string path, AbstractDataProviderType t) {
+    return run(auto sub () { DataProvider::registerType(path, t); return 'registered'; });
+}
+
+# a type of the process-wide cache of a module, which the module builds and freezes on the first call
+string sub cached(string key) {
+    return run(auto sub () { return keys DomainTenantTypeCache::get(key).getFields(); });
+}
+
+HashDataType sub get_cached(string key) {
+    return DomainTenantTypeCache::get(key);
+}
+
+bool sub has_cached(string key) {
+    return DomainTenantTypeCache::has(key);
+}
+
+bool sub has_unfrozen(string key) {
+    return DomainTenantTypeCache::hasUnfrozen(key);
+}
+
+string sub freeze(object o) {
+    return run(auto sub () { o.freeze(); return 'frozen'; });
+}
+
+string sub deserialize_change(binary b) {
+    return run(auto sub () {
+        AbstractDataProviderType t = Serializable::deserialize(b);
+        t.setOptions({'string.max_size_chars': 4});
+        return t.getOptionValue('string.max_size_chars');
+    });
+}
+
+AbstractDataProviderType sub deserialize(binary b) {
+    return Serializable::deserialize(b);
+}
+
+string sub own_copy(AbstractDataProviderType t) {
+    return run(auto sub () {
+        AbstractDataProviderType c = t.copy();
+        c.setOptions({'string.max_size_chars': 30});
+        return c.getOptionValue('string.max_size_chars');
+    });
+}
+";
+
+        #! the code of the tenants of AssemblyAiDataProvider
+        const AssemblyAiSource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub aai_poll_default() {
+    return run(auto sub () {
+        return new AssemblyAiTranscribeRequestDataType().getFields().poll_interval.getDefaultValue();
+    });
+}
+
+string sub aai_poison() {
+    return run(auto sub () {
+        AbstractDataField f = new AssemblyAiTranscribeRequestDataType().getFields().poll_interval;
+        f.setDefaultValue(1s);
+        return f.getDefaultValue();
+    });
+}
+
+# the response type, whose fields the module keeps for every caller from a schema build that its code calls
+string sub aai_status_default() {
+    return run(auto sub () {
+        return new AssemblyAiTranscribeResponseDataType().getFields().status.getDefaultValue();
+    });
+}
+
+string sub aai_status_poison() {
+    return run(auto sub () {
+        AbstractDataField f = new AssemblyAiTranscribeResponseDataType().getFields().status;
+        f.setDefaultValue('error');
+        return f.getDefaultValue();
+    });
+}
+";
+    }
+
+    constructor() : Test("DomainTenantTypesTest", "1.0") {
+        addTestCase("a factory type belongs to the domain tenant", \factoryTypeTest());
+        addTestCase("the fields that library code creates for the tenant belong to it", \factoryFieldTest());
+        addTestCase("a schema-like build of the tenant succeeds", \tenantBuildTest());
+        addTestCase("another domain cannot change the tenant's types and fields", \otherDomainTest());
+        addTestCase("governed code without a domain cannot change the tenant's type", \governedTest());
+        addTestCase("restricted code cannot change the tenant's type", \restrictedTest());
+        addTestCase("trusted code can change the tenant's type", \trustedTest());
+        addTestCase("the tenant's type cannot be published", \publicationTest());
+        addTestCase("the tenant's copy of its own type", \copyTest());
+        addTestCase("the types of other callers are classified as before", \unchangedTest());
+        addTestCase("a module's process-wide cache refuses the tenant's types", \sharedCacheTest());
+        addTestCase("the tenant's types and fields cannot be frozen", \freezeTest());
+        addTestCase("a type that the tenant deserializes", \deserializeTest());
+        addTestCase("a domain sandbox at the code-safety level", \codeSafetyTest());
+        addTestCase("a module's cache that does not freeze refuses the tenant's types", \unfrozenCacheTest());
+        addTestCase("a library module's cache that does not freeze refuses the tenant's types",
+            \libraryUnfrozenCacheTest());
+        addTestCase("a library module's schema build for every caller is not the tenant's",
+            \librarySchemaBuildCacheTest());
+        addTestCase("the tenant freezes the types that its own code creates", \ownFreezeTest());
+        addTestCase("the tenant build scope", \scopeTest());
+        addTestCase("module code in the tenant's Program builds for itself", \moduleCodeFactoryTest());
+        addTestCase("trusted code that the tenant's code calls builds for itself", \hostCalledFactoryTest());
+        set_return_value(main());
+    }
+
+    #! a Program governed by a manager that trusts its code (or restricts it), with an optional isolation domain
+    private Program getProgram(bool trusting, *string domain, *int level) {
+        SandboxManager mgr();
+        if (exists level) {
+            mgr.setEnforcementLevel(level);
+        }
+        mgr.setFilesystemDefaultPolicy(True);
+        mgr.setNetworkDefaultPolicy(True);
+        if (trusting) {
+            mgr.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            mgr.setIsolationDomain(domain);
+        }
+        return getUnsandboxedProgram(mgr);
+    }
+
+    #! a Program with the code of the tenants that no sandbox governs (trusted code), or that \a mgr governs
+    private Program getUnsandboxedProgram(*SandboxManager mgr) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.loadModule(get_script_dir() + "DomainTenantTypeCacheFixture.qm");
+        if (mgr) {
+            p.setSandboxManager(mgr);
+        }
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! the DataProvider classification of a type or field (private members)
+    private static auto member(object o, string name) {
+        # the members are those of the base class that declares them (tenant_owned is private:internal)
+        string cls = o instanceof AbstractDataField ? "DataProvider::AbstractDataField"
+            : "DataProvider::AbstractDataProviderType";
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(o);
+    }
+
+    factoryTypeTest() {
+        Program p = getProgram(True, "q8966-a");
+        # the regression: the factory's constructor could not set the options of the type that it created
+        AbstractDataProviderType t = p.callFunction("factory_type");
+        assertEq(10, t.getOptionValue("string.max_size_chars"));
+        assertTrue(member(t, "tenant_owned"), "the tenant owns the type");
+        assertFalse(member(t, "shared_object"), "the tenant's type is not shared");
+        assertFalse(SandboxManager::isSharedObject(t));
+        assertEq("True", p.callFunction("owned", t));
+        assertEq("20", p.callFunction("change_options", t));
+        assertEq(20, t.getOptionValue("string.max_size_chars"));
+    }
+
+    factoryFieldTest() {
+        Program p = getProgram(True, "q8966-a");
+        # the fields that the static factory creates for the tenant in a restored type
+        HashDataType src();
+        src.addField(new QoreDataField("id", "an id", AbstractDataProviderType::get(StringType)));
+        AbstractDataProviderType t = p.callFunction("restore", src.getInfo());
+        assertTrue(member(t, "tenant_owned"));
+        AbstractDataField f = t.getFields().id;
+        assertTrue(member(f, "tenant_owned"), "the tenant owns the field");
+        assertFalse(member(f, "shared_object"));
+        assertTrue(member(f.getType(), "tenant_owned"), "the tenant owns the field's type");
+        assertEq("\"x\"", p.callFunction("change_field", f));
+        # a field that a method of the tenant's type creates for the tenant's code is the tenant's by the owner rule
+        # of the core, outside of a factory, and it is classified as before; so is the type that the field's
+        # constructor gets from the static factory: DataProvider's own call of a factory opens no scope, also where
+        # the tenant's code is the immediate caller
+        AbstractDataField hf = p.callFunction("hashdecl_field");
+        assertFalse(member(hf, "tenant_owned"));
+        assertEq("True", p.callFunction("owned", hf));
+        assertEq("\"x\"", p.callFunction("change_field", hf));
+        assertFalse(member(hf.getType(), "tenant_owned"), "DataProvider's own factory call hands over nothing");
+        # a field that the tenant's code creates, with a type that a static library factory creates
+        HashDataType h = p.callFunction("own_hash_type");
+        assertEq("[\"f1\"]", p.callFunction("add_field", h, "f1"));
+        assertTrue(member(h.getFields().f1.getType(), "tenant_owned"), "the tenant owns the factory's type");
+    }
+
+    tenantBuildTest() {
+        assertEq("[\"id\", \"name\"]", getProgram(True, "q8966-a").callFunction("build"));
+    }
+
+    otherDomainTest() {
+        Program a = getProgram(True, "q8966-a");
+        Program b = getProgram(True, "q8966-b");
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        assertEq("False", b.callFunction("owned", t));
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", b.callFunction("change_options", t));
+        assertEq(10, t.getOptionValue("string.max_size_chars"), "unchanged");
+        HashDataType h = a.callFunction("own_hash_type");
+        assertEq("[\"f1\"]", a.callFunction("add_field", h, "f1"));
+        # the tenant's own hash type, classified as before (a type that every Program shares): DataProvider's rule of
+        # shared types refuses the change of code of another sandbox, before the owner rule of the core would
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("add_field", h, "f2"));
+        assertEq(("f1",), keys h.getFields(), "unchanged");
+        HashDataType src();
+        src.addField(new QoreDataField("id", "an id", AbstractDataProviderType::get(StringType)));
+        AbstractDataField f = a.callFunction("restore", src.getInfo()).getFields().id;
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", b.callFunction("change_field", f));
+        assertNothing(f.getDefaultValue(), "unchanged");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", b.callFunction("change_options", f.getType()));
+        # a field that is the tenant's by the owner rule of the core, classified as before, with the type that
+        # DataProvider's own factory call created for it, classified as before as well: the rule of shared objects
+        # refuses another domain's change of both
+        AbstractDataField hf = a.callFunction("hashdecl_field");
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("change_field", hf));
+        assertNothing(hf.getDefaultValue(), "unchanged");
+        *hash<auto> hf_options = hf.getType().getOptions();
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("change_options", hf.getType()));
+        assertEq(hf_options, hf.getType().getOptions(), "unchanged");
+    }
+
+    #! code that a sandbox without an isolation domain governs cannot change the tenant's type
+    governedTest() {
+        Program a = getProgram(True, "q8966-a");
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", getProgram(True).callFunction("change_options", t));
+        assertEq(10, t.getOptionValue("string.max_size_chars"), "unchanged");
+    }
+
+    restrictedTest() {
+        Program a = getProgram(True, "q8966-a");
+        Program r = getProgram(False);
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", r.callFunction("change_options", t));
+        assertEq(10, t.getOptionValue("string.max_size_chars"), "unchanged");
+    }
+
+    trustedTest() {
+        Program a = getProgram(True, "q8966-a");
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        t.setOptions({"string.max_size_chars": 40});
+        assertEq(40, t.getOptionValue("string.max_size_chars"));
+    }
+
+    #! a type that a tenant owns is never published: the process-wide type cache refuses it
+    publicationTest() {
+        Program a = getProgram(True, "q8966-a");
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        string path = sprintf("q8966/%s/tenant", get_random_string(8));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", a.callFunction("register", path, t));
+        assertNothing(DataProvider::getType(path));
+        assertFalse(SandboxManager::isSharedObject(t));
+        assertFalse(SandboxManager::isRegisteredObject(t));
+        # trusted code cannot register it either: the type cache refuses a type that it cannot mark as a shared object
+        path = sprintf("q8966/%s/host", get_random_string(8));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (path, t));
+        assertNothing(DataProvider::getType(path));
+        # nor a hash type of the tenant, with a field of the tenant
+        HashDataType h = a.callFunction("own_hash_type");
+        assertEq("[\"f1\"]", a.callFunction("add_field", h, "f1"));
+        path = sprintf("q8966/%s/hash", get_random_string(8));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (path, h));
+        assertNothing(DataProvider::getType(path));
+        # trusted code cannot freeze it for every Program, nor add the tenant's field to a type that it shares
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \t.freeze());
+        HashDataType shared();
+        shared.freeze();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \shared.addField(), h.getFields().f1);
+        assertNothing(shared.getFields(), "the shared type is unchanged");
+        # the tenant's types are not shared; the tenant's own hash type and field, which are classified as before,
+        # may have been frozen by trusted code's attempt, but none of them is registered
+        foreach object o in ((t, h.getFields().f1.getType())) {
+            assertFalse(SandboxManager::isSharedObject(o));
+        }
+        foreach object o in ((t, h, h.getFields().f1, h.getFields().f1.getType())) {
+            assertFalse(SandboxManager::isRegisteredObject(o));
+        }
+        # the tenant still owns and changes it
+        assertEq("20", a.callFunction("change_options", t));
+    }
+
+    #! a module that keeps the types that it builds for every caller cannot build them for a tenant (the tenant could
+    #! change them for every other caller): the types that the module's code creates are not the tenant's, so its
+    #! first call from a tenant fails as before qore#8966, and nothing is cached
+    sharedCacheTest() {
+        string key = get_random_string(8);
+        Program a = getProgram(True, "q8966-a");
+        Program b = getProgram(True, "q8966-b");
+        Program host = getUnsandboxedProgram();
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("cached", key));
+        assertFalse(host.callFunction("has_cached", key), "nothing was cached");
+        # trusted code builds it: a shared type, which no tenant owns or changes
+        assertEq("[\"f\"]", host.callFunction("cached", key));
+        HashDataType t = host.callFunction("get_cached", key);
+        AbstractDataProviderType ft = t.getFields().f.getType();
+        foreach object o in ((t, t.getFields().f, ft)) {
+            assertTrue(SandboxManager::isSharedObject(o));
+            assertFalse(member(o, "tenant_owned"));
+        }
+        assertEq("[\"f\"]", a.callFunction("cached", key));
+        assertEq("[\"f\"]", b.callFunction("cached", key));
+        assertEq("False", a.callFunction("owned", t));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("change_options", ft));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("add_field", t, "evil"));
+        assertEq(("f",), keys b.callFunction("get_cached", key).getFields(), "unchanged for the other tenant");
+        assertEq(10, b.callFunction("get_cached", key).getFields().f.getType().getOptionValue("string.max_size_chars"));
+    }
+
+    #! the tenant's types and fields cannot be frozen, also not by the tenant itself; they stay the tenant's
+    freezeTest() {
+        Program a = getProgram(True, "q8966-a");
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", a.callFunction("freeze", t));
+        HashDataType src();
+        src.addField(new QoreDataField("id", "an id", AbstractDataProviderType::get(StringType)));
+        AbstractDataField f = a.callFunction("restore", src.getInfo()).getFields().id;
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", a.callFunction("freeze", f));
+        foreach object o in ((t, f)) {
+            assertFalse(SandboxManager::isSharedObject(o));
+            assertFalse(member(o, "shared_object"));
+            assertTrue(member(o, "tenant_owned"));
+        }
+        assertNeq(True, member(t, "frozen"), "not frozen");
+        assertEq("20", a.callFunction("change_options", t));
+        assertEq("\"x\"", a.callFunction("change_field", f));
+    }
+
+    #! a type that the tenant's code deserializes is the tenant's, by the owner rule of the core; another domain
+    #! cannot change it
+    deserializeTest() {
+        binary b = Serializable::serialize(AbstractDataProviderType::get(SoftStringType, {"string.max_size_chars": 10}));
+        Program a = getProgram(True, "q8966-a");
+        assertEq("4", a.callFunction("deserialize_change", b));
+        AbstractDataProviderType t = a.callFunction("deserialize", b);
+        assertEq("True", a.callFunction("owned", t));
+        assertEq("SANDBOX-REGISTRATION-ERROR", getProgram(True, "q8966-b").callFunction("change_options", t));
+        assertEq(10, t.getOptionValue("string.max_size_chars"), "unchanged");
+    }
+
+    #! a domain sandbox at the code-safety level does not isolate tenants: its types are classified as before (shared,
+    #! no tenant's), and a module's process-wide cache is built for it as before
+    codeSafetyTest() {
+        Program p = getProgram(True, "q8966-cs", QSEL_CODE_SAFETY);
+        AbstractDataProviderType t = p.callFunction("factory_type");
+        assertEq(10, t.getOptionValue("string.max_size_chars"));
+        assertFalse(member(t, "tenant_owned"));
+        assertTrue(member(t, "shared_object"));
+        assertEq("20", p.callFunction("change_options", t));
+        assertEq("[\"id\", \"name\"]", p.callFunction("build"));
+        string key = get_random_string(8);
+        assertEq("[\"f\"]", p.callFunction("cached", key));
+        assertTrue(SandboxManager::isSharedObject(getUnsandboxedProgram().callFunction("get_cached", key)));
+    }
+
+    copyTest() {
+        Program a = getProgram(True, "q8966-a");
+        AbstractDataProviderType t = a.callFunction("factory_type");
+        assertEq("30", a.callFunction("own_copy", t));
+        assertEq(10, t.getOptionValue("string.max_size_chars"), "the original is unchanged");
+        # a copy of a type that no tenant owns keeps the provenance of the type copied: it is not handed to the
+        # tenant, and it is shared, so the tenant cannot change it, as before
+        AbstractDataProviderType shared = AbstractDataProviderType::get(SoftStringType, {"string.max_size_chars": 10});
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("own_copy", shared));
+    }
+
+    unchangedTest() {
+        # trusted code: shared, not a tenant's
+        AbstractDataProviderType t = AbstractDataProviderType::get(SoftStringType, {"string.max_size_chars": 10});
+        assertTrue(member(t, "shared_object"));
+        assertFalse(member(t, "tenant_owned"));
+        # a trusted (governed) sandbox without an isolation domain: shared, as trusted code's
+        t = getProgram(True).callFunction("factory_type");
+        assertTrue(member(t, "shared_object"));
+        assertFalse(member(t, "tenant_owned"));
+        # restricted code: not shared, not a tenant's
+        Program r = getProgram(False);
+        t = r.callFunction("factory_type");
+        assertFalse(member(t, "shared_object"));
+        assertFalse(member(t, "tenant_owned"));
+        assertEq("20", r.callFunction("change_options", t));
+        # restricted code under an isolation domain: its objects are not shared, as before
+        t = getProgram(False, "q8966-r").callFunction("factory_type");
+        assertFalse(member(t, "shared_object"));
+        assertFalse(member(t, "tenant_owned"));
+    }
+
+    #! a module's process-wide cache that does not freeze what it keeps (as AssemblyAiTranscribeRequestDataType does)
+    #! refuses the tenant's first call as before qore#8966: the types that the module's code creates are not the
+    #! tenant's, so the tenant cannot complete them, nothing is cached, and the host and another tenant get the
+    #! module's default
+    unfrozenCacheTest() {
+        string key = get_random_string(8);
+        Program a = getProgram(True, "q8966-a");
+        Program b = getProgram(True, "q8966-b");
+        Program host = getUnsandboxedProgram();
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("unfrozen_cached", key));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("poison_unfrozen", key));
+        assertFalse(host.callFunction("has_unfrozen", key), "nothing was cached");
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("unfrozen_cached", key));
+        assertEq("3", host.callFunction("unfrozen_cached", key));
+        # the host's types: a tenant can read them, not change them
+        assertEq("3", a.callFunction("unfrozen_cached", key));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("poison_unfrozen", key));
+        assertEq("3", b.callFunction("unfrozen_cached", key));
+        assertEq("3", host.callFunction("unfrozen_cached", key));
+    }
+
+    #! the same for a library module's static cache that does not freeze: AssemblyAiTranscribeRequestDataType
+    libraryUnfrozenCacheTest() {
+        Program a = getAssemblyAiProgram("q8966-a");
+        Program b = getAssemblyAiProgram("q8966-b");
+        Program host = getAssemblyAiProgram();
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_poll_default"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_poison"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("aai_poll_default"));
+        assertEq("<time: 3 seconds>", host.callFunction("aai_poll_default"));
+        assertEq("<time: 3 seconds>", a.callFunction("aai_poll_default"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_poison"));
+        assertEq("<time: 3 seconds>", b.callFunction("aai_poll_default"));
+        assertEq("<time: 3 seconds>", host.callFunction("aai_poll_default"));
+    }
+
+    #! a library module that calls a schema build and keeps its types for every caller
+    #! (AssemblyAiTranscribeResponseDataType): the build is not the tenant's, as other library code lies between the
+    #! tenant's code and the schema modules, so the tenant's first call fails closed as before qore#8966, nothing is
+    #! kept, and the host and another tenant get the module's default; no tenant can change the host's types
+    librarySchemaBuildCacheTest() {
+        Program a = getAssemblyAiProgram("q8966-a");
+        Program b = getAssemblyAiProgram("q8966-b");
+        Program host = getAssemblyAiProgram();
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_status_default"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_status_poison"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("aai_status_default"));
+        assertEq("null", host.callFunction("aai_status_default"));
+        assertEq("null", a.callFunction("aai_status_default"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("aai_status_poison"));
+        assertEq("null", b.callFunction("aai_status_default"));
+        assertEq("null", host.callFunction("aai_status_default"));
+    }
+
+    #! the types and fields that the tenant's own code creates are classified as before qore#8966: the tenant freezes
+    #! them
+    ownFreezeTest() {
+        Program a = getProgram(True, "q8966-a");
+        assertEq("\"frozen\"", a.callFunction("own_frozen"));
+        HashDataType h = a.callFunction("own_hash_type");
+        assertFalse(member(h, "tenant_owned"));
+        assertEq("\"frozen\"", a.callFunction("freeze", h));
+        assertTrue(member(h, "frozen"));
+        # a hash type of its own that holds a type that the static factory created for it is refused, as that type is
+        # the tenant's (see freezeTest())
+        HashDataType h2 = a.callFunction("own_hash_type");
+        assertEq("[\"f1\"]", a.callFunction("add_field", h2, "f1"));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", a.callFunction("freeze", h2));
+    }
+
+    #! the code of a module that the tenant's Program loads by its path after its sandbox is set is the restricted
+    #! code of a module that is not library code: the static factories that it calls create no type for the tenant
+    #! (the factory scope is opened only for the code of the tenant's Program itself, not for the code of a module,
+    #! whose objects every Program that imports it shares), while the tenant's own call of the same factory in the
+    #! same Program creates the tenant's type
+    moduleCodeFactoryTest() {
+        SandboxManager mgr();
+        mgr.setFilesystemDefaultPolicy(True);
+        mgr.setNetworkDefaultPolicy(True);
+        mgr.setUncontrolledApiPolicy(True);
+        mgr.setIsolationDomain("q8966-mod");
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.setSandboxManager(mgr);
+        p.loadModule(get_script_dir() + "DomainTenantFactoryCallerFixture.qm");
+        p.parse("auto sub module_type() { return module_factory_type(); }
+auto sub own_type() { return AbstractDataProviderType::get(StringType); }", "tenant");
+        AbstractDataProviderType mt = p.callFunction("module_type");
+        assertFalse(member(mt, "tenant_owned"), "the module's factory type is not the tenant's");
+        AbstractDataProviderType ot = p.callFunction("own_type");
+        assertTrue(member(ot, "tenant_owned"), "the tenant's own factory type is the tenant's");
+    }
+
+    #! trusted (unrestricted) code that the tenant's code calls, such as a closure of the host, gets no factory scope:
+    #! the types that it creates with the static factories are not the tenant's, which the tenant could change after
+    #! the host kept them (the restricted term of DataProviderSandboxState::openFactoryScope())
+    hostCalledFactoryTest() {
+        Program p = getProgram(True, "q8966-a");
+        # a factory type without options: the host's type, which the tenant cannot change
+        hash<auto> h = p.callFunction("call_code", DomainTenantTypesTest::hostFactoryCall(), NOTHING);
+        assertEq(NOTHING, h.err, "the host's factory call without options in the tenant's call");
+        AbstractDataProviderType t = h.type;
+        assertFalse(member(t, "tenant_owned"), "the host's factory type is not the tenant's");
+        # a type that the tenant's sandbox did not create is refused to it
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("change_options", t),
+            "the tenant cannot change the host's type");
+        assertNothing(t.getOptionValue("string.max_size_chars"));
+        # a factory type with options: the host's code acts for the tenant, so it cannot set the options of a type
+        # that is no tenant's, and the call fails closed; with a factory scope, the type would be the tenant's
+        h = p.callFunction("call_code", DomainTenantTypesTest::hostFactoryCall(), {"string.max_size_chars": 10});
+        assertEq("SANDBOX-REGISTRATION-ERROR", h.err, "the host's factory call with options fails closed");
+        assertNothing(h.type, "no type is returned for the host's factory call with options");
+        # the tenant's own factory call in the same Program hands its type to the tenant
+        assertTrue(member(p.callFunction("factory_type"), "tenant_owned"), "the tenant's own factory type");
+    }
+
+    #! returns the result of a static factory call of this (trusted) Program as a hash: the type or the error
+    static code hostFactoryCall() {
+        return hash<auto> sub (*hash<auto> opts) {
+            try {
+                return {"type": AbstractDataProviderType::get(StringType, opts)};
+            } catch (hash<ExceptionInfo> ex) {
+                return {"err": ex.err};
+            }
+        };
+    }
+
+    #! the tenant build scope: the tenant's code cannot open it (the build entry refuses it, and the scope's state and
+    #! the functions that open it are not visible to it), and the scope ends with a factory that fails in it
+    scopeTest() {
+        Program a = getProgram(True, "q8966-a");
+        assertEq("DATA-PROVIDER-TENANT-BUILD-ERROR", a.callFunction("direct_build"));
+        # restricted code and code of another domain are refused alike
+        assertEq("DATA-PROVIDER-TENANT-BUILD-ERROR", getProgram(False).callFunction("direct_build"));
+        # code that no sandbox governs runs the build directly
+        assertEq(1, AbstractDataProviderType::runTenantTypeBuild(int sub () { return 1; }));
+        assertFalse(AbstractDataProviderType::inTenantTypeBuild());
+        # the scope ends with a factory that fails in it
+        assertEq("UNKNOWN-TYPE False", a.callFunction("failed_factory"));
+        # and the next factory call hands its type to the tenant again
+        assertTrue(member(a.callFunction("factory_type"), "tenant_owned"));
+        # the state and the methods of the scope are not visible to the tenant's code
+        foreach string src in (("Priv::_tenant_build_scope = NOTHING;",
+                "DataProvider::DataProviderSandboxState::closeTenantBuildScope(NOTHING);",
+                "Priv::_internal_factory_call = True;")) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            p.loadModule("DataProvider");
+            SandboxManager mgr();
+            mgr.setUncontrolledApiPolicy(True);
+            mgr.setIsolationDomain("q8966-a");
+            p.setSandboxManager(mgr);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), (src, "forge"), src);
+        }
+    }
+
+    #! a Program that loads AssemblyAiDataProvider, governed by a trusting manager with an optional isolation domain
+    private Program getAssemblyAiProgram(*string domain) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.loadModule("AssemblyAiDataProvider");
+        if (domain) {
+            SandboxManager mgr();
+            mgr.setFilesystemDefaultPolicy(True);
+            mgr.setNetworkDefaultPolicy(True);
+            mgr.setUncontrolledApiPolicy(True);
+            mgr.setIsolationDomain(domain);
+            p.setSandboxManager(mgr);
+        }
+        p.parse(AssemblyAiSource, "aai");
+        return p;
+    }
+}

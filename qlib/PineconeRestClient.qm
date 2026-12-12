@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
@@ -122,9 +122,12 @@ module PineconeRestClient {
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section PineconeRestClientRelnotes Release Notes
 
@@ -578,6 +581,14 @@ public namespace QoreRagUtils {
       (skips the control-plane lookup)
     - \c options.dimension (optional): vector dimension; auto-probed
       from the index description on first call if omitted
+    - \c options.restclient_options (optional): options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
+      for the control plane; the client of the data-plane host, another server, takes the pin and the
+      verification opt-outs only if it is the control plane's origin (see
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()")
 */
 public class PineconeVectorStore inherits AbstractVectorStore {
     public {
@@ -881,12 +892,19 @@ public class PineconeVectorStore inherits AbstractVectorStore {
     private ensureControlClient() {
         if (!control_client) {
             hash<auto!> opts = {
-                "url": config.options.url
-                    ?? PineconeRestClient::PineconeRestClientBase::DefaultControlPlaneUrl,
+                "url": controlUrl(),
                 "apikey": config.options.api_key,
             };
+            # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+            # verified unless they opt out (qore#9124)
+            opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
             control_client = new PineconeRestClient::PineconeRestClientIo(opts);
         }
+    }
+
+    #! Returns the URL of the control plane
+    private string controlUrl() {
+        return config.options.url ?? PineconeRestClient::PineconeRestClientBase::DefaultControlPlaneUrl;
     }
 
     private ensureDataClient() {
@@ -922,6 +940,11 @@ public class PineconeVectorStore inherits AbstractVectorStore {
             "url": data_url,
             "apikey": config.options.api_key,
         };
+        # the TLS client options of options.restclient_options, which are given for the control plane: the pin and
+        # the verification opt-outs only for the control plane's origin (qore#9124)
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
+        opts += (tls - RestClient::ServiceTlsOptions)
+            + RestClient::rest_tls_options_for_url(tls, controlUrl(), data_url);
         data_client = new PineconeRestClient::PineconeRestClientIo(opts);
     }
 

@@ -209,14 +209,36 @@
 
     A global match (@ref Qore::RE_Global "RE_Global", or the \c g option of the
     @ref regex_extract_operator "=~ x//" operator), a count of matches (@ref Qore::regex_count() "regex_count()"), a
-    split (@ref <string>::splitRegex() "<string>::splitRegex()") and the regular expression iterators
+    split (@ref <string>::splitRegex() "<string>::splitRegex()"), the regular expression iterators
     (@ref Qore::RegexMatchIterator "RegexMatchIterator", @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator")
-    find the matches of a pattern one after the other as PCRE2 and Perl (\c //g) do:
+    and a substitution (@ref regex_subst_operator "=~ s///", @ref Qore::regex_subst() "regex_subst()",
+    @ref Qore::RegexSubst "RegexSubst") find the matches of a pattern one after the other as Perl (\c //g and
+    \c s///g) does:
     - a match is looked for from the end of the previous match, so matches never overlap
     - a match can be empty; after an empty match, a non-empty match that starts at the same position is looked for
-      first, and only when there is none does the search continue after the next character
+      first, and only when there is none does the search continue after the next character (a CR LF pair is one
+      character with the \c CRLF, \c ANYCRLF and \c ANY newline conventions, unless the pattern contains an explicit
+      CR or LF)
     - a match is also looked for at the end of the subject, after a non-empty match that ends there, and in an empty
       subject; the matches end after an empty match at the end of the subject
+    - \c \\G matches at the position where the search for a match starts: after an empty match, a match that the
+      search finds one character further on does not start there, so <tt>"aab" =~ x/\G(a?)/g</tt> gives
+      <tt>("a", "a", "")</tt>, as in Perl; likewise, a global match with @ref Qore::RE_Anchored "RE_Anchored" ends
+      after an empty match: <tt>"aab".regexExtract("(a?)", RE_Global | RE_Anchored)</tt> gives <tt>("a", "a", "")</tt>
+    - the search after an empty match is a normal search that does not accept an empty match at its start, so a
+      backtracking verb such as \c (*COMMIT) applies to it as in Perl (<tt>regex_subst("ab", "(*COMMIT)x?", "-",
+      RE_Global)</tt> gives \c "-ab"), and with the \c CRLF, \c ANYCRLF and \c ANY newline conventions, a pattern
+      with an explicit CR or LF can match the LF of a CR LF pair after an empty match before it
+      (<tt>"\r\n".regexExtract("(*CRLF)(\\n?)", RE_Global)</tt> gives <tt>("", "\n", "")</tt>)
+    - a substitution replaces the empty matches too: <tt>regex_subst("aab", "x*", "-", RE_Global)</tt> gives
+      <tt>"-a-a-b-"</tt>, as Perl's <tt>s/x*/-/g</tt>
+
+    With PCRE2 before 10.38, \c \\K in a lookaround assertion (which PCRE2 10.38 and later refuse when the pattern
+    is compiled, with \c REGEX-COMPILATION-ERROR) can set the start of a match after its end or before the position
+    at which the search found it; such a match raises a \c REGEX-ERROR exception in every function and operator
+    that gives matches or replaces them (extraction, count, split, iterators and substitution), also without
+    @ref Qore::RE_Global "RE_Global"; the functions and operators that only test whether the pattern matches
+    (ex: \c =~ and @ref Qore::regex() "regex()") return \c True for it, as there is a match.
 
     @par Example
     @code{.py}

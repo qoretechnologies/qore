@@ -819,6 +819,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     }
 
     if (xsink.isEvent()) {
+        qore_module_load_mark_user_code_ran();
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.
@@ -1449,16 +1450,6 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
                 ? q_inherited_api_redeclaration(existing->getModuleName(), i->second->getModuleName())
                 : QoreInheritedRedeclaration::DUPLICATE;
             if (redecl == QoreInheritedRedeclaration::KEEP) {
-                continue;
-            }
-            if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
-                // the constant of another module: the redeclaration is kept until the constants are initialized and
-                // compared with it then, as one with another value is an error (qore#9159); the list takes the
-                // entry, so that it is not released with the list of the parse
-                assert(ns);
-                ns->pending_const_redecls.reserveOne();
-                ns->pending_const_redecls.add(i->second);
-                i->second = nullptr;
                 continue;
             }
             if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {

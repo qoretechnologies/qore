@@ -131,11 +131,13 @@ echo "-- targets: ${PERF_TARGETS} --"
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
 qore_ci_build_logged build.log make -j${MAKE_JOBS} ${PERF_TARGETS}
 # the frames of the per-call path of interpreted code against their budgets: each byte more is a byte more at each
-# level of a recursion (issue #5852); this is the release build with the compiler the budgets are calibrated for
+# level of a recursion (issue #5852); this is the release build with the compiler the budgets are calibrated for.  A
+# build of a compiler major version (an image with another GCC) or target without budgets is SKIPPED with 77, which the
+# job's summary shows as skipped, not as passed (see ci-suites.sh: qore_ci_suite_skippable)
 # both checks run, also when the first fails, and the job ends with the summary of the failing ones (see ci-suites.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
-qore_ci_suite "stack frames of the call path (tools/stack-usage-budgets.txt)" \
-    python3 -I ${QORE_SRC_DIR}/tools/check-stack-usage.py ${QORE_SRC_DIR}/build
+qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budgets.txt)" \
+    python3 -I ${QORE_SRC_DIR}/tools/check-stack-usage.py --skip-exit-code 77 ${QORE_SRC_DIR}/build
 qore_ci_suite "explicitly inlined calls of the hot paths (tools/hot-inlining.txt)" \
     python3 -I ${QORE_SRC_DIR}/tools/check-hot-inlining.py ${QORE_SRC_DIR}/build
 # the guard checks the qmods this build made, which are only those of the targets above

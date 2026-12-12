@@ -96,9 +96,10 @@ printf("%Y\n", ans.body);
 
     @subsection ServiceNowrestclientv1_3 ServiceNowRestClient v1.3
     - @ref ServiceNowRestClient::ServiceNowRestConnection::getOAuth2Options()
-      "ServiceNowRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed and tenant callers that
-      do not own the connection (trusted library code is allowed;
-      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      "ServiceNowRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed, tenant, and
+      \c PO_NO_EXTERNAL_INFO callers that do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
     - @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" supports the \c api, \c apikey, and
       \c apikey_header options and raises the ServiceNow errors of error responses, as
       @ref ServiceNowRestClient::ServiceNowRestClient "ServiceNowRestClient" does
@@ -537,8 +538,8 @@ public class ServiceNowRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %ServiceNowRestClient 1.2
     */

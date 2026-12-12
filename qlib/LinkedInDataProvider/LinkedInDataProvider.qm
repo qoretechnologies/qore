@@ -432,6 +432,16 @@ module LinkedInDataProvider {
     - @ref LinkedInDataProvider::LinkedInDataProvider "LinkedInDataProvider": the main data provider
       class
 
+    @section linkedindataprovider_tls TLS Options of the Second Clients
+
+    The clients of the generic API call action and of media uploads take the TLS options of the provider's client for
+    their URL (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()") and share its connection
+    manager.  An upload server of another origin than the API's is verified with the trust options of the provider's
+    client: a certificate pinned with \c ssl_pinned_cert and a verification opt-out (\c ssl_verify_cert
+    @ref False "False", \c accept_all_certs @ref True "True" or a \c ssl_verify_mode without \c SSL_VERIFY_PEER)
+    apply only to the API's origin, and the client of such an upload server gets a copy of the connection manager
+    without them (see @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()").
+
     @section linkedindataprovider_versioned The Versioned APIs, Not ugcPosts
 
     LinkedIn's original content API, \c "/v2/ugcPosts", is documented as

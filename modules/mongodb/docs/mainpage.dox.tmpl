@@ -111,10 +111,23 @@ list<hash<auto>> docs = users.aggregate((
       \c sslClientCertificateKeyPassword, and the value of \c authMechanismProperties with the value of each of its
       properties, except those that never carry secrets: \c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
       \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE, and the name of each property that the
-      driver does not know, as a driver before 2.0.0 reads a token with a <tt>,</tt> as two properties, the second
-      named with a part of the token) are masked in every error text of the client and of its databases, collections
-      and cursors, as given in the connection string, percent-decoded and escaped as in a JSON string, in any letter
-      case
+      driver does not know: a driver before 2.0.0, and any driver for a connection string without \c authMechanism,
+      reads a token with a <tt>,</tt> as two properties, the second named with a part of the token; a driver before
+      2.0.0 also reads a value with a <tt>:</tt> or a <tt>&</tt> (once decoded) up to the end of the option, the
+      properties after it included, which are then a part of that value, and a backslash escapes the character after
+      it; and the properties after the service name in \c gssapiServiceName, which the
+      driver reads as the properties <tt>SERVICE_NAME:</tt><i>value</i>) are masked in every error text of the client
+      and of its databases, collections and cursors, as given in the connection string, percent-decoded and escaped as
+      in a JSON string, in any letter case
+    - a credential is masked wherever its text occurs, so a short one (a short password or value, or the name of a
+      property that the driver does not know, such as \c X in <tt>X:1</tt>) masks that text also where it is a part
+      of other words of an error text
+    - the credentials are taken from the driver's own parse of the connection string too (the password, the
+      credential options, the value of each property that is not public and the name of each property that the
+      driver does not know, as the driver read them), so that a text that the driver reads as a credential is masked
+      however it was written: a driver before 2.0.0 reads a value with a <tt>:</tt> or a <tt>&</tt> (once decoded) up
+      to the end of the option, the properties after it included, a backslash escapes the character after it, and a
+      part without a <tt>:</tt> joins the property after it into a name that the driver does not know
     - the driver cuts a long error text to the size of its error buffer, and its structured log shortens texts to the
       length that \c MONGODB_LOG_MAX_DOCUMENT_LENGTH gives and marks them with a final <tt>...</tt>, which can leave
       the start of a credential at the end of the text: the end of a text of the size of the error buffer or longer,
@@ -122,8 +135,25 @@ list<hash<auto>> docs = users.aggregate((
       credential of a client, rounded up to 64 bytes), so that a text that ends with a guess cannot be used to check
       it; a client without credentials masks no end of a text
     - for an error in the parsing of the connection string, its other values are masked too (its scheme, its user
-      information and the values of its options), and so is each quoted part of the text that occurs in it, except an
-      option's name, as a connection string that cannot be parsed can have a credential anywhere
+      information and the values of its options), and so is each quoted part of the text that occurs in it, except the
+      name of an option that the driver knows, as a connection string that cannot be parsed can have a credential
+      anywhere
+    - the text between the first <tt>:</tt> after the scheme and the first <tt>@</tt> is a credential as a whole and
+      in each part between <tt>/</tt>, <tt>?</tt>, <tt>,</tt>, <tt>&</tt>, <tt>;</tt>, <tt>=</tt> and <tt>:</tt>, and
+      so are the name and the value of an option that the driver does not know (text that it read as an option, such
+      as a part of a credential after a <tt>&</tt> that is not percent-encoded)
+    - a connection string whose user information is ambiguous gives no text of the driver at all, as a part of its
+      password can be read as any part of it: one with more than one <tt>@</tt>, with a <tt>/</tt>, <tt>?</tt> or
+      <tt>,</tt> before its first <tt>@</tt>, with a <tt>;</tt>, or with an <tt>@</tt> that the driver's parse has no
+      user information for (libmongoc 2.x ends the user information at the first <tt>@</tt>, 1.x at the first
+      <tt>@</tt> before the first <tt>/</tt> and reads none if there is none, and 1.x separates options with
+      <tt>&</tt> only); an error of its parsing and every other error of its client give the operation and the fixed
+      text <tt>the user information of the URI is ambiguous; percent-encode '@', '/', '?', ',' and ';' in user names
+      and passwords</tt> with the error's domain and code; while such a client, or any of its databases, collections
+      or cursors, exists (from before the driver parses its connection string), every log message of the driver,
+      that of every client in the process, is replaced with a fixed text, and a structured log entry gives only its
+      level, its component and that text, as a log message cannot be told to be about one client.  Percent-encode
+      <tt>@</tt>, <tt>/</tt>, <tt>?</tt>, <tt>,</tt> and <tt>;</tt> in user names and passwords to avoid this
     - user names are not credentials and are not masked (as in the connection strings that Qore masks elsewhere);
       note that \c MONGODB-AWS takes the access key ID as the user name and \c MONGODB-X509 the subject of the
       certificate
@@ -131,13 +161,26 @@ list<hash<auto>> docs = users.aggregate((
     The driver's log messages are masked with the credentials of every client that exists, the credentials of all
     clients at once.  This applies also to the driver's structured log, which the \c MONGODB_LOG_ALL,
     \c MONGODB_LOG_COMMAND, \c MONGODB_LOG_TOPOLOGY, \c MONGODB_LOG_SERVER_SELECTION and \c MONGODB_LOG_CONNECTION
-    environment variables turn on: the module writes its entries where the driver would (\c MONGODB_LOG_PATH:
-    \c stderr, the default, \c stdout or a file), in the driver's format, with each text of an entry masked.  The
-    first entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the
-    module's handler; it has no values of the connection string.
+    environment variables turn on with libmongoc 1.30.0 or later (an older driver has no structured log; warnings are
+    written also without them): the module writes its entries where the driver would (\c MONGODB_LOG_PATH: \c stderr,
+    the default, \c stdout or a file), in the driver's format, with each text of an entry masked.  A module built
+    with the headers of a libmongoc before 1.30.0, which cannot set its handler of the structured log, is not loaded
+    with a libmongoc of 1.30.0 or later (a \c MONGODB-DRIVER-ERROR exception): it would leave the structured log to
+    the driver's own handler, unmasked; it has to be built with the headers of the libmongoc it runs with.  The first
+    entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the module's
+    handler; it has no values of the connection string.
 
-    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string with the same
-    credentials replaced with <tt>***</tt>, where they are in it (its other parts are given as they are); the
+    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string as the driver read it,
+    made from the driver's own parse, with the same credentials replaced with <tt>***</tt>: a text that the driver
+    reads as a credential is never given, however it was written, and the other parts are given as the driver keeps
+    them (option names in lower case; \c readPreferenceTags, \c readConcernLevel and \c compressors, which the driver
+    keeps outside its options, are left out), but for text that can hold a secret that the user meant to give (a public
+    property value with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or a backslash, and a user name with a <tt>:</tt> or a
+    backslash), which is replaced too; a URI is given as its scheme only when its user information is ambiguous (see
+    above), and when a host, the database or a value that would be given has an <tt>@</tt>, a backslash or a
+    <tt>;</tt> (a driver before 2.0.0 does not end a value at a <tt>;</tt>, so that it can hold the options after
+    it), as is a URI with a legitimate <tt>@</tt> or <tt>;</tt> in an option value such as \c appName, and an option
+    that the module does not know (such as one of a later driver, which could be a credential) is left out; so the
     credentials cannot be retrieved from a client.
 
     @section mongodbsandbox Sandboxed Code

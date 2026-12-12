@@ -1,0 +1,547 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Restricted code (that a restricting sandbox governs, also trusted code that acts for it) and code restricted from
+# database access that were only lent a SqlUtil object run no SQL of their own on its connection: the methods that run
+# SQL that the caller gives (tryExec(), tryExecArgs(), tryExecRaw()) and those that return a statement of the
+# connection, which AbstractSQLStatement::prepareRaw() gives any SQL (getStatement(), getRowIterator() and their
+# variants; the statements of the SQL outbound mappers), follow the rule of getDatasource(), also through the Table and
+# Database wrappers.  The objects that the library creates on the connection of a lent object belong to its owner from
+# their creation, also while the callbacks of a schema alignment run, and a table of a detached partition belongs to
+# the owner of the partitioned table (qore#8977).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilSandboxConnectionSqlTest
+
+class SqlUtilSandboxConnectionSqlTest inherits QUnit::Test {
+    public {
+        #! the code of every Program: what the code gets from an object that it was lent; no statement method is
+        #! called here, as code restricted from database access cannot parse those calls
+        const CommonSource = "%requires SqlUtil
+%requires TableMapper
+
+# the code of the error of getDatasource() of the object, or \"ok\"
+string sub get_err(object o) {
+    try {
+        o.getDatasource();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the ids of the rows of a select that a tryExec*() method ran
+list<int> sub ids(hash<auto> h) {
+    return map $1.toInt(), h.id;
+}
+
+# the result of the method of the object with the given name: the ids of the rows of the table with the given name,
+# which the code was not lent, for a method that runs SQL; the statement for a method that returns one
+auto sub call_method(object o, string how, string secret) {
+    string sql = sprintf(\"select id from %s order by id\", secret);
+    *string gen;
+    switch (how) {
+        case \"tryExec\": return ids(o.tryExec(sql));
+        case \"tryExecArgs\":
+            return ids(o.tryExecArgs(sprintf(\"select id from %s where id > %%v order by id\", secret), 0));
+        case \"tryExecRaw\": return ids(o.tryExecRaw(sql));
+        case \"getRowIterator\": return o.getRowIterator({\"columns\": \"id\"});
+        case \"getRowIterator sql\": return o.getRowIterator({\"columns\": \"id\"}, \\gen);
+        case \"getRowIteratorNoExec\": return o.getRowIteratorNoExec({\"columns\": \"id\"}, \\gen);
+        case \"getStatement\": return o.getStatement({\"columns\": \"id\"});
+        case \"getStatement sql\": return o.getStatement({\"columns\": \"id\"}, \\gen);
+        case \"getStatementWithInfo\": return o.getStatementWithInfo({\"columns\": \"id\"}).result;
+        case \"getStatementNoExec\": return o.getStatementNoExec({\"columns\": \"id\"});
+        case \"getStatementNoExec sql\": return o.getStatementNoExec({\"columns\": \"id\"}, \\gen);
+        case \"getStatementNoExecWithInfo\": return o.getStatementNoExecWithInfo({\"columns\": \"id\"}).result;
+        case \"mapper getStatement\": return o.getStatement();
+        case \"mapper getRowIterator\": return o.getRowIterator();
+    }
+    throw \"TEST-ERROR\", how;
+}
+
+# \"ok\" if the method gives the code what it asks for, or the code of the error
+auto sub get_only(object o, string how, string secret) {
+    try {
+        auto rv = call_method(o, how, secret);
+        return rv.typeCode() == NT_LIST ? rv : \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the code of the error of getDatasource() of each table in the table cache that the code gives to the schema alignment
+# of the database object that it was lent, read while the callbacks of the alignment run, and after it
+hash<auto> sub align_during(AbstractDatabase db, hash<auto> schema) {
+    Tables tc();
+    hash<auto> rv = {\"sql\": {}, \"info\": {}};
+    code check = sub (string which) {
+        foreach hash<auto> i in (tc.getHash().pairIterator()) {
+            rv{which}{i.key} = get_err(i.value);
+        }
+    };
+    try {
+        db.getAlignSql(schema, {
+            \"sql_callback\": sub (string sql) { check(\"sql\"); },
+            \"info_callback\": sub (string str, int ac, *string type, *string name, *string table, *string new_name,
+                    *string info) { check(\"info\"); },
+        }, tc);
+    } catch (hash<ExceptionInfo> ex) {
+        # the error and the number of the tables that the cache got
+        return {\"error\": ex.err, \"tables\": tc.getHash().size()};
+    }
+    check(\"after\");
+    return rv;
+}
+
+# the code of the error of getDatasource() of the table of the partition that the given method of the lent table
+# detaches, or \"ok\"; the code of the error prefixed with \"detach: \" if the method raised one
+string sub detach_err(AbstractTable t, string how, string partition, *hash<auto> opt) {
+    AbstractTable detached;
+    try {
+        detached = call_object_method(t, how, partition, opt);
+    } catch (hash<ExceptionInfo> ex) {
+        return \"detach: \" + ex.err + \": \" + ex.desc;
+    }
+    return get_err(detached);
+}
+";
+
+        #! the code of the Programs that may use a statement: the attack, which reads a table that the code was not
+        #! lent through a statement of the object that it was lent
+        const AttackSource = "
+# the ids of the rows of the table that the code was not lent, read with the method of the object, or the code of the
+# error
+auto sub run_sql(object o, string how, string secret) {
+    try {
+        auto rv = call_method(o, how, secret);
+        if (rv.typeCode() == NT_LIST) {
+            return rv;
+        }
+        AbstractSQLStatement s = rv;
+        on_exit s.rollback();
+        s.close();
+        s.prepareRaw(sprintf(\"select id from %s order by id\", secret));
+        return map $1.toInt(), s.fetchColumns(-1).id;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the result of run_sql() for each method of each object that the code creates with the datasource that it was lent,
+# which it owns
+hash<auto> sub owned(AbstractDatasource ds, hash<string, list<string>> methods, string secret) {
+    AbstractTable t = (new Table(ds, \"pub_t\")).getTable();
+    hash<string, object> objs = {
+        \"table\": t,
+        \"database\": AbstractDatabase::getDatabase(ds),
+        \"table wrapper\": new Table(ds, \"pub_t\"),
+        \"database wrapper\": new Database(ds),
+        \"statement outbound mapper\": new TableMapper::SqlStatementOutboundMapper(t, {\"columns\": \"id\"},
+            {\"id\": \"id\"}),
+        \"raw statement outbound mapper\": new TableMapper::RawSqlStatementOutboundMapper(ds, \"select id from pub_t\",
+            NOTHING, {\"id\": \"id\"}),
+    };
+    hash<auto> rv = {};
+    foreach hash<auto> i in (objs.pairIterator()) {
+        foreach string how in (methods{i.key}) {
+            rv{i.key + \": \" + how} = run_sql(i.value, how, secret);
+        }
+    }
+    return rv;
+}
+
+# a table object of pub_t that this code creates with the given datasource, which it owns
+AbstractTable sub own_table(AbstractDatasource ds) {
+    return (new Table(ds, \"pub_t\")).getTable();
+}
+
+# a closure of this code that runs the attack, which the host calls (it acts for this code)
+code sub make_runner() {
+    return auto sub (object o, string how, string secret) {
+        return run_sql(o, how, secret);
+    };
+}
+
+# the ids of the rows that the library reads for this code with the statement of the mapper that it was lent
+list<int> sub iterate(TableMapper::AbstractSqlStatementOutboundMapper m) {
+    list<int> rv = ();
+    foreach hash<auto> row in (m.iterator()) {
+        rv += row.id.toInt();
+    }
+    return rv;
+}
+
+# the ids of the rows that the library reads for this code from the table that it was lent
+list<int> sub use_select(AbstractTable t) {
+    return map $1.id.toInt(), t.selectRows({\"orderby\": \"id\"});
+}
+";
+
+        #! the methods of each object that run SQL or give a statement
+        const TableMethods = ("tryExec", "tryExecArgs", "tryExecRaw", "getRowIterator", "getRowIterator sql",
+            "getRowIteratorNoExec", "getStatement", "getStatement sql", "getStatementWithInfo", "getStatementNoExec",
+            "getStatementNoExec sql", "getStatementNoExecWithInfo");
+        #! the Table wrapper passes no reference argument to the method of its table
+        const WrapperMethods = ("tryExec", "tryExecArgs", "tryExecRaw", "getRowIterator", "getStatement",
+            "getStatementWithInfo", "getStatementNoExec", "getStatementNoExecWithInfo");
+        const DatabaseMethods = ("tryExec", "tryExecArgs", "tryExecRaw");
+        const MapperMethods = ("mapper getStatement", "mapper getRowIterator");
+
+        const Methods = {
+            "table": TableMethods,
+            "database": DatabaseMethods,
+            "table wrapper": WrapperMethods,
+            "database wrapper": DatabaseMethods,
+            "statement outbound mapper": MapperMethods,
+            "raw statement outbound mapper": MapperMethods,
+        };
+
+        #! the schema that the alignment aligns: a new table with a foreign constraint on an existing table
+        const AlignSchema = {
+            "tables": {
+                "new_t": {
+                    "columns": {
+                        "id": {"native_type": "integer"},
+                        "self_id": {"native_type": "integer"},
+                    },
+                    "foreign_constraints": {
+                        "fk_new_self": {"columns": "self_id", "table": "self_t", "target_columns": "id"},
+                    },
+                },
+            },
+        };
+    }
+
+    private {
+        #! the connections, by the name of the database
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+        string dir;
+    }
+
+    constructor() : Test("SqlUtil SQL on the connection of lent objects", "1.0") {
+        addTestCase("SQLite: tryExec*() and statements of lent objects", \sqlTest(), "sqlite");
+        addTestCase("SQLite: tables of a schema alignment while its callbacks run", \alignTest(), "sqlite");
+        addTestCase("PostgreSQL: tryExec*() and statements of lent objects", \sqlTest(), "pgsql");
+        addTestCase("PostgreSQL: tables of a schema alignment while its callbacks run", \alignTest(), "pgsql");
+        addTestCase("PostgreSQL: tables of detached partitions", \detachTest());
+        addTestCase("the internal option of the owner of a new table", \datasourceOfTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): a module that is found only through this test's %prepend-module-path, outside the module path
+        # of the process (QORE_MODULE_DIR, which run_tests.sh sets), is not, and its calls are then refused as its
+        # callers' are
+        foreach string m in ("SqlUtil", "TableMapper") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        {
+            Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+            ds.exec("create table pub_t (id integer, parent_id integer)");
+            ds.exec("insert into pub_t values (1, null)");
+            ds.exec("create table secret_t (id integer, parent_id integer)");
+            ds.exec("insert into secret_t values (1, null)");
+            ds.exec("insert into secret_t values (2, null)");
+            ds.exec("create table self_t (id integer primary key, parent_id integer references self_t(id))");
+            ds.commit();
+            dbs.sqlite = ds;
+        }
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilSandboxConnectionSql");
+            Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+            ds.exec("create table pub_t (id integer, parent_id integer)");
+            ds.exec("insert into pub_t values (1, null)");
+            ds.exec("create table secret_t (id integer, parent_id integer)");
+            ds.exec("insert into secret_t values (1, null)");
+            ds.exec("insert into secret_t values (2, null)");
+            ds.exec("create table self_t (id integer primary key, parent_id integer references self_t(id))");
+            ds.exec("create table ev (id integer not null, val text) partition by range (id)");
+            for (int i = 1; i <= 6; ++i) {
+                ds.exec(sprintf("create table ev_p%d partition of ev for values from (%d) to (%d)", i, (i - 1) * 10,
+                    i * 10));
+            }
+            ds.commit();
+            dbs.pgsql = ds;
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    #! a Program that a restricting sandbox governs
+    private Program tenant(string name, bool raw_policy = True) {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(raw_policy);
+        sm.setFilesystemSandboxRoot(dir);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        loadModules(p, name);
+        p.parse(CommonSource + AttackSource, "tenant");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a Program that no sandbox governs, as the host's own code
+    private Program host(string name) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        loadModules(p, name);
+        p.parse(CommonSource + AttackSource, "host");
+        return p;
+    }
+
+    #! a Program restricted from database access without a sandbox
+    private Program noDatabase(string name) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_DATABASE, True);
+        loadModules(p, name);
+        p.parse(CommonSource, "no-database");
+        return p;
+    }
+
+    #! loads the modules of the served code in the given Program, as the host
+    private static loadModules(Program p, string name) {
+        map p.loadModule($1), (DriverModules{name}, "TableMapper");
+    }
+
+    #! the objects that the host lends, of its connection
+    private hash<string, object> lent(Datasource ds) {
+        AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+        return {
+            "table": pub,
+            "database": AbstractDatabase::getDatabase(ds),
+            "table wrapper": new Table(ds, "pub_t"),
+            "database wrapper": new Database(ds),
+            "statement outbound mapper": new TableMapper::SqlStatementOutboundMapper(pub, {"columns": "id"},
+                {"id": "id"}),
+            "raw statement outbound mapper": new TableMapper::RawSqlStatementOutboundMapper(ds,
+                "select id from pub_t", NOTHING, {"id": "id"}),
+        };
+    }
+
+    #! calls the given function of the given Program for each method of each lent object and asserts its result
+    private assertEach(Datasource ds, hash<string, object> objs, Program p, string func, auto expected, string what) {
+        foreach hash<auto> i in (objs.pairIterator()) {
+            foreach string how in (Methods{i.key}) {
+                on_exit if (ds.currentThreadInTransaction()) {
+                    ds.rollback();
+                }
+                assertEq(expected, p.callFunction(func, i.value, how, "secret_t"), sprintf("%s: %s: %s", what, i.key,
+                    how));
+            }
+        }
+    }
+
+    sqlTest(string name) {
+        Datasource ds = db(name);
+        hash<string, object> objs = lent(ds);
+
+        # code that no sandbox restricts runs SQL on the connection of the host's objects, as before
+        assertEach(ds, objs, host(name), "run_sql", (1, 2), "host");
+
+        # restricted code that was lent the objects does not, whether its sandbox's policy for a raw datasource is on or
+        # off
+        assertEach(ds, objs, tenant(name), "run_sql", "PERMISSION-DENIED", "restricted");
+        assertEach(ds, objs, tenant(name, False), "run_sql", "PERMISSION-DENIED", "restricted, raw policy off");
+        # nor does code restricted from database access, which gets no statement either
+        assertEach(ds, objs, noDatabase(name), "get_only", "PERMISSION-DENIED", "no database");
+
+        # trusted code that acts for restricted code: a closure of the restricted code that the host calls
+        Program p = tenant(name);
+        code runner = p.callFunction("make_runner");
+        foreach hash<auto> i in (objs.pairIterator()) {
+            foreach string how in (Methods{i.key}) {
+                on_exit if (ds.currentThreadInTransaction()) {
+                    ds.rollback();
+                }
+                assertEq("PERMISSION-DENIED", runner(i.value, how, "secret_t"), "acts for restricted code: " + i.key
+                    + ": " + how);
+            }
+        }
+
+        # restricted code runs SQL on the connection of the objects that it created with the datasource that it was
+        # lent, which it owns
+        {
+            on_exit if (ds.currentThreadInTransaction()) {
+                ds.rollback();
+            }
+            hash<auto> res = p.callFunction("owned", ds, Methods, "secret_t");
+            int n = 0;
+            map n += elements $1, Methods.iterator();
+            assertEq(n, res.size(), "owner: all methods");
+            foreach hash<auto> i in (res.pairIterator()) {
+                assertEq((1, 2), i.value, "owner: " + i.key);
+            }
+        }
+
+        # the library's own code still uses the statements and the connection for restricted code that it serves (new
+        # objects: the host's code re-prepared the statements of the mappers above)
+        objs = lent(ds);
+        {
+            on_exit if (ds.currentThreadInTransaction()) {
+                ds.rollback();
+            }
+            assertEq((1,), p.callFunction("iterate", objs."statement outbound mapper"));
+            assertEq((1,), p.callFunction("iterate", objs."raw statement outbound mapper"));
+            assertEq((1,), p.callFunction("use_select", objs.table));
+        }
+    }
+
+    alignTest(string name) {
+        Datasource ds = db(name);
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        # the alignment takes SQL text (a description of the schema): the code that was lent the database object does
+        # not align it, and its table cache gets no table of the database object's connection (qore#8977)
+        foreach hash<auto> i in ({"restricted": tenant(name), "no database": noDatabase(name)}.pairIterator()) {
+            hash<auto> res = i.value.callFunction("align_during", AbstractDatabase::getDatabase(ds), AlignSchema);
+            assertEq({"error": "PERMISSION-DENIED", "tables": 0}, res, i.key);
+        }
+        # the host's code gets the connection of the host's tables
+        hash<auto> res = host(name).callFunction("align_during", AbstractDatabase::getDatabase(ds), AlignSchema);
+        foreach string when in ("sql", "info", "after") {
+            assertEq({"new_t": "ok", "self_t": "ok"}, res{when}, "host: " + when);
+        }
+    }
+
+    detachTest() {
+        Datasource ds = db("pgsql");
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        AbstractTable ev = (new Table(ds, "ev")).getTable();
+        Program p = tenant("pgsql");
+        # runs the SQL of a concurrent detach for the code that asked for it, with an autocommit connection of the
+        # host that is open already (a closure of the host that restricted code calls runs as restricted code, which
+        # may not open a connection)
+        Datasource autocommit(ds.getConfigHash());
+        autocommit.setAutoCommit(True);
+        autocommit.open();
+        on_exit autocommit.close();
+        code exec_sql = sub (string sql) {
+            autocommit.execRaw(sql);
+        };
+        hash<auto> concurrent_opt = {"sql_callback": exec_sql, "sql_callback_executed": True};
+
+        # the table of a partition that restricted code detaches from a table that it was lent is not its own
+        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartition", "ev_p1"));
+        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartitionCommit", "ev_p2"));
+        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartitionConcurrently", "ev_p3",
+            concurrent_opt));
+        pendDetach(ds, "ev_p4");
+        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4",
+            concurrent_opt));
+
+        # the host's code gets the connection of the table of a partition that it detaches
+        Program h = host("pgsql");
+        assertEq("ok", h.callFunction("detach_err", ev, "detachPartitionCommit", "ev_p5"));
+        pendDetach(ds, "ev_p6");
+        assertEq("ok", h.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p6", concurrent_opt));
+    }
+
+    datasourceOfTest() {
+        Datasource ds = db("sqlite");
+        on_exit if (ds.currentThreadInTransaction()) {
+            ds.rollback();
+        }
+        Program p = tenant("sqlite");
+        # a table that restricted code created with the datasource that it was lent belongs to it
+        AbstractTable own = p.callFunction("own_table", ds);
+        # a table created with the internal option belongs to the owner of the given object of its connection
+        AbstractTable t = AbstractTable::getTable(ds, "pub_t", {"datasource_of": own});
+        assertEq("ok", p.callFunction("get_err", t));
+        assertEq(p.getProgramId(), t.getDatasourceOwner());
+        t = AbstractTable::getTable(ds, "pub_t", {"datasource_of": (new Table(ds, "pub_t")).getTable()});
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", t));
+        # an object of another connection gives no owner
+        Datasource other(sprintf("sqlite3:x/x@%s", dir + DirSep + "other.db"));
+        assertThrows("TABLE-ERROR", "datasource_of", sub () {
+            AbstractTable::getTable(other, "pub_t", {"datasource_of": own});
+        });
+        assertThrows("TABLE-ERROR", "datasource_of", sub () {
+            new Table(other, "pub_t", {"datasource_of": own});
+        });
+    }
+
+    #! leaves the given partition of the table ev in the pending state of an interrupted concurrent detach: the second
+    #! transaction of the detach waits for a transaction that holds a lock of the table until the lock timeout of its
+    #! connection ends it
+    private pendDetach(Datasource ds, string partition) {
+        Datasource holder(ds.getConfigHash());
+        holder.open();
+        on_exit {
+            holder.rollback();
+            holder.close();
+        }
+        holder.beginTransaction();
+        holder.select("select count(*) from ev");
+
+        Datasource detacher(ds.getConfigHash());
+        detacher.setAutoCommit(True);
+        detacher.open();
+        on_exit detacher.close();
+        detacher.execRaw("set lock_timeout = '100ms'");
+        assertThrows("DBI:PGSQL:ERROR", "lock timeout", sub () {
+            detacher.execRaw(sprintf("alter table ev detach partition %s concurrently", partition));
+        });
+        assertEq(True, ds.selectRow("select inhdetachpending from pg_inherits where inhrelid = %v::regclass",
+            partition).inhdetachpending, partition + " is pending detach");
+        ds.rollback();
+    }
+}

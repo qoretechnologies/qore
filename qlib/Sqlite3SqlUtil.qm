@@ -1682,7 +1682,7 @@ string sql = pk.getTableConstraintSql();
         }
 
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-        string getSqlName() {
+        final string getSqlName() {
             # issue #3544: the common table expression of a recursive query has no schema
             if (recursive_cte) {
                 return sqlite3_get_sql_identifier(name);
@@ -2003,8 +2003,8 @@ string sql = pk.getTableConstraintSql();
                     target_cols = map fk.target_columns{$1}, sort(keys fk.target_columns);
                 } else {
                     # the constraint references the primary key of the referenced table
-                    Table target(ds, fk.table);
-                    target_cols = target.getPrimaryKey().keys();
+                    AbstractTable target = (new Table(ds, fk.table)).getTable();
+                    target_cols = target.getPrimaryKeyForLibrary().keys();
                 }
                 string fk_name = sprintf("sqlite_fk_%d", id.toInt());
                 rv{fk_name} = new Sqlite3ForeignConstraint(fk_name, columns.subset(cols),

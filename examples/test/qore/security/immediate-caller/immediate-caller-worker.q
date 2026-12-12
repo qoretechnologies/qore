@@ -34,7 +34,20 @@ auto sub t_module_calls_closure() { return ImmOther::call(*hash<auto> sub () { r
 auto sub t_module_calls_ref() { return ImmOther::call(\\ImmAsk::ask()); }
 auto sub t_module_calls_ref_via() { return ImmAsk::call(\\ImmOther::ask_via()); }
 object sub t_thing() { return new ImmOther::Thing(); }
+*hash<auto> sub t_past(list<string> m) { return ImmAsk::ask_past(m); }
+*hash<auto> sub t_past_via(list<string> m) { return ImmOther::ask_past_via(m); }
+code sub t_closure_past(list<string> m) { return *hash<auto> sub () { return ImmOther::ask_past_via(m); }; }
+code sub t_ref_past() { return \\ImmOther::ask_past_via(); }
+code sub t_lib_closure_past(list<string> m) { return ImmOther::make_past_closure(m); }
+auto sub t_module_calls_lib_closure_past(list<string> m) { return ImmAsk::call(ImmOther::make_past_closure(m)); }
 auto sub t_reentry() { ImmOther::Thing t(); return t.outer(); }
+hash<auto> sub t_from(list<string> m) {
+    return ImmAsk::ask_from(m, bool sub (hash<ImmediateCallerInfo> c) { return ImmAsk::from(m, c); });
+}
+hash<auto> sub t_from_via(list<string> m) {
+    return ImmOther::ask_from_via(m, bool sub (hash<ImmediateCallerInfo> c) { return ImmOther::from_via(m, c); });
+}
+hash<auto> sub t_from_own_closure(list<string> m) { return ImmOther::from_own_closure(m); }
 sub t_listen() { ImmAsk::add_listener(*hash<auto> sub () { return ImmAsk::ask(); }); }
 class Appender inherits LoggerAppenderWithLayout {
     public {
@@ -140,6 +153,21 @@ check("grant-host-object", True, ImmOther::window(proof, new ImmOther::Thing(), 
 check("grant-host-object-reentry", True, (new ImmOther::Thing()).outer_take(proof, url));
 check("grant-not-taken-after-window", False, HttpClientIo::HttpClientCreatorProof::forClient(url) === proof);
 
+# the caller past the frames of named library modules (qore#8966): the host's code, through the named module only
+check("past-host", direct, ImmAsk::ask_past(("ImmOther",)));
+check("past-other", direct, ImmOther::ask_past_via(("ImmOther",)));
+# a module that is not named ends the walk: it is the caller
+check_caller("past-other-unnamed", {"module": "ImmOther", "library": True, "restricted": False, "trusted": True},
+    ImmOther::ask_past_via(("ImmX",)));
+# the frames of the running code's own module are passed first, whether named or not
+check("past-other-both", direct, ImmOther::ask_past_via(("ImmAsk", "ImmOther")));
+# a module loaded by its path is not library code, so it is not passed even if it is named
+check_caller("past-path-module", {"library": False, "restricted": False, "trusted": True},
+    ImmPath::ask_past_via(("ImmOther",)));
+check("past-path-module-named", path.program_id, ImmPath::ask_past_via(("ImmPath",)).program_id);
+# a thread that module code started: the caller is unknown
+check("past-thread", NOTHING, ImmAsk::ask_past_in_background(("ImmOther",)).caller);
+
 foreach list<auto> t in (("restricted", PO_NO_NETWORK, False), ("sandboxed", 0, True)) {
     string tn = t[0];
     # objects of library classes that restricted code created taint the code that calls their methods only if their
@@ -212,6 +240,45 @@ foreach list<auto> t in (("restricted", PO_NO_NETWORK, False), ("sandboxed", 0, 
     list<auto> logged = p.callFunction("t_appender");
     check(tn + "-appender-count", 1, logged.size());
     check_caller(tn + "-appender", {"program_id": pid, "restricted": True, "trusted": False}, logged[0]);
+    # the caller past the frames of named library modules (qore#8966): the restricted code itself, directly and
+    # through the named module
+    hash<auto> tenant_caller = {"program_id": pid, "module": NOTHING, "library": False, "restricted": True,
+        "trusted": False};
+    check_caller(tn + "-past-direct", tenant_caller, p.callFunction("t_past", ("ImmOther",)));
+    check_caller(tn + "-past-via", tenant_caller, p.callFunction("t_past_via", ("ImmOther",)));
+    # a library module that is not named lies between: it is the caller, not the restricted code
+    check_caller(tn + "-past-via-unnamed", {"module": "ImmOther", "library": True}, p.callFunction("t_past_via",
+        ("ImmX",)));
+    # a closure of restricted code that module code calls is the restricted code's: the walk ends there
+    check_caller(tn + "-past-closure", tenant_caller, ImmOther::call(p.callFunction("t_closure_past",
+        ("ImmOther",))));
+    # and the host's module code that called the closure is below it, not passed
+    check_caller(tn + "-past-closure-via", tenant_caller, ImmAsk::call(p.callFunction("t_closure_past",
+        ("ImmOther", "ImmAsk"))));
+    # a call reference of restricted code runs from the restricted code's Program, which ends the walk
+    check_caller(tn + "-past-ref", tenant_caller, ImmAsk::call_with(p.callFunction("t_ref_past"),
+        ("ImmOther", "ImmAsk")));
+    # a closure of library code that restricted code created, which module code calls: the frame in which it was
+    # called is never passed, as code that restricted code chose ran there (fail closed)
+    check(tn + "-past-callback-passed", NOTHING, ImmAsk::call(p.callFunction("t_lib_closure_past",
+        ("ImmOther", "ImmAsk"))));
+    # where it is not passed, it ends the walk as restricted code
+    check_caller(tn + "-past-callback-stops", {"module": "ImmAsk", "library": True, "restricted": True},
+        ImmAsk::call(p.callFunction("t_lib_closure_past", ("ImmOther",))));
+    check(tn + "-past-callback-own", NOTHING, p.callFunction("t_module_calls_lib_closure_past",
+        ("ImmOther", "ImmAsk")));
+    # the running code is called from the caller that the walk found, through the named modules only
+    # (SandboxManager::isCalledPastModulesFrom()): not from another frame, nor in a thread that the code
+    # starts, nor where the restricted code is called back and calls again, directly or through a named module
+    hash<auto> from_expected = {"direct": True, "other_frame": False, "lower_frame": False, "thread": False,
+        "callback": False};
+    check(tn + "-from-direct", from_expected, p.callFunction("t_from", ("ImmOther",)));
+    check(tn + "-from-via", from_expected, p.callFunction("t_from_via", ("ImmOther",)));
+    # a closure of a named module that it calls through another named module: the walk of the caller ends at its
+    # frame, while the frame is passed in the check that the code is still called from the caller found before
+    hash<auto> own = p.callFunction("t_from_own_closure", ("ImmOther", "ImmAsk"));
+    check_caller(tn + "-from-own-closure-past", tenant_caller, own.past);
+    check(tn + "-from-own-closure", {"from": True, "past_in_closure": NOTHING}, own - "past");
 }
 
 # an unrestricted tenant's code is trusted
