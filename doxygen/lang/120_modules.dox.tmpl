@@ -2291,4 +2291,43 @@ public namespace Bar {
 
     For an example of this, see the example program <tt>examples/httpserver.qr</tt> where the main @ref Qore::Program "Program"
     calls HttpServer::waitStop() before exiting the application object's constructor for this reason.
+
+    @section module_security_versioning Security Behaviour Changes and Module Versioning
+
+    Every security behaviour change in a module — such as enforcing a new sandboxing or parse-option check, tightening
+    access control, validating a path or URL before use, or changing a default to fail closed — must bump the owning
+    module's version and include a release-note entry.  Bumping the version lets downstream applications and libraries
+    declare a minimum version floor with @ref requires "%requires" so they cannot silently run against an unhardened
+    copy of the module.
+
+    - For a user module in <tt>qlib/</tt>, increment the \c version attribute in the module's \c module declaration
+      block and add a matching entry to the module's release-notes page (and to @ref release_notes when applicable).
+    - For a binary module, increment the module version passed to <tt>qore_external_binary_module()</tt> /
+      <tt>QoreModuleDef::version</tt> in <tt>CMakeLists.txt</tt> and module initialization code, and add a matching
+      release-note entry in the module's release notes.
+
+    @par Example: User Module Security Version Bump and Downstream Floor
+    @parblock
+    In the owning user module (<tt>qlib/MyModule/MyModule.qm</tt>):
+    @code{.py}
+module MyModule {
+    version = "1.2";
+    desc = "example user module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** @page mymodule_release_notes MyModule Release Notes
+
+    @section mymodule_1_2 MyModule Version 1.2
+    - enforced caller filesystem access checks before opening paths supplied to requests
+*/
+    @endcode
+
+    Downstream code that relies on the security fix can then floor on the hardened version:
+    @code{.py}
+%requires MyModule >= 1.2
+    @endcode
+    @endparblock
 */

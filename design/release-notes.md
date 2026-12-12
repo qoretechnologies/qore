@@ -54,6 +54,10 @@ that release:
 - An entry does not describe development history ("no longer", "previously") of unreleased functionality.
 - A change to a released module also goes into that module's own release notes (the `@page` of its release history
   in its `.qm` file or `modules/<module>/docs/release-notes.dox.tmpl`).
+- Every security behaviour change (new sandboxing/parse-option enforcement, tightened access control, or fail-closed
+  default) must bump the owning module's version (`version` in `qlib/` user modules or the binary module version) and
+  include a release-note entry, so downstream callers can floor on it with `%requires <Module> >= <version>` (see
+  `doxygen/lang/120_modules.dox.tmpl`, `@section module_security_versioning`).
 
 ## Checker
 
