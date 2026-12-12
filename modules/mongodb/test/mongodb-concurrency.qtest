@@ -17,15 +17,25 @@
     (qoretechnologies/qore#9298).  The servers are local listeners, so no MongoDB server is needed: SilentServer
     reads the client's handshake and never answers (a call waits on its socket, holding the lock, until it is
     cancelled), and ErrorMongoServer answers the handshake and fails every command at once.  The threads are sequenced
-    by the server's accept and Queue handshakes, with no sleeps or polling.
+    by the server's accept and Queue handshakes, with no sleeps or polling; in a debug build, the client's debug hooks
+    show that a thread waits for the lock (MongoClient::dbgWaitForLockWaiters()), make a wakeup end as a cancellation
+    after it was taken (MongoClient::dbgFailLockWakeups()), and count the clients (MongoClient::dbgLiveClients()).
+    Every wait of the test for another thread has a timeout that fails the test (a guard against a hang, not a
+    sleep).
 */
 class MongoConcurrencyTest inherits QUnit::Test {
+    public {
+        #! the timeout of a wait for another thread: a guard against a hang, which fails the test
+        const Guard = 60s;
+    }
+
     constructor() : QUnit::Test("MongoConcurrencyTest", "1.0") {
         addTestCase("close() waits for a call of the cursor in another thread", \closeAgainstNextTest());
         addTestCase("close() waits for toList() in another thread", \closeAgainstToListTest());
         addTestCase("threads that use one client at once", \concurrentOpsTest());
         addTestCase("a thread that waits for the client's lock can be cancelled", \cancelWaiterTest());
         addTestCase("the last reference of the client dropped while another thread is in a call", \lastReferenceTest());
+        addTestCase("a wakeup that a cancelled waiter took is passed on", \lostWakeupTest());
         set_return_value(main());
     }
 
@@ -67,14 +77,21 @@ class MongoConcurrencyTest inherits QUnit::Test {
             cursor.close();
             events.push("closed");
         }();
-        closing.get();
+        closing.get(Guard);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # close() waits for the client's lock, which the call holds: nothing has ended
+            client.dbgWaitForLockWaiters(1);
+            assertEq(0, events.size(), "a call or close() ended while the call waits for the server");
+        }
         # the call ends at the cancellation, and releases the client's lock: close() can only destroy the driver's
         # cursor then (without the lock, it destroys it under the call, which then crashes or reads freed memory when
-        # it ends); the two events are pushed after the lock is released, so their order is not checked
+        # it ends); the two events are pushed after the lock is released, so their order is not checked; without the
+        # debug hooks, the test shows that close() and the call end without a crash or a memory error (valgrind), not
+        # that close() waited
         cancel_thread(caller, "mongodb concurrency test");
         hash<string, bool> ended;
-        ended{events.get()} = True;
-        ended{events.get()} = True;
+        ended{events.get(Guard)} = True;
+        ended{events.get(Guard)} = True;
         assertTrue(ended.closed, "close() did not end");
         assertTrue((map $1, keys ended, $1.substr(0, 11) == "call raised").size() == 1,
             "the call did not end with an exception");
@@ -124,7 +141,7 @@ class MongoConcurrencyTest inherits QUnit::Test {
         start.dec();
         int errors = 0;
         for (int t = 0; t < threads; ++t) {
-            errors += results.get();
+            errors += results.get(Guard);
         }
         # the server fails every command
         assertEq(threads * calls, errors, "a call did not end with the server's error");
@@ -155,33 +172,43 @@ class MongoConcurrencyTest inherits QUnit::Test {
                 waiter_done.push(ex.err);
             }
         }();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the waiter waits for the lock when it is cancelled
+            client.dbgWaitForLockWaiters(1);
+        }
         cancel_thread(waiter, "mongodb concurrency test");
-        string rv = waiter_done.get();
+        string rv = waiter_done.get(Guard);
         assertNeq("returned", rv, "the cancelled waiter returned");
         # the holder still waits on the server: its call did not end
         assertEq(0, holder_done.size(), "the call that holds the lock ended");
         cancel_thread(holder, "mongodb concurrency test");
-        assertNeq("returned", holder_done.get(), "the cancelled call returned");
+        assertNeq("returned", holder_done.get(Guard), "the cancelled call returned");
         # the lock is free: a call of the client is made (and fails: the server is gone)
         server.close();
         assertThrows("MONGODB-CLIENT-ERROR", \client.ping());
     }
 
     #! every other reference of the client and its objects is dropped while a thread is in a call of a cursor: the
-    #! objects stay until the call ends, and are destroyed in that thread after it
+    #! objects stay until the call ends, and are destroyed in that thread after it (in a debug build, the number of
+    #! clients shows it)
     lastReferenceTest() {
         SilentServer server();
         on_exit server.close();
+        *int live = Option::HAVE_LIBRARY_DEBUGGING ? MongoClient::dbgLiveClients() : NOTHING;
         Queue cursors();
         Queue done();
         int tid = background sub () {
-            MongoCursor<hash<auto>> cursor = cursors.get();
-            try {
-                cursor.next();
-                done.push("returned");
-            } catch (hash<ExceptionInfo> ex) {
-                done.push(ex.err);
+            {
+                MongoCursor<hash<auto>> cursor = cursors.get(Guard);
+                try {
+                    cursor.next();
+                    done.push("returned");
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
             }
+            # the cursor, its collection and the client are gone
+            done.push("destroyed");
         }();
         {
             MongoClient client(server.uri(60000));
@@ -190,8 +217,69 @@ class MongoConcurrencyTest inherits QUnit::Test {
         }
         # the thread holds the only reference, and is in the call
         server.waitHandshake();
+        if (exists live) {
+            assertEq(live + 1, MongoClient::dbgLiveClients(), "the client is gone while a call of its cursor is in "
+                "progress");
+        }
         cancel_thread(tid, "mongodb concurrency test");
-        assertNeq("returned", done.get(), "the cancelled call returned");
+        assertNeq("returned", done.get(Guard), "the cancelled call returned");
+        assertEq("destroyed", done.get(Guard));
+        if (exists live) {
+            assertEq(live, MongoClient::dbgLiveClients(), "the client was not destroyed with the cursor");
+        }
+    }
+
+    #! a waiter that takes the wakeup of a release and then ends (as a cancellation that lands after the wakeup was
+    #! taken does) passes the wakeup on: the other waiter takes the lock (debug builds: the hooks make the wakeup end)
+    lostWakeupTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the client's lock are only in debug builds");
+        }
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        Queue holder_done();
+        int holder = background sub () {
+            try {
+                client.ping();
+                holder_done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                holder_done.push(ex.err);
+            }
+        }();
+        server.waitHandshake();
+        # two waiters for the lock, which the holder keeps while it waits for the server
+        Queue waiters_done();
+        list<int> waiters = ();
+        for (int i = 0; i < 2; ++i) {
+            push waiters, background sub () {
+                try {
+                    client.ping();
+                    waiters_done.push("returned");
+                } catch (hash<ExceptionInfo> ex) {
+                    waiters_done.push(ex.err);
+                }
+            }();
+        }
+        # a waiter left waiting by the failure ends the test
+        on_exit {
+            map cancel_thread($1, "mongodb concurrency test"), waiters;
+        }
+        client.dbgWaitForLockWaiters(2);
+        # the wakeup of the release ends the wait of the waiter that takes it
+        client.dbgFailLockWakeups(1);
+        cancel_thread(holder, "mongodb concurrency test");
+        assertNeq("returned", holder_done.get(Guard), "the cancelled call returned");
+        assertEq("MONGODB-DEBUG-ERROR", waiters_done.get(Guard), "the waiter that took the wakeup did not end");
+        # the other waiter takes the lock and makes its call, which fails at once when the server is gone
+        server.close();
+        string rv;
+        try {
+            rv = waiters_done.get(Guard);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        assertEq("MONGODB-CLIENT-ERROR", rv, "the other waiter was not woken: it waits with the lock free");
     }
 }
 
@@ -242,15 +330,12 @@ class SilentServer {
     }
 }
 
-#! A MongoDB server that answers the handshake and fails every other command with an error text of the test's choice,
-#! or answers it with a note of the test's choice
+#! A MongoDB server that answers the handshake and fails every other command with an error text of the test's choice
 class ErrorMongoServer {
     private {
         Socket listener();
         int port;
         string errmsg;
-        *string note;
-        Mutex em();
         Mutex m();
         bool stopping;
         Counter running();
@@ -270,49 +355,35 @@ class ErrorMongoServer {
         return port;
     }
 
-    #! sets the error text of the replies that follow
-    setError(string errmsg) {
-        AutoLock al(em);
-        self.errmsg = errmsg;
-    }
-
-    #! the commands that follow succeed, with the given note in the reply; @ref nothing: they fail again
-    setNote(*string note) {
-        AutoLock al(em);
-        self.note = note;
-    }
-
     private hash<auto> getReply() {
-        AutoLock al(em);
-        return note ? {"ok": 1, "note": note} : {"ok": 0, "errmsg": errmsg, "code": 59};
+        return {"ok": 0, "errmsg": errmsg, "code": 59};
     }
 
+    #! stops the server: the accept loop is woken by a connection of its own, which it sees after the stop
     stop() {
         {
             AutoLock al(m);
             stopping = True;
             map $1.shutdown(), clients;
         }
+        Socket wake();
+        wake.connect(sprintf("127.0.0.1:%d", port));
         running.waitForZero();
+        wake.close();
         listener.close();
     }
 
     private acceptLoop() {
         on_exit running.dec();
         while (True) {
+            # a blocking accept: stop() wakes it with a connection
+            Socket s = listener.accept();
             {
                 AutoLock al(m);
                 if (stopping) {
+                    s.close();
                     break;
                 }
-            }
-            # the timeout only lets the loop see a stop
-            *Socket s = listener.accept(100ms);
-            if (!s) {
-                continue;
-            }
-            {
-                AutoLock al(m);
                 clients += s;
             }
             running.inc();

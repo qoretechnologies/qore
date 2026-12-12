@@ -200,8 +200,13 @@ list<hash<auto>> docs = users.aggregate((
     it, are made one at a time (the driver's client may be used by one thread at a time), as each holds a lock of the
     client for the call.  A call that waits for the lock while another thread's call is in progress (which can be
     waiting for the server) can be cancelled or interrupted like any other blocking call, and then ends with the
-    exception without making its call; a call that holds the lock and waits for the server ends at a cancellation or
-    interrupt too, and releases the lock.  @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call
+    exception without making its call; a call that holds the lock and waits for the server's reply or a connection
+    ends at a cancellation or interrupt too, and releases the lock (the resolution of a host name and the driver's
+    waits between server selection attempts are not cancellable: they are bounded by the resolver's timeout and by
+    \c serverSelectionTimeoutMS).  The destruction of the last reference to a client, database, collection or cursor
+    waits for a call of the client in progress in another thread and cannot be cancelled itself: it is bounded by
+    that call's timeouts (\c socketTimeoutMS, 5 minutes by default, for a reply) or by the cancellation of the
+    thread that makes the call.  @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call
     of the cursor in another thread to end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
     @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
     \c MONGODB-CURSOR-ERROR exception.  An object exists as long as a call of it is in progress, and a cursor,

@@ -217,3 +217,53 @@ string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authsourc
 *string MongoClient::getUri() [flags=CONSTANT] {
     return client->getUri();
 }
+
+//! Waits until a number of threads wait for the lock of the client's driver calls (debug builds only, for tests)
+/** @param n the number of threads
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgWaitForLockWaiters(int n) {
+#ifdef DEBUG
+    client->getDriverLock().dbgWaitForWaiters((int)n, xsink);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgWaitForLockWaiters() is only available in debug builds");
+#endif
+}
+
+//! Makes the next wakeups of waits for the lock of the client's driver calls end as cancellations (debug builds only)
+/** A cancellation can end a wait after the wakeup of a release was taken; this makes the next \a n wakeups end so,
+    for the module's tests
+
+    @param n the number of wakeups
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgFailLockWakeups(int n) {
+#ifdef DEBUG
+    client->getDriverLock().dbgFailWakeups((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgFailLockWakeups() is only available in debug builds");
+#endif
+}
+
+//! Returns the number of MongoDB clients whose driver client exists (debug builds only, for the module's tests)
+/** @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static int MongoClient::dbgLiveClients() {
+#ifdef DEBUG
+    return QoreMongoClient::dbg_live.load();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgLiveClients() is only available in debug builds");
+    return QoreValue();
+#endif
+}

@@ -32,6 +32,7 @@
 
 #include <mongoc/mongoc.h>
 
+#include <atomic>
 #include <memory>
 #include <new>
 
@@ -73,12 +74,35 @@ public:
             return 0;
         }
         while (owner != -1) {
+#ifdef DEBUG
+            ++waiters;
+            waiters_cond.broadcast();
+#endif
+            int rc;
             if (xsink) {
-                if (cond.waitWithInterrupt(&m, xsink) == QORE_COND_RESULT_INTERRUPTED || *xsink) {
-                    return -1;
-                }
+                rc = cond.waitWithInterrupt(&m, xsink);
             } else {
                 cond.wait(&m);
+                rc = QORE_COND_RESULT_SUCCESS;
+            }
+#ifdef DEBUG
+            --waiters;
+            // the module's tests make a wakeup end as a cancellation would after the signal was taken
+            // (dbgFailWakeups())
+            if (xsink && rc == QORE_COND_RESULT_SUCCESS && fail_wakeups > 0) {
+                --fail_wakeups;
+                xsink->raiseException("MONGODB-DEBUG-ERROR", "a wakeup of a wait for the lock of a client ended as a "
+                    "cancellation (debug test hook)");
+            }
+#endif
+            if (xsink && (rc == QORE_COND_RESULT_INTERRUPTED || *xsink)) {
+                // the wait can end with a cancellation or interrupt after this thread took the signal of a release
+                // (QoreCondition::waitWithInterrupt()): it is passed on to the next waiter, which would otherwise wait
+                // with the lock free (qoretechnologies/qore#9298)
+                if (owner == -1) {
+                    cond.signal();
+                }
+                return -1;
             }
         }
         owner = tid;
@@ -87,6 +111,10 @@ public:
     }
 
     //! Releases the lock
+    /** One waiter is woken: the lock is taken by one thread, and a waiter that does not take it after its wakeup
+        passes the wakeup on (acquire()), so that no waiter is left waiting with the lock free; a broadcast would wake
+        every waiter for each release.
+    */
     DLLLOCAL void release() {
         AutoLocker al(m);
         assert(owner == q_gettid() && depth);
@@ -96,6 +124,26 @@ public:
         }
     }
 
+#ifdef DEBUG
+    //! (debug builds) waits until \a n threads wait for the lock, for the module's tests
+    DLLLOCAL int dbgWaitForWaiters(int n, ExceptionSink* xsink) {
+        AutoLocker al(m);
+        while (waiters < n) {
+            if (waiters_cond.waitWithInterrupt(&m, xsink) == QORE_COND_RESULT_INTERRUPTED || *xsink) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    //! (debug builds) the next \a n wakeups of interruptible waits for the lock end as cancellations would after the
+    //! signal was taken, for the module's tests
+    DLLLOCAL void dbgFailWakeups(int n) {
+        AutoLocker al(m);
+        fail_wakeups = n;
+    }
+#endif
+
 private:
     QoreThreadLock m;
     QoreCondition cond;
@@ -103,6 +151,13 @@ private:
     int owner = -1;
     //! the number of times that the holder took it
     unsigned depth = 0;
+#ifdef DEBUG
+    //! the number of threads that wait for the lock, and its condition
+    int waiters = 0;
+    QoreCondition waiters_cond;
+    //! the number of wakeups that end as cancellations (dbgFailWakeups())
+    int fail_wakeups = 0;
+#endif
 };
 
 //! Holds the lock of a client (QoreMongoClientLock) for a call of the driver, while it exists
@@ -145,6 +200,9 @@ class QoreMongoClient : public AbstractPrivateData {
 public:
     //! Create a MongoDB client from a URI string
     DLLLOCAL QoreMongoClient(const char* uri_string, ExceptionSink* xsink) {
+#ifdef DEBUG
+        ++dbg_live;
+#endif
         try {
             init(uri_string, xsink);
         } catch (std::bad_alloc&) {
@@ -166,6 +224,10 @@ public:
         if (uri) {
             mongoc_uri_destroy(uri);
         }
+#ifdef DEBUG
+        // the driver's client is destroyed: the count is for the module's tests
+        --dbg_live;
+#endif
     }
 
     //! Get the underlying mongoc_client_t
@@ -352,6 +414,12 @@ private:
     qore_mongo_error_mask_t mask;
     //! the lock of the driver calls of the client and of the objects taken from it (qoretechnologies/qore#9298)
     mutable QoreMongoClientLock driver_lock;
+
+public:
+#ifdef DEBUG
+    //! (debug builds) the number of clients that exist, for the module's tests
+    static inline std::atomic<int> dbg_live{0};
+#endif
 };
 
 #endif // _QORE_MODULE_MONGODB_QC_MONGOCLIENT_H
