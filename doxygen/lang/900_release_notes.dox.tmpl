@@ -2040,6 +2040,11 @@
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
 
+    @par HTTP Server Frames With a Marker
+    The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame
+    around its code that the handler can verify, so that it can give a context only to the server's frames (see
+    @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>).
+
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
@@ -3485,6 +3490,9 @@
         @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
         logger no longer interrupts the server
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
+      - the server enters each frame around a handler's code with a
+        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
@@ -3492,6 +3500,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - the server modules enter each frame around a handler's code with a
+        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
@@ -3876,6 +3887,9 @@
         ping, pong, and close control frames on HTTP/1.1, HTTP/2, and HTTP/3 with its return value ignored, and
         receives fragmented data messages once reassembled (@ref websockethandler_v2_8;
         <a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
+      - a handler's save gets a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for the frames
+        of a connection that the HTTP server started (see @ref hsu_handler_context_boundary;
+        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
       - see @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
