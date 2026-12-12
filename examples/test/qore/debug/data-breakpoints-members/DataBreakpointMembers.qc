@@ -1,20 +1,13 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
-# test-platform: macos - the write gate of objects and the debugger events of JIT and AOT native frames that report the changes of watched members
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires FsUtil
-%requires QUnit
 %requires ../../../TestInterpreter.qm
 %requires ../../../ExecModeHarness.qm
 
-%exec-class DataBreakpointMembersTest
-
+#! The cases of the DataBreakpointMembers-<n>.qtest tests: each runs one part of them, so that each takes a short
+#! time, and together they run every case (see addPartCase())
 #! The data breakpoints of the members of objects, of closure-bound variables, of writers that cannot be stopped, and
 #! the size limit of watched values, in every execution mode and in AOT-compiled code (qore#5565)
 /** DataBreakpointMembers.q debugs its own Program: it watches a member of an object through a global variable and
@@ -27,8 +20,11 @@
     loops write; it prints what the debugger saw, which is
     the output of the AST interpreter in every execution mode.
 */
-class DataBreakpointMembersTest inherits QUnit::Test {
+class DataBreakpointMembersBase inherits QUnit::Test {
     public {
+        #! the end of the name of each case
+        const ModeCase = ": members, closures, foreign writers and limits";
+
         #! the output of DataBreakpointMembers.q
         const Expected = "member of an object:\n"
             "  stop gc \"x\": 0 -> 1 in main\n"
@@ -110,18 +106,44 @@ class DataBreakpointMembersTest inherits QUnit::Test {
     }
 
     private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+        #! the arguments of the cases of every part, by the name of the case (see addPartCase())
+        hash<string, softlist<auto>> all_cases;
         string qore_bin;
         string fixture;
     }
 
-    constructor() : QUnit::Test("DataBreakpointMembersTest", "1.0") {
+    #! creates the test and runs its part of the cases
+    /** @param name the name of the test
+        @param part the part of the cases that it runs: each part takes a similar time under ThreadSanitizer, where
+        the whole set took most of the time limit of a test (issue #9227)
+    */
+    constructor(string name, int part) : QUnit::Test(name, "1.0") {
+        self.part = part;
         qore_bin = TestInterpreter::qore_interpreter();
         fixture = get_script_dir() + "/DataBreakpointMembers.q";
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            addTestCase(mode + ": members, closures, foreign writers and limits", \modeTest(), (mode,));
+        # the cases of the execution modes are added one by one, so that the part of each is seen in the source
+        addPartCase(1, "ast" + ModeCase, \modeTest(), "ast");
+        addPartCase(1, "ir" + ModeCase, \modeTest(), "ir");
+        addPartCase(2, "jit" + ModeCase, \modeTest(), "jit");
+        addPartCase(2, "tiered" + ModeCase, \modeTest(), "tiered");
+        addPartCase(3, "AOT (qcc -g)" + ModeCase, \aotTest());
+        # every part refuses to run if an execution mode has no case in any part that runs that mode
+        *list<string> missing = select ExecModeHarness::ExecModes, all_cases{$1 + ModeCase} != ($1,);
+        if (missing) {
+            throw "TEST-ERROR", sprintf("the execution modes %y have no case that runs that mode: add one to a part",
+                missing);
         }
-        addTestCase("AOT (qcc -g): members, closures, foreign writers and limits", \aotTest());
         set_return_value(main());
+    }
+
+    #! adds a test case if it is in the part of the cases that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+        all_cases{name} = args ?? ();
     }
 
     modeTest(string mode) {
