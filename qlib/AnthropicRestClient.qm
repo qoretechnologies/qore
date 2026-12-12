@@ -134,6 +134,10 @@ stream.close();
       fall back to \c content when \c content_parts yields no blocks; empty system messages are omitted instead of
       sending \c system: ""
       (<a href="https://github.com/qoretechnologies/qore/issues/9075">issue 9075</a>)
+    - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
+      emit \c cache_control on the \c tool_result block, and tool messages carrying text in \c content_parts send
+      that text (falling back to \c content)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
 
     @subsection AnthropicRestClientv1_0 AnthropicRestClient v1.0
     - initial release
@@ -1481,11 +1485,15 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             }
 
             if (msg.role == "tool") {
-                push pending_tool_results, {
+                hash<auto!> tool_result = {
                     "type": "tool_result",
                     "tool_use_id": msg.tool_call_id,
-                    "content": msg.content ?? "",
+                    "content": toolMessageContent(msg),
                 };
+                if (*hash<auto> cc = toolMessageCacheControl(msg)) {
+                    tool_result.cache_control = cc;
+                }
+                push pending_tool_results, tool_result;
                 continue;
             }
 
@@ -1864,6 +1872,34 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             push blocks, block;
         }
         return blocks ? blocks : "";
+    }
+
+    private static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            list<string> texts = ();
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.type == "text" && part.text.val()) {
+                    push texts, part.text;
+                }
+            }
+            if (texts) {
+                return texts.join("");
+            }
+        }
+        return msg.content ?? "";
+    }
+
+    private static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            *hash<auto> cc;
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.cache_control.typeCode() == NT_HASH) {
+                    cc = part.cache_control;
+                }
+            }
+            return cc;
+        }
+        return NOTHING;
     }
 
     private static list<hash<auto>> contentPartsToAnthropicBlocks(

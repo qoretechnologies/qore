@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,15 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_3 BedrockRestClient v1.3
+    - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
+      emit a Converse \c cachePoint after the turn's \c toolResult blocks (deduplicated to at most one \c cachePoint
+      per merged tool-result group, keeping the widest TTL), and tool messages carrying text in \c content_parts send
+      that text (falling back to \c content); unlike Anthropic, where \c cache_control stays on the marked
+      \c tool_result block, Bedrock Converse requires all \c toolResult blocks to lead the user turn so a mark on an
+      earlier tool result moves to after the last \c toolResult of the turn
+      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
 
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
     - a connection uses the host that its URL names (a gateway or a local server); the runtime endpoint of
@@ -1704,12 +1713,14 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                     "toolResult": {
                         "toolUseId": msg.tool_call_id
                             ?? msg.name ?? "tool_result",
-                        "content": ({"text": msg.content ?? ""},),
+                        "content": ({"text": toolMessageContent(msg)},),
                     },
                 };
+                list<hash<auto>> tool_blocks = (result,);
+                addCachePoint(\tool_blocks, toolMessageCacheControl(msg));
                 # Converse requires the results of all the tool calls of an assistant turn in the one user message
                 # that follows it (HTTP 400 otherwise), so consecutive tool results share a user message, in order
-                appendConverseMessage(\wire_messages, "user", (result,));
+                appendConverseMessage(\wire_messages, "user", tool_blocks);
                 continue;
             }
 
@@ -2179,13 +2190,78 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
             last_content += content_blocks;
         }
         if (role == "user") {
-            # the tool results first, then the other blocks, each in their order
-            list<hash<auto>> results = select last_content, exists $1.toolResult;
+            # Converse requires all toolResult blocks first in a user turn, so any cachePoint attached to a toolResult
+            # moves to after the last toolResult of the turn (unlike Anthropic, where cache_control stays on the
+            # marked tool_result block).  Emit at most one cachePoint for the merged tool-result group, keeping the
+            # widest TTL (1h > 5m > default).
+            list<hash<auto>> results = ();
+            *hash<auto> merged_tool_cp;
+            list<hash<auto>> other = ();
+            bool in_tool_group = False;
+            foreach hash<auto> blk in (last_content) {
+                if (exists blk.toolResult) {
+                    push results, blk;
+                    in_tool_group = True;
+                } else if (in_tool_group && exists blk.cachePoint) {
+                    merged_tool_cp = pickWiderCachePoint(merged_tool_cp, blk);
+                } else {
+                    push other, blk;
+                    in_tool_group = False;
+                }
+            }
             if (results) {
-                last_content = results + select last_content, !exists $1.toolResult;
+                last_content = results + (merged_tool_cp ? (merged_tool_cp,) : ()) + other;
             }
         }
         wire_messages[last].content = last_content;
+    }
+
+    #! Returns the cachePoint block with the wider TTL (1h > 5m > default)
+    private:internal static hash<auto> pickWiderCachePoint(*hash<auto> current, hash<auto> candidate) {
+        if (!current) {
+            return candidate;
+        }
+        int cur_rank = cachePointTtlRank(current.cachePoint.ttl);
+        int cand_rank = cachePointTtlRank(candidate.cachePoint.ttl);
+        return cand_rank > cur_rank ? candidate : current;
+    }
+
+    private:internal static int cachePointTtlRank(*string ttl) {
+        if (ttl == "1h") {
+            return 2;
+        }
+        if (ttl == "5m") {
+            return 1;
+        }
+        return 0;
+    }
+
+    private:internal static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            list<string> texts = ();
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.type == "text" && part.text.val()) {
+                    push texts, part.text;
+                }
+            }
+            if (texts) {
+                return texts.join("");
+            }
+        }
+        return msg.content ?? "";
+    }
+
+    private:internal static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            *hash<auto> cc;
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.cache_control.typeCode() == NT_HASH) {
+                    cc = part.cache_control;
+                }
+            }
+            return cc;
+        }
+        return NOTHING;
     }
 
     #! Adds a cache point after the last block when the block it follows is marked for the prompt cache
