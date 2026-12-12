@@ -32,6 +32,9 @@ and an owner module that has catalogs (or, when catalogs are extracted, that
 \fB\-\-owner\fR names) but registers nothing, end the run with an error that names the module and gives
 the original error, and the exit status is 1, before any catalog is compared or
 written: the catalogs of such a module are not reported as orphaned or stale.
+When checking or extracting specific owner modules, failures from unrelated
+modules that none of the checked owners depend on are reported as warnings on
+standard error instead of aborting the check.
 .SH OPTIONS
 .TP
 .BR \-o ", " \-\-output =\fIdirectory\fP

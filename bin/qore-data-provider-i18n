@@ -1274,6 +1274,7 @@ class QoreDataProviderI18nCmd {
         # each failure: what failed, the module that registered it, if known, and the original error
         list<hash<auto>> failures = map (
             "what": $1.app + ($1.action ? "/" + $1.action : ""),
+            "app": $1.app,
             "module_context": $1.module_context,
             "error": $1.error,
             "description": $1.description,
@@ -1299,23 +1300,126 @@ class QoreDataProviderI18nCmd {
                 "description": desc,
             };
         }
+
+        list<hash<auto>> relevant_failures = ();
+        list<hash<auto>> unrelated_failures = ();
+        if (exists owner_catalogs) {
+            hash<string, hash<auto>> loaded = get_module_hash();
+            hash<string, bool> relevant_modules = ownerDependencyClosure(keys owner_catalogs, loaded);
+            foreach hash<auto> f in (failures) {
+                *string mod = resolveFailureModule(f.module_context, loaded);
+                f.resolved_module = mod;
+                bool is_relevant = !mod.val() || relevant_modules{mod};
+                if (!is_relevant && f.app.val()) {
+                    foreach string p in (DataProviderActionCatalog::getModulePathsForApp(f.app) ?? ()) {
+                        *string app_mod = resolveFailureModule(p, loaded);
+                        if (!app_mod.val() || relevant_modules{app_mod}) {
+                            is_relevant = True;
+                            break;
+                        }
+                    }
+                }
+                if (is_relevant) {
+                    relevant_failures += f;
+                } else {
+                    unrelated_failures += f;
+                }
+            }
+        } else {
+            relevant_failures = failures;
+        }
+
         foreach hash<auto> i in (owner_catalogs.pairIterator()) {
             if (!i.value && required_owners{i.key}) {
-                # the failures of the module first
-                list<hash<auto>> own = select failures,
-                    $1.module_context.val() && $1.module_context.find(i.key) >= 0;
-                list<hash<auto>> other = select failures,
-                    !$1.module_context.val() || $1.module_context.find(i.key) < 0;
+                # the failures of the module first, then other relevant failures, then unrelated as context
+                list<hash<auto>> own = select relevant_failures,
+                    $1.resolved_module == i.key || ($1.module_context.val() && $1.module_context.find(i.key) >= 0);
+                list<hash<auto>> other = select relevant_failures,
+                    !($1.resolved_module == i.key || ($1.module_context.val() && $1.module_context.find(i.key) >= 0));
+                list<hash<auto>> context_failures = own + other + unrelated_failures;
                 throw "DATA-PROVIDER-I18N-ERROR", sprintf("module %y registered no providers: %s", i.key,
-                    failures
-                        ? formatFailures(own + other)
+                    context_failures
+                        ? formatFailures(context_failures)
                         : "no initialization failure was recorded (its catalogs would be orphaned)");
             }
         }
-        if (failures) {
+        if (relevant_failures) {
             throw "DATA-PROVIDER-I18N-ERROR", sprintf("a provider registration failed while the provider modules "
-                "were loaded: %s", formatFailures(failures));
+                "were loaded: %s", formatFailures(relevant_failures));
         }
+        if (unrelated_failures) {
+            stderr.printf("%s unrelated provider registration failure(s) ignored for owner(s) %s: %s\n",
+                color.warning("WARNING:"), sort(keys owner_catalogs).join(", "),
+                formatFailures(unrelated_failures));
+        }
+    }
+
+    #! Returns the transitive dependency closure of @p owners using get_module_hash()
+    private static hash<string, bool> ownerDependencyClosure(list<string> owners,
+            hash<string, hash<auto>> loaded) {
+        hash<string, bool> closure = {};
+        list<string> queue = owners;
+        while (queue) {
+            string mod = shift queue;
+            if (closure{mod}) {
+                continue;
+            }
+            closure{mod} = True;
+            if (*hash<auto> info = loaded{mod}) {
+                foreach string dep in ((info."required-modules" ?? ()) + (info."reexported-modules" ?? ())) {
+                    if (!closure{dep}) {
+                        queue += dep;
+                    }
+                }
+            }
+        }
+        return closure;
+    }
+
+    #! Resolves a failure's module_context (module name or file path) to a module name, or NOTHING if unknown
+    private static *string resolveFailureModule(*string ctx, hash<string, hash<auto>> loaded) {
+        if (!ctx.val()) {
+            return NOTHING;
+        }
+        if (exists loaded{ctx}) {
+            return ctx;
+        }
+        string norm_ctx = normalize_dir(ctx);
+        foreach hash<auto> entry in (loaded.pairIterator()) {
+            hash<auto> info = entry.value;
+            if (info.filename.val()) {
+                string norm_fn = normalize_dir(info.filename);
+                if (ctx == info.filename || norm_ctx == norm_fn) {
+                    return entry.key;
+                }
+                string mod_dir = normalize_dir(dirname(info.filename));
+                if (basename(mod_dir) == entry.key && norm_ctx.startsWith(mod_dir + DirSep)) {
+                    return entry.key;
+                }
+            }
+            if (info.path.val() && (ctx == info.path || norm_ctx == normalize_dir(info.path))) {
+                return entry.key;
+            }
+        }
+        string base = basename(ctx);
+        foreach string suffix in ((".qmod", ".qm", ".qc")) {
+            if (base.length() > suffix.length() && base.substr(-suffix.length()) == suffix) {
+                base = base.substr(0, base.length() - suffix.length());
+                break;
+            }
+        }
+        base = regex_subst(base, "-api-[0-9]+\.[0-9]+$", "");
+        if (exists loaded{base}) {
+            return base;
+        }
+        string parent = basename(dirname(ctx));
+        if (parent.val() && exists loaded{parent}) {
+            return parent;
+        }
+        if (ctx.find("/") < 0 && ctx.find("\\") < 0) {
+            return base;
+        }
+        return NOTHING;
     }
 
     #! Returns the text of registration failures: each with what failed (an app, an action or an inventory source),

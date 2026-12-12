@@ -26,6 +26,9 @@ class I18nFailClosedTest inherits QUnit::Test {
         addTestCase("a provider source of a required module that fails stops the source-tree check",
             \inventoryFailure());
         addTestCase("a good module is checked as before", \goodModule());
+        addTestCase("an unrelated failing provider warns but does not abort the checked owner (qore#9250)", \unrelatedFailureWarnsAndContinues());
+        addTestCase("a failing dependency of the checked owner still aborts the check (qore#9250)", \dependencyFailureAborts());
+        addTestCase("a missing or empty owner still fails closed (qore#9250)", \missingOwnerFails());
         set_return_value(main());
     }
 
@@ -205,4 +208,85 @@ class I18nFailClosedTest inherits QUnit::Test {
         assertEq(0, rc, "the extraction of a good module succeeds: " + out);
         assertFalse(out =~ /registered no providers|registration failed/, out);
     }
+
+    unrelatedFailureWarnsAndContinues() {
+        # Prepare a valid source tree for PresentationRekeyOwner once
+        TmpDir tree_dir("i18n-unrelated-tree-");
+        string owner_i18n = join_paths(tree_dir.path, "qlib", "PresentationRekeyOwner", "i18n");
+        mkdir(owner_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(owner_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+
+        foreach hash<auto> fx in ((
+                {"mod": "I18nFailingDeferredOwner", "pattern": "QoreTestI18nFailingDeferred.*FILE-OPEN2-ERROR"},
+                {"mod": "I18nFailingEagerOwner", "pattern": "QoreTestI18nFailingEager \\(I18nFailingEagerOwner\\): FILE-OPEN2-ERROR"},
+                {"mod": "I18nInventoryFailingHelper", "pattern": "discovery inventory source i18n-inventory-failing-helper.*FIXTURE-INVENTORY-SOURCE-ERROR"},
+            )) {
+            # --check-source-tree for PresentationRekeyOwner must succeed with a WARNING diagnostic
+            string out;
+            int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner --module %s",
+                shellQuote(tree_dir.path + DirSep + "qlib"), fx.mod), \out);
+            assertEq(0, rc, sprintf("--check-source-tree ignores unrelated %s failure: %s", fx.mod, out));
+            assertRegex("WARNING: unrelated provider registration failure\\(s\\) ignored for owner\\(s\\) "
+                "PresentationRekeyOwner:.*" + fx.pattern, out,
+                sprintf("--check-source-tree warns about unrelated %s failure: %s", fx.mod, out));
+
+            # Extraction for PresentationRekeyOwner must also succeed with a WARNING diagnostic
+            TmpDir ext_dir("i18n-unrelated-ext-");
+            rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner --module %s",
+                shellQuote(ext_dir.path), fx.mod), \out);
+            assertEq(0, rc, sprintf("extraction ignores unrelated %s failure: %s", fx.mod, out));
+            assertRegex("WARNING: unrelated provider registration failure\\(s\\) ignored for owner\\(s\\) "
+                "PresentationRekeyOwner:.*" + fx.pattern, out,
+                sprintf("extraction warns about unrelated %s failure: %s", fx.mod, out));
+            assertTrue((glob(ext_dir.path + DirSep + "*") ?? ()).size() > 0,
+                sprintf("extraction wrote catalogs despite unrelated %s failure", fx.mod));
+        }
+    }
+
+    dependencyFailureAborts() {
+        # I18nGoodOwnerWithFailingDep registers its own valid app, but %requires I18nFailingDeferredOwner
+        TmpDir dir("i18n-dep-fail-");
+        string tree = makeTree(dir, "I18nGoodOwnerWithFailingDep", "QoreTestI18nGoodWithDep");
+        string out;
+        int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner I18nGoodOwnerWithFailingDep",
+            shellQuote(tree)), \out);
+        assertEq(1, rc, "check fails when a dependency of the checked owner fails: " + out);
+        assertRegex("a provider registration failed while the provider modules were loaded: "
+            "QoreTestI18nFailingDeferred \\(", out, out);
+        checkFailure(out, "dependency check-source-tree");
+
+        TmpDir ext_dir("i18n-dep-ext-");
+        rc = runI18nTool(sprintf("-o %s --owner I18nGoodOwnerWithFailingDep", shellQuote(ext_dir.path)), \out);
+        assertEq(1, rc, "extraction fails when a dependency of the checked owner fails: " + out);
+        assertRegex("a provider registration failed while the provider modules were loaded: "
+            "QoreTestI18nFailingDeferred \\(", out, out);
+        checkFailure(out, "dependency extraction");
+        assertEq((), glob(ext_dir.path + DirSep + "*") ?? (), "dependency failure writes nothing");
+    }
+
+    missingOwnerFails() {
+        # An owner with catalogs that registers nothing fails closed (with or without unrelated failures)
+        TmpDir dir("i18n-missing-owner-");
+        string tree = makeTree(dir, "I18nEmptyOwner", "QoreTestI18nEmpty");
+        string out;
+        int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner I18nEmptyOwner", shellQuote(tree)), \out);
+        assertEq(1, rc, "empty owner fails --check-source-tree: " + out);
+        assertRegex("module \"I18nEmptyOwner\" registered no providers: no initialization failure was recorded",
+            out, out);
+        assertFalse(out =~ /ORPHANED:|STALE:/, "empty owner reports no ORPHANED/STALE: " + out);
+
+        # Even when an unrelated failing module is also loaded, the empty owner still fails closed
+        rc = runI18nTool(sprintf("--check-source-tree -o %s --owner I18nEmptyOwner --module I18nFailingEagerOwner",
+            shellQuote(tree)), \out);
+        assertEq(1, rc, "empty owner with unrelated failure still fails closed: " + out);
+        assertRegex("module \"I18nEmptyOwner\" registered no providers:", out, out);
+
+        # A nonexistent owner module fails to load
+        rc = runI18nTool(sprintf("-o %s --owner I18nNoSuchOwnerModule9250", shellQuote(dir.path)), \out);
+        assertEq(1, rc, "nonexistent owner module fails: " + out);
+        assertRegex("LOAD-MODULE-ERROR", out, out);
+    }
+
 }
