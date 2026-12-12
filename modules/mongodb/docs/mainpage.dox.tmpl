@@ -20,7 +20,10 @@
     A call that waits for the server (connecting, the TLS handshake, reading or writing) ends as soon as the thread is
     cancelled (@ref Qore::cancel_thread() "cancel_thread()") or its @ref Qore::Program "Program" is interrupted
     (@ref Qore::SandboxManager::requestInterrupt() "SandboxManager::requestInterrupt()"), and so does the conversion
-    of a large list to BSON.  A hash or list nested too deeply to be converted to BSON, or a BSON document nested too
+    of a large list to BSON.  A call that a cancellation ends while it waits for the server raises the module's
+    exception for the driver's error of the interrupted I/O (ex: \c MONGODB-CLIENT-ERROR with a socket error), not
+    \c THREAD-CANCELLED; the cancellation request stays pending (@ref Qore::thread_cancelled() "thread_cancelled()"
+    returns @ref True).  A hash or list nested too deeply to be converted to BSON, or a BSON document nested too
     deeply to be converted to a hash, raises \c STACK-LIMIT-EXCEEDED.
 
     A document received from the server is converted to a hash with its strings (string values, code, symbols,
@@ -213,8 +216,14 @@ list<hash<auto>> docs = users.aggregate((
     @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call of the cursor in another thread to
     end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
     @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
-    \c MONGODB-CURSOR-ERROR exception.  An object exists as long as a call of it is in progress, and a cursor,
-    collection or database keeps its client (see @ref mongodb::MongoCursor "MongoCursor").
+    \c MONGODB-CURSOR-ERROR exception.  A cursor shared by threads gives each document to one of them, and its end
+    is reported once: @ref mongodb::MongoCursor::next() "MongoCursor::next()" returns no value to the first call that
+    reaches it, and the driver then takes the cursor as complete, so every later call of
+    @ref mongodb::MongoCursor::next() "MongoCursor::next()", in the thread that reached the end or in any other (so
+    in every thread after the first to reach the end), raises a \c MONGODB-CURSOR-ERROR exception with the driver's
+    error <tt>Cannot advance a completed or failed cursor</tt>, and does not return no value.  An object exists as
+    long as a call of it is in progress, and a cursor, collection or database keeps its client (see
+    @ref mongodb::MongoCursor "MongoCursor").
 
     The calls on one client do not run in parallel: for parallel work, use a client per thread.  The module does not
     use the driver's client pool, which runs background threads of its own whose log messages and connections would

@@ -52,8 +52,12 @@ DLLLOCAL QoreClass* initMongoClientClass(QoreNamespace& ns);
     the client's lock (QoreMongoDriverCall), so that the calls of several threads on one client are made one after the
     other, and a cursor is never destroyed under a call that uses it.
 
-    A thread that holds the lock can take it again (a destructor that runs in a call, for example).  A thread that
-    waits for it can be cancelled or interrupted (QoreCondition::waitWithInterrupt()): the wait ends with the
+    The lock is not recursive: a call of the driver on a client inside another call of the driver on it in the same
+    thread would use the driver's objects in the middle of a call, which is not safe; no path of the module makes
+    one (a call holds the lock only around its own driver calls, which call no Qore code and destroy no object of the
+    module, and a destructor releases the lock before it releases its reference to the next object: a cursor's
+    collection, a collection's or database's client), and a nested take of the lock is refused (acquire()).  A
+    thread that waits for it can be cancelled or interrupted (QoreCondition::waitWithInterrupt()): the wait ends with the
     exception, and the lock is not taken.  The holder of the lock can be blocked in the driver's network I/O, which
     a cancellation or interrupt ends (the module's streams wait with qore_cancellable_poll()), and the call releases
     the lock when it returns, also with an exception.  No Qore code is called while the lock is held, and no other lock
@@ -65,13 +69,23 @@ public:
     //! Takes the lock: 0 if taken, -1 with an exception in \a xsink if the wait was cancelled or interrupted
     /** @param xsink for the exception of a cancelled or interrupted wait; nullptr: the wait cannot be interrupted
         (for a destructor)
+
+        A thread that holds the lock cannot take it again: -1 is returned, with a \c MONGODB-LOCK-ERROR exception in
+        \a xsink (the call is not made, and the thread does not deadlock waiting for itself); a destructor (no
+        \a xsink) asserts in a debug build, and in a release build leaves the driver's object to be freed with the
+        client rather than destroying it in the middle of a call (QoreMongoDriverCall)
     */
     DLLLOCAL int acquire(ExceptionSink* xsink) {
         int tid = q_gettid();
         AutoLocker al(m);
         if (owner == tid) {
-            ++depth;
-            return 0;
+            // no path of the module makes a nested call (see the class): a nested call would be a programming error
+            assert(xsink);
+            if (xsink) {
+                xsink->raiseException("MONGODB-LOCK-ERROR", "a call of the MongoDB driver on a client was made inside "
+                    "another call of the driver on it in the same thread; the call is refused");
+            }
+            return -1;
         }
         while (owner != -1) {
 #ifdef DEBUG
@@ -106,7 +120,6 @@ public:
             }
         }
         owner = tid;
-        depth = 1;
         return 0;
     }
 
@@ -117,11 +130,9 @@ public:
     */
     DLLLOCAL void release() {
         AutoLocker al(m);
-        assert(owner == q_gettid() && depth);
-        if (!--depth) {
-            owner = -1;
-            cond.signal();
-        }
+        assert(owner == q_gettid());
+        owner = -1;
+        cond.signal();
     }
 
 #ifdef DEBUG
@@ -149,8 +160,6 @@ private:
     QoreCondition cond;
     //! the thread that holds the lock, or -1
     int owner = -1;
-    //! the number of times that the holder took it
-    unsigned depth = 0;
 #ifdef DEBUG
     //! the number of threads that wait for the lock, and its condition
     int waiters = 0;
@@ -163,7 +172,8 @@ private:
 //! Holds the lock of a client (QoreMongoClientLock) for a call of the driver, while it exists
 class QoreMongoDriverCall {
 public:
-    //! Takes the lock; false (operator bool()) with an exception in \a xsink if the wait was cancelled or interrupted
+    //! Takes the lock; false (operator bool()) with an exception in \a xsink if the wait was cancelled or interrupted,
+    //! or if this thread holds the lock already (QoreMongoClientLock::acquire())
     /** @param lock the lock, or nullptr (nothing is taken)
         @param xsink for the exception of a cancelled or interrupted wait; nullptr: the wait cannot be interrupted
         (for a destructor)
@@ -185,7 +195,8 @@ public:
     QoreMongoDriverCall(const QoreMongoDriverCall&) = delete;
     QoreMongoDriverCall& operator=(const QoreMongoDriverCall&) = delete;
 
-    //! True if the lock was taken (or there is none)
+    //! True if the lock was taken (or there is none); false if the wait was cancelled or interrupted or the take was
+    //! nested
     DLLLOCAL explicit operator bool() const {
         return !failed;
     }
@@ -218,7 +229,9 @@ public:
         QoreMongoDriverCall driver_call(&driver_lock, nullptr);
         // the driver's log messages while it ends the client's sessions are about this client
         QoreMongoLogScope log_scope(mask.get());
-        if (client) {
+        // a nested take of the lock (never made by the module: no call of the client can be in progress when its
+        // last reference is released) is refused: the driver's client is left then
+        if (client && driver_call) {
             mongoc_client_destroy(client);
         }
         if (uri) {

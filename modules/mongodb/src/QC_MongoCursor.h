@@ -71,8 +71,11 @@ public:
         if (cursor) {
             // the lock of the client (qoretechnologies/qore#9298); the wait cannot be interrupted here
             QoreMongoDriverCall driver_call(driverLock(), nullptr);
-            QoreMongoLogScope log_scope(mask.get());
-            mongoc_cursor_destroy(cursor);
+            // a nested take of the lock (never made by the module) is refused: the driver's object is left then
+            if (driver_call) {
+                QoreMongoLogScope log_scope(mask.get());
+                mongoc_cursor_destroy(cursor);
+            }
         }
         collection->deref(nullptr);
     }

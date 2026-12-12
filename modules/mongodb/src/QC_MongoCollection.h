@@ -56,8 +56,11 @@ public:
     DLLLOCAL virtual ~QoreMongoCollection() {
         if (collection) {
             QoreMongoDriverCall driver_call(driverLock(), nullptr);
-            QoreMongoLogScope log_scope(logMask());
-            mongoc_collection_destroy(collection);
+            // a nested take of the lock (never made by the module) is refused: the driver's object is left then
+            if (driver_call) {
+                QoreMongoLogScope log_scope(logMask());
+                mongoc_collection_destroy(collection);
+            }
         }
         if (client) {
             client->deref(nullptr);

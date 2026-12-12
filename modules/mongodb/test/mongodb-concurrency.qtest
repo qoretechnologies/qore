@@ -28,6 +28,8 @@ class MongoConcurrencyTest inherits QUnit::Test {
     public {
         #! the timeout of a wait for another thread: a guard against a hang, which fails the test
         const Guard = 60s;
+        #! the timeout of the wait for a thread to wait for a client's lock, which a thread that takes it does at once
+        const WaitGuard = 20s;
     }
 
     constructor() : QUnit::Test("MongoConcurrencyTest", "1.0") {
@@ -38,6 +40,8 @@ class MongoConcurrencyTest inherits QUnit::Test {
         addTestCase("threads that use one client at once", \concurrentOpsTest());
         addTestCase("a thread that waits for the client's lock can be cancelled", \cancelWaiterTest());
         addTestCase("a wakeup that a cancelled waiter took is passed on", \lostWakeupTest());
+        addTestCase("a nested call of the driver on a client is refused", \nestedCallTest());
+        addTestCase("every call of the driver waits for a call of another thread on the client", \waitsForCallTest());
         set_return_value(main());
     }
 
@@ -316,6 +320,167 @@ class MongoConcurrencyTest inherits QUnit::Test {
         assertEq(("MONGODB-CLIENT-ERROR", "MONGODB-DEBUG-ERROR"), sort(rv), "the other waiter was not woken: it "
             "waits with the lock free");
     }
+    #! the lock of a client's driver calls is not recursive: a call of the driver on the client inside another one in
+    #! the same thread is refused with an exception (debug builds: the hook makes the nested call), and the lock is
+    #! free after the outer call
+    nestedCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the client's lock are only in debug builds");
+        }
+        Counter ended();
+        on_exit endThreads(ended);
+        # no server is needed: getDatabase() takes the lock and makes no request
+        MongoClient client("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        assertThrows("MONGODB-LOCK-ERROR", \client.dbgNestedDriverCall());
+        # the thread does not hold the lock any more
+        assertEq("d", client.getDatabase("d").getName(), "the lock is held after the refused nested call");
+        # nor does it for another thread, which takes it at once
+        Queue done();
+        startThread(ended, sub (MongoClient cl) {
+            try {
+                done.push(cl.getDatabase("e").getName());
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }, (client,));
+        assertEq("e", done.get(Guard), "another thread cannot take the lock after the refused nested call");
+        # a refusal is not a cancellation: a nested call refused again
+        assertThrows("MONGODB-LOCK-ERROR", \client.dbgNestedDriverCall());
+    }
+    #! every call of the module that uses the driver, and every destructor of an object of it, waits for the call of
+    #! another thread on the same client (debug builds: the client's hook shows the wait)
+    /** For each call (B), a call of another thread (A, ping()) holds the client's lock while it waits for the reply
+        of a server that never answers; B is started, and is shown to wait for the lock (dbgWaitForLockWaiters())
+        before it has ended; the server is then closed, which ends A, and B takes the lock and ends.  A call that did
+        not take the lock would end, or crash, before it is seen to wait (or, if it waits on the server itself, would
+        never be seen to wait).  An object whose destructor is checked is held only by B, which drops it.
+    */
+    waitsForCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the client's lock are only in debug builds");
+        }
+        # the calls of B; each gets a hash of the client ("cl"), a database ("db") and a collection ("c") of it, the
+        # object ("o") that "prepare" makes before A holds the lock (held only by B; for a destructor ("drop"), the
+        # queue that holds it, from which B takes it and drops it), and a queue ("keep") that keeps an object that a
+        # call returns until the case ends (else its destructor, which waits for the lock, would be seen to wait for a
+        # call that does not)
+        code cursor = object sub (MongoDatabase db, MongoCollection c, MongoClient cl) { return c.find(); };
+        hash<string, hash<auto>> calls = {
+            # MongoClient
+            "MongoClient::ping()": {"call": sub (hash<auto> x) { x.cl.ping(); }},
+            "MongoClient::listDatabaseNames()": {"call": sub (hash<auto> x) { x.cl.listDatabaseNames(); }},
+            "MongoClient::getDatabase()": {"call": sub (hash<auto> x) { x.keep.push(x.cl.getDatabase("x")); }},
+            # MongoDatabase
+            "MongoDatabase::getCollection()": {"call": sub (hash<auto> x) { x.keep.push(x.db.getCollection("x")); }},
+            "MongoDatabase::listCollectionNames()": {"call": sub (hash<auto> x) { x.db.listCollectionNames(); }},
+            "MongoDatabase::createCollection()": {"call": sub (hash<auto> x) { x.keep.push(x.db.createCollection("x")); }},
+            "MongoDatabase::drop()": {"call": sub (hash<auto> x) { x.db.drop(); }},
+            "MongoDatabase::runCommand()": {"call": sub (hash<auto> x) { x.db.runCommand({"ping": 1}); }},
+            # MongoCollection
+            "MongoCollection::insertOne()": {"call": sub (hash<auto> x) { x.c.insertOne({"a": 1}); }},
+            "MongoCollection::insertMany()": {"call": sub (hash<auto> x) { x.c.insertMany(({"a": 1}, {"a": 2})); }},
+            "MongoCollection::find()": {"call": sub (hash<auto> x) { x.keep.push(x.c.find({"a": 1})); }},
+            "MongoCollection::findOne()": {"call": sub (hash<auto> x) { x.c.findOne({"a": 1}); }},
+            "MongoCollection::updateOne()": {"call": sub (hash<auto> x) {
+                x.c.updateOne({"a": 1}, {"$set": {"b": 1}}); }},
+            "MongoCollection::updateMany()": {"call": sub (hash<auto> x) {
+                x.c.updateMany({"a": 1}, {"$set": {"b": 1}}); }},
+            "MongoCollection::replaceOne()": {"call": sub (hash<auto> x) { x.c.replaceOne({"a": 1}, {"b": 1}); }},
+            "MongoCollection::deleteOne()": {"call": sub (hash<auto> x) { x.c.deleteOne({"a": 1}); }},
+            "MongoCollection::deleteMany()": {"call": sub (hash<auto> x) { x.c.deleteMany({"a": 1}); }},
+            "MongoCollection::countDocuments()": {"call": sub (hash<auto> x) { x.c.countDocuments({"a": 1}); }},
+            "MongoCollection::drop()": {"call": sub (hash<auto> x) { x.c.drop(); }},
+            "MongoCollection::aggregate()": {"call": sub (hash<auto> x) {
+                x.keep.push(x.c.aggregate(({"$match": {"a": 1}},))); }},
+            # MongoCursor
+            "MongoCursor::next()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.next(); }},
+            "MongoCursor::more()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.more(); }},
+            "MongoCursor::toList()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.toList(); }},
+            "MongoCursor::close()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.close(); }},
+            # the destructors (the cursor's collection, the collection's and database's client are held by others)
+            "the destructor of a MongoCursor": {"prepare": cursor, "drop": True},
+            "the destructor of a MongoCollection": {"drop": True,
+                "prepare": object sub (MongoDatabase db, MongoCollection c, MongoClient cl) {
+                    return db.getCollection("y"); }},
+            "the destructor of a MongoDatabase": {"drop": True,
+                "prepare": object sub (MongoDatabase db, MongoCollection c, MongoClient cl) { return cl.getDatabase("y"); }},
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            # a destructor: B takes the object from the queue and drops it
+            code call = i.value.call ?? sub (hash<auto> x) { { auto o = x.o.get(); } };
+            waitsForCall(i.key, call, i.value.prepare, i.value.drop ?? False);
+        }
+    }
+
+    #! B (\a call) waits for the client's lock while A holds it (see waitsForCallTest())
+    private waitsForCall(string what, code call, *code prepare, bool drop) {
+        Counter ended();
+        on_exit endThreads(ended);
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        MongoDatabase db = client.getDatabase("d");
+        MongoCollection coll = db.getCollection("c");
+        # the prepared object is held only by the queue, which B takes it from
+        Queue hand();
+        if (prepare) {
+            hand.push(prepare(db, coll, client));
+        }
+        Queue events();
+        # A holds the lock while it waits for the server's reply
+        startThread(ended, sub (MongoClient cl) {
+            try {
+                cl.ping();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            events.push("A ended");
+        }, (client,));
+        server.waitHandshake();
+        # B: the call checked, with the prepared object, or (a destructor) the queue that holds it
+        # the objects that B's call returns, kept until the case ends
+        Queue keep();
+        hash<auto> x = {"cl": client, "db": db, "c": coll, "o": prepare ? (drop ? hand : hand.get()) : NOTHING,
+            "keep": keep};
+        startThread(ended, sub (code c, hash<auto> h) {
+            try {
+                c(h);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            events.push("B ended");
+        }, (call, x));
+        remove x;
+        # B waits for the lock: the hook ends when one thread waits for it
+        int proof = startThread(ended, sub (MongoClient cl) {
+            try {
+                cl.dbgWaitForLockWaiters(1);
+                events.push("B waits");
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }, (client,));
+        on_exit cancel_thread(proof, "mongodb concurrency test");
+        string first;
+        try {
+            first = events.get(WaitGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        assertEq("B waits", first, what + ": does not wait for the call of another thread");
+        if (first == "B waits") {
+            assertEq(0, events.size(), what + ": a call ended while A holds the lock");
+        }
+        # A ends when the server is closed, and releases the lock; B takes it then and ends (each reports after it
+        # has released the lock, so the two reports come in either order)
+        server.close();
+        list<string> rest = ();
+        while (rest.size() < 2) {
+            string e = events.get(Guard);
+            if (e != "B waits") {
+                push rest, e;
+            }
+        }
+        assertEq(("A ended", "B ended"), sort(rest), what + ": a call did not end");
+    }
+
 }
 
 #! A MongoDB server that reads the client's handshake and never answers

@@ -267,3 +267,29 @@ static int MongoClient::dbgLiveClients() {
     return QoreValue();
 #endif
 }
+
+//! Makes a call of the driver on the client inside another one in this thread (debug builds only, for tests)
+/** The lock of the client's driver calls is not recursive: the inner take of the lock is refused with a
+    \c MONGODB-LOCK-ERROR exception, and the outer call releases the lock when it ends
+
+    @throw MONGODB-LOCK-ERROR the nested take of the lock is refused
+    @throw MONGODB-DEBUG-ERROR the nested take of the lock was not refused, or the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgNestedDriverCall() {
+#ifdef DEBUG
+    QoreMongoDriverCall outer(&client->getDriverLock(), xsink);
+    if (!outer) {
+        return QoreValue();
+    }
+    QoreMongoDriverCall inner(&client->getDriverLock(), xsink);
+    // refused, with the exception: the outer call keeps the lock until it ends here
+    if (inner) {
+        xsink->raiseException("MONGODB-DEBUG-ERROR", "a nested take of the lock of a client was not refused");
+    }
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgNestedDriverCall() is only available in debug builds");
+#endif
+}
