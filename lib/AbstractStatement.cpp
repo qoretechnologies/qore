@@ -34,9 +34,11 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/StatementBlock.h"
-#include "qore/intern/WeakReferenceNode.h"
 
 #include <typeinfo>
+
+// a site is the address of a node, or that address + 1, so the bit that marks a weak hold is clear in every site
+static_assert(alignof(AbstractQoreNode) >= 4, "QoreStatementTempScope::weakSite() needs bit 1 of a node's address");
 
 //! the innermost temporary scope of the thread
 thread_local constinit QoreStatementTempScope* qore_current_temp_scope = nullptr;
@@ -113,9 +115,21 @@ void QoreStatementTempScope::releaseIntern() {
     // each temporary that the statement holds
     site_index.reset();
     while (count) {
-        QoreValue v = entries[--count].value;
-        v.discard(xsink);
+        const Entry& e = entries[--count];
+        if (isWeakSite(e.site)) [[unlikely]] {
+            releaseWeak(e.value);
+        } else {
+            QoreValue v = e.value;
+            v.discard(xsink);
+        }
     }
+}
+
+QORE_INTERN_NOINLINE QORE_INTERN_COLD void QoreStatementTempScope::releaseWeak(const QoreValue& value) {
+    // releasing a weak reference runs no Qore code: it frees the object's memory if the object was deleted and this
+    // was the last weak reference
+    assert(value.isPlainPointer() && value.getType() == NT_OBJECT);
+    static_cast<QoreObject*>(value.getPtr())->tDeref();
 }
 
 size_t QoreStatementTempScope::find(const void* site) {
@@ -123,16 +137,20 @@ size_t QoreStatementTempScope::find(const void* site) {
         auto i = site_index->find(site);
         return i == site_index->end() ? count : i->second;
     }
-    // the value created by the same expression for the previous element is usually the latest one
+    // the value created by the same expression for the previous element is usually the latest one; the key of an
+    // entry is compared without the mark of a weak hold, which is clear in @p site
     for (size_t i = count; i; --i) {
-        if (entries[i - 1].site == site) {
+        if (siteOf(entries[i - 1].site) == site) {
             return i - 1;
         }
     }
     return count;
 }
 
-QoreValue QoreStatementTempScope::put(const void* site, QoreValue value) {
+QoreValue QoreStatementTempScope::put(const void* key, QoreValue value) {
+    // only an object is held weakly; the callers assert that the bit is clear in a site (see weakSite())
+    assert(!isWeakSite(key) || value.getType() == NT_OBJECT);
+    const void* site = siteOf(key);
     size_t pos = find(site);
     if (pos == count) {
         // a new site: nothing is changed if the entries or the index cannot grow
@@ -150,32 +168,38 @@ QoreValue QoreStatementTempScope::put(const void* site, QoreValue value) {
             auto index = std::make_unique<std::unordered_map<const void*, size_t>>();
             index->reserve((count + 1) * 2);
             for (size_t i = 0; i < count; ++i) {
-                index->emplace(entries[i].site, i);
+                index->emplace(siteOf(entries[i].site), i);
             }
             index->emplace(site, pos);
             site_index = std::move(index);
         }
-        entries[count++] = {site, value};
+        entries[count++] = {key, value};
         return QoreValue();
     }
-    // the site held a value: the new one takes the latest position, as the previous one is released after it
-    QoreValue replaced = entries[pos].value;
+    // the site held a value: the new one takes the latest position, as the previous one is released after it; the
+    // entry takes the new key, as a site that held a value can hold an object weakly next, and the reverse
+    Entry replaced = entries[pos];
     if (pos == count - 1) {
-        entries[pos].value = value;
-        return replaced;
-    }
-    // the moves below cannot allocate: the entries and the index keep their sizes
-    for (size_t i = pos + 1; i < count; ++i) {
-        entries[i - 1] = entries[i];
+        entries[pos] = {key, value};
+    } else {
+        // the moves below cannot allocate: the entries and the index keep their sizes
+        for (size_t i = pos + 1; i < count; ++i) {
+            entries[i - 1] = entries[i];
+            if (site_index) {
+                (*site_index)[siteOf(entries[i - 1].site)] = i - 1;
+            }
+        }
+        entries[count - 1] = {key, value};
         if (site_index) {
-            (*site_index)[entries[i - 1].site] = i - 1;
+            (*site_index)[site] = count - 1;
         }
     }
-    entries[count - 1] = {site, value};
-    if (site_index) {
-        (*site_index)[site] = count - 1;
+    // a weak hold replaced is released here: its release runs no Qore code
+    if (isWeakSite(replaced.site)) [[unlikely]] {
+        releaseWeak(replaced.value);
+        return QoreValue();
     }
-    return replaced;
+    return replaced.value;
 }
 
 void QoreStatementTempScope::hold(const void* site, ValueOptionalRefHolder& holder, ExceptionSink* xsink) {
@@ -188,6 +212,7 @@ void QoreStatementTempScope::hold(const void* site, ValueOptionalRefHolder& hold
 }
 
 void QoreStatementTempScope::holdRead(const void* site, const QoreValue& value, ExceptionSink* xsink) {
+    assert(!isWeakSite(site));
     QoreStatementTempScope* scope = qore_current_temp_scope;
     if (!scope || !isObservable(value)) {
         return;
@@ -200,18 +225,32 @@ void QoreStatementTempScope::holdRead(const void* site, const QoreValue& value, 
 }
 
 void QoreStatementTempScope::holdWeakRead(const void* site, QoreObject* obj, ExceptionSink* xsink) {
+    assert(!isWeakSite(site));
     QoreStatementTempScope* scope = qore_current_temp_scope;
     if (!scope) {
         return;
     }
-    // the weak reference is released here if the scope cannot take it
-    ValueHolder weak(new WeakReferenceNode(obj), xsink);
-    QoreValue replaced = scope->put(site, *weak);
-    weak.release();
-    replaced.discard(xsink);
+    // the scope holds the object itself under the site marked as weak, with no WeakReferenceNode.  The weak reference
+    // is taken before put(), which can release the weak reference of the hold that it replaces, of the same object
+    // for a later element; if put() cannot grow the entries (bad_alloc), nothing is held and the weak reference is
+    // released.  A value that the site held before is released last, as its release can run a destructor
+    obj->tRef();
+    QoreValue replaced;
+    try {
+        replaced = scope->put(weakSite(site), obj);
+    } catch (...) {
+        obj->tDeref();
+        throw;
+    }
+    // the site usually held nothing (a new statement) or a weak hold, which put() released: discard() is not called
+    // for nothing
+    if (replaced.hasNode()) [[unlikely]] {
+        replaced.discard(xsink);
+    }
 }
 
 bool QoreStatementTempScope::hold(const void* site, QoreValue value, ExceptionSink* xsink) {
+    assert(!isWeakSite(site));
     QoreStatementTempScope* scope = qore_current_temp_scope;
     if (!scope) {
         return false;
