@@ -33,7 +33,7 @@
 %requires QoreRagTypes
 
 module CohereRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,13 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_1 CohereRestClient v1.1
+    - @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider" extracts text from
+      @ref QoreLlmUtils::ChatMessage::content_parts "ChatMessage::content_parts" and falls back to
+      @ref QoreLlmUtils::ChatMessage::content "ChatMessage::content" when \c content_parts yields no text, and
+      serializes assistant \c tool_calls without type-narrowing errors
+      (<a href="https://github.com/qoretechnologies/qore/issues/9075">issue 9075</a>)
 
     @subsection CohereRestClientv1_0 CohereRestClient v1.0
     - initial release
@@ -280,7 +287,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
 
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, CohereRestConnection::fixPingOptions(options)) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (CohereRestClientBase::DefaultUrl,), name), attributes, CohereRestConnection::fixPingOptions(options)) {
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
@@ -291,7 +298,7 @@ public class CohereRestConnection inherits RestClient::RestConnection {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config.url = DefaultUrl;
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         config.opts = fixPingOptions(config.opts ?? {});
         return config;
     }
@@ -313,8 +320,13 @@ public class CohereRestConnection inherits RestClient::RestConnection {
     #! Keeps automatically generated connection URLs at Cohere's fixed endpoint
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
-        if (update_options && url != DefaultUrl && url != CohereRestClientBase::DefaultUrl) {
-            doUpdateOptions(self, {"url": DefaultUrl});
+        if (update_options) {
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (CohereRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                doUpdateOptions(self, {"url": endpoint_url});
+            }
         }
     }
 
@@ -517,8 +529,20 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             list<hash<QoreLlmUtils::ChatMessage>> messages) {
         list<hash<auto>> rv = ();
         foreach hash<QoreLlmUtils::ChatMessage> m in (messages) {
-            hash<auto> wire = {"role": m.role};
-            if (exists m.content) {
+            hash<auto!> wire = {"role": m.role};
+            if (m.content_parts) {
+                list<string> text_parts = ();
+                foreach hash<QoreLlmUtils::ContentPart> part in (m.content_parts) {
+                    if (part.type == "text" && part.text.val()) {
+                        push text_parts, part.text;
+                    }
+                }
+                if (text_parts) {
+                    wire.content = text_parts.join("\n");
+                } else if (exists m.content) {
+                    wire.content = m.content;
+                }
+            } else if (exists m.content) {
                 wire.content = m.content;
             }
             if (exists m.tool_call_id) {

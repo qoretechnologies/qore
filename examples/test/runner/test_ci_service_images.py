@@ -54,6 +54,16 @@ class CiServiceImagesTest(unittest.TestCase):
         digests = [re.search(r"@(sha256:[0-9a-f]{64})$", name).group(1) for name, _ in default_services(CI.read_text())]
         self.assertEqual(len(digests), len(set(digests)))
 
+    def test_the_services_request_100m_cpu_each(self):
+        # the runner's default of 500m per service reserved 2.5 idle cores in every test pod (each service peaked at
+        # 0.08 cores or less in pipeline 78364), and the 7.0-core amd64 pods waited on "Insufficient cpu" until their
+        # jobs timed out; the request is set once, in the global variables, and no job sets another
+        text = CI.read_text()
+        variables = re.search(r"(?ms)^variables:\n(.*?)^\S", text)
+        self.assertIsNotNone(variables, "the CI configuration has a global variables section")
+        self.assertRegex(variables.group(1), r'(?m)^  KUBERNETES_SERVICE_CPU_REQUEST: "100m"$')
+        self.assertEqual(1, len(re.findall(r"(?m)^\s+KUBERNETES_SERVICE_CPU_(?:REQUEST|LIMIT)\b", text)))
+
     def test_the_design_note_names_the_mirror_and_the_way_to_change_a_pin(self):
         design = DESIGN.read_text()
         for needle in ("service-mirror", "mirror-service-images", "service-images.txt", "sha256", "DOCKER_AUTH_CONFIG"):

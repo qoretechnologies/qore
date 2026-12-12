@@ -149,6 +149,10 @@ rc.bulkJobClose(h.id);
     @section salesforcerestclientrelnotes Release Notes
 
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
+    - the \c REST-PING-ERROR exception of a connection ping that cannot retrieve the Salesforce APIs gives the response
+      body masked (or the error of its decoding) and the request URI with its query values masked; it gave no body
+      before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - @ref SalesforceRestClient::SalesforceRestConnection::getOAuth2Options()
       "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed, tenant, and
       \c PO_NO_EXTERNAL_INFO callers that do not own the connection (trusted library code is allowed;
@@ -1780,8 +1784,12 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
             hash<auto> resp = poller.getOutput();
             if ((resp."code" / 100) == 2) {
                 AbstractRestSchemaValidator validator = rc.getValidator();
-                on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, resp.info{"request-uri",
-                    "response-uri"});
+                # an error, also one decoding the body, gives the request and response URIs
+                on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, {
+                    "request-uri": resp.info."request-uri".val()
+                        ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
+                    "response-uri": resp.info."response-uri",
+                });
                 string body = RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding());
                 hash<RestResponseClientInfo> info = validator.parseResponse(method, path, resp."code", body,
                     resp.info."response-headers" + {"content-type": resp.info."body-content-type"});
@@ -1790,8 +1798,17 @@ public class SalesforceRestPingPollOperation inherits RestClient::RestPingPollOp
                 return;
             }
 
+            # the body and the request URI are masked, as the exception can be logged (qore#9192); a body that cannot
+            # be decoded is described, so that the error is still REST-PING-ERROR
+            auto body;
+            try {
+                body = http_get_masked_excerpt(RestClient::getPollResponseBodyText(resp, rc.getAssumedEncoding()));
+            } catch (hash<ExceptionInfo> ex) {
+                body = sprintf("<body that cannot be decoded: %s>", ex.err);
+            }
             throw "REST-PING-ERROR", sprintf("failed to retrieve Salesforce APIs: %y returned from %y; response "
-                "body: %y", resp.info."response-uri", resp.info."request-uri", body);
+                "body: %y", resp.info."response-uri", resp.info."request-uri".val()
+                    ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri", body);
         }
 
         RestPingPollOperation::checkOtherStates();

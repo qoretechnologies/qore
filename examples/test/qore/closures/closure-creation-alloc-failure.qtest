@@ -16,6 +16,10 @@
 %requires QUnit
 %exec-class ClosureCreationAllocFailureTest
 
+# the helpers of the cases call ClosureCreationAllocFailureTest::arm() and disarm(), which call the debug-only builtin
+# dbg_fail_allocation() and exist only in a debug build of the library: a release build, which cannot parse them,
+# skips every case (qore#8725: CI tests the aarch64 musl Release build)
+%ifdef QoreDebug
 #! a value held by a closure or a call reference, which counts its destruction
 class Counted {
     public {
@@ -156,6 +160,7 @@ code sub make_function_ref(int n) {
     ClosureCreationAllocFailureTest::disarm();
     return c;
 }
+%endif
 
 class ClosureCreationAllocFailureTest inherits QUnit::Test {
     public {

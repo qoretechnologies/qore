@@ -52,6 +52,7 @@ SUITE_SCRIPTS = {
                                "check-module-mainpage.py"],
     ROOT / "examples" / "test" / "cpp" / "run-sanitizers.sh": ['"$out/core-$name"'],
     DOCKER / "build-perf.sh": ["check-stack-usage.py", "check-hot-inlining.py"],
+    DOCKER / "build.sh": ["check-stack-usage.py"],
 }
 
 
@@ -335,7 +336,9 @@ class JobScriptTest(unittest.TestCase):
             self.assertNotRegex(text, r"run_tests\.sh[^\n]*\|\| TEST_RC=", script.name)
             self.assertNotRegex(text, r"unittest discover[^\n]*\|\| TEST_RC=", script.name)
             self.assertIn("qore_ci_suites_summary", text, f"{script.name} ends with the summary")
-            self.assertGreater(text.rindex("qore_ci_suites_summary"), text.rindex("qore_ci_suite "),
+            # the last suite, run with qore_ci_suite or qore_ci_suite_skippable (build.sh runs only a skippable one)
+            last_suite = max(m.start() for m in re.finditer(r"qore_ci_suite(?:_skippable)? ", text))
+            self.assertGreater(text.rindex("qore_ci_suites_summary"), last_suite,
                                f"{script.name}: the summary comes after the last suite")
 
     def test_docs_job_runs_the_script(self):

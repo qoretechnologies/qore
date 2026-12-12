@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-release-build: its release budgets are checked only in a release build, which CI tests in its performance job
+# test-release-build: its release budgets are checked only in a release build (in CI: test-perf, test-alpine-arm64)
 
 /*  Copyright 2026 Qore Technologies, s.r.o.
 
@@ -46,8 +46,9 @@
     (a memcpy() that musl's fortify-headers check made the frame of the IR interpreter 2.4 KB larger on Alpine until
     NaN-boxed values were converted with std::bit_cast): the budgets are for GCC on x86_64 and aarch64 Linux with
     glibc (Ubuntu) and with musl (Alpine), each with a release build (-O3) and a debug build (-Og, as CI builds
-    Qore).  They are 6-7% over the measured values, but never more than 400 bytes, so that a frame of 528 bytes more
-    at each level (an array in a frame of the IR interpreter, as 13281fbbd7 added) fails here.  On any other
+    Qore).  The debug budgets are 6-7% over the measured values, but never more than 400 bytes, so that a frame of 528
+    bytes more at each level (an array in a frame of the IR interpreter, as 13281fbbd7 added) fails here; the release
+    budgets follow the stricter rule below.  On any other
     compiler, CPU, C library or flag set (see getCalibrationMismatch()) the values are reported but not checked, as
     they are in sanitizer builds, whose stack redzones make every frame larger.
 
@@ -56,9 +57,11 @@
     growth of a frame that is accepted there (a budget raised in tools/stack-usage-budgets.txt, with the bytes per level
     measured here) raises the budgets here by the same measured bytes per level, so that the two checks stay in step
     (issue #6540: the growths of #5824 and #6074 were accepted there only, and a growth of 64 bytes of the frame of
-    QoreIRInterpreter::execute within its budget there failed here).  The x86_64 release budgets of the ir recursions
-    are 56 bytes per level over the measured values, less than a growth of 64 bytes of that frame costs.
-    CI checks the release budgets in its performance job (# test-release-build), as the test jobs test a debug build.
+    QoreIRInterpreter::execute within its budget there failed here).  The release budgets of x86_64 (glibc and musl) and
+    of aarch64 musl are 56 bytes per level over the measured values, less than a growth of 64 bytes of that frame
+    costs.
+    CI checks the release budgets in its performance job (# test-release-build) and in test-alpine-arm64, which tests
+    the aarch64 musl Release build (qore#8725); the other test jobs test a debug build.
 */
 
 public class RecursionFrameBudgetTest inherits QUnit::Test {
@@ -160,10 +163,13 @@ int sub run(string f) {
             # 4336 B without it; ee49ada857 had raised these budgets to 5177, 6233, 5177 for that growth), and the ir
             # method recursion is about 780 bytes per level shorter than at the calibration before (5109, 6170, 5097
             # for 5053, 6114, 5041 on develop d1539bd5c1), as #7267 (129e0bdea9) gives its unqualified self call the
-            # fast method call path
+            # fast method call path.  Recalibrated for qore#8725 on 6b372700ec (glibc, GCC 15.2, CI's build-perf image):
+            # ir 4495, 4686, 4476 with a frame of QoreIRInterpreter::execute of 3664 B (the budgets were 632-713 bytes
+            # per level over them, as the frame had shrunk); ast 2384, 2288, 2256 (the budgets were 352-456 bytes per
+            # level over them); both are the measured values plus 56 bytes per level
             "x86_64-linux-gnu release": {
-                "ast": {"function": 2840, "method": 2640, "static method": 2690},
-                "ir": {"function": 5127, "method": 5399, "static method": 5127},
+                "ast": {"function": 2440, "method": 2344, "static method": 2312},
+                "ir": {"function": 4551, "method": 4742, "static method": 4532},
             },
             # measured: ast 2608, 2608, 2559; ir 4987, 6432, 4963 (develop d1539bd5c1 with the fix of #6609: the checks
             # of #6541 out of line, -48 B of the frame of QoreIRInterpreter::execute; the growth since the calibration
@@ -172,11 +178,12 @@ int sub run(string f) {
                 "ast": {"function": 2820, "method": 2790, "static method": 2690},
                 "ir": {"function": 5340, "method": 6830, "static method": 5310},
             },
-            # measured: ast 2656, 2464, 2511; ir 4798, 5714, 4755; the ir budgets are those of x86_64-linux-gnu
-            # release, as musl gives the frames of glibc on this path (see tools/stack-usage-budgets.txt)
+            # recalibrated for qore#8725 on 6b372700ec (GCC 15.2, CI's Alpine amd64 image): ast 2384, 2319, 2272; ir
+            # 4495, 4782, 4481 (the ir method recursion is 96 bytes per level longer than with glibc); the measured
+            # values plus 56 bytes per level, as for x86_64-linux-gnu release
             "x86_64-alpine-linux-musl release": {
-                "ast": {"function": 2840, "method": 2640, "static method": 2690},
-                "ir": {"function": 5127, "method": 5399, "static method": 5127},
+                "ast": {"function": 2440, "method": 2375, "static method": 2328},
+                "ir": {"function": 4551, "method": 4838, "static method": 4537},
             },
             # measured: ast 2639, 2608, 2511; ir 4843, 6223, 4798 (at the calibration of ba70be95c3); the ir budgets
             # are those of x86_64-linux-gnu debug, as musl gives the frames of glibc on this path
@@ -184,11 +191,14 @@ int sub run(string f) {
                 "ast": {"function": 2820, "method": 2790, "static method": 2690},
                 "ir": {"function": 5340, "method": 6830, "static method": 5310},
             },
-            # measured: ast 2750, 2606, 2608; ir 4670, 5599, 4639
+            # measured: ast 2750, 2606, 2608; ir 4670, 5599, 4639; not checked in CI since qore#8725 (no CI job tests
+            # a gcc Release build in the Ubuntu arm64 image): kept for manual runs, as every target has budgets for
+            # both build types (testCalibration())
             "aarch64-linux-gnu release": {
                 "ast": {"function": 2940, "method": 2790, "static method": 2790},
                 "ir": {"function": 4990, "method": 5980, "static method": 4960},
             },
+            # not checked in CI since qore#8725 (build-ubuntu-arm64 builds with clang): kept for manual runs
             # measured: ast 2641, 2641, 2526; ir 4495, 5991, 4447
             # ir static method measured: 4766 (CI 66455, AG; develop growth since calibration, not an AG member)
             # ir function: 4810 raised by the 80 B that the debugger's dismissal of an operation in a try block (#7904:
@@ -198,11 +208,20 @@ int sub run(string f) {
                 "ast": {"function": 2830, "method": 2830, "static method": 2700},
                 "ir": {"function": 4890, "method": 6400, "static method": 5070},
             },
-            # measured: ast 2752, 2608, 2608; ir 4686, 5614, 4655
+            # checked by test-alpine-arm64 since qore#8725, which tests build-alpine-arm64's Release build (build.sh: a
+            # split single compilation unit, SINGLE_COMPILATION_UNIT_SPLIT, which get_qore_library_info() does not
+            # report; the stack check, tools/stack-usage-budgets-aarch64-alpine-linux-musl.txt, compares it).
+            # Recalibrated for qore#8725 on ED accae9678d with the fu2r change (GCC 15.2, CI's Alpine arm64 image,
+            # build.sh as build-alpine-arm64 runs it, QoreIRInterpreter::execute 3600 B): ast 2464, 2399, 2384; ir
+            # 4433, 4593, 4433 (the largest of 4 runs; the ir method recursion gave 4588-4593); the budgets were
+            # 391-1407 bytes per level over them (measured before: ast 2752, 2608, 2608; ir 4686, 5614, 4655); the
+            # measured values plus 56 bytes per level, as for x86_64-linux-gnu release
             "aarch64-alpine-linux-musl release": {
-                "ast": {"function": 2940, "method": 2790, "static method": 2790},
-                "ir": {"function": 5010, "method": 6000, "static method": 4980},
+                "ast": {"function": 2520, "method": 2455, "static method": 2440},
+                "ir": {"function": 4489, "method": 4649, "static method": 4489},
             },
+            # not checked in CI since qore#8725 (build-alpine-arm64 makes a Release build; there is no aarch64 musl
+            # debug test job): kept for manual runs
             # measured: ast 2639, 2641, 2526; ir 4495, 5983, 4447
             # ir static method measured: 4766 (CI 66455, AG; develop growth since calibration, not an AG member)
             # ir function: 4810 raised by the 80 B of #7904 in QoreIRInterpreter::execute() (see aarch64-linux-gnu

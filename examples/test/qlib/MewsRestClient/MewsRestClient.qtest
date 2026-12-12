@@ -120,6 +120,9 @@ public class Main inherits QUnit::Test {
             assertEq(45000, client.getTimeout());
             assertEq(45000, client.getConnectTimeout());
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err =~ /^TEST-/) {
+                rethrow;
+            }
             *softint status_code = ex.arg.status_code ?? (ex.desc =~ x/status_code: ([0-9]+)/[0]);
             if (status_code == 429 || status_code == 408) {
                 remove mrc;
@@ -171,6 +174,7 @@ public class Main inherits QUnit::Test {
             testSkip(LiveProvider::skipReason("mews", ()));
         }
 
+        hash<auto> info;
         try {
             # first test a standard ping
             hash<PingInfo> ping = mrc.ping(True);
@@ -181,34 +185,11 @@ public class Main inherits QUnit::Test {
             on_exit delete monitor;
 
             monitor.add(mrc);
-            hash<auto> info = monitor.waitForResult();
-            # check for rate limiting, timeout, or schema validation errors from the polling monitor
-            if (info.result == "error" && info.ex) {
-                *softint status_code = info.ex.arg.status_code
-                    ?? (info.ex.desc =~ x/status_code: ([0-9]+)/[0])
-                    ?? (info.ex.desc =~ x/HTTP\/[\d.]+ 429/);
-                if (!status_code) {
-                    *list<*string> m = (info.ex.desc =~ x/([5][0-9][0-9])/);
-                    if (m) {
-                        status_code = int(m[0]);
-                    }
-                }
-                if (status_code == 429 || status_code == 408 || info.ex.desc =~ /429 Too Many Requests/) {
-                    testSkip("rate limited");
-                }
-                if (status_code && status_code >= 500) {
-                    testSkip("external service unavailable: HTTP " + status_code);
-                }
-                # skip if external API returns unexpected response (null body, etc)
-                if (info.ex.err == "SCHEMA-VALIDATION-ERROR") {
-                    testSkip("external API returned unexpected response: " + info.ex.desc);
-                }
-            }
-            on_error if (info.ex) {
-                printf("%s\n", get_exception_string(info.ex));
-            }
-            assertEq("OK", info.result);
+            info = monitor.waitForResult();
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err =~ /^TEST-/) {
+                rethrow;
+            }
             *softint status_code = ex.arg.status_code ?? (ex.desc =~ x/status_code: ([0-9]+)/[0]);
             if (!status_code) {
                 *list<*string> m = (ex.desc =~ x/([5][0-9][0-9])/);
@@ -225,6 +206,32 @@ public class Main inherits QUnit::Test {
             }
             rethrow;
         }
+        # check for rate limiting, timeout, or schema validation errors from the polling monitor
+        if (info.result == "error" && info.ex) {
+            *softint status_code = info.ex.arg.status_code
+                ?? (info.ex.desc =~ x/status_code: ([0-9]+)/[0])
+                ?? (info.ex.desc =~ x/HTTP\/[\d.]+ 429/);
+            if (!status_code) {
+                *list<*string> m = (info.ex.desc =~ x/([5][0-9][0-9])/);
+                if (m) {
+                    status_code = int(m[0]);
+                }
+            }
+            if (status_code == 429 || status_code == 408 || info.ex.desc =~ /429 Too Many Requests/) {
+                testSkip("rate limited");
+            }
+            if (status_code && status_code >= 500) {
+                testSkip("external service unavailable: HTTP " + status_code);
+            }
+            # skip if external API returns unexpected response (null body, etc)
+            if (info.ex.err == "SCHEMA-VALIDATION-ERROR") {
+                testSkip("external API returned unexpected response: " + info.ex.desc);
+            }
+        }
+        on_error if (info.ex) {
+            printf("%s\n", get_exception_string(info.ex));
+        }
+        assertEq("OK", info.result);
     }
 
     private usageIntern() {

@@ -161,6 +161,12 @@ class CountingJsonRpcHandler inherits JsonRpcHandler {
         calls.inc();
         return JsonRpcHandler::maskValue(value);
     }
+
+    #! the request is logged with its method masked with this method (qore#9192)
+    string maskData(string msg) {
+        calls.inc();
+        return JsonRpcHandler::maskData(msg);
+    }
 }
 
 #! Logs by itself, with no logger, so the default must prepare messages
@@ -512,7 +518,9 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         }
         # full: the query values are logged; the keys that http_is_sensitive_key() names stay masked
         string log = run(requests, NOTHING, NOTHING, NOTHING, NOTHING, {"request_query_log_masking": "full"});
-        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"SECRET-ARG-code\"", log);
+        # code (an OAuth code) is a sensitive name (qore#9192); state is not
+        assertRegex("dispatching to subclass \"sub\": method \"get\" args: \\{code: \"<masked>\", "
+            "state: \"SECRET-ARG-state\"", log);
     }
 
     testRejectedAuthorization() {

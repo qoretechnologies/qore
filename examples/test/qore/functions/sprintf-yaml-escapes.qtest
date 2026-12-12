@@ -210,7 +210,6 @@ class SprintfYamlEscapesTest inherits QUnit::Test {
         fmt = convert_encoding("日%y", "ISO-2022-JP");
         try {
             out = sprintf(fmt, "本\e");
-            assertEq("日\"本\\e\"", convert_encoding(out, "UTF-8"));
         } catch (hash<ExceptionInfo> ex) {
             *string reason = iso2022jpUnsupported(ex);
             if (!reason) {
@@ -218,6 +217,7 @@ class SprintfYamlEscapesTest inherits QUnit::Test {
             }
             testSkip("%s", reason);
         }
+        assertEq("日\"本\\e\"", convert_encoding(out, "UTF-8"));
     }
 
     #! returns the reason to skip the ISO-2022-JP case if the iconv library of the platform cannot encode its text

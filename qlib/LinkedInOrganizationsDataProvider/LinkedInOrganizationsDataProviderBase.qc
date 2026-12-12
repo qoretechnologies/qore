@@ -279,7 +279,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
         int retries = 0;
         while (True) {
             try {
-                debug("LinkedIn DMA %s %y", method, full_path);
+                if (isDebugEnabled()) {
+                    debug("LinkedIn DMA %s %y", method, http_mask_url(full_path));
+                }
                 return rest.restDoRequest(method, full_path, body, rest.getApiHeaders(full_path));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {

@@ -85,7 +85,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
             webhook_id = response.id;
 
             log(LoggerLevel::INFO, "CustomerIoBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -218,7 +218,7 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "CustomerIoBaseEventDataProvider: error deleting webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }

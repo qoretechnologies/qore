@@ -52,6 +52,7 @@ class MysqlExpressionTest inherits QUnit::Test {
         *Datasource ds;
         *MysqlTable table;
         Logger logger;
+        *string skip_reason;
     }
 
     constructor() : Test("MysqlExpressionTest", "1.0", \ARGV, MyOpts) {
@@ -77,6 +78,7 @@ class MysqlExpressionTest inherits QUnit::Test {
             # without a datasource, the tests skip; one whose database cannot be connected to fails a test
             # case of its own (qore#6934)
             string reason = TestRun::getConnectFailureReason("no DB connection", ex);
+            skip_reason = reason;
             if (reason =~ /^precondition failure: /) {
                 addTestCase("the database can be connected to", sub () { fail(reason); });
             }
@@ -132,19 +134,22 @@ class MysqlExpressionTest inherits QUnit::Test {
         }
     }
 
-    private Datasource getDatasource() {
+    private *Datasource getDatasource() {
 %ifdef NoMysql
-        testSkip("no mysql module");
+        skip_reason = "no mysql module";
+        return;
 %endif
         # the run's own database: tests that run at the same time do not share the tables of this one
         string connstr = MysqlRunDatabase::getConnectionString(m_options.connstr ?? ENV.QORE_DB_CONNSTR_MYSQL,
             "MysqlSqlUtilExpressions") ?? "";
         if (!connstr.val()) {
-            testSkip("no DB connection");
+            skip_reason = "no DB connection";
+            return;
         }
         Datasource ds(connstr);
         if (ds.getDriverName() != "mysql") {
-            testSkip("not a mysql connection");
+            skip_reason = "not a mysql connection";
+            return;
         }
         ds.open();
         return ds;
@@ -218,7 +223,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     # --- Pattern matching tests ---
 
     testDpOpLike() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-sensitive LIKE
         hash<auto> rows = selectWhere(
@@ -240,7 +245,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpRegexMatch() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-sensitive regex
         hash<auto> rows = selectWhere(
@@ -276,7 +281,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpRegexNmatch() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # matches rows that DON'T match the pattern
         hash<auto> rows = selectWhere(
@@ -297,7 +302,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpRegexSubst() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # simple substitution
         *hash<auto> row = selectExprRow("result",
@@ -316,7 +321,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpContains() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive contains
         hash<auto> rows = selectWhere(
@@ -338,7 +343,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpStartsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive starts with
         hash<auto> rows = selectWhere(
@@ -360,7 +365,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpEndsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive ends with
         hash<auto> rows = selectWhere(
@@ -382,7 +387,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpReplace() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # simple replace
         *hash<auto> row = selectExprRow("result",
@@ -398,7 +403,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     # --- Type conversion tests ---
 
     testDpOpToString() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_STRING, (fref("amount"),)), 1);
@@ -407,7 +412,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToInt() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_INT, (fref("amount"),)), 1);
@@ -417,7 +422,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToFloat() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_FLOAT, (fref("id"),)), 1);
@@ -426,7 +431,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToNumber() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_NUMBER, (fref("id"),)), 1);
@@ -434,7 +439,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToDate() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_DATE, (fref("created_at"),)), 1);
@@ -442,7 +447,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToBool() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_BOOL, (fref("is_active"),)), 1);
@@ -458,7 +463,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     # --- String manipulation tests ---
 
     testDpOpToLower() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_LOWER, (fref("name"),)), 3);
@@ -466,7 +471,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToUpper() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_UPPER, (fref("name"),)), 1);
@@ -474,7 +479,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpLength() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_LENGTH, (fref("name"),)), 1);
@@ -484,7 +489,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     # --- Control flow / misc tests ---
 
     testDpOpTernary() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # ternary with comparison: if amount > 100 then 'high' else 'low'
         # id=1: amount=100.50 (>100) -> "high"
@@ -503,7 +508,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpHasValue() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # description is null for id=3
         hash<auto> rows = selectWhere(
@@ -521,7 +526,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     # --- Date/string function tests ---
 
     testDpFuncFormatDate() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_FUNC_FORMAT_DATE, (fref("created_at"), "YYYY-MM-DD")), 1);
@@ -560,7 +565,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testExpressionMapKeys() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         hash<auto> emap = table.getExpressionMap();
 
@@ -600,7 +605,7 @@ class MysqlExpressionTest inherits QUnit::Test {
     }
 
     testDpFuncDigest() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         string name = table.selectRow({"columns": "name", "where": {"id": 1}}).name;
 

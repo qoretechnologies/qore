@@ -103,6 +103,8 @@ module DiscordWebSocketClient {
       origin, which the gateway chooses, verifies the server's TLS certificate with the trust options of the client
       and presents no client certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - logged gateway payloads are masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - the log of a reconnect gives the gateway URL with any password masked
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a host can close a client and know when its gateway connection is closed and its heartbeat has ended: the client
@@ -872,17 +874,22 @@ hash<auto> h = ws.getInfo();
     #! Handles deserialized event data
     private int handleEventData(auto msgdata) {
         if (msgdata.typeCode() != NT_HASH) {
-            logError("Unexpected payload data type %y (value %y); expecting \"hash\"", msgdata.fullType(), msgdata);
+            logError("Unexpected payload data type %y (value %y); expecting \"hash\"", msgdata.fullType(),
+                http_get_masked_excerpt(msgdata));
             return WSEDC_CONTINUE;
         }
         *int op = msgdata.op;
         if (!exists op) {
-            throw "DISCORD-ERROR", sprintf("missing opcode in payload: %y", msgdata);
+            # the payload is masked, as the exception can be logged (qore#9192)
+            throw "DISCORD-ERROR", sprintf("missing opcode in payload: %y", http_get_masked_excerpt(msgdata));
         }
         if (msgdata.s) {
             last_sequence = msgdata.s;
         }
-        logDebug("Received %y: (%s) %y", OpMap{op}, msgdata.t ?? "n/a", msgdata.d);
+        # the event data is masked only when it is logged, as this runs for every message (qore#9192)
+        if (isDebugEnabled()) {
+            logDebug("Received %y: (%s) %y", OpMap{op}, msgdata.t ?? "n/a", http_mask_value(msgdata.d));
+        }
         int rc = WSEDC_CONTINUE;
         switch (op) {
             case DOP_HELLO:

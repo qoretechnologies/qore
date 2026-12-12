@@ -62,6 +62,7 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
 | `@return` | Return type and field descriptions | No |
 | `@status` | Explicit three-digit HTTP success status, from 200 through 399 | No |
 | `@error` | Error response codes and descriptions | No |
+| `@error_content` | Error body schema by HTTP status and media type | No |
 | `@perms` | Required permissions | No |
 | `@since` | Version when endpoint was added | No |
 | `@see` | Related endpoints or references | No |
@@ -196,6 +197,20 @@ Whitespace around the code and colon is flexible:
 
 Multiple `@error` lines accumulate; each maps a status code to its description
 in the operation's `responses` section.
+
+For a response with a specific body, declare the media type and one-line JSON OpenAPI Schema
+Object alongside the error. The declarations can be in either order. Use a single token for the
+media type and its parameters, for example `text/plain;charset=utf-8`. The tokenizer rejects
+invalid JSON, a value other than an object, a body without a corresponding error description,
+or duplicate media types for one status. Schema keywords and references can be validated when
+loading the generated OpenAPI document. Without a declaration the generator publishes its
+default JSON error object.
+
+```
+@error (409): Resource conflict
+@error_content (409 application/json): {"type":"object","required":["reason"],"properties":{"reason":{"type":"string"}}}
+@error_content (409 text/html): {"type":"string"}
+```
 
 ## Command-Line Tool
 

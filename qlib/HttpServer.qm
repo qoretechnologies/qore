@@ -498,6 +498,10 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - a request or response body that is not of a text type, or that has a content encoding, is logged with its
+      size, content type and content encoding only, and the request line excerpt of a received body without it (see
+      @ref HttpServer::http_is_loggable_text_body() "http_is_loggable_text_body()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
       that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
@@ -1497,7 +1501,11 @@ public hashdecl HttpServerOptionInfo {
         - @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" (the default): the values of parameters with a
           sensitive name (see @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()")
         - @ref HttpServer::HttpQueryLogMasking::MaskAll "MaskAll": every value
-        - @ref HttpServer::HttpQueryLogMasking::Full "Full": none; for debugging only, as credentials are logged
+        - @ref HttpServer::HttpQueryLogMasking::Full "Full": only the values of parameters whose names
+          @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes as sensitive, as the server masks
+          every log message by default (see @ref HttpServer::HttpServer::maskData() "maskData()"; a mask function set
+          with @ref HttpServer::HttpServer::setMaskCode() "setMaskCode()" replaces it); for debugging only, as other
+          credentials (such as \c state) are logged
 
         The value is a @ref HttpServer::HttpQueryLogMasking "HttpQueryLogMasking" value or its string, so that the
         option can be given in configuration data (\c "name-masked", \c "mask-all" or \c "full"); another value
@@ -1684,12 +1692,19 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         const int LLO_RECV_HEADERS = (1 << 0);
 
         #! listener log option: log recv message body
+        /** A body is logged as text, masked with the server's mask of log messages, only if it has a text type that
+            @ref HttpServer::http_is_loggable_text_body() "http_is_loggable_text_body()" accepts and no content
+            encoding; any other body is logged by its size, type and encoding only, as its bytes can hold credentials
+        */
         const int LLO_RECV_BODY = (1 << 1);
 
         #! listener log option: log send headers
         const int LLO_SEND_HEADERS = (1 << 2);
 
         #! listener log option: log sent message body
+        /** A body is logged as text, masked, only if it has a text type and no content encoding, as with
+            @ref LLO_RECV_BODY; any other body is logged by its size, type and encoding only
+        */
         const int LLO_SEND_BODY = (1 << 3);
         #/@}
 
@@ -10910,7 +10925,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             string http_ver = hdr.http_version =~ /^HTTP\// ? hdr.http_version : "HTTP/" + hdr.http_version;
             string lstr = sprintf("cid %d src %y: %s %s %s body (%db): ", cx.id, cx."peer-info".address_desc,
                 hdr.method, cx.masked_path, http_ver, body.size());
-            if (body.typeCode() == NT_STRING) {
+            if (!http_is_loggable_text_body(hdr)) {
+                # a body that is not text is not logged, as its bytes can hold credentials (qore#9192)
+                lstr += sprintf("<not text: %s>", getBodyLogMetadata(NOTHING, hdr));
+            } else if (body.typeCode() == NT_STRING) {
                 try {
                     string bstr = body.size() > BodyLogLimit ? body.substr(0, BodyLogLimit) + "..." : body;
                     # attempt to mask sensitive data in the message body
@@ -10938,9 +10956,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         }
 
         if (log_recv_body) {
-            if (body && (http_get_field(hdr, "content-type") == MimeTypeOctetStream
-                    || http_get_field(hdr, "content-encoding"))) {
-                logIntern("cid %d: RECV BODY: <%s>", cx.id, body.toHex());
+            if (body && !http_is_loggable_text_body(hdr)) {
+                # a body that is not text, or that is encoded, is not logged, as its bytes can hold credentials
+                # (qore#9192)
+                logIntern("cid %d: RECV BODY: %s", cx.id, getBodyLogMetadata(body, hdr));
             } else {
                 logIntern("cid %d: RECV BODY: %s", cx.id, getMaskedBodyLogString(body));
             }
@@ -12203,6 +12222,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         return lstr;
     }
 
+    # returns the metadata of a message body that is not logged: its size, content type and content encoding
+    /* the fields are found in any case, as a handler can give its response headers in any case (qore#9192)
+    */
+    private static string getBodyLogMetadata(*data body, *hash<auto> hdr) {
+        *hash<auto> fields = hdr.headers instanceof hash ? hdr.headers : hdr;
+        auto ct;
+        auto ce;
+        foreach hash<auto> i in (fields.pairIterator()) {
+            switch (i.key.lwr()) {
+                case "content-type": ct = i.value; break;
+                case "content-encoding": ce = i.value; break;
+            }
+        }
+        string rv = sprintf("content type %y, content encoding %y", http_mask_value(ct), http_mask_value(ce));
+        return exists body ? sprintf("<%d bytes, %s>", body.size(), rv) : rv;
+    }
+
     # returns a message body for a log message
     /* INVARIANT: message headers and bodies are logged only after masking; see http_mask_value().  This method does
        not throw: a log message must not make a request fail
@@ -12225,8 +12261,15 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         if (log_send_headers)
             logIntern("cid %d: SEND HDR: HTTP code %d: %y", cx.id, status_code, http_mask_value(hdr));
-        if (log_send_body)
-            logIntern("cid %d: SEND BODY: %s", cx.id, getMaskedBodyLogString(body));
+        if (log_send_body) {
+            if (body && !http_is_loggable_text_body(hdr)) {
+                # a body that is not text, or that is encoded, is not logged, as its bytes can hold credentials
+                # (qore#9192)
+                logIntern("cid %d: SEND BODY: %s", cx.id, getBodyLogMetadata(body, hdr));
+            } else {
+                logIntern("cid %d: SEND BODY: %s", cx.id, getMaskedBodyLogString(body));
+            }
+        }
     }
 
     logResponse(hash<auto> cx, int code, InputStream body, *hash<auto> hdr) {

@@ -181,7 +181,7 @@ public class GoogleDocumentAiRestClientBase {
         @throw GOOGLE-DOCUMENTAI-CONFIG-ERROR invalid location syntax
     */
     static string buildUrl(*string region) {
-        if (exists region && region !~ /^[a-z][a-z0-9-]*$/) {
+        if (exists region && region !~ /^[a-z][a-z0-9-]*\z/) {
             throw "GOOGLE-DOCUMENTAI-CONFIG-ERROR", "gcp_region must be a nonempty location ID";
         }
         return sprintf(DefaultUrlPattern, region ?? DefaultRegion);
@@ -355,7 +355,7 @@ public class GoogleDocumentAiRestClientIo inherits RestClientIo::RestClientIo,
         @note Lookup is lazy and cached per client/project/location. Metadata discovery never calls it.
     */
     string getCanonicalProject(string project, string region, *int timeout_ms) {
-        if (project !~ /^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/ || region !~ /^[a-z][a-z0-9-]*$/) {
+        if (project !~ /^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/ || region !~ /^[a-z][a-z0-9-]*\z/) {
             throw "GOOGLE-DOCUMENTAI-CONFIG-ERROR", "invalid project or location";
         }
         if (exists timeout_ms && timeout_ms <= 0) {

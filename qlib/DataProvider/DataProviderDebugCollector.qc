@@ -279,6 +279,35 @@ public class ConsoleDebugInfoCollector inherits AbstractDebugInfoCollector {
 
         #! Optional color helper
         *Util::TerminalColor color;
+
+        #! Optional masker of the debug info that is written (qore#9192)
+        *code masker;
+    }
+
+    public {
+        #! The headers whose values the collector writes without a masker; the values of all others are masked
+        const DebugInfoPlainHeaders = {
+            "accept": True,
+            "accept-encoding": True,
+            "accept-language": True,
+            "allow": True,
+            "cache-control": True,
+            "connection": True,
+            "content-encoding": True,
+            "content-language": True,
+            "content-length": True,
+            "content-type": True,
+            "date": True,
+            "etag": True,
+            "expires": True,
+            "host": True,
+            "last-modified": True,
+            "retry-after": True,
+            "server": True,
+            "transfer-encoding": True,
+            "user-agent": True,
+            "vary": True,
+        };
     }
 
     #! Creates the collector with verbosity level
@@ -288,11 +317,30 @@ public class ConsoleDebugInfoCollector inherits AbstractDebugInfoCollector {
         - 3: Include request/response bodies (truncated)
         @param color optional terminal color helper for colorized output
         @param output output file (default: stdout)
+        @param masker optional code that takes a @ref DataProviderDebugInfo hash and returns it with its credentials
+        masked, as with the masking functions of the @ref httpserverutil "HttpServerUtil" module; without one, or if
+        it raises an exception, the URLs and headers are masked by the rules of this module and bodies are written by
+        size only, as this module cannot mask them (qore#9192); a binary body is always written by size only
+
+        @par Example:
+        @code{.py}
+code masker = hash<DataProviderDebugInfo> sub (hash<DataProviderDebugInfo> i) {
+    i.url = http_mask_url(i.url ?? "");
+    i.request_headers = http_mask_value(i.request_headers);
+    i.response_headers = http_mask_value(i.response_headers);
+    i.request_body = i.request_body.typeCode() == NT_STRING ? http_mask_data(i.request_body) : i.request_body;
+    i.response_body = i.response_body.typeCode() == NT_STRING ? http_mask_data(i.response_body) : i.response_body;
+    i.error = i.error ? http_mask_data(i.error) : NOTHING;
+    return i;
+};
+ConsoleDebugInfoCollector collector(3, NOTHING, NOTHING, masker);
+        @endcode
     */
-    constructor(int verbosity = 1, *Util::TerminalColor color, *Qore::File output) {
+    constructor(int verbosity = 1, *Util::TerminalColor color, *Qore::File output, *code masker) {
         self.verbosity = verbosity;
         self.color = color;
         self.output = output ?? stdout;
+        self.masker = masker;
     }
 
     #! Sets the maximum body size to display
@@ -307,9 +355,88 @@ public class ConsoleDebugInfoCollector inherits AbstractDebugInfoCollector {
         if ((output == stdout || output == stderr) && !SandboxManager::isTerminalIoAllowed()) {
             return;
         }
-        string msg = formatDebugInfo(info);
+        string msg = formatDebugInfo(maskInfo(info));
         output.print(msg);
         output.sync();
+    }
+
+    #! Returns the debug info with the credentials that it can carry masked, as it is written out (qore#9192)
+    /** With a masker (see constructor()), the info is given to it; without one, or if the masker fails, the info is
+        masked by the rules of this module, which fail closed: the user information and every parameter value of
+        the URL are masked, a header is written with its value only if its name is in @ref DebugInfoPlainHeaders,
+        URLs in the error are masked, and bodies are written by size only
+
+        @param info the debug info
+
+        @return the debug info with its credentials masked
+
+        @since DataProvider 3.15
+    */
+    private hash<DataProviderDebugInfo> maskInfo(hash<DataProviderDebugInfo> info) {
+        if (masker) {
+            try {
+                return masker(info);
+            } catch () {
+                # the info is masked by the rules of this module
+            }
+        }
+        return ConsoleDebugInfoCollector::maskInfoDefault(info);
+    }
+
+    #! Returns the debug info masked by the rules of this module, which fail closed (qore#9192)
+    /** The user information and every query, fragment and path parameter value of the URL and of the URLs in the
+        error are masked; a header keeps its value only if its name is in @ref DebugInfoPlainHeaders; a text body is
+        replaced by its size, as it can hold credentials that this module cannot find
+
+        @param info the debug info
+
+        @return the debug info with its URLs and headers masked
+
+        @since DataProvider 3.15
+    */
+    static hash<DataProviderDebugInfo> maskInfoDefault(hash<DataProviderDebugInfo> info) {
+        if (info.url) {
+            info.url = ConsoleDebugInfoCollector::maskUrls(info.url);
+        }
+        if (info.request_headers) {
+            info.request_headers = ConsoleDebugInfoCollector::maskHeaders(info.request_headers);
+        }
+        if (info.response_headers) {
+            info.response_headers = ConsoleDebugInfoCollector::maskHeaders(info.response_headers);
+        }
+        if (info.error) {
+            info.error = ConsoleDebugInfoCollector::maskUrls(info.error);
+        }
+        if (info.request_body.typeCode() == NT_STRING) {
+            info.request_body = sprintf("[text: %d bytes; not written without a masker]", info.request_body.size());
+        }
+        if (info.response_body.typeCode() == NT_STRING) {
+            info.response_body = sprintf("[text: %d bytes; not written without a masker]", info.response_body.size());
+        }
+        return info;
+    }
+
+    #! Returns the string with the user information and the parameter values of its URLs masked
+    private static string maskUrls(string str) {
+        if (!str.isEncodingValid()) {
+            return sprintf("<masked: invalid string of %d bytes>", str.size());
+        }
+        int size = str.size();
+        try {
+            # the user information of a URL, up to the last "@" of its authority
+            str =~ s/(\/\/)[^\/?#\s<>"]*@/$1<masked>@/g;
+            # every value of a query, a fragment or a path parameter, keeping its name
+            str =~ s/([?&#;])([^=?&#;\s<>"]*+=)?+[^&#;\s">]++/$1$2<masked>/g;
+        } catch () {
+            return sprintf("<masked: string of %d bytes>", size);
+        }
+        return str;
+    }
+
+    #! Returns the headers with the values of the headers not in @ref DebugInfoPlainHeaders masked
+    private static hash<auto> maskHeaders(hash<auto> headers) {
+        return map {$1.key: DebugInfoPlainHeaders{$1.key.lwr()} && $1.value.typeCode() != NT_HASH
+            ? $1.value : "<masked>"}, headers.pairIterator();
     }
 
     #! Formats debug info for display
@@ -530,13 +657,8 @@ public class ConsoleDebugInfoCollector inherits AbstractDebugInfoCollector {
         string result;
 
         if (body.typeCode() == NT_BINARY) {
-            if (body.size() > max_body_size) {
-                result = sprintf("    [binary: %d bytes, showing first %d]\n", body.size(), max_body_size);
-                result += "    " + body.substr(0, max_body_size).toHex();
-            } else {
-                result = sprintf("    [binary: %d bytes]\n", body.size());
-                result += "    " + body.toHex();
-            }
+            # only the size: the bytes of a credential are not hidden by being written in hexadecimal (qore#9192)
+            result = sprintf("    [binary: %d bytes]", body.size());
         } else {
             string str = body.toString();
             if (str.length() > max_body_size) {

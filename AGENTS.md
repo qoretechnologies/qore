@@ -64,6 +64,18 @@
 - Entries are one-sentence summaries (at most four lines) that link (`@ref`) to the reference documentation, which
   holds the details; put any detail there first. Describe only changes relative to the last *release*: a fix to
   functionality that no release has shipped is not an entry.
+- **Security behaviour changes bump the owning module's version** (see `doxygen/lang/120_modules.dox.tmpl`,
+  `design/release-notes.md`):
+  - Bump the **minor** version of the owning `qlib/` user module or external binary module (e.g. `ConnectionProvider`
+    `3.2` -> `3.3`) so callers can floor on `%requires <Module> >= <version>`.
+  - Bump relative to `origin/develop`: a version already on `develop` counts as published and bumps again; only a
+    version bumped in a batch not yet merged to `develop` absorbs further changes — a later security or behaviour
+    change in the same cycle, before the merge, adds its release-note line to that same version section and does not
+    bump again.
+  - Bundled binary modules (`modules/*`) track Qore's top-level `VERSION` and are not bumped independently.
+  - Always add a module release-note entry; add a language `_updated_modules` entry only when released behaviour
+    changes.
+  - No automated checker enforces this rule (enforced in code review).
 - Never write a backslash before a double quote (`\\"`) in doxygen text: it breaks the markup that follows.
 - `python3 -I doxygen/check-release-notes.py` checks the structure (CI and the `docs-lang*` targets run it); check the
   rendered page with `cmake --build build --target docs-lang-final-fast`.
@@ -102,18 +114,20 @@
   parsing, data provider metadata, REST schemas, SQL generation without a database), which the Linux jobs cover.  The
   reason names the mechanism, ex: `non-blocking File I/O, descriptor redirection and poll readiness of regular files`;
   `examples/test/runner/test_platform_markers.py` enforces the form.
-- The CI test jobs test a debug build; the only release build is the performance job's (`build-perf`/`test-perf`,
-  x86_64).  A test whose checks apply only to a release build (budgets calibrated for one, such as the release stack
-  budgets of `qore/stack/recursion-frame-budget.qtest`) declares `# test-release-build: <why>` (on a line of its own
-  after the `#!` and mode lines): `run_tests.sh -P` selects it with the performance tests, so `test-perf` runs it on
-  the release build, and the test jobs still run it.  The marker has no value, only the reason (unlike the
-  `<value> - <why>` form of the markers above), ex: `# test-release-build: its release budgets are checked only in a
-  release build`; `examples/test/runner/test_release_build_markers.py` enforces the form (#6540).
-- A release build of the library (the macOS job's and the performance job's) has none of the builtins that only a
-  debug build registers (`dbg_*()` and the other hooks of `init_debug_functions()`), so a test or a fixture that it
-  runs calls them only under a guard: `%ifdef QoreDebug` for a direct call, which a release build cannot parse, or a
-  check of `Option::HAVE_LIBRARY_DEBUGGING` that skips the case for a call by name (`call_function()`), which would
-  otherwise raise `NO-FUNCTION`, or hang the test in a thread that another waits for.
+- The Linux CI test jobs test a debug build, but for `test-alpine-arm64`, which tests the gcc Release build of
+  `build-alpine-arm64` (whose stack frames that job checks, qore#8725); the other release build is the performance job's
+  (`build-perf`/`test-perf`, x86_64).  A test whose checks apply only to a release build (budgets calibrated for one,
+  such as the release stack budgets of `qore/stack/recursion-frame-budget.qtest`) declares `# test-release-build: <why>`
+  (on a line of its own after the `#!` and mode lines): `run_tests.sh -P` selects it with the performance tests, so
+  `test-perf` runs it on the release build, and the test jobs still run it.  The marker has no value, only the reason
+  (unlike the `<value> - <why>` form of the markers above), ex:
+  `# test-release-build: its release budgets are checked only in a release build`;
+  `examples/test/runner/test_release_build_markers.py` enforces the form (#6540).
+- A release build of the library (the macOS job's, `test-alpine-arm64`'s and the performance job's) has none of the
+  builtins that only a debug build registers (`dbg_*()` and the other hooks of `init_debug_functions()`), so a test or a
+  fixture that it runs calls them only under a guard: `%ifdef QoreDebug` for a direct call, which a release build cannot
+  parse, or a check of `Option::HAVE_LIBRARY_DEBUGGING` that skips the case for a call by name (`call_function()`),
+  which would otherwise raise `NO-FUNCTION`, or hang the test in a thread that another waits for.
   `examples/test/qore/misc/debug-builtin-guards.qtest` derives those builtins from the sources and reports the calls
   without a guard; a call whose guard it cannot see (a server's callback for the requests of cases that skip) takes a
   `# debug-builtin-guard: <where the guard is>` comment.
@@ -151,8 +165,8 @@
   checks it); a failed build still ends the job.  Run a new suite of a CI script the same way.
 - The `check-build-warnings` CI job reports the compiler warnings in Qore's own sources (not in bundled third-party
   code) from the logs of the jobs that build Qore (`examples/test/docker_test/ci-build-log.sh`: the Linux build jobs,
-  the macOS job, the build of separate compilation units, which shows warnings that the single unit hides, and
-  `build-perf`, the only gcc release build), by platform and build type, with
+  the macOS job, the build of separate compilation units, which shows warnings that the single unit hides, and the gcc
+  release builds `build-perf` (x86_64) and `build-alpine-arm64` (aarch64)), by platform and build type, with
   `examples/test/docker_test/check-build-warnings.py`: it exits with 3, which the job allows, so a pipeline with
   warnings passes with a warning (an orange job) and the warnings are fixed in the next batch; keep the build free of
   them (qore#7757).

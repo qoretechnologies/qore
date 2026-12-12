@@ -23,6 +23,14 @@ hashdecl LiveProviderReadInfo {
     string text;
 }
 
+#! A parse directive line found by the tokenizer
+hashdecl DirectiveInfo {
+    #! the directive line
+    string line;
+    #! True if the directive is inside a conditional block (%ifdef/%ifndef/%if, %try-module, @debug { ... }, or @assert(...)/@debug(...))
+    bool conditional;
+}
+
 #! Rejects tests that reach the credentials of external services without LiveProviderTest.qm (qore#6964)
 /** A test calls an external service with an account only when \c QORE_TEST_LIVE_PROVIDERS enables it, which
     @ref LiveProviderTest::LiveProvider "LiveProvider" checks; so a test reads a credential, or opens a connection
@@ -58,13 +66,44 @@ hashdecl LiveProviderReadInfo {
     Cloud clients: \c AwsRestClient, \c BedrockRestClient, \c AzureAuth, \c GcpAuth, \c VertexAiRestClient, ...)
     without loading LiveProviderTest.qm, which removes those credentials from the environment unless live calls
     to the service are enabled.  A file that a test includes with \c %include is part of the test's Program, as are
-    the files that it includes in turn; Qore resolves each relative name against the directory of the test (the
+    the files that it includes in turn; Qore resolves each relative name first against the directory of the test (the
     script of the Program), not of the file that has the directive.  A file loads LiveProviderTest.qm if every
-    Program that it is part of loads it (in any of its files), and it is part of at least one; a test, script or
-    module is always a Program of its own, even if another file includes it, and a file that is part of no Program
-    is checked on its own.  Only the \c %include and \c %requires directives that Qore honours count: at column 0,
-    outside comments, strings and regular expressions.  A file that a Program includes is scanned whatever its
-    extension (ex: \c .inc), if it is in a directory scanned (qore#9028).
+    Program that it is part of loads it (unconditionally, in any unconditionally included file of the Program), and
+    it is part of at least one; a test, script or module is always a Program of its own, even if another file
+    includes it, and a file that is part of no Program is checked on its own.
+
+    The directive tokenizer (getDirectiveEntries()) models the column-0 directive rules and line-spanning constructs
+    of \c lib/scanner.lpp: exact column-0 directive lines (argument-taking directives and zero-arg directives to EOL,
+    so a column-0 <tt>%</tt> operator line, context reference such as <tt>%col</tt>, or zero-arg directive with
+    trailing code is tokenized as code), <tt>/</tt><tt>* *</tt><tt>/</tt> block comments, \c # line comments (with
+    <tt>$#</tt> as code), double-quoted strings (with backslash escapes and line continuations), single-quoted strings
+    (without escapes in normal code, and with backslash escapes inside <tt>@debug { ... }</tt> and
+    <tt>@assert(...)</tt>/<tt>@debug(...)</tt> as in <tt>&lt;p_skip_debug_block&gt;</tt> and
+    <tt>&lt;p_skip_assert&gt;</tt>), backquote strings (<tt>`...`</tt>, multi-line, without escapes), character
+    literals (<tt>c'x'</tt>), regular expressions after \c =~ and \c !~ (with \c s, \c x, \c tr and \c m forms and
+    <tt>/</tt> or nested <tt>{}</tt> delimiters) and after \c case (<tt>case /.../</tt> and <tt>case m{...}</tt>),
+    and conditional blocks (<tt>%ifdef</tt>/<tt>%ifndef</tt>/<tt>%if</tt>..<tt>%endif</tt>,
+    <tt>%try-module</tt>/<tt>%try-reexport-module</tt>..<tt>%endtry</tt>, <tt>@debug { ... }</tt>, and
+    <tt>@assert(...)</tt>/<tt>@debug(...)</tt>).
+
+    Include membership is strict in both directions:
+    - a helper \c %requires or \c %include inside a conditional block never counts as loading LiveProviderTest.qm,
+      though a conditional \c %include still adds its targets to the Program's membership
+    - a Program that loads LiveProviderTest.qm opts in only the relative \c %include targets found by the tokenizer
+      in the script's directory (never files reached only through \c %append-include-path, \c QORE_INCLUDE_DIR or
+      <tt>$VAR</tt>)
+    - a Program that does not load LiveProviderTest.qm conservatively counts every raw column-0 \c %include line with a
+      relative, <tt>$VAR/...</tt> or absolute target regardless of tokenizer state, refusing any file whose path
+      matches an unresolved relative (ex: via \c QORE_INCLUDE_DIR or \c %append-include-path), <tt>$VAR/...</tt> or
+      absolute \c %include target; for a bare <tt>%include $VAR</tt> (with no \c / path suffix, which wildcards all
+      non-root files), only tokenized <tt>%include $VAR</tt> directives are counted so a commented or quoted
+      <tt>%include $VAR</tt> cannot wildcard unrelated files
+
+    A file that a Program includes is scanned whatever its extension (ex: \c .inc), if it is in a directory scanned
+    (qore#9028).  Limits that remain: \c scanAmbientClients() checks static \c %requires / \c %try-module lines (not
+    \c %try-reexport-module, \c %try-child-module, runtime \c load_module(), or transitive dependencies of other
+    modules), runtime \c Program::parse() sources read from disk are not modelled as roots, and files whose bytes are
+    invalid UTF-8 are skipped by \c scanFile().
 
     A line that does not reach a credential (ex: a test that saves and restores a variable around a case that sets
     a fake value, or opens a connection that it defined itself to a local server) is allowed when it, or the line
@@ -134,6 +173,12 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "LOGNAME": True,
             "USERNAME": True,
         };
+
+        #! column-0 directive lines accepted by lib/scanner.lpp: argument-taking directives, or zero-arg directives to EOL
+        const DirectiveLineRegex = "^%(?:(?:try-module|try-reexport-module|requires|module-cmd)(?:[ \\t\\r(]|$)"
+            "|(?:append-include-path|append-module-path|prepend-module-path|set-time-zone|disable-warning"
+            "|enable-warning|exec-class|try-child-module|define|ifdef|ifndef|if|elif|else|endif|endtry"
+            "|include)(?:[ \\t\\r]|$)|[a-z][a-z-]*[ \\t\\r]*$)";
     }
 
     constructor() : Test("live provider credentials are read through LiveProviderTest.qm", "1.0") {
@@ -145,6 +190,7 @@ class LiveProviderOptInTest inherits QUnit::Test {
         addTestCase("a nested include is resolved against the directory of the script", \nestedIncludeTest());
         addTestCase("a test that another file includes is also checked on its own", \includedScriptTest());
         addTestCase("only the directives that Qore honours count", \directiveTest());
+        addTestCase("conditional directives and external include paths are strict", \strictIncludeEdgeTest());
         addTestCase("no test reads a credential without LiveProviderTest.qm", \repositoryTest());
         set_return_value(main());
     }
@@ -461,15 +507,17 @@ class LiveProviderOptInTest inherits QUnit::Test {
             # the helper loaded by an included file loads it for the test's Program
             "examples/test/a/t10.qtest": (amb, "%include h10.qc"),
             "examples/test/a/h10.qc": (helper,),
-            # an included .qi file is part of the test as any other
+            # an included .qi file is part of the test as any other; an unincluded .qi file is checked on its own
             "examples/test/a/t11.qtest": (helper, "%include f11.qi"),
             "examples/test/a/f11.qi": (amb,),
             "examples/test/a/t12.qtest": ("%include f12.qi",),
             "examples/test/a/f12.qi": (amb,),
+            "examples/test/a/u1.qi": (amb,),
         };
         hash<string, bool> opted_in = LiveProviderOptInTest::getOptedIn(files);
         assertEq(("examples/test/a/c1.qc:1", "examples/test/a/e1.qc:1", "examples/test/a/f12.qi:1",
-            "examples/test/a/f2.qc:1", "examples/test/a/f3.qc:1", "examples/test/a/f6.qc:1"),
+            "examples/test/a/f2.qc:1", "examples/test/a/f3.qc:1", "examples/test/a/f6.qc:1",
+            "examples/test/a/u1.qi:1"),
             getFlagged(files, opted_in));
         assertEq({
             "examples/test/a/t1.qtest": True,
@@ -496,6 +544,7 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "examples/test/a/f11.qi": True,
             "examples/test/a/t12.qtest": False,
             "examples/test/a/f12.qi": False,
+            "examples/test/a/u1.qi": False,
         }, opted_in);
         assertEq(("loads GcpAuth without LiveProviderTest.qm",),
             map $1.what, scanAmbientClients("examples/test/a/f2.qc", files."examples/test/a/f2.qc",
@@ -728,6 +777,246 @@ class LiveProviderOptInTest inherits QUnit::Test {
         assertFalse(LiveProviderOptInTest::loadsHelper(("/*", helper, "*/")));
         assertTrue(LiveProviderOptInTest::loadsHelper(("/* x */", helper)));
         assertTrue(LiveProviderOptInTest::loadsHelper(("%requires(reexport) ../../LiveProviderTest.qm",)));
+        # N18: a file whose name only ends in LiveProviderTest.qm is not the helper
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%requires ../../NotLiveProviderTest.qm",)));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%requires ../../LiveProviderTest.qm.bak",)));
+
+        # SF1/SF2: backquote strings (N1/N7), case regexes (N2/N8) and column-0 '%' operator lines (N5)
+        assertEq(("%include bq1.qc", "%include bq2.qc", "%include c1.qc", "%include c2.qc", "%include c3.qc",
+            "%include op1.qc"), LiveProviderOptInTest::getDirectives((
+            # multi-line backquote string (no escapes, lib/scanner.lpp:4227)
+            "string s = `echo hi",
+            "%include nbq1.qc",
+            "`;",
+            "%include bq1.qc",
+            # quote inside backquote string does not open a double-quoted string (N7)
+            "string s = `echo \"`;",
+            "%include bq2.qc",
+            # case /.../ and case m{...} regexes (lib/scanner.lpp:3646-3655)
+            "switch (s) { case /",
+            "%include nc1.qc",
+            "/: break; }",
+            "%include c1.qc",
+            "switch (s) { case m{a{1}",
+            "%include nc2.qc",
+            "}: break; }",
+            "%include c2.qc",
+            # quote inside case regex does not open a double-quoted string (N8)
+            "switch (s) { case /\"/: break; case m{\"}: break; }",
+            "%include c3.qc",
+            # column-0 '%' operator is code, not a directive (N5)
+            "int x = 5",
+            "% 3; string s = \"",
+            "%include nop1.qc",
+            "\";",
+            "%include op1.qc",
+        )));
+
+        # N1, N2, N5: fake helper loads inside backquote, case regex, column-0 '%' operator, context ref or zero-arg + code
+        assertFalse(LiveProviderOptInTest::loadsHelper(("string s = `", helper, "`;")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("switch (s) { case /",
+            "%requires LiveProviderTest.qm", "/: break; }")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("switch (s) { case m{",
+            "%requires LiveProviderTest.qm", "}: break; }")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("int x = 5", "% 3; string s = \"", helper, "\";")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%ctx_var = \"", helper, "\";")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%col + \"", helper, "\";")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%modern + \"", helper, "\";")));
+
+        # N7, N8 and raw column-0 include strictness for non-helper Programs
+        hash<string, list<string>> strict_files = {
+            # N7: backquote containing '"' before %include in a non-helper test
+            "examples/test/a/n7_r.qtest": ("string s = `echo \"`;", "%include n7_f.qc"),
+            "examples/test/a/n7_h.qtest": (helper, "%include n7_f.qc"),
+            "examples/test/a/n7_f.qc": (amb,),
+            # N8: case regex containing '"' before %include in a non-helper test
+            "examples/test/a/n8_r.qtest": ("switch (s) { case /\"/: break; }", "%include n8_f.qc"),
+            "examples/test/a/n8_h.qtest": (helper, "%include n8_f.qc"),
+            "examples/test/a/n8_f.qc": (amb,),
+            # raw column-0 %include in a non-helper test is counted even if tokenizer state is open
+            "examples/test/a/raw_r.qtest": ("string unclosed = \"", "%include raw_f.qc"),
+            "examples/test/a/raw_h.qtest": (helper, "%include raw_f.qc"),
+            "examples/test/a/raw_f.qc": (amb,),
+            # N1/N2/N5: fake helper in the test itself is flagged
+            "examples/test/a/n1.qtest": (amb, "string s = `", helper, "`;"),
+            "examples/test/a/n2.qtest": (amb, "switch (s) {", "case /", "%requires LiveProviderTest.qm", "/: break; }"),
+            "examples/test/a/n5.qtest": (amb, "int x = 5", "% 3; string s = \"", helper, "\";"),
+        };
+        hash<string, bool> strict_opted = LiveProviderOptInTest::getOptedIn(strict_files);
+        assertEq(("examples/test/a/n1.qtest:1", "examples/test/a/n2.qtest:1", "examples/test/a/n5.qtest:1",
+            "examples/test/a/n7_f.qc:1", "examples/test/a/n8_f.qc:1", "examples/test/a/raw_f.qc:1"),
+            getFlagged(strict_files, strict_opted));
+    }
+
+    strictIncludeEdgeTest() {
+        string helper = "%requires ../../LiveProviderTest.qm";
+        string amb = "%requires GcpAuth";
+
+        # SF3 (N3): helper %requires inside conditional blocks never counts as loading the helper
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%ifdef NoSuchDefine", helper, "%endif")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%ifndef SomeDefine", helper, "%endif")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%if defined(X)", helper, "%endif")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%ifdef X", "int a = 1;", "%else", helper, "%endif")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%ifdef X", "int a = 1;", "%elif defined(Y)", helper,
+            "%endif")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%try-module (ex) NoSuchMod", helper, "%endtry")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("%try-reexport-module (ex) NoSuchMod", helper, "%endtry")));
+        # %try-child-module is a single-line directive (lib/scanner.lpp:2190-2218), not a %endtry block
+        assertTrue(LiveProviderOptInTest::loadsHelper(("%try-child-module SomeMod", helper)));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { if (True) { int i = 1; }", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"}\";", helper, "}")));
+        # <p_skip_debug_block> (lib/scanner.lpp:2711-2736): '\'' has backslash escapes, and backquotes/regexes do not mask '{'
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", "    string s = '\\'}'; # '", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", "    string s = `{`;", "}", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"}\"; # \"", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { # }", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { /* } */", helper, "}")));
+        # unterminated @debug { stays strict (helper never counts)
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", helper)));
+        # <p_skip_assert> (lib/scanner.lpp:2675-2710, 3988-4003): multi-line @assert(...) and @debug(...) are skipped without --enable-debug
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(True ==", helper, "True);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug(True ==", helper, "True);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert((a == b) &&", helper, "True);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == '\\')' &&", helper, "True);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug(s == \")\" &&", helper, "True);")));
+        # ', ", #, and /* inside @assert(...): each fails if its <p_skip_assert> alternative is dropped
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == '\\')' # '", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == \")\" # \"", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 # )", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 /* ) */ ==", helper, "1);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 /* )", "*/ &&", helper, "True);")));
+        # unterminated @assert( / @debug( stays strict (helper never counts)
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(True", helper)));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug(True", helper)));
+        # unconditional helper after the conditional block closes still counts
+        assertTrue(LiveProviderOptInTest::loadsHelper(("%ifdef NoSuchDefine", "int x = 1;", "%endif", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("%try-module (ex) NoSuchMod", "int x = 1;", "%endtry",
+            helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { int x = 1; }", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"}\";", "}", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"{\"; }", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { # {", "}", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { /* { */", "}", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(True == 1);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug(True == 1);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == '\\'');", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == '(');", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == ')' ==", "True);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == \")\" ==", "True);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == \"a\\\")\" ==", "True);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == \"(\");", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(1 # (", ");", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(1 /* ( */ ==", "1);", helper)));
+        # closing delimiter on a directive-looking line inside @assert(...) still closes <p_skip_assert>
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(True", "%define X )", helper)));
+        # multi-line /* */, "...", and '...' continuations in @assert(...) and @debug { ... } must carry across lines
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 /*", ") */ ==", helper, "1);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == \"", ")\" # \"", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == '", ")' # '", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { /*", "} */", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"", "}\"; # \"", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = '", "}'; # '", helper, "}")));
+        # column-0 directive line inside an open @assert(...) or @debug { ... } must not reset block depth
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(True ==", "%define X 1", helper, "True);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", "%define X 1", helper, "}")));
+
+        # SF3 (N4): conditional %include of a helper file never loads the helper, but still adds members
+        hash<string, list<string>> cond_files = {
+            # %ifdef'd include of a helper file (N4)
+            "examples/test/a/n4_ifdef.qtest": (amb, "%ifdef NoSuchDefine", "%include h_ifdef.qc", "%endif"),
+            "examples/test/a/h_ifdef.qc": (helper,),
+            # %try-module include of a helper file
+            "examples/test/a/n4_try.qtest": (amb, "%try-module (ex) NoSuch", "%include h_try.qc", "%endtry"),
+            "examples/test/a/h_try.qc": (helper,),
+            # @debug block include of a helper file
+            "examples/test/a/n4_dbg.qtest": (amb, "@debug {", "%include h_dbg.qc", "}"),
+            "examples/test/a/h_dbg.qc": (helper,),
+            # @assert(...) and @debug(...) include of a helper file (including unterminated @assert(...))
+            "examples/test/a/n4_assert.qtest": (amb, "@assert(True ==", "%include h_assert.qc", "True);"),
+            "examples/test/a/h_assert.qc": (helper,),
+            "examples/test/a/n4_assert_unterm.qtest": (amb, "@assert(True", "%include h_assert_unterm.qc"),
+            "examples/test/a/h_assert_unterm.qc": (helper,),
+            "examples/test/a/n4_dbg_paren.qtest": (amb, "@debug(True ==", "%include h_dbg_paren.qc", "True);"),
+            "examples/test/a/h_dbg_paren.qc": (helper,),
+            # conditional %include in a non-helper test still adds the included file to its Program (strict)
+            "examples/test/a/n4_member_r.qtest": ("%ifdef Maybe", "%include m_shared.qc", "%endif"),
+            "examples/test/a/n4_member_h.qtest": (helper, "%include m_shared.qc"),
+            "examples/test/a/m_shared.qc": (amb,),
+        };
+        hash<string, bool> cond_opted = LiveProviderOptInTest::getOptedIn(cond_files);
+        assertEq(("examples/test/a/m_shared.qc:1", "examples/test/a/n4_assert.qtest:1",
+            "examples/test/a/n4_assert_unterm.qtest:1", "examples/test/a/n4_dbg.qtest:1",
+            "examples/test/a/n4_dbg_paren.qtest:1", "examples/test/a/n4_ifdef.qtest:1",
+            "examples/test/a/n4_try.qtest:1"),
+            getFlagged(cond_files, cond_opted));
+
+        # N10/N11: files reached through %append-include-path, QORE_INCLUDE_DIR, $VAR or absolute paths
+        # must not be accepted just because a helper test includes them by a relative path
+        hash<string, list<string>> path_files = {
+            # N10: %append-include-path ../c + %include f10.qc
+            "examples/test/a/n10.q": ("%append-include-path ../c", "%include f10.qc"),
+            "examples/test/c/h10.qtest": (helper, "%include f10.qc"),
+            "examples/test/c/f10.qc": (amb,),
+            # N11a: unresolved relative %include f11a.qc (e.g. via QORE_INCLUDE_DIR)
+            "examples/test/a/n11a.q": ("%include f11a.qc",),
+            "examples/test/c/h11a.qtest": (helper, "%include f11a.qc"),
+            "examples/test/c/f11a.qc": (amb,),
+            # N11b: %include $INCDIR/f11b.qc
+            "examples/test/a/n11b.q": ("%include $INCDIR/f11b.qc",),
+            "examples/test/c/h11b.qtest": (helper, "%include f11b.qc"),
+            "examples/test/c/f11b.qc": (amb,),
+            # N11c: absolute %include /opt/qore/f11c.qc
+            "examples/test/a/n11c.q": ("%include /opt/qore/f11c.qc",),
+            "examples/test/c/h11c.qtest": (helper, "%include f11c.qc"),
+            "examples/test/c/f11c.qc": (amb,),
+            # N11d/e: internal .. segments normalized in relative and $VAR suffix matching
+            "examples/test/a/n11d.q": ("%include sub/../f11d.qc",),
+            "examples/test/c/h11d.qtest": (helper, "%include f11d.qc"),
+            "examples/test/c/f11d.qc": (amb,),
+            "examples/test/a/n11e.q": ("%include $INCDIR/sub/../f11e.qc",),
+            "examples/test/c/h11e.qtest": (helper, "%include f11e.qc"),
+            "examples/test/c/f11e.qc": (amb,),
+            # Control: when a/f12.qc exists in script dir, Qore finds a/f12.qc first and does not search
+            # QORE_INCLUDE_DIR, so c/f12.qc (only in helper c/h12.qtest) remains opted in
+            "examples/test/a/n12.q": ("%include f12.qc",),
+            "examples/test/a/f12.qc": (amb,),
+            "examples/test/c/h12.qtest": (helper, "%include f12.qc"),
+            "examples/test/c/f12.qc": (amb,),
+        };
+        hash<string, bool> path_opted = LiveProviderOptInTest::getOptedIn(path_files);
+        assertEq(("examples/test/a/f12.qc:1", "examples/test/c/f10.qc:1", "examples/test/c/f11a.qc:1",
+            "examples/test/c/f11b.qc:1", "examples/test/c/f11c.qc:1", "examples/test/c/f11d.qc:1",
+            "examples/test/c/f11e.qc:1"),
+            getFlagged(path_files, path_opted));
+        assertTrue(path_opted."examples/test/c/f12.qc");
+        assertFalse(path_opted."examples/test/c/f10.qc");
+        assertFalse(path_opted."examples/test/c/f11a.qc");
+        assertFalse(path_opted."examples/test/c/f11b.qc");
+        assertFalse(path_opted."examples/test/c/f11c.qc");
+        assertFalse(path_opted."examples/test/c/f11d.qc");
+        assertFalse(path_opted."examples/test/c/f11e.qc");
+
+        # Bare $VAR include (no '/' suffix): a tokenized %include $INCF in a non-helper test wildcards all non-root
+        # files (including after @assert(s == '\'') whose escaped single quote is handled by <p_skip_assert>), while
+        # a commented or quoted %include $INCF does not wildcard unrelated helper-included files
+        hash<string, list<string>> bare_env_files = {
+            "examples/test/a/bare_r.q": ("@assert(s == '\\'');", "%include $INCF"),
+            "examples/test/c/bare_h.qtest": (helper, "%include f_bare.qc"),
+            "examples/test/c/f_bare.qc": (amb,),
+        };
+        hash<string, bool> bare_opted = LiveProviderOptInTest::getOptedIn(bare_env_files);
+        assertFalse(bare_opted."examples/test/c/f_bare.qc");
+        assertEq(("examples/test/c/f_bare.qc:1",), getFlagged(bare_env_files, bare_opted));
+
+        hash<string, list<string>> bare_comment_files = {
+            "examples/test/a/bare_c.q": ("/*", "%include $INCF", "*/"),
+            "examples/test/c/bare_h.qtest": (helper, "%include f_bare.qc"),
+            "examples/test/c/f_bare.qc": (amb,),
+        };
+        hash<string, bool> bare_comment_opted = LiveProviderOptInTest::getOptedIn(bare_comment_files);
+        assertTrue(bare_comment_opted."examples/test/c/f_bare.qc");
+        assertEq((), getFlagged(bare_comment_files, bare_comment_opted));
     }
 
     repositoryTest() {
@@ -1014,37 +1303,50 @@ class LiveProviderOptInTest inherits QUnit::Test {
         return rv;
     }
 
-    #! Returns True if the lines of a file load LiveProviderTest.qm
-    /** Only a \c %requires directive that Qore honours counts (see getDirectives()): one in a comment, in a string
-        (ex: the source of a Program that the test parses) or an indented one does not load the helper for the file
+    #! Returns True if the lines of a file unconditionally load LiveProviderTest.qm
+    /** Only an unconditional \c %requires directive that Qore honours counts (see getDirectiveEntries()): one in a
+        comment, in a string (ex: the source of a Program that the test parses), in a backquote string, in a regular
+        expression, an indented one, or one inside a conditional block (<tt>%ifdef</tt>/<tt>%ifndef</tt>/<tt>%if</tt>,
+        <tt>%try-module</tt>, <tt>@debug { ... }</tt>, or <tt>@assert(...)</tt>/<tt>@debug(...)</tt>) does not load
+        the helper for the file.
     */
     static bool loadsHelper(list<string> lines) {
-        string re = "^%requires(?:\\s*\\([^)]*\\))?\\s+\\S*LiveProviderTest\\.qm\\b";
+        string re = "^%requires(?:\\s*\\([^)]*\\))?\\s+(?:\\S*\\/)?LiveProviderTest\\.qm(?=[ \\t\\r]|$)";
         # only a file that has such a line at all is scanned for its directives
         if (!exists (select lines, $1.regex(re))[0]) {
             return False;
         }
-        return exists (select LiveProviderOptInTest::getDirectives(lines), $1.regex(re))[0];
+        return exists (select LiveProviderOptInTest::getDirectiveEntries(lines),
+            !$1.conditional && $1.line.regex(re))[0];
     }
 
-    #! Returns the lines of a file that Qore takes as parse directives
-    /** Qore takes a line as a directive (ex: \c %include, \c %requires) only if it starts with \c % at column 0
-        outside a comment, a string, a character literal and a regular expression (lib/scanner.lpp); an indented
-        directive is a parse error.  This follows Qore's scanner for the constructs that can span lines: <tt>/</tt><tt>*
-        *</tt><tt>/</tt> comments, double-quoted strings (with backslash escapes), single-quoted strings (without
-        escapes), character literals (<tt>c'x'</tt>), and the regular expressions after \c =~ and \c !~ (with the
-        \c s, \c x, \c tr and \c m forms and brace delimiters); a \c # comment ends at the end of the line, and
-        <tt>$#</tt> is not a comment.  The rest of a directive line is the directive's argument.
+    #! Returns the parse directives that Qore honours in \a lines, with whether each is inside a conditional block
+    /** Qore takes a line as a directive (ex: \c %include, \c %requires) only if it matches a directive rule at
+        column 0 (@ref DirectiveLineRegex) outside a comment, a string, a backquote string, a character literal and a
+        regular expression (lib/scanner.lpp); an indented directive is a parse error, and a column-0 <tt>%</tt>
+        operator line, context reference, or zero-arg directive with trailing code is tokenized as code.  This follows
+        Qore's scanner for the constructs that can span lines: <tt>/</tt><tt>* *</tt><tt>/</tt> comments,
+        double-quoted strings (with backslash escapes and line continuations), single-quoted strings (without escapes
+        in normal code, and with backslash escapes inside <tt>@debug { ... }</tt> and
+        <tt>@assert(...)</tt>/<tt>@debug(...)</tt> as in <tt>&lt;p_skip_debug_block&gt;</tt> and
+        <tt>&lt;p_skip_assert&gt;</tt>), backquote strings (<tt>`...`</tt>, without escapes), character literals
+        (<tt>c'x'</tt>), and regular expressions after \c =~ and \c !~ (with the \c s, \c x, \c tr and \c m forms and
+        <tt>/</tt> or nested <tt>{}</tt> delimiters) and after \c case (<tt>case /.../</tt> and <tt>case m{...}</tt>);
+        a \c # comment ends at the end of the line, and <tt>$#</tt> is not a comment.  Conditional blocks
+        (<tt>%ifdef</tt>/<tt>%ifndef</tt>/<tt>%if</tt>..<tt>%endif</tt>,
+        <tt>%try-module</tt>/<tt>%try-reexport-module</tt>..<tt>%endtry</tt>, <tt>@debug { ... }</tt>, and
+        <tt>@assert(...)</tt>/<tt>@debug(...)</tt>) are tracked so directives inside them are marked \c conditional.
 
         @param lines the lines of a file
 
-        @return the directive lines
+        @return the directive entries
     */
-    static list<string> getDirectives(list<string> lines) {
-        list<string> rv = ();
+    static list<hash<DirectiveInfo>> getDirectiveEntries(list<string> lines) {
+        list<hash<DirectiveInfo>> rv = ();
         # the state at the start of the rest of the line: "" (code), "/*" (a block comment), "\"" (a string), "'" (a
-        # single-quoted string), "c'" (a character literal), "re" (a regular expression)
-        # (each match below has two groups: an extraction whose only group is empty returns no list)
+        # single-quoted string), "`" (a backquote string), "c'" (a character literal), "re" (a regular expression)
+        # (each match below has two groups, so a match always gives a list, whatever the version's handling of an empty
+        # sole capture)
         string state = "";
         # a regular expression: the delimiter ("/" or "{"; "" before it), the parts left (2 for s and tr), the
         # depth of nested braces, and True while waiting for a delimiter after whitespace
@@ -1053,21 +1355,97 @@ class LiveProviderOptInTest inherits QUnit::Test {
         int re_depth;
         bool re_wait;
         bool re_neg;
+        # nesting depths of conditional blocks (%ifdef/%ifndef/%if..%endif, %try-module/%try-reexport-module..%endtry,
+        # @debug { ... }, and @assert(...)/@debug(...))
+        int cond_depth = 0;
+        int try_depth = 0;
+        int debug_depth = 0;
+        int assert_depth = 0;
         foreach string line in (lines) {
-            if (state == "" && line =~ /^%/) {
-                rv += line;
-                continue;
+            if (state == "" && line.regex(DirectiveLineRegex)) {
+                if (debug_depth > 0 || assert_depth > 0) {
+                    # inside @debug { ... } or @assert(...)/@debug(...), emit as conditional without mutating
+                    # cond_depth/try_depth, and fall through so <p_skip_debug_block>/<p_skip_assert> still tracks
+                    # any delimiters on the line
+                    rv += <DirectiveInfo>{"line": line, "conditional": True};
+                } else if (line =~ /^%if(?:def|ndef)?(?:[ \t\r(]|$)/) {
+                    rv += <DirectiveInfo>{"line": line, "conditional": cond_depth > 0 || try_depth > 0};
+                    ++cond_depth;
+                    continue;
+                } else if (line =~ /^%endif(?:[ \t\r]|$)/) {
+                    if (cond_depth > 0) {
+                        --cond_depth;
+                    }
+                    rv += <DirectiveInfo>{"line": line, "conditional": cond_depth > 0 || try_depth > 0};
+                    continue;
+                } else if (line =~ /^%try-(?:module|reexport-module)(?:[ \t\r(]|$)/) {
+                    rv += <DirectiveInfo>{"line": line, "conditional": cond_depth > 0 || try_depth > 0};
+                    ++try_depth;
+                    continue;
+                } else if (line =~ /^%endtry(?:[ \t\r]|$)/) {
+                    if (try_depth > 0) {
+                        --try_depth;
+                    }
+                    rv += <DirectiveInfo>{"line": line, "conditional": cond_depth > 0 || try_depth > 0};
+                    continue;
+                } else {
+                    rv += <DirectiveInfo>{"line": line, "conditional": cond_depth > 0 || try_depth > 0};
+                    continue;
+                }
             }
             string rest = line;
             while (True) {
                 if (state == "") {
-                    *list<*string> m = (rest =~ x/^.*?(\$#|#|\/\*|"|(?<![A-Za-z0-9_])c'|'|=~|!~)(.*)$/);
+                    # <p_skip_debug_block> (lib/scanner.lpp:2711-2736) only recognizes {, }, #, /*, ", ' (with escapes);
+                    # <p_skip_assert> (lib/scanner.lpp:2675-2710) only recognizes (, ), #, /*, ", ' (with escapes)
+                    *list<*string> m = debug_depth
+                        ? (rest =~ x/^.*?(#|\/\*|"|'|\{|\})(.*)$/)
+                        : (assert_depth
+                            ? (rest =~ x/^.*?(#|\/\*|"|'|\(|\))(.*)$/)
+                            : (rest =~ x/^.*?(\$#|#|\/\*|"|(?<![A-Za-z0-9_])c'|'|`|=~|!~|(?<![A-Za-z0-9_.])case(?:[ \t\r]*\/|[ \t\r]+m\{)|(?<![A-Za-z0-9_])@debug[ \t\r]*\{|(?<![A-Za-z0-9_])@(?:assert|debug)[ \t\r]*\()(.*)$/));
                     # the rest of the line is code, or a line comment
                     if (!m || m[0] == "#") {
                         break;
                     }
                     rest = m[1] ?? "";
                     if (m[0] == "$#") {
+                        continue;
+                    }
+                    if (m[0] == "{") {
+                        ++debug_depth;
+                        continue;
+                    }
+                    if (m[0] == "}") {
+                        if (debug_depth > 0) {
+                            --debug_depth;
+                        }
+                        continue;
+                    }
+                    if (m[0] == "(") {
+                        ++assert_depth;
+                        continue;
+                    }
+                    if (m[0] == ")") {
+                        if (assert_depth > 0) {
+                            --assert_depth;
+                        }
+                        continue;
+                    }
+                    if (m[0] =~ /^@debug[ \t\r]*\{/) {
+                        ++debug_depth;
+                        continue;
+                    }
+                    if (m[0] =~ /^@(?:assert|debug)[ \t\r]*\(/) {
+                        ++assert_depth;
+                        continue;
+                    }
+                    if (m[0] =~ /^case/) {
+                        state = "re";
+                        re_neg = False;
+                        re_delim = m[0][m[0].size() - 1] == "/" ? "/" : "{";
+                        re_parts = 1;
+                        re_depth = 0;
+                        re_wait = False;
                         continue;
                     }
                     if (m[0] == "=~" || m[0] == "!~") {
@@ -1091,7 +1469,19 @@ class LiveProviderOptInTest inherits QUnit::Test {
                     continue;
                 }
                 if (state == "'") {
-                    *list<*string> m = (rest =~ x/^([^']*')(.*)$/);
+                    # <p_skip_debug_block> and <p_skip_assert> allow backslash escapes in '...'; INITIAL does not
+                    *list<*string> m = (debug_depth || assert_depth)
+                        ? (rest =~ x/^((?:[^'\\]|\\.)*')(.*)$/)
+                        : (rest =~ x/^([^']*')(.*)$/);
+                    if (!m) {
+                        break;
+                    }
+                    rest = m[1] ?? "";
+                    state = "";
+                    continue;
+                }
+                if (state == "`") {
+                    *list<*string> m = (rest =~ x/^([^`]*`)(.*)$/);
                     if (!m) {
                         break;
                     }
@@ -1172,48 +1562,96 @@ class LiveProviderOptInTest inherits QUnit::Test {
         return rv;
     }
 
-    #! Returns the names of the files that a file includes with the \c %include directives that Qore honours
+    #! Returns the lines of a file that Qore takes as parse directives (see getDirectiveEntries())
+    static list<string> getDirectives(list<string> lines) {
+        return map $1.line, LiveProviderOptInTest::getDirectiveEntries(lines);
+    }
+
+    #! Parses a column-0 \c %include line as Qore takes it (lib/scanner.lpp get_include_file_name())
+    /** @return a hash with \c name (quotes stripped) and \c kind (\c "rel", \c "env" for leading \c $, or \c "abs"
+        for leading \c /), or @ref NOTHING if the line is not a \c %include with a non-empty argument
+    */
+    static *hash<auto> parseIncludeLine(string line) {
+        # the argument is the rest of the line after the white space (not a line break)
+        *string name = (line =~ x/^%include[ \t\r]+([^ \t\r][^\r]*)/)[0];
+        if (!name) {
+            return;
+        }
+        # the delimiters of a quoted name are not part of it; white space after the closing one is ignored
+        if (name =~ /^["']/) {
+            string quoted = regex_subst(name, "[ \t]+$", "");
+            if (quoted.size() >= 2 && quoted[quoted.size() - 1] == quoted[0]) {
+                name = quoted.substr(1, -1);
+            }
+        }
+        if (!name.val()) {
+            return;
+        }
+        string kind = name =~ /^\$/ ? "env" : (name =~ /^\// ? "abs" : "rel");
+        return {"name": name, "kind": kind};
+    }
+
+    #! Returns the relative names of the files that a file includes with the \c %include directives that Qore honours
     /** The names are given as Qore takes them (lib/scanner.lpp get_include_file_name()): the delimiters of a quoted
-        name are removed; a name that starts with an environment variable or an absolute name is not returned (the
-        file that it names is checked on its own), nor is an empty name
+        name are removed; a name that starts with an environment variable or an absolute name is not returned (non-helper
+        Programs handle those conservatively in getOptedIn()), nor is an empty name.
 
         @param lines the lines of the file
+        @param unconditional_only if True, omits \c %include directives inside conditional blocks
 
-        @return the names, as given (relative to the directory of the script, see resolveInclude())
+        @return the relative names, as given (relative to the directory of the script, see resolveInclude())
     */
-    static list<string> getIncludeNames(list<string> lines) {
+    static list<string> getIncludeNames(list<string> lines, bool unconditional_only = False) {
         # only a file that has such a line at all is scanned for its directives
         if (!exists (select lines, $1 =~ /^%include/)[0]) {
             return ();
         }
         list<string> rv = ();
-        foreach string line in (LiveProviderOptInTest::getDirectives(lines)) {
-            # the argument is the rest of the line after the white space (not a line break)
-            *string name = (line =~ x/^%include[ \t\r]+([^ \t\r][^\r]*)/)[0];
-            if (!name) {
+        foreach hash<DirectiveInfo> entry in (LiveProviderOptInTest::getDirectiveEntries(lines)) {
+            if (unconditional_only && entry.conditional) {
                 continue;
             }
-            # the delimiters of a quoted name are not part of it; white space after the closing one is ignored
-            if (name =~ /^["']/) {
-                string quoted = regex_subst(name, "[ \t]+$", "");
-                if (quoted.size() >= 2 && quoted[quoted.size() - 1] == quoted[0]) {
-                    name = quoted.substr(1, -1);
-                }
+            *hash<auto> parsed = LiveProviderOptInTest::parseIncludeLine(entry.line);
+            if (parsed && parsed.kind == "rel") {
+                rv += parsed.name;
             }
-            if (!name.val() || name =~ /^[$\/]/) {
-                continue;
-            }
-            rv += name;
         }
         return rv;
+    }
+
+    #! Returns all raw column-0 \c %include entries in \a lines regardless of tokenizer state (strict non-helper scan)
+    static list<hash<auto>> getRawIncludeEntries(list<string> lines) {
+        list<hash<auto>> rv = ();
+        foreach string line in (lines) {
+            if (line !~ /^%include[ \t\r]/) {
+                continue;
+            }
+            *hash<auto> parsed = LiveProviderOptInTest::parseIncludeLine(line);
+            if (parsed) {
+                rv += parsed;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns True if repository path \a path matches suffix \a tail (either equal or preceded by '/')
+    private static bool pathMatchesSuffix(string path, string tail) {
+        if (!tail.val()) {
+            return False;
+        }
+        if (path == tail) {
+            return True;
+        }
+        return path.size() > tail.size() && path.substr(path.size() - tail.size() - 1) == "/" + tail;
     }
 
     #! Returns the file that a relative %include name refers to in the Program of a script, relative to the
     #! repository root
     /** Qore looks for an included file in the directory of the script (the top-level file of the Program, whatever
         the file that has the directive), then in \c QORE_INCLUDE_DIR and the include path (lib/scanner.lpp
-        get_include_file_name()); the directories after the script's depend on the environment, so only the
-        script's directory is taken
+        get_include_file_name()); for opting a file in, only the script's directory is accepted, while non-helper
+        Programs conservatively match unresolved relative (ex: \c QORE_INCLUDE_DIR or \c %append-include-path),
+        <tt>$VAR/...</tt> and absolute includes (plus tokenized bare <tt>$VAR</tt> includes) in getOptedIn().
 
         @param script the script, relative to the repository root
         @param name the name as given (see getIncludeNames())
@@ -1228,51 +1666,160 @@ class LiveProviderOptInTest inherits QUnit::Test {
         return RootExtensions{(file =~ x/\.([^.\/]+)$/)[0] ?? ""} ?? False;
     }
 
-    #! Returns, for each file, True if every Program that it is part of loads LiveProviderTest.qm
-    /** Each file parsed on its own (see isRoot()) is the script of a Program; the Program has the files that the
-        script includes with \c %include, the files that they include, and so on, each resolved against the
-        directory of the script (see resolveInclude()); a \c %requires in any of them loads LiveProviderTest.qm for
-        the Program.  A file is part only of Programs that load it if at least one Program has the file, and every
-        Program that has it loads LiveProviderTest.qm; a script is a Program of its own, even if another script
-        includes it.  A file that is part of no Program (ex: one that no script includes, or that only a cycle of
-        files that no script includes includes) is checked on its own.
+    #! Returns, for each file, True if every Program that it is part of unconditionally loads LiveProviderTest.qm
+    /** Each file parsed on its own (see isRoot()) is the script of a Program.  To decide whether the Program loads
+        LiveProviderTest.qm, only unconditional tokenized \c %include and \c %requires directives resolved in the
+        script's directory count: a helper \c %requires or \c %include inside a conditional block never counts as
+        loading the helper.  Membership is strict in both directions:
+        - a Program that loads LiveProviderTest.qm opts in only its tokenized relative \c %include targets in the
+          script's directory
+        - a Program that does not load LiveProviderTest.qm counts every raw column-0 \c %include line with a relative,
+          <tt>$VAR/...</tt> or absolute target regardless of tokenizer state, conservatively marking as not opted in
+          any file matching an unresolved relative (ex: via \c QORE_INCLUDE_DIR or \c %append-include-path),
+          <tt>$VAR/...</tt> or absolute \c %include target; for a bare <tt>%include $VAR</tt> (no \c / suffix), only
+          tokenized directives are counted so a commented or quoted <tt>%include $VAR</tt> cannot wildcard unrelated
+          files
+
+        A file is opted in if at least one Program has it and every Program that has it loads LiveProviderTest.qm; a
+        script is a Program of its own, even if another script includes it.  A file that is part of no Program is
+        checked on its own.
 
         @param files the lines of each file by its path relative to the repository root
 
         @return each file -> True if every Program that it is part of loads LiveProviderTest.qm
     */
     static hash<string, bool> getOptedIn(hash<string, list<string>> files) {
-        hash<string, list<string>> names = map {$1.key: LiveProviderOptInTest::getIncludeNames($1.value)},
+        hash<string, list<string>> tok_names = map {$1.key: LiveProviderOptInTest::getIncludeNames($1.value)},
             files.pairIterator();
+        hash<string, list<string>> uncond_names = map {$1.key: LiveProviderOptInTest::getIncludeNames($1.value, True)},
+            files.pairIterator();
+        hash<string, list<hash<auto>>> raw_entries = map {$1.key: LiveProviderOptInTest::getRawIncludeEntries($1.value)},
+            files.pairIterator();
+        hash<string, hash<string, bool>> tok_env_bare = {};
+        foreach hash<auto> i in (files.pairIterator()) {
+            if (!exists (select i.value, $1 =~ /^%include[ \t\r]+["']?\$[^\/]*$/)[0]) {
+                continue;
+            }
+            hash<string, bool> bare = {};
+            foreach hash<DirectiveInfo> d in (LiveProviderOptInTest::getDirectiveEntries(i.value)) {
+                *hash<auto> parsed = LiveProviderOptInTest::parseIncludeLine(d.line);
+                if (parsed && parsed.kind == "env" && parsed.name.find("/") < 0) {
+                    bare{parsed.name} = True;
+                }
+            }
+            if (bare) {
+                tok_env_bare{i.key} = bare;
+            }
+        }
         hash<string, bool> helper = map {$1.key: LiveProviderOptInTest::loadsHelper($1.value)}, files.pairIterator();
+        list<string> all_files = keys files;
         # file -> True while every Program that has it loads the helper; a file of no Program has no key
         hash<string, bool> rv = {};
-        foreach string script in (keys files) {
+        foreach string script in (all_files) {
             if (!LiveProviderOptInTest::isRoot(script)) {
                 continue;
             }
-            # the files of the script's Program
-            hash<string, bool> seen = {script: True};
-            list<string> todo = (script,);
+            # Step 1: determine whether the script's Program unconditionally loads LiveProviderTest.qm
+            hash<string, bool> uncond_seen = {script: True};
+            list<string> uncond_todo = (script,);
             bool loads = False;
-            while (todo) {
-                string file = shift todo;
+            while (uncond_todo) {
+                string file = shift uncond_todo;
                 if (helper{file}) {
                     loads = True;
+                    break;
                 }
-                foreach string name in (names{file}) {
+                foreach string name in (uncond_names{file}) {
                     string included = LiveProviderOptInTest::resolveInclude(script, name);
-                    if (!files.hasKey(included) || seen{included}) {
+                    if (!files.hasKey(included) || uncond_seen{included}) {
                         continue;
                     }
-                    seen{included} = True;
-                    todo += included;
+                    uncond_seen{included} = True;
+                    uncond_todo += included;
+                }
+            }
+
+            # Step 2: compute the Program's member files (strict in both directions)
+            hash<string, bool> seen = {script: True};
+            list<string> todo = (script,);
+            if (loads) {
+                while (todo) {
+                    string file = shift todo;
+                    foreach string name in (tok_names{file}) {
+                        string included = LiveProviderOptInTest::resolveInclude(script, name);
+                        if (!files.hasKey(included) || seen{included}) {
+                            continue;
+                        }
+                        seen{included} = True;
+                        todo += included;
+                    }
+                }
+            } else {
+                while (todo) {
+                    string file = shift todo;
+                    foreach hash<auto> entry in (raw_entries{file}) {
+                        if (entry.kind == "rel") {
+                            string included = LiveProviderOptInTest::resolveInclude(script, entry.name);
+                            if (files.hasKey(included)) {
+                                if (!seen{included}) {
+                                    seen{included} = True;
+                                    todo += included;
+                                }
+                                continue;
+                            }
+                            # Not found in the script dir: Qore searches QORE_INCLUDE_DIR and %append-include-path,
+                            # both of which resolve relative to a directory ending in the normalized relative tail
+                            string tail = normalize_dir("/" + entry.name, "/").substr(1);
+                            foreach string cand in (all_files) {
+                                if (!seen{cand} && LiveProviderOptInTest::pathMatchesSuffix(cand, tail)) {
+                                    seen{cand} = True;
+                                    todo += cand;
+                                }
+                            }
+                        } else if (entry.kind == "env") {
+                            # $VAR/... : match any file whose path ends with the normalized literal suffix after $VAR/
+                            if (entry.name.find("/") >= 0) {
+                                string tail = regex_subst(entry.name, "^.*\\$[A-Za-z0-9_]+/+", "");
+                                tail = normalize_dir("/" + tail, "/").substr(1);
+                                foreach string cand in (all_files) {
+                                    if (!seen{cand} && LiveProviderOptInTest::pathMatchesSuffix(cand, tail)) {
+                                        seen{cand} = True;
+                                        todo += cand;
+                                    }
+                                }
+                            } else if (tok_env_bare{file}{entry.name}) {
+                                # tokenized bare $VAR with no literal filename can resolve to any non-root file
+                                foreach string cand in (all_files) {
+                                    if (!seen{cand} && !LiveProviderOptInTest::isRoot(cand)) {
+                                        seen{cand} = True;
+                                        todo += cand;
+                                    }
+                                }
+                            }
+                        } else {
+                            # absolute path: check direct repo-relative match and normalized basename suffix
+                            string direct = normalize_dir(entry.name, "/").substr(1);
+                            if (files.hasKey(direct) && !seen{direct}) {
+                                seen{direct} = True;
+                                todo += direct;
+                            }
+                            *string base = (direct =~ x/([^\/]+)$/)[0];
+                            if (base) {
+                                foreach string cand in (all_files) {
+                                    if (!seen{cand} && LiveProviderOptInTest::pathMatchesSuffix(cand, base)) {
+                                        seen{cand} = True;
+                                        todo += cand;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             map rv{$1} = (rv{$1} ?? True) && loads, keys seen;
         }
         hash<string, bool> opted_in = {};
-        foreach string file in (keys files) {
+        foreach string file in (all_files) {
             opted_in{file} = rv{file} ?? False;
         }
         return opted_in;

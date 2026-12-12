@@ -353,7 +353,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (DeepSeekRestClientBase::DefaultUrl,), name), attributes, options) {
     }
 
     #! Creates the DeepSeekRestConnection object from a configuration hash
@@ -363,7 +363,7 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
 
     #! Uses the canonical endpoint for automatic connections
     private static hash<auto> getConfig(hash<auto> config) {
-        return config + {"url": DefaultUrl};
+        return RestConnection::endpointConfig(config, DefaultUrl);
     }
 
     #! Returns the associated application
@@ -421,8 +421,11 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != DeepSeekRestClientBase::DefaultUrl && url != DefaultUrl) {
-                update.url = DefaultUrl;
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (DeepSeekRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                update.url = endpoint_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);

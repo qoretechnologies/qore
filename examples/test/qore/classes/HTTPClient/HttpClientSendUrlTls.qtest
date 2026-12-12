@@ -20,17 +20,20 @@
 %exec-class HttpClientSendUrlTlsTest
 
 #! A test server that records the requests it receives and whether each came with a client certificate
-/** Redirects the paths given with setRedirect(), and answers \c /auth without an \c Authorization header with 401
+/** Redirects the paths given with setRedirect(), and answers \c /auth without an \c Authorization header with a
+    Basic challenge and \c /digest-auth with a Digest challenge (401)
 */
 class TlsSendUrlPeer inherits AbstractHttpRequestHandler {
     private {
         #! the name returned in the body of a response
         string name;
-        #! the requests received: path, whether a client certificate was presented and, if it was sent, the
-        #! Authorization header
+        #! the requests received: path, whether a client certificate was presented and, if they were sent, the
+        #! Authorization and X-Api-Key headers, the method if it is not GET, and the body
         list<hash<auto>> requests = ();
         #! target path -> Location of the redirect
         hash<string, string> redirects;
+        #! target path -> status code of the redirect (302 if not given)
+        hash<string, int> redirect_codes;
         #! serializes access
         Mutex m();
     }
@@ -39,29 +42,45 @@ class TlsSendUrlPeer inherits AbstractHttpRequestHandler {
         self.name = name;
     }
 
-    setRedirect(string path, string location) {
+    setRedirect(string path, string location, int code = 302) {
         AutoLock al(m);
         redirects{path} = location;
+        redirect_codes{path} = code;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         string path = hdr.path ?? "";
         path =~ s/^\///;
         *string location;
+        int code;
         {
             AutoLock al(m);
             hash<auto> req = {"path": path, "cert": exists cx."client-cert"};
             if (hdr.authorization) {
                 req.auth = hdr.authorization;
             }
+            if (hdr."x-api-key") {
+                req.key = hdr."x-api-key";
+            }
+            if (hdr.method != "GET") {
+                req.method = hdr.method;
+            }
+            if (body) {
+                req.body = body.typeCode() == NT_BINARY ? binary_to_string(body) : body;
+            }
             requests += req;
             location = redirects{path};
+            code = redirect_codes{path} ?? 302;
         }
         if (location) {
-            return makeResponse(302, "", {"Location": location});
+            return makeResponse(code, "", {"Location": location});
         }
         if (path == "auth" && !hdr.authorization) {
             return makeResponse(401, "", {"WWW-Authenticate": "Basic realm=\"test\""});
+        }
+        if (path == "digest-auth" && !hdr.authorization) {
+            return makeResponse(401, "", {"WWW-Authenticate": "Digest realm=\"test\", "
+                + "nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", qop=\"auth\""});
         }
         return makeResponse(200, name + "-OK", {"Content-Type": MimeTypeText});
     }
@@ -80,7 +99,9 @@ class TlsSendUrlPeer inherits AbstractHttpRequestHandler {
 /** A verification opt-out of the client (ssl_verify_cert False, acceptAllCertificates(), a verification mode without
     SSL_VERIFY_PEER), a pinned certificate and the client certificate are not applied to another origin (another
     scheme, host or port) that sendUrl() names, whose server is verified with the client's CA settings, as for a
-    redirect to another origin (qore#9201); sendUrl() to the client's own origin is unchanged.
+    redirect to another origin (qore#9201); sendUrl() to the client's own origin is unchanged.  A redirect from
+    another origin that sendUrl() names back to the client's origin uses none of the client's credentials and does
+    not send the request's body there.
 */
 class HttpClientSendUrlTlsTest inherits QUnit::Test {
     private {
@@ -124,6 +145,14 @@ class HttpClientSendUrlTlsTest inherits QUnit::Test {
         addTestCase("a connection made with the opt-out is not used after setURL()", \setUrlTest());
         addTestCase("a pinned certificate does not apply to another origin", \pinTest());
         addTestCase("a redirect back to the client's origin requires the pinned certificate", \pinBackTest());
+        addTestCase("a redirect back to the client's origin does not send the request body there",
+            \returnBodyTest());
+        addTestCase("a redirect back to the client's origin answers no authentication challenge",
+            \returnAuthTest());
+        addTestCase("a redirect from the client's origin to another origin is verified", \redirectFromOriginTest());
+        addTestCase("a request repeated on the client's new manager keeps the rule of its chain",
+            \managerReplacedTest());
+        addTestCase("a client without a URL uses its credentials at no origin", \noUrlTest());
         addTestCase("the client certificate is not presented to another origin", \clientCertTest());
         addTestCase("owned credentials are kept for an allowed origin, which is verified", \ownedCredentialsTest());
         addTestCase("the process-wide Tolerant mode does not turn off the verification of another origin",
@@ -144,8 +173,15 @@ class HttpClientSendUrlTlsTest inherits QUnit::Test {
         (server_p, url_p) = startServer("P", peer_p, pki.other_cert, pki.other_key);
         peer_b.setRedirect("to-a", url_a + "/auth");
         peer_b.setRedirect("to-p", url_p + "/auth");
+        peer_b.setRedirect("to-a-digest", url_a + "/digest-auth");
+        peer_b.setRedirect("307-to-a", url_a + "/auth", 307);
+        peer_b.setRedirect("308-to-a", url_a + "/auth", 308);
+        peer_b.setRedirect("hop-to-a", url_b + "/to-a");
+        peer_a.setRedirect("to-b", url_b + "/target");
+        peer_a.setRedirect("to-b-to-a", url_b + "/to-a");
         (server_u, url_u) = startServer("U", peer_u, pki.other_cert, pki.other_key);
         (server_m, url_m) = startServer("M", peer_m, pki.localhost_cert, pki.localhost_key, True);
+        peer_b.setRedirect("to-m", url_m + "/auth");
         proxy = new TestConnectProxy();
         https_proxy = new TestConnectProxy(NOTHING, new SSLCertificate(pki.localhost_cert),
             new SSLPrivateKey(pki.localhost_key));
@@ -195,6 +231,31 @@ class HttpClientSendUrlTlsTest inherits QUnit::Test {
     #! Returns a client of the given URL (origin A by default) with the given options
     private HTTPClient client(*hash<auto> opts, *string url) {
         return new HTTPClient({"url": url ?? url_a, "connect_timeout": 30s, "timeout": 30s} + opts);
+    }
+
+    #! Returns a client of origin A with credentials in its URL, a default header that carries credentials and a
+    #! client certificate, which trusts the test's CA
+    private HTTPClient credClient(*hash<auto> opts) {
+        return client({"ssl_ca_file": pki.ca_file, "ssl_cert_data": pki.other_cert, "ssl_key_data": pki.other_key,
+            "headers": {"X-Api-Key": "k1"}} + opts,
+            regex_subst(url_a, "^https://", "https://user:secretpw@"));
+    }
+
+    #! Makes a request with sendUrl() and returns the status code of its response, also of an error response
+    private static int status(HTTPClient hc, *data body, string method, string url) {
+        try {
+            return hc.sendUrl(body, method, url).status_code;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP-CLIENT-RECEIVE-ERROR") {
+                rethrow;
+            }
+            return ex.arg.status_code;
+        }
+    }
+
+    #! The Authorization header of the credentials of credClient()
+    private static string basicAuth() {
+        return "Basic " + make_base64_string("user:secretpw");
     }
 
     #! Makes a GET request with sendUrl() and returns the response body
@@ -397,15 +458,195 @@ class HttpClientSendUrlTlsTest inherits QUnit::Test {
         assertEq(({"path": "to-a", "cert": False},), peer_b.take());
         assertEq((), peer_a.take());
 
-        # the genuine pinned server of the client's origin is reached after the redirect, and gets the credentials
-        HTTPClient pc = client({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "max_redirects": 5},
-            regex_subst(url_p, "^https://", "https://user:secretpw@"));
-        on_exit pc.disconnect();
-        assertEq("P-OK", get(pc, url_b + "/to-p"));
-        assertEq(({"path": "to-p", "cert": False},), peer_b.take());
-        list<hash<auto>> p = peer_p.take();
-        assertEq(("auth", "auth"), (map $1.path, p));
-        assertEq((False, True), (map exists $1.auth, p));
+        # also with a client certificate, which is not presented there, the pin is required
+        HTTPClient cc = client({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "ssl_cert_data":
+            pki.other_cert, "ssl_key_data": pki.other_key}, regex_subst(url_a, "^https://", "https://user:secretpw@"));
+        on_exit cc.disconnect();
+        try {
+            hash<auto> resp = cc.sendUrl(NOTHING, "GET", url_b + "/to-a");
+            fail(sprintf("client certificate: the redirect back to the client's origin reached a server without the "
+                "pin: %y %y", resp.status_code, resp.body));
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(tls_error_text(ex) =~ /pinned certificate/, sprintf("client certificate: pin mismatch "
+                "expected: %s", tls_error_text(ex)));
+        }
+        assertEq(({"path": "to-a", "cert": False},), peer_b.take());
+        assertEq((), peer_a.take());
+
+        # the genuine pinned server of the client's origin is reached after the redirect, which uses none of the
+        # client's credentials there (qore#9281): its authentication challenge is not answered, and the client
+        # certificate is not presented
+        foreach hash<auto> opts in ({}, {"ssl_cert_data": pki.other_cert, "ssl_key_data": pki.other_key}) {
+            string what = sprintf("%y", keys opts);
+            HTTPClient pc = client({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "max_redirects": 5}
+                + opts, regex_subst(url_p, "^https://", "https://user:secretpw@"));
+            on_exit pc.disconnect();
+            assertEq(401, status(pc, NOTHING, "GET", url_b + "/to-p"), what);
+            assertEq(({"path": "to-p", "cert": False},), peer_b.take(), what);
+            assertEq(({"path": "auth", "cert": False},), peer_p.take(), what);
+            # the client's own request there gets them
+            assertEq("P-OK", pc.get("/auth"), what);
+            assertEq(({"path": "auth", "cert": exists opts.ssl_cert_data, "auth": basicAuth()},), peer_p.take(),
+                what);
+        }
+    }
+
+    #! A redirect from another origin that sendUrl() names back to the client's origin does not send the request's
+    #! body there: it is refused, and the client's origin receives nothing (qore#9281)
+    returnBodyTest() {
+        HTTPClient hc = credClient();
+        on_exit hc.disconnect();
+        # 307 and 308 keep the method and the body, as 302 does for another method than POST
+        foreach hash<auto> i in ({"path": "307-to-a", "method": "POST"}, {"path": "308-to-a", "method": "PUT"},
+                {"path": "to-a", "method": "PUT"}) {
+            string what = sprintf("%s %s", i.method, i.path);
+            try {
+                hash<auto> resp = hc.sendUrl("secret-body", i.method, url_b + "/" + i.path);
+                fail(sprintf("%s: the redirect back to the client's origin was followed: %y %y", what,
+                    resp.status_code, resp.body));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, what + ": " + ex.desc);
+                assertRegex("body is not sent to the client's origin", ex.desc, what);
+            }
+            assertEq(({"path": i.path, "cert": False, "method": i.method, "body": "secret-body"},), peer_b.take(),
+                what);
+            assertEq((), peer_a.take(), what + ": the client's origin received nothing");
+        }
+        # a POST redirected with 302 is changed to GET without the body, and is followed without the credentials
+        assertEq(401, status(hc, "secret-body", "POST", url_b + "/to-a"));
+        assertEq(({"path": "to-a", "cert": False, "method": "POST", "body": "secret-body"},), peer_b.take());
+        assertEq(({"path": "auth", "cert": False},), peer_a.take());
+        # a 307 of a request without a body is followed, without the credentials
+        assertEq(401, status(hc, NOTHING, "GET", url_b + "/307-to-a"));
+        assertEq(({"path": "307-to-a", "cert": False},), peer_b.take());
+        assertEq(({"path": "auth", "cert": False},), peer_a.take());
+        # the client's own requests to its origin are made with all of them, a body included
+        assertEq("A-OK", hc.send("body", "POST", "/auth").body);
+        assertEq(({"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1", "method": "POST", "body": "body"},),
+            peer_a.take());
+        # also with sendUrl() to the client's origin
+        assertEq("A-OK", hc.sendUrl("body", "POST", url_a + "/auth").body);
+        assertEq(({"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1", "method": "POST", "body": "body"},),
+            peer_a.take());
+    }
+
+    #! A redirect from another origin that sendUrl() names back to the client's origin is made without the client's
+    #! credentials, without its default headers that carry credentials and without the client certificate, and an
+    #! authentication challenge there is not answered (qore#9281)
+    returnAuthTest() {
+        HTTPClient hc = credClient();
+        on_exit hc.disconnect();
+        foreach hash<auto> i in ({"path": "to-a", "target": "auth"}, {"path": "to-a-digest", "target": "digest-auth"}) {
+            assertEq(401, status(hc, NOTHING, "GET", url_b + "/" + i.path), i.path);
+            assertEq(({"path": i.path, "cert": False},), peer_b.take(), i.path);
+            assertEq(({"path": i.target, "cert": False},), peer_a.take(), i.path);
+        }
+        # also after another request of the other origin
+        assertEq(401, status(hc, NOTHING, "GET", url_b + "/hop-to-a"));
+        assertEq(({"path": "hop-to-a", "cert": False}, {"path": "to-a", "cert": False}), peer_b.take());
+        assertEq(({"path": "auth", "cert": False},), peer_a.take());
+        # a server of the client's origin that requires a client certificate refuses the redirect back there
+        HTTPClient mc = credClient(NOTHING);
+        mc.setURL(regex_subst(url_m, "^https://", "https://user:secretpw@"));
+        on_exit mc.disconnect();
+        try {
+            hash<auto> resp = mc.sendUrl(NOTHING, "GET", url_b + "/to-m");
+            fail(sprintf("a server that requires a client certificate got one: %y %y", resp.status_code, resp.body));
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(exists tls_verify_error(ex), sprintf("not a verification error: %s", tls_error_text(ex)));
+        }
+        assertEq(({"path": "to-m", "cert": False},), peer_b.take());
+        assertEq((), peer_m.take());
+        # and accepts the client's own request
+        assertEq("M-OK", mc.get("/auth"));
+        assertEq(({"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1"},), peer_m.take());
+        # the client's own requests and sendUrl() to its origin are answered with the credentials
+        assertEq("A-OK", hc.get("/auth"));
+        assertEq("A-OK", get(hc, url_a + "/auth"));
+        assertEq(({"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1"},
+            {"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1"}), peer_a.take());
+    }
+
+    #! A request of a chain that sendUrl() started at another origin that fails with HTTPCLIENT-SHUTDOWN, as the
+    #! client's manager was replaced meanwhile, is repeated on the client's new manager with the rule of its chain:
+    #! the redirect back to the client's origin still gets none of the client's credentials and no request body
+    #! (qore#9281)
+    /** The manager is replaced with a debug hook before the request with the given number of redirects followed, so
+        that the repetition is made every time
+    */
+    managerReplacedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_replace_manager_before_hop())");
+        }
+        on_exit call_function("dbg_http_client_replace_manager_before_hop", -1);
+        HTTPClient hc = credClient();
+        on_exit hc.disconnect();
+        # before the request back to the client's origin
+        call_function("dbg_http_client_replace_manager_before_hop", 1);
+        assertEq(401, status(hc, NOTHING, "GET", url_b + "/to-a"));
+        assertEq(-1, call_function("dbg_http_client_replace_manager_before_hop", -1), "the manager was replaced");
+        assertEq(({"path": "to-a", "cert": False},), peer_b.take());
+        assertEq(({"path": "auth", "cert": False},), peer_a.take());
+        # before the first request, whose redirect would send the body back to the client's origin
+        call_function("dbg_http_client_replace_manager_before_hop", 0);
+        try {
+            hash<auto> resp = hc.sendUrl("secret-body", "POST", url_b + "/307-to-a");
+            fail(sprintf("the redirect back to the client's origin was followed: %y %y", resp.status_code,
+                resp.body));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
+        }
+        assertEq(-1, call_function("dbg_http_client_replace_manager_before_hop", -1), "the manager was replaced");
+        assertEq(({"path": "307-to-a", "cert": False, "method": "POST", "body": "secret-body"},), peer_b.take());
+        assertEq((), peer_a.take());
+        # the client's own request after it gets all of its credentials
+        assertEq("A-OK", hc.get("/auth"));
+        assertEq(({"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1"},), peer_a.take());
+    }
+
+    #! A redirect from the client's origin that sendUrl() names to another origin is made without the client's TLS
+    #! settings that are bound to its origin, as a redirect of the client's own request is; a redirect chain that the
+    #! client's origin starts keeps the client's credentials where it returns there, as for send()
+    redirectFromOriginTest() {
+        # the opt-out does not apply to the other origin, which cannot be verified
+        HTTPClient hc = client({"ssl_verify_cert": False});
+        on_exit hc.disconnect();
+        try {
+            hash<auto> resp = hc.sendUrl(NOTHING, "GET", url_a + "/to-b");
+            fail(sprintf("the redirect reached an unverified server: %y %y", resp.status_code, resp.body));
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(exists tls_verify_error(ex), sprintf("verification error expected: %s", tls_error_text(ex)));
+        }
+        assertEq(({"path": "to-b", "cert": False},), peer_a.take());
+        assertEq((), peer_b.take());
+        # with the CA, the other origin is reached without the client certificate and the credentials
+        HTTPClient cc = credClient({"ssl_verify_cert": False});
+        on_exit cc.disconnect();
+        assertEq("B-OK", get(cc, url_a + "/to-b"));
+        assertEq(({"path": "to-b", "cert": True, "auth": basicAuth(), "key": "k1"},), peer_a.take());
+        assertEq(({"path": "target", "cert": False},), peer_b.take());
+        # a chain that the client's origin starts gets the credentials where it returns there
+        assertEq("A-OK", get(cc, url_a + "/to-b-to-a"));
+        assertEq(({"path": "to-b-to-a", "cert": True, "auth": basicAuth(), "key": "k1"},
+            {"path": "auth", "cert": True, "auth": basicAuth(), "key": "k1"}), peer_a.take());
+        assertEq(({"path": "to-a", "cert": False},), peer_b.take());
+    }
+
+    #! A client without a URL has no origin of its own: its client certificate and default headers that carry
+    #! credentials are used at no URL that sendUrl() is given, and a redirect between two origins that it is given is
+    #! one to another origin, so a 307 keeps the request's body there, as for any other redirect to another origin
+    noUrlTest() {
+        HTTPClient hc({"ssl_ca_file": pki.ca_file, "ssl_cert_data": pki.other_cert, "ssl_key_data": pki.other_key,
+            "headers": {"X-Api-Key": "k1"}, "connect_timeout": 30s, "timeout": 30s});
+        on_exit hc.disconnect();
+        assertEq(401, status(hc, NOTHING, "GET", url_a + "/auth"));
+        assertEq(({"path": "auth", "cert": False},), peer_a.take());
+        assertEq(401, status(hc, NOTHING, "GET", url_b + "/to-a"));
+        assertEq(({"path": "to-a", "cert": False},), peer_b.take());
+        assertEq(({"path": "auth", "cert": False},), peer_a.take());
+        assertEq(401, status(hc, "body", "POST", url_b + "/307-to-a"));
+        assertEq(({"path": "307-to-a", "cert": False, "method": "POST", "body": "body"},), peer_b.take());
+        assertEq(({"path": "auth", "cert": False, "method": "POST", "body": "body"},), peer_a.take());
     }
 
     clientCertTest() {

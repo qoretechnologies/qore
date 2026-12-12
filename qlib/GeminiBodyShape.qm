@@ -2020,6 +2020,9 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
         }
         if (msg.role == "system") {
             list<hash<auto>> parts = GeminiBodyShape::shapeContentParts(msg);
+            if (!parts && msg.content.val()) {
+                parts = ({"text": msg.content},);
+            }
             if (parts) {
                 system_parts += parts;
             }
@@ -2041,6 +2044,11 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
         }
 
         parts = GeminiBodyShape::shapeContentParts(msg);
+        # content parts that give no part: the text content is sent (decided before tool_calls
+        # push functionCall parts so assistant text is not dropped when tool_calls are present)
+        if (!parts && msg.content.val()) {
+            parts = ({"text": msg.content},);
+        }
         if (msg.role == "assistant" && msg.tool_calls) {
             tool_call_names = {};
             foreach hash<QoreLlmUtils::ChatToolCall> tc in (msg.tool_calls) {
@@ -2061,10 +2069,6 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
                 }
                 push parts, part;
             }
-        }
-        # content parts that give no part: the text content is sent
-        if (!parts && msg.content.val()) {
-            parts = ({"text": msg.content},);
         }
         appendContent(\contents, msg.role == "assistant" ? "model" : "user", parts);
     }

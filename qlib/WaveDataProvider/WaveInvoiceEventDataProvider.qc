@@ -122,7 +122,9 @@ public class WaveInvoiceEventDataProvider inherits WaveDataProviderBase, DataPro
             "callback": \handleWebhookEvent(),
         });
 
-        log(LoggerLevel::INFO, "WaveInvoiceEventDataProvider: webhook endpoint created at %y", webhook_info.url);
+        # the URL is a bearer value (qore#9192)
+        log(LoggerLevel::INFO, "WaveInvoiceEventDataProvider: webhook endpoint created at %y",
+            DataProviderWebhook::getMaskedUrl(webhook_info.url));
         # NOTE: Wave webhook registration requires REST API access to https://api.waveapps.com/webhooks/
         # This would need to be configured manually or through a separate setup step
         # For now, the local webhook is ready to receive events if configured externally

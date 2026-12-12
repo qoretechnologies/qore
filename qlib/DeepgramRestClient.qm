@@ -244,7 +244,7 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
     #! Creates the DeepgramRestConnection object
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, DefaultUrl, attributes, options) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (DeepgramRestClientBase::DefaultUrl,), name), attributes, options) {
     }
 
     #! Creates the DeepgramRestConnection object from a configuration hash
@@ -253,16 +253,15 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns the config hash with the canonical URL forced
-    /** Deepgram has a single fixed API endpoint; the URL is always overridden
-        to prevent the framework's \c auto_url machinery from falling back to
-        \c "deepgram://localhost" when no source option exists to build a URL
-        from.  See data-provider-development-guide.md pitfall #17.
+    /** Deepgram has a single fixed API endpoint: a URL that names a host of its own is kept, and a placeholder is
+        replaced, so that the framework's \c auto_url machinery cannot fall back to \c "deepgram://localhost" when no
+        source option exists to build a URL from.  See data-provider-development-guide.md pitfall #17.
     */
     private static hash<auto> getConfig(hash<auto> config0) {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config.url = DefaultUrl;
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         return config;
     }
 
@@ -313,8 +312,11 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != DeepgramRestClientBase::DefaultUrl && url != DefaultUrl) {
-                update.url = DefaultUrl;
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (DeepgramRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                update.url = endpoint_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);

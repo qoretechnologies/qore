@@ -298,7 +298,9 @@ public class ElevenLabsRestConnection inherits RestClient::RestConnection {
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url,
+                ElevenLabsRestConnection::getEndpointUrl(options.region), ElevenLabsRestConnection::getPlaceholderUrls(),
+                name), attributes, options) {
     }
 
     #! Creates the ElevenLabsRestConnection object
@@ -325,13 +327,21 @@ public class ElevenLabsRestConnection inherits RestClient::RestConnection {
 
     #! Returns config for the constructor - builds URL from region option
     private static hash<auto> getConfig(hash<auto> config) {
-        string region = config.opts.region ?? "us";
-        return config + {
-            "url": sprintf("elevenlabs://%s",
-                region == "eu"
-                    ? ElevenLabsRestClientBase::EuUrl.substr(8)
-                    : ElevenLabsRestClientBase::DefaultUrl.substr(8)),
-        };
+        return RestConnection::endpointConfig(config, ElevenLabsRestConnection::getEndpointUrl(config.opts.region),
+            ElevenLabsRestConnection::getPlaceholderUrls());
+    }
+
+    #! Returns the endpoint of a region
+    private static string getEndpointUrl(*string region) {
+        return "elevenlabs://" + (region == "eu"
+            ? ElevenLabsRestClientBase::EuUrl.substr(8)
+            : ElevenLabsRestClientBase::DefaultUrl.substr(8));
+    }
+
+    #! Returns the endpoints of the regions, which are placeholders for each other
+    private static list<string> getPlaceholderUrls() {
+        return ("elevenlabs://" + ElevenLabsRestClientBase::EuUrl.substr(8),
+            "elevenlabs://" + ElevenLabsRestClientBase::DefaultUrl.substr(8));
     }
 
     #! Returns \c "elevenlabs"
@@ -370,12 +380,10 @@ public class ElevenLabsRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            # Auto-correct URL based on region option
-            string region = opts.region ?? "us";
-            string expected_url = sprintf("elevenlabs://%s",
-                region == "eu"
-                    ? ElevenLabsRestClientBase::EuUrl.substr(8)
-                    : ElevenLabsRestClientBase::DefaultUrl.substr(8));
+            # a URL that names a host of its own is kept; the endpoint of the region replaces a placeholder
+            string expected_url = RestConnection::selectEndpointUrl(url,
+                ElevenLabsRestConnection::getEndpointUrl(opts.region),
+                ElevenLabsRestConnection::getPlaceholderUrls(), name);
             if (url != expected_url) {
                 update.url = expected_url;
             }

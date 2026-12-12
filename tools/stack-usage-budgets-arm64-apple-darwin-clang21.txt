@@ -43,6 +43,9 @@
 # the hardening macros that Apple clang predefines on arm64; no link-time optimization
 @hardening __SSP__=1
 @ipo 0
+# test-macos.sh compiles libqore as one single compilation unit, not split
+# (SINGLE_COMPILATION_UNIT_SPLIT)
+@single-compilation-unit-split 0
 @target arm64-apple-darwin
 
 # measured with Apple clang 21.0.0 (clang-2100.4.1.1, Xcode 21) on macOS 27.2 (arm64-apple-darwin27.2.0), MacPorts
