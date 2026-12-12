@@ -1313,14 +1313,17 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
     }
 
     testErrorContent() {
-        string annotations = "@error_content (409 text/html): {\"type\":\"string\"}\n"
+        string annotations = "@params\n  - input (string): before the response\n"
+            "@error_content (409 text/html): {\"type\":\"string\"}\n"
+            "  - stray (string): outside the parameter list\n"
             "@error (409): Conflict\n"
             "@error_content (409 application/problem+json): {\"type\":\"object\",\"required\":[\"reason\"]}\n"
             "@error (401): Unauthorized\n"
             "@error (503): Unavailable\n@error_content (503 text/plain): {}";
         OpenApi3::OpenApi3SchemaGenerator gen({"title": "Errors", "version": "1"});
-        gen.addMethod("/example", makeMethodInfo("POST", "/example",
-            OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(annotations)));
+        hash<OpenApi3::SchemaBlockInfo> block = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(annotations);
+        assertEq(("input",), map $1.name, block.params);
+        gen.addMethod("/example", makeMethodInfo("POST", "/example", block));
         hash<auto> responses = gen.generate().paths."/example".post.responses;
         assertEq("Conflict", responses."409".description);
         assertEq({"text/html": {"schema": {"type": "string"}}, "application/problem+json": {
@@ -1335,6 +1338,8 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
             "@error_content (409 text/plain): {broken}": "invalid JSON",
             "@error_content (409 text/plain): []": "expected a schema object",
             "@error_content (409): {}": "expected @error_content",
+            "@error (302): Found\n@error_content (302 text/plain): {}": "expected @error_content",
+            "@error_content (409 text/plain):": "expected @error_content",
         }.pairIterator()) {
             assertThrows("OPENAPI3-SCHEMA-ERROR", bad.value, \OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(),
                 (annotations + "\n" + bad.key,));

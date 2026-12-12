@@ -199,9 +199,12 @@ Multiple `@error` lines accumulate; each maps a status code to its description
 in the operation's `responses` section.
 
 For a response with a specific body, declare the media type and one-line JSON OpenAPI Schema
-Object alongside the error. The declarations can be in either order. The generator rejects a
-body without a corresponding error description, a malformed schema, or duplicate media types
-for one status. Without a declaration the generator publishes its default JSON error object.
+Object alongside the error. The declarations can be in either order. Use a single token for the
+media type and its parameters, for example `text/plain;charset=utf-8`. The tokenizer rejects
+invalid JSON, a value other than an object, a body without a corresponding error description,
+or duplicate media types for one status. Schema keywords and references can be validated when
+loading the generated OpenAPI document. Without a declaration the generator publishes its
+default JSON error object.
 
 ```
 @error (409): Resource conflict
