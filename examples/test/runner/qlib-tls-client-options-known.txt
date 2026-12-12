@@ -32,4 +32,3 @@ qlib/SmtpClient.qm:getImpl
 # the Qore debug MCP server's remote session connects to the caller's ws:// or wss:// URL (not a fixed target),
 # and its constructor takes no TLS options (qore#9124 review)
 qlib/DebugMcpServer/DebugMcpRemoteSession.qc:constructor
-qlib/UrlDownloader/UrlDownloader.qc:getManager

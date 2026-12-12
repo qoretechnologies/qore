@@ -58,6 +58,9 @@ public class UrlDownloader {
         *SSLCertificate client_cert;
         *SSLPrivateKey client_key;
 
+        #! the connection manager options of the TLS client options of HttpClientIo::HttpClientTlsOptions (qore#9130)
+        hash<auto> tls_mgr_opts = {};
+
         #! True if the code that created the downloader is restricted from the file system (qore#6980): its downloads
         #! cannot write files (the \c output and \c output_dir options, or the default output file)
         bool creator_fs_restricted;
@@ -84,9 +87,11 @@ public class UrlDownloader {
     #! Creates the object
     /** @param opts the options for downloads
 
-        @throw DOWNLOAD-ERROR an option is invalid
+        @throw DOWNLOAD-ERROR an option is invalid; a TLS client option (see @ref urldownloadertls) is named, but not
+        its value
         @throw DOWNLOAD-IO-ERROR the client certificate or key cannot be read
-        @throw PERMISSION-DENIED the \c client_cert option is given and the calling code is restricted from the
+        @throw PERMISSION-DENIED the \c client_cert, \c ssl_cert_path or \c ssl_key_path option is given and the
+        calling code is restricted from the
         @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access())
         @note The paths of the options are the creator's: a downloader whose creator is restricted from the file system
         writes no files (only the \c "-" output to a stream), also for the code that it is lent to, and the
@@ -112,6 +117,27 @@ public class UrlDownloader {
         if (self.opts.client_key && !self.opts.client_cert) {
             throw "DOWNLOAD-ERROR", "a client key requires a client certificate";
         }
+        # the TLS client options by their standard names, checked (qore#9130)
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(self.opts, True, "DOWNLOAD-ERROR");
+        # the client certificate is given by the options of one kind only: any of client_cert and client_key with
+        # any of the ssl_cert_* and ssl_key_* options is refused, as the key or certificate of a mixed pair would be
+        # dropped (qore#9130)
+        list<string> cert_opts = ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+            "ssl_key_der", "ssl_key_password");
+        foreach hash<auto> i in ({"ca_file": ("ssl_ca_file",), "ca_path": ("ssl_ca_path",),
+                "client_cert": cert_opts, "client_key": cert_opts}.pairIterator()) {
+            if (!self.opts{i.key}) {
+                continue;
+            }
+            foreach string opt in (i.value) {
+                if (exists tls{opt}) {
+                    throw "DOWNLOAD-ERROR", sprintf("the %y and %y options cannot be given together", i.key, opt);
+                }
+            }
+        }
+        if (tls.ssl_cert_path || tls.ssl_key_path) {
+            check_creator_file_access("the ssl_cert_path and ssl_key_path options");
+        }
         # the paths of the options are the creator's (qore#6980)
         creator_fs_restricted = SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (self.opts.client_cert) {
@@ -122,6 +148,14 @@ public class UrlDownloader {
                 client_key = new SSLPrivateKey(self.opts.client_key
                     ? ReadOnlyFile::readTextFile(self.opts.client_key)
                     : cert_pem);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "DOWNLOAD-IO-ERROR", sprintf("cannot load the client certificate: %s: %s", ex.err, ex.desc);
+            }
+        }
+        if (tls) {
+            # the client certificate and key are read now; an error names the option, not the location (qore#9124)
+            try {
+                tls_mgr_opts = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(tls);
             } catch (hash<ExceptionInfo> ex) {
                 throw "DOWNLOAD-IO-ERROR", sprintf("cannot load the client certificate: %s: %s", ex.err, ex.desc);
             }
@@ -695,6 +729,14 @@ public class UrlDownloader {
             mopts.ssl_verify_mode = SSL_VERIFY_NONE;
             mopts.accept_all_certs = True;
         }
+        # the TLS client options by their standard names: ssl_verify_mode or ssl_verify_cert replaces the
+        # verification mode of the verify option, and a true accept_all_certs accepts any certificate; a false
+        # accept_all_certs is not in tls_mgr_opts (http_client_tls_manager_options()), so it overrides nothing
+        # (qore#9130)
+        if (exists tls_mgr_opts.ssl_verify_mode || exists tls_mgr_opts.accept_all_certs) {
+            mopts.accept_all_certs = False;
+        }
+        mopts += tls_mgr_opts;
         if (proxy) {
             mopts.proxy_url = proxy;
         }

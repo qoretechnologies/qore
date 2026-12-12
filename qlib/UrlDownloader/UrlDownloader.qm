@@ -70,6 +70,35 @@ module UrlDownloader {
     classify the cause of a failure (network, TLS, timeout, HTTP error response, ...), so a program can react to
     them or map them to exit codes.
 
+    @section urldownloadertls TLS Client Options
+
+    Besides \c verify, \c ca_file, \c ca_path, \c client_cert and \c client_key,
+    @ref UrlDownloader::UrlDownloadOptions "UrlDownloadOptions" takes the TLS client options of
+    @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" by their standard names (qore#9130):
+    \c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+    \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+    \c ssl_key_path, \c ssl_key_data, \c ssl_key_der and \c ssl_key_password.  They are checked with
+    @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" when the downloader is
+    created: an option with a value of the wrong type raises \c DOWNLOAD-ERROR, which names the option but not its
+    value.
+
+    Verification: \c ssl_verify_mode, or else \c ssl_verify_cert, when given, replaces the verification mode that
+    \c verify gives, and the server's certificate is then checked as it says (ex: \c ssl_verify_cert set to
+    @ref True "True" verifies the server also with \c verify set to @ref False "False"); a true \c accept_all_certs
+    accepts any certificate of the server whatever \c verify says.  A false \c accept_all_certs sets nothing, as
+    in @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()": with \c verify
+    set to @ref False "False" and no \c ssl_verify_mode or \c ssl_verify_cert, the server is not verified.
+
+    \c ssl_ca_file and \c ssl_ca_path are given instead of \c ca_file and \c ca_path, and the client certificate
+    options (\c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der, \c ssl_key_path, \c ssl_key_data,
+    \c ssl_key_der and \c ssl_key_password) instead of \c client_cert and \c client_key: giving an option and one
+    of the options that it is given instead of raises \c DOWNLOAD-ERROR.  The client certificate and key are read
+    when the downloader is created.
+
+    The options apply to the servers of the URLs given to UrlDownloader::download(): the server of a redirect to
+    another origin is verified with the trust options only (the CA certificates and the trust store), without the
+    verification opt-out, the pinned certificate and the client certificate (qore#9124).
+
     @section urldownloaderusage Usage
 
     @code{.py}
@@ -143,6 +172,10 @@ public hashdecl UrlDownloadOptions {
     *string http_version;
 
     #! @ref False "False" to accept any server certificate
+    /** \c ssl_verify_mode or \c ssl_verify_cert, when given, replaces the verification mode of this option, and a
+        true \c accept_all_certs accepts any certificate whatever this option says; a false \c accept_all_certs does
+        not override it (see @ref urldownloadertls)
+    */
     bool verify = True;
 
     #! a PEM file with the CA certificates that server certificates are verified against
@@ -156,6 +189,64 @@ public hashdecl UrlDownloadOptions {
 
     #! a PEM file with the private key of the client certificate; the certificate file is used if not set
     *string client_key;
+
+    /*  the TLS client options of HttpClientIo::HttpClientTlsOptions (qore#9130): checked with
+        http_client_tls_client_options() when the downloader is created; ssl_verify_mode or ssl_verify_cert replaces
+        the verification mode of verify, and a true accept_all_certs accepts any certificate (a false one overrides
+        nothing); each is given instead of the option of the same purpose above (ca_file, ca_path, client_cert and
+        client_key, the last two for all the ssl_cert_* and ssl_key_* options)
+    */
+
+    #! verifies the server's TLS certificate: a \c bool, an \c int or a boolean string (see @ref urldownloadertls)
+    auto ssl_verify_cert;
+
+    #! the TLS verification mode of the server (ex: @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"): an \c int (see
+    #! @ref urldownloadertls)
+    auto ssl_verify_mode;
+
+    #! accepts any certificate of the server: a \c bool, an \c int or a boolean string (see @ref urldownloadertls)
+    auto accept_all_certs;
+
+    #! a file with the CA certificates that server certificates are verified against (PEM): a \c string; not with
+    #! \c ca_file (see @ref urldownloadertls)
+    auto ssl_ca_file;
+
+    #! a directory with the CA certificates that server certificates are verified against: a \c string; not with
+    #! \c ca_path (see @ref urldownloadertls)
+    auto ssl_ca_path;
+
+    #! the trusted CA certificates that server certificates are verified against: an
+    #! @ref Qore::SSLTrustStore "SSLTrustStore" (see @ref urldownloadertls)
+    auto ssl_trust_store;
+
+    #! the certificate pinned for the servers: an @ref Qore::SSLCertificate "SSLCertificate", or PEM (\c string) or
+    #! DER (\c binary) data (see @ref urldownloadertls)
+    auto ssl_pinned_cert;
+
+    #! the location of the client certificate: a \c string; not with \c client_cert (see @ref urldownloadertls)
+    auto ssl_cert_path;
+
+    #! the client certificate: PEM (\c string) or DER (\c binary) data; not with \c client_cert (see
+    #! @ref urldownloadertls)
+    auto ssl_cert_data;
+
+    #! the client certificate file is in DER format: a \c bool, an \c int or a boolean string (see
+    #! @ref urldownloadertls)
+    auto ssl_cert_der;
+
+    #! the location of the private key of the client certificate: a \c string; not with \c client_key (see
+    #! @ref urldownloadertls)
+    auto ssl_key_path;
+
+    #! the private key of the client certificate: PEM (\c string) or DER (\c binary) data; not with
+    #! \c client_key (see @ref urldownloadertls)
+    auto ssl_key_data;
+
+    #! the private key file is in DER format: a \c bool, an \c int or a boolean string (see @ref urldownloadertls)
+    auto ssl_key_der;
+
+    #! the password of an encrypted private key: a \c string (see @ref urldownloadertls)
+    auto ssl_key_password;
 
     #! the maximum number of redirects followed; with 0 a redirect fails the download
     int max_redirects = 20;
