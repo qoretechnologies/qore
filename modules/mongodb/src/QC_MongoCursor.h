@@ -33,32 +33,46 @@
 #include <mongoc/mongoc.h>
 
 #include "QoreMongoErrorMask.h"
+#include "QC_MongoCollection.h"
 
 DLLEXPORT extern qore_classid_t CID_MONGOCURSOR;
 DLLLOCAL extern QoreClass* QC_MONGOCURSOR;
 
 DLLLOCAL void preinitMongoCursorClass();
 DLLLOCAL QoreClass* initMongoCursorClass(QoreNamespace& ns);
+//! Returns a new MongoCursor object for a cursor of a collection, which the object takes; the object holds a
+//! reference to the collection (qoretechnologies/qore#9278)
+/** @throw std::bad_alloc if memory cannot be allocated; the cursor is destroyed then
+*/
 DLLLOCAL QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor,
-    const qore_mongo_error_mask_t& mask, const QoreTypeInfo* docTypeInfo = autoHashTypeInfo);
+    QoreMongoCollection* collection, const QoreTypeInfo* docTypeInfo = autoHashTypeInfo);
 
 //! MongoDB cursor wrapper class
+/** A cursor holds a reference to its collection, which holds one to its client, so that the driver's client, which
+    the cursor uses, exists as long as the cursor (qoretechnologies/qore#9278): the driver's cursor is destroyed
+    first, and the collection (and with it the client, if nothing else holds it) after it.  The references are
+    atomic (AbstractPrivateData), and none points back, so that no cycle keeps the objects.
+*/
 class QoreMongoCursor : public AbstractPrivateData {
 public:
     //! Create from an existing mongoc_cursor_t
     /** @param c the cursor
-        @param mask the mask of the driver's error texts of the cursor's client
+        @param coll the cursor's collection, referenced for the cursor, which releases the reference
     */
-    DLLLOCAL QoreMongoCursor(mongoc_cursor_t* c, const qore_mongo_error_mask_t& mask) : cursor(c), mask(mask) {
+    DLLLOCAL QoreMongoCursor(mongoc_cursor_t* c, QoreMongoCollection* coll) : cursor(c), collection(coll),
+            mask(coll->getErrorMask()) {
+        assert(collection);
         assert(mask);
     }
 
-    //! Destructor
+    //! Destructor: the driver's cursor is destroyed before the reference to the collection (and so to the client) is
+    //! released
     DLLLOCAL virtual ~QoreMongoCursor() {
         if (cursor) {
             QoreMongoLogScope log_scope(mask.get());
             mongoc_cursor_destroy(cursor);
         }
+        collection->deref(nullptr);
     }
 
     //! Get the underlying mongoc_cursor_t
@@ -86,6 +100,8 @@ public:
 
 private:
     mongoc_cursor_t* cursor = nullptr;
+    //! the cursor's collection, referenced: it holds the client that the driver's cursor uses
+    QoreMongoCollection* collection;
     //! the mask of the driver's error texts of the cursor's client
     qore_mongo_error_mask_t mask;
 };

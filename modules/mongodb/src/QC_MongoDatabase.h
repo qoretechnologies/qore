@@ -40,6 +40,10 @@ DLLLOCAL void preinitMongoDatabaseClass();
 DLLLOCAL QoreClass* initMongoDatabaseClass(QoreNamespace& ns);
 
 //! MongoDB database wrapper class
+/** A database holds a reference to its client, so that the driver's client, which the driver's database uses, exists
+    as long as the database (qoretechnologies/qore#9278): the driver's database is destroyed before the reference is
+    released.
+*/
 class QoreMongoDatabase : public AbstractPrivateData {
 public:
     //! Create from an existing mongoc_database_t

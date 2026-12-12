@@ -40,6 +40,11 @@ DLLLOCAL void preinitMongoCollectionClass();
 DLLLOCAL QoreClass* initMongoCollectionClass(QoreNamespace& ns);
 
 //! MongoDB collection wrapper class
+/** A collection holds a reference to its client, so that the driver's client, which the driver's collection uses,
+    exists as long as the collection (and as long as the cursors of the collection, which hold the collection;
+    qoretechnologies/qore#9278): the driver's collection is destroyed before the reference is released.  The
+    driver's collection refers to the client only (not to the database it was taken from).
+*/
 class QoreMongoCollection : public AbstractPrivateData {
 public:
     //! Create from an existing mongoc_collection_t
