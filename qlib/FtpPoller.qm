@@ -262,6 +262,11 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_3 Version 2.3
+    - @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" now reads each file's size with
+      @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) instead of a raw \c SIZE
+      control command in ASCII mode, so servers that refuse \c SIZE in ASCII mode (RFC 3659) no longer cause
+      every file to be skipped; a \c 550 reply for a missing or non-regular entry still skips the entry while a
+      transfer-mode refusal fails the poll (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
     - added the \c binary (\c bool, default @ref Qore::True "True", preserving the released binary-by-default
       behaviour; note that \c SftpPoller defaults to @ref Qore::False "False") and \c encoding (\c *string, used
       when \c binary is @ref Qore::False "False") options to @ref FtpPoller::FtpPoller "FtpPoller",
@@ -1318,15 +1323,24 @@ public class FtpPoller {
                 }
             }
 
-            mh = ftp.sendControlMessage("SIZE", fn);
-            if (mh.code == 550) {
-                skipEntry(fn, type, "SIZE", mh);
-                continue;
+            int size;
+            try {
+                # use FtpClient::size() so TYPE I (binary mode) is set before SIZE (RFC 3659 section 4; issue #9356)
+                size = ftp.size(fn);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "FTP-SIZE-ERROR" && ftp.isConnected()) {
+                    *list<*string> rm = (ex.desc =~ x/^cannot get the size of '.*': (\d{3})(?:\s+(.*))?$/);
+                    # a 550 for a file that disappeared or is not a regular file skips the entry;
+                    # a 550 refusal caused by transfer mode (ex: "550 SIZE not allowed in ASCII mode") is not a missing
+                    # file and must fail the poll rather than silently skipping every file (issue #9356)
+                    if (rm && rm[0] == "550"
+                            && (rm[1] ?? "") !~ /\b(?:in\s+ascii(?:\s+mode)?|ascii\s+mode|binary\s+mode|transfer\s+mode|not\s+allowed\s+in\s+ascii)\b/i) {
+                        skipEntry(fn, type, "SIZE", <FtpResponseInfo>{"code": 550, "msg": rm[1] ?? ""});
+                        continue;
+                    }
+                }
+                rethrow;
             }
-            if ((mh.code / 100) != 2) {
-                throw "FTP-ERROR", sprintf("SIZE %s failure; got from server: %d %y ", fn, mh.code, mh.msg);
-            }
-            int size = mh.msg.toInt();
             l += <FtpPollerFileEventInfo>{
                 "name": fn,
                 "size": size,

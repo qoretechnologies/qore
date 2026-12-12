@@ -174,6 +174,7 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("text mode (binary=False) and encoding handling", \textModeAndEncodingTest());
         addTestCase("binary option parity, event type info, and negative validation",
             \binaryOptionParityAndTypeInfoTest());
+        addTestCase("SIZE is sent in binary mode after directory listing (issue #9356)", \sizeInAsciiModeTest());
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
@@ -778,6 +779,128 @@ class FtpPollerTest inherits QUnit::Test {
         assertThrows("OPTION-VALUE-ERROR", sub () {
             new FtpDelayedPollerDataProvider({"url": url, "encoding": 123});
         }, NOTHING, "data provider rejects non-string encoding");
+    }
+
+    #! issue #9356: FtpPoller sends TYPE I before SIZE via FtpClient::size(), so servers refusing SIZE in ASCII mode
+    #! deliver every file in NONE, MOVE, and DELETE modes; missing files still skip while mode refusals fail the poll
+    private sizeInAsciiModeTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        string dir = tmp_dir.path;
+        serv.setPwd(dir);
+        serv.setDirect();
+        serv.setRefuseSizeInAscii(True);
+        int port = serv.getPort();
+
+        # 1. Both NLST/LIST and MLSD leave the session in TYPE A; FtpPoller must switch to TYPE I via FtpClient::size()
+        foreach bool mlsd in (False, True) {
+            serv.setMachineListings(mlsd);
+            string label = mlsd ? "MLSD" : "NLST/LIST";
+            TmpDir subdir("ftp-size-ascii-");
+            string fpath = subdir.path + DirSep + "invoice.txt";
+            writeBinaryFile(fpath, binary("hello-size-ascii"));
+
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": subdir.path,
+                "mask": "*.txt",
+            });
+            assertTrue(poller.runOnce(), label + ": poll found file");
+            assertEq(1, poller.files.size(), label + ": file delivered, not skipped");
+            assertEq("invoice.txt", poller.files[0].name, label);
+            assertEq(16, poller.files[0].size, label);
+            assertEq(binary("hello-size-ascii"), poller.files[0].data, label);
+            assertNothing(poller.getLastError(), label + ": no error recorded");
+        }
+        serv.setMachineListings(False);
+
+        # 2. Data provider works in NONE, MOVE, and DELETE dispositions against a server refusing SIZE in ASCII mode
+        foreach string disp in ("NONE", "MOVE", "DELETE") {
+            TmpDir subdir("ftp-size-disp-");
+            string done_dir = subdir.path + DirSep + "done";
+            if (disp == "MOVE") {
+                mkdir(done_dir);
+            }
+            string fpath = subdir.path + DirSep + "item.txt";
+            writeBinaryFile(fpath, binary("payload-" + disp));
+
+            Logger logger("test-size-" + disp, LoggerLevel::getLevelInfo());
+            CapturingAppender capture();
+            logger.addAppender(capture);
+            MyObserver observer();
+            hash<auto> opts = {
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, subdir.path),
+                "mask": "item.txt",
+                "poll_interval": 3600,
+                "error_delay": 1,
+                "remote_file_disposition": disp,
+            };
+            if (disp == "MOVE") {
+                opts.remote_file_move_target = "done/%s";
+            }
+            FtpDelayedPollerDataProvider prov(opts);
+            prov.setLogger(logger);
+            prov.registerObserver(observer);
+            on_exit prov.stopEvents();
+            prov.observersReady();
+
+            hash<string, hash<auto>> evs = observer.wait(1, capture);
+            if (disp == "DELETE") {
+                capture.waitForMatch("item\\.txt.*: deleted on the remote host");
+            } else if (disp == "MOVE") {
+                capture.waitForMatch("Renamed .*item\\.txt.* -> .*done/item\\.txt");
+            }
+            prov.stopEvents();
+            assertEq(binary("payload-" + disp), evs{"item.txt"}.data, disp + ": exact payload");
+            assertNothing(prov.getLastError(), disp + ": no error");
+            if (disp == "NONE") {
+                assertTrue(is_file(fpath), "NONE leaves file");
+            } else if (disp == "DELETE") {
+                assertFalse(is_file(fpath), "DELETE removes file");
+            } else {
+                assertFalse(is_file(fpath), "MOVE removes original");
+                assertTrue(is_file(done_dir + DirSep + "item.txt"), "MOVE creates target");
+            }
+        }
+
+        # 3. A file that really disappeared (550), even if its name contains "ascii", is still skipped
+        {
+            TmpDir subdir("ftp-size-missing-");
+            writeBinaryFile(subdir.path + DirSep + "ascii.txt", binary("gone"));
+            writeBinaryFile(subdir.path + DirSep + "keep.txt", binary("kept"));
+            serv.setRefused("SIZE", "ascii.txt");
+            on_exit serv.clearRefused();
+
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": subdir.path,
+                "mask": "*.txt",
+                "sort_type": FtpPoller::SortName,
+            });
+            assertTrue(poller.runOnce());
+            assertEq(("keep.txt",), (map $1.name, poller.files), "missing ascii.txt skipped; keep.txt delivered");
+            *hash<FtpPollerErrorInfo> err = poller.getLastError();
+            assertEq(FtpPoller::ErrorEntry, err.type);
+            assertEq("ascii.txt", err.name);
+            assertEq("FTP-ERROR", err.err);
+            assertRegex("^SIZE failure.*550", err.desc);
+        }
+
+        # 4. A 550 caused by a mode refusal is NOT silently skipped as a missing file: it raises FTP-SIZE-ERROR
+        {
+            TmpDir subdir("ftp-size-mode-err-");
+            writeBinaryFile(subdir.path + DirSep + "file.txt", binary("data"));
+            serv.setRefuseSizeModeError(True);
+            on_exit serv.setRefuseSizeModeError(False);
+
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": subdir.path,
+                "mask": "*.txt",
+            });
+            assertThrows("FTP-SIZE-ERROR", "SIZE not allowed in ASCII mode", sub () {
+                poller.runOnce();
+            });
+            assertEq(0, poller.files.size());
+        }
     }
 
     # issue #7888: the data provider passes its sort options to its poller
