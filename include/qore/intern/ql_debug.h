@@ -726,10 +726,11 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
     AbortBeforeCall,
     //! an HTTP/3 client poll operation's read pass sent its pending packets and is about to read again before it
-    //! waits for its socket (the I/O thread, with the socket's lock held; qore#9267)
+    //! waits for its socket (the thread that drives the operation, with the socket's lock held; after the release, it
+    //! waits until the socket is readable; qore#9267)
     Http3FastRead,
     //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
-    //! left (the I/O thread, with the socket's lock held; qore#9267)
+    //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
     Http3DrainClose,
     //! the number of hold points
     Count,
@@ -739,8 +740,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
 /** @param point the hold point
     @param target the object that reaches the point (the Qore object of a poll operation), if any: a point armed for
     an object holds only the thread that reaches it for that object
+
+    @return true if the thread was held (and released), false if the point was not armed for it
 */
-DLLLOCAL void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target = nullptr);
+DLLLOCAL bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target = nullptr);
 
 //! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::ContinuePoll and no thread has reached it yet
 /** Read before the hold point, which is on a path that runs for each step of a poll operation, so that the path takes

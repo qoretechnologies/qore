@@ -2010,8 +2010,13 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 #ifdef DEBUG
                     // a test holds the I/O thread here, after the send and before the read below, to have the peer's
                     // CONNECTION_CLOSE arrive in between (qore#9267)
-                    if (qore_dbg_h3_fast_read_hold_armed.load(std::memory_order_relaxed)) {
-                        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3FastRead);
+                    if (qore_dbg_h3_fast_read_hold_armed.load(std::memory_order_relaxed)
+                            && qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3FastRead)) {
+                        // the test releases the hold once the peer sent its CONNECTION_CLOSE: wait until the
+                        // datagram is readable, as its delivery on the loopback can be deferred (a hang guard
+                        // bounds the wait)
+                        struct pollfd pfd = {qore_socket_ops(sock->priv->socket).getDescriptor(), POLLIN, 0};
+                        qore_poll_compat(&pfd, 1, 60000);
                     }
 #endif
                     while (packets_processed < QUIC_CLIENT_RECV_BUDGET) {

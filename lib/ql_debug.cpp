@@ -53036,14 +53036,14 @@ std::atomic<bool> qore_dbg_timer_after_claim_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
 
-void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
+bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     DbgHttpHold h;
     {
         std::lock_guard<std::mutex> l(dbg_http_hold_m);
         DbgHttpHold& armed = dbg_http_holds[static_cast<int>(point)];
         // a point armed for an object holds only a thread that reaches it for that object
         if (!armed.reached || (armed.target && armed.target != target)) {
-            return;
+            return false;
         }
         // one-shot: the hold is taken over by this thread
         h = armed;
@@ -53070,6 +53070,7 @@ void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     h.reached->deref(&xsink);
     h.release->deref(&xsink);
     xsink.clear();
+    return true;
 }
 
 bool qore_dbg_http_hold_armed(QoreDbgHttpHoldPoint point) {
@@ -53244,10 +53245,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
     true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
     \c "h3-fast-read": a read pass of an HTTP/3 client poll operation sent its pending packets and is about to read
-    once more before it waits for its socket (the I/O thread); \c "h3-drain-close": the drain of an HTTP/3 server poll
-    operation is about to send the CONNECTION_CLOSE of a session that has no request left (the I/O thread); both hold
-    the thread with the lock of the operation's socket held, so that a call that uses the socket (a request submitted
-    on the client connection, a close of the listener) waits for the release (qore#9267)
+    once more before it waits for its socket (the thread that drives the operation; after the release, it waits until
+    the socket is readable, as the test releases it once the peer sent a datagram); \c "h3-drain-close": the drain of
+    an HTTP/3 server poll operation is about to send the CONNECTION_CLOSE of a session that has no request left (the
+    thread that drives the operation); both hold the thread with the lock of the operation's socket held, so that a
+    call that uses the socket (a request submitted on the client connection, a close of the listener) waits for the
+    release (qore#9267)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
