@@ -1757,9 +1757,12 @@ sse.setEventQueue();
         }
         hash<auto> rv = info;
         foreach string k in (keys rv) {
-            if (rv{k}.typeCode() == NT_STRING
-                && (k == "request-uri" || k == "effective-url" || k =~ /^redirect-[0-9]+$/)) {
-                rv{k} = http_mask_url(rv{k});
+            if (rv{k}.typeCode() == NT_STRING) {
+                if (k == "request-uri") {
+                    rv{k} = http_mask_url(rv{k});
+                } else if (k == "effective-url" || k =~ /^redirect-[0-9]+$/) {
+                    rv{k} = http_mask_url(get_masked_url(rv{k}));
+                }
             }
         }
         if (rv.redirects.typeCode() == NT_LIST) {
@@ -1776,7 +1779,7 @@ sse.setEventQueue();
         hash<auto> rv = r;
         foreach string k in ("request_url", "target_url", "location") {
             if (rv{k}.typeCode() == NT_STRING) {
-                rv{k} = http_mask_url(rv{k});
+                rv{k} = http_mask_url(get_masked_url(rv{k}));
             }
         }
         return rv;
@@ -1815,7 +1818,8 @@ sse.setEventQueue();
             on_error {
                 # the request headers can hold credentials, such as an Authorization header made from the URL
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (http_mask_url(url), maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
+                    (http_mask_url(get_masked_url(url)),
+                        maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
                 rethrow $1.err, sprintf("%s: info: %y", http_mask_data($1.desc),
                     maskConnectInfo(info{"request-uri", "response-uri"}));
             }

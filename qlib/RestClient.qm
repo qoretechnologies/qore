@@ -320,6 +320,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_8 RestClient v2.8
+    - logged OpenAPI 3 and Swagger schema locations during connection pings now mask URLs with
+      @ref Qore::get_masked_url() "get_masked_url()" before @ref HttpServer::http_mask_url() "http_mask_url()" so
+      passwords containing whitespace, quotes, or angle brackets cannot leak into logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
     - added @ref RestClient::RestConnection::endpointConfig() "RestConnection::endpointConfig()", which the connections
       to a hosted service (the AI providers with a public API, such as DeepSeek, Mistral, Groq, Fireworks, Together,
       Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl, Grok and Bedrock) use: the host, port and scheme of the
@@ -10323,11 +10327,13 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         }
 
         if (real_opts.openapi3 && !rc.getValidator().managesUriPath()) {
-            rc.debug("RestConnection ping: get OpenApi 3 schema: %y", http_mask_url(real_opts.openapi3));
+            rc.debug("RestConnection ping: get OpenApi 3 schema: %y",
+                http_mask_url(get_masked_url(real_opts.openapi3)));
             state = SPS_GET_OPENAPI3;
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.openapi3);
         } else if (real_opts.swagger && !rc.getValidator().managesUriPath()) {
-            rc.debug("RestConnection ping: get Swagger schema: %y", http_mask_url(real_opts.swagger));
+            rc.debug("RestConnection ping: get Swagger schema: %y",
+                http_mask_url(get_masked_url(real_opts.swagger)));
             state = SPS_GET_SWAGGER;
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.swagger);
         } else if (rc.requiresOAuth2Token()) {

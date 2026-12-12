@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -221,6 +221,13 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_1 Version 1.1
+    - @ref RestClientIo::RestClientIo::getSafeUrl() "RestClientIo::getSafeUrl()" now delegates to
+      @ref Qore::get_masked_url() "get_masked_url()" so passwords starting with or containing \c "@", ambiguous
+      \c "@#" URL forms, and invalid-encoding URLs are masked consistently; its masked password placeholder changed
+      from \c "***" to \c "<masked>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection restclientio_v1_0 Version 1.0
     - initial release

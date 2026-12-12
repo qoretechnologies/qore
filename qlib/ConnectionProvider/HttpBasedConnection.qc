@@ -172,7 +172,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             }
             if (output.hasKey("effective_url")) {
                 rv.effective_url = output.effective_url.typeCode() == NT_STRING
-                    ? http_mask_url(output.effective_url)
+                    ? http_mask_url(get_masked_url(output.effective_url))
                     : http_mask_value(output.effective_url);
             }
             if (output.hasKey("response-body")) {
@@ -505,7 +505,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (logger && resp.redirects && logger.isDebugEnabled()) {
             foreach hash<HttpRedirectInfo> r in (resp.redirects) {
                 logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code,
-                    http_mask_url(r.request_url), http_mask_url(r.target_url));
+                    http_mask_url(get_masked_url(r.request_url)), http_mask_url(get_masked_url(r.target_url)));
             }
         }
         hash<auto> info = {
@@ -654,7 +654,8 @@ public class HttpPingPollOperation inherits HttpClientIoPollOperation {
         # the path is masked only if it is logged (qore#9192)
         if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("%s async ping start: method=%s path=%y url=%y",
-                log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path, http_mask_url(base_url)));
+                log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path,
+                http_mask_url(get_masked_url(base_url))));
         }
     }
 
@@ -711,7 +712,8 @@ public class HttpRequestPollOperation inherits HttpClientIoPollOperation {
         # the path is masked only if it is logged (qore#9192)
         if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("HttpRequest async start: method=%s path=%y url=%y",
-                self.method, self.path ? http_mask_url(self.path) : self.path, http_mask_url(base_url)));
+                self.method, self.path ? http_mask_url(self.path) : self.path,
+                http_mask_url(get_masked_url(base_url))));
         }
     }
 }

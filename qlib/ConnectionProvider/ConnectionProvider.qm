@@ -278,6 +278,12 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_3 ConnectionProvider 3.3
+    - single-URL log and error-masking sites in @ref ConnectionProvider::HttpClientIoPollOperation
+      "HttpClientIoPollOperation", @ref ConnectionProvider::HttpPingPollOperation "HttpPingPollOperation", and
+      @ref ConnectionProvider::HttpRequestPollOperation "HttpRequestPollOperation" now mask URLs with
+      @ref Qore::get_masked_url() "get_masked_url()" before @ref HttpServer::http_mask_url() "http_mask_url()" so
+      passwords containing whitespace, quotes, or angle brackets cannot leak into logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" logs the errors of pings and the
       URLs of connections masked (also in a \c MONITOR-ADD-ERROR exception), and the argument of the exception of a
       failed HTTP ping has the request and response headers and the URL masked and the response body described

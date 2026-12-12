@@ -512,7 +512,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             "content-type": MimeTypeFormUrlEncoded,
             "accept": MimeTypeJson,
         };
-        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", http_mask_url(url), http_mask_url(path));
+        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", http_mask_url(get_masked_url(url)), http_mask_url(path));
         # a redirect is not followed, as it would send the credentials in the body again to its target
         hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args), NOTHING, True,
             <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});

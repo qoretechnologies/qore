@@ -53,7 +53,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -175,6 +175,12 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_2 Version 1.2
+    - single-URL log and diagnostic masking sites now mask URLs with @ref Qore::get_masked_url() "get_masked_url()"
+      before @ref HttpServer::http_mask_url() "http_mask_url()" so passwords containing whitespace, quotes, or angle
+      brackets cannot leak into logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection serversenteventclient_v1_1 Version 1.1
     - @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" sends the user name and password

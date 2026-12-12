@@ -30,11 +30,36 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires Logger
 %requires HttpServerUtil
 %requires HttpServer
+%requires WebSocketHandler
 %requires WebSocketClient
 
 %exec-class WebSocketClientMaskedUrlTest
+
+#! Captures every message logged
+class WsLogCapture inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("ws-capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            push messages, params;
+        }
+    }
+}
+
+#! Minimal WebSocket handler that accepts handshakes on /ws-ok
+class AcceptWsHandler inherits WebSocketHandler {
+    constructor() : WebSocketHandler() {
+    }
+}
 
 #! Answers every request with a plain HTTP response, which is not a WebSocket handshake
 class PlainHandler inherits AbstractHttpRequestHandler {
@@ -47,6 +72,16 @@ class PlainHandler inherits AbstractHttpRequestHandler {
 class RawUrlWebSocketClient inherits WebSocketClient {
     constructor(string raw_url) : WebSocketClient(sub (*data msg) {}, {"url": "ws://127.0.0.1:1/ws"}) {
         url = raw_url;
+    }
+}
+
+#! Subclass that exposes reconnectPreamble() for deterministic reconnect log testing (#8885)
+class ReconnectLogWebSocketClient inherits WebSocketClient {
+    constructor(hash<auto> opts) : WebSocketClient(sub (*data msg) {}, opts) {
+    }
+
+    triggerReconnectPreamble() {
+        reconnectPreamble();
     }
 }
 
@@ -66,12 +101,14 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
         addTestCase("handshake refused", \handshakeTest());
         addTestCase("getSafeUrl masking", \getSafeUrlTest());
         addTestCase("unknown scheme error masking", \unknownSchemeTest());
+        addTestCase("connect, reconnect, and ping log masking", \connectReconnectPingLogTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit {
             server.stop();
         }
         server.setDefaultHandler("plain", new PlainHandler());
+        server.setHandler("ws-ok", "/ws-ok", NOTHING, new AcceptWsHandler());
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         set_return_value(main());
@@ -156,6 +193,85 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("PARSE-URL-ERROR", ex.err, ex.desc);
             assertEq(-1, ex.desc.find(Secret), "password is not leaked in PARSE-URL-ERROR: " + ex.desc);
+        }
+    }
+
+    #! connect, reconnect, and async ping logs mask passwords containing whitespace, quotes, and angle brackets (#8885)
+    connectReconnectPingLogTest() {
+        # Characters where http_mask_url()'s user-info regex stops, so get_masked_url() must run first
+        hash<string, string> bad_passwords = {
+            "space": "ab " + Secret,
+            "tab": "ab\t" + Secret,
+            "newline": "ab\n" + Secret,
+            "quote": "ab\"" + Secret,
+            "lt": "a<b>" + Secret,
+        };
+
+        foreach hash<auto> pair in (bad_passwords.pairIterator()) {
+            string label = pair.key;
+            string pw = pair.value;
+            string url = sprintf("ws://user:%s@127.0.0.1:%d/ws-ok?token=QTOKEN", pw, port);
+
+            WsLogCapture cap();
+            Logger logger("ws-mask-test-" + label, LoggerLevel::getLevelDebug());
+            logger.addAppender(cap);
+
+            # 1. WebSocketClient::connect() -> finishConnect() ("Connected to %y")
+            # 2. WebSocketClient::reconnectPreamble() ("Reconnect to %y")
+            ReconnectLogWebSocketClient wsc({
+                "url": url,
+                "logger": logger,
+                "http_version": "1.1",
+            });
+            on_exit {
+                wsc.disconnect();
+            }
+            wsc.connect();
+            wsc.triggerReconnectPreamble();
+
+            # 3. WebSocketPingPollOperation::constructor() ("WebSocketConnection async ping start: url=%y")
+            # Control characters (newline) are rejected by decode_url_userinfo() in getRequestHeaders() (qore#9200)
+            bool expect_ping_log = (label != "newline");
+            if (expect_ping_log) {
+                WebSocketPingPollOperation ping_op(url, NOTHING, NOTHING, logger);
+                ping_op.abort();
+            } else {
+                try {
+                    new WebSocketPingPollOperation(url, NOTHING, NOTHING, logger);
+                    fail(sprintf("expected HTTP-CLIENT-URL-ERROR for %s password", label));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
+                    assertEq(-1, ex.desc.find(Secret),
+                        sprintf("WebSocketPingPollOperation error must not contain password (%s)", label));
+                }
+            }
+
+            bool saw_connected = False;
+            bool saw_reconnect = False;
+            bool saw_ping = False;
+            foreach string msg in (cap.messages) {
+                assertEq(-1, msg.find(Secret),
+                    sprintf("WebSocket log must not contain password (%s)", label));
+                assertEq(-1, msg.find("QTOKEN"),
+                    sprintf("WebSocket log must not contain query token (%s)", label));
+                if (msg.find("Connected to ") >= 0) {
+                    saw_connected = True;
+                    assertRegex("<masked>", msg);
+                }
+                if (msg.find("Reconnect to ") >= 0) {
+                    saw_reconnect = True;
+                    assertRegex("<masked>", msg);
+                }
+                if (msg.find("WebSocketConnection async ping start:") >= 0) {
+                    saw_ping = True;
+                    assertRegex("<masked>", msg);
+                }
+            }
+            assertTrue(saw_connected, sprintf("expected Connected log (%s)", label));
+            assertTrue(saw_reconnect, sprintf("expected Reconnect log (%s)", label));
+            if (expect_ping_log) {
+                assertTrue(saw_ping, sprintf("expected async ping start log (%s)", label));
+            }
         }
     }
 
