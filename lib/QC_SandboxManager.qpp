@@ -3426,6 +3426,7 @@ static registerCallback(string name, code callback) {
     @see
     - callDetached()
     - isProcessWideRegistrationAllowedFor()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -3556,6 +3557,7 @@ static publish(string name, AbstractDataType type) {
     - checkProcessWideRegistrationOf()
     - shareObject()
     - Qore::Thread::LazySharedValue::setPublicationClasses()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -3623,6 +3625,7 @@ static publish(string name, AbstractDataType type) {
     - freezePublishedObjects()
     - checkProcessWideRegistrationOf()
     - isProcessWideRegistrationAllowedFor()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -3741,7 +3744,9 @@ setLogger(*LoggerInterface logger) {
 }
     @endcode
 
-    @see isObjectOwnedByCaller()
+    @see
+    - isObjectOwnedByCaller()
+    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -4866,6 +4871,8 @@ class Client {
     @see
     - callerMayReceiveHostSecrets()
     - getCallerProgramId()
+    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
+    - @ref sandbox_sensitive_members_3_0_limits "Sensitive Members: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
