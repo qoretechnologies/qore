@@ -525,11 +525,12 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   `WebUtil`, `DatasourceProvider`, `DataProvider`, `QUnit`, `QLS`, `QoreRepl`, `Schema`, `DebugMcpServer`).  The
   declaration authorizes the domain only for those Programs: the proxy check below is independent of it, so a
   declaring module cannot be a conduit for a Program that a caller gives.
-- qpp class property `delete_dom=<domains>` (Program, Expression, ProgramControl): `qore_class_set_delete_domain()`
-  sets `qore_class_private::delete_domain`, which subclasses inherit (`inherit_builtin_member_gates()`, also on AOT
-  class commit); `qore_operator_delete_object()` and `qore_check_object_delete()` (container deletion, take-over)
-  refuse the deletion with `INVALID-FUNCTION-ACCESS` when `runtime_get_parse_options()` denies one, after the
-  shared-object and sandbox-owner rules.  Releasing the last reference is not a deletion.
+- qpp class property `delete_dom=<domains>` (Program, Expression, ProgramControl, DebugProgram, Breakpoint):
+  `qore_class_set_delete_domain()` sets `qore_class_private::delete_domain`, which subclasses inherit
+  (`inherit_builtin_member_gates()`, also on AOT class commit); `qore_operator_delete_object()` and
+  `qore_check_object_delete()` (container deletion, take-over) refuse the deletion with `INVALID-FUNCTION-ACCESS` when
+  `runtime_get_parse_options()` denies one, after the shared-object and sandbox-owner rules.  Releasing the last
+  reference is not a deletion.
 - `examples/test/runner/test_program_state_domains.py` enforces it: `method_dom`/class `dom` on the five classes;
   the exempt list (`EXEMPT`, with reasons) equals the `dom_exempt` methods both ways; every qpp function or method
   of `lib/` and `modules/*/src` that takes or returns a Program, ProgramControl or Expression, or is a method of a
@@ -541,8 +542,16 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   domain or inherits a debugger class, whatever domains its module declares (`PROXY_ALLOWED` lists reviewed sites;
   empty).  It does not follow values through other files, closures, globals, or containers built in the function and
   read back.  A module whose code calls a tagged method on a variable, parameter or member of a state type, or creates
-  an Expression, declares the domain (`MODULE_DOMAIN_ALLOWED`: `DebugProgramControl` and `LineCoverage`, debugger
-  modules whose classes inherit `DebugProgram`).
+  an Expression, declares the domain (`MODULE_DOMAIN_ALLOWED`: `DebugProgramControl`, a debugger of the Programs that
+  the host registers with it, and `LineCoverage`, a debugger whose `create_recorder()`, which creates one for its
+  caller, declares the domains of a debugger under rule 6 below).  No public function or method of a Qore module gives
+  its caller an object of a class of the domain that the module creates (rule 6: returned, also inside a value or as
+  the value of a call of another definition of the same file of any visibility, in a member that a subclass can see,
+  passed to a method that a subclass can override or to a callable that the caller gives, or assigned to a reference
+  parameter), unless the definition or the class's constructors declare the domain (a definition that gives the value
+  of one that declares it counts, as a caller's missing `PO_ALLOW_DEBUGGER` is not checked through module code;
+  `DOMAIN_OBJECT_ALLOWED`: empty); it does not follow values through other files, closures, globals, containers read
+  back, parameters passed on to other definitions, or `create_object()` with a class name that is not a literal.
 
 ## Performance
 

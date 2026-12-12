@@ -389,10 +389,13 @@ auto sub subclass() {
     return s.doCommandImpl({\"cmd\": \"program//list\"});
 }
 ";
-        # the domain that each caller is refused
+        # the domain that each caller is refused (dom), and the one that it is refused through module code that
+        # creates a session for it (server; none for a caller that is not restricted from EMBEDDED_LOGIC)
         hash<string, hash<auto>> callers = {
-            "embedded logic": {"po": PO_NO_EMBEDDED_LOGIC | PO_ALLOW_DEBUGGER, "dom": "EMBEDDED_LOGIC"},
+            "embedded logic": {"po": PO_NO_EMBEDDED_LOGIC | PO_ALLOW_DEBUGGER, "dom": "EMBEDDED_LOGIC",
+                "server": "EMBEDDED_LOGIC"},
             "no debugger": {"po": 0, "dom": "DEBUGGER"},
+            "neither": {"po": PO_NO_EMBEDDED_LOGIC, "dom": "(DEBUGGER|EMBEDDED_LOGIC)", "server": "EMBEDDED_LOGIC"},
         };
         SessionDomainGlobal = 7;
         foreach hash<auto> i in (callers.pairIterator()) {
@@ -408,10 +411,12 @@ auto sub t() {
             c.parse(Code, "dynamic");
             assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("dynamic",), i.key + ": dynamic");
             assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("subclass",), i.key + ": subclass");
-            if (i.value.dom == "EMBEDDED_LOGIC") {
+            if (i.value.server) {
                 # module code that creates a session for the caller: refused to code restricted from embedded logic
                 # (a caller's missing PO_ALLOW_DEBUGGER is not checked through module code; see above)
-                assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("server",), i.key + ": server");
+                assertThrows("INVALID-FUNCTION-ACCESS",
+                    sprintf("method .*DebugMcpLocalSession::constructor\\(.*functional domain: %s", i.value.server),
+                    \c.callFunction(), ("server",), i.key + ": server");
             }
 
             # a session that other code gives it: its debugger is private

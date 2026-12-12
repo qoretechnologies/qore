@@ -13,7 +13,9 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
-# not LineCoverage: the first child loads it itself (see recorderDomainTest())
+# loaded by the host before any child is created, so that each child's own %requires imports it whether the module
+# is loaded from its source or from its qmod
+%requires LineCoverage
 
 %exec-class LineCoverageDomainsTest
 
@@ -54,11 +56,8 @@ auto sub attach(hash<auto> host) {
 
     #! create_recorder() creates a debugger (a DebugProgram) for its caller, so it declares the domains of one: a
     #! child restricted from EMBEDDED_LOGIC, or not allowed the debugger, cannot call it, directly or dynamically, and
-    #! so cannot attach a recorder to the Program whose ProgramControl it is given; also not when it loads the module
-    #! itself (the first child loads it)
+    #! so cannot attach a recorder to the Program whose ProgramControl it is given
     recorderDomainTest() {
-        # the module is not loaded yet: the first child loads it
-        assertFalse(exists get_module_hash().LineCoverage, "module not loaded by the host");
         HostGlobal = 7;
         hash<auto> host = {"pc": ProgramControl::getProgram(), "hf": \host_f()};
         # the domain that each caller is refused
@@ -67,7 +66,6 @@ auto sub attach(hash<auto> host) {
             "no debugger": {"po": 0, "dom": "DEBUGGER"},
             "neither": {"po": PO_NO_EMBEDDED_LOGIC, "dom": "(DEBUGGER|EMBEDDED_LOGIC)"},
         };
-        bool first = True;
         foreach hash<auto> i in (callers.pairIterator()) {
             string err = sprintf("create_recorder\\(.*functional domain: %s", i.value.dom);
             Program typed(PO_NEW_STYLE | i.value.po);
@@ -75,11 +73,6 @@ auto sub attach(hash<auto> host) {
 auto sub t() {
     return LineCoverage::create_recorder();
 }", "typed"), i.key + ": typed");
-            if (first) {
-                # the refused child loaded the module itself
-                assertTrue(exists get_module_hash().LineCoverage, "module loaded by the refused child");
-                first = False;
-            }
 
             Program c(PO_NEW_STYLE | i.value.po);
             c.parse(ChildCode, "child");

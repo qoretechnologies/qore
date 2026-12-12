@@ -48,18 +48,25 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    the domain (one that inherits a class of rule 2) that the module creates (new X(...), create_object("X", ...) with
    the class name as a literal, a member or local declared X m(...), or one assigned such a value): through a member
    that a subclass can see (any but a private:internal one) that the class assigns it to, through a function or a
-   method that a subclass can call (any but a private:internal one) that returns it (return new X(...), return m for
-   such a member or local, or a value that contains one, such as {"d": m} or (m,)), or through a method that passes it
-   to a method of the class that a subclass can override (any but a private:internal, static or final one): the
-   class domain is checked when the object is created, and the module's code creates it, so a caller restricted from
-   the domain would get a debugger or a ProgramControl, whose methods are not checked again.  An object that the
-   caller gives is one that it has already, and does not count.  A class of the domain, the normal methods and the
-   members of a class whose constructors declare the domain (but not its static methods), and a function or method
-   that declares the domain do not count (see rule 4).  Not followed: a value that the code stores in a container or a
-   global and reads back elsewhere, other files, closures, and create_object() with a class name that is not a
-   literal; the static methods of a class that is not public, which no caller can call but through the module's own
-   code, count only through the public definitions that return their value.  A site that must stay is listed in
-   DOMAIN_OBJECT_ALLOWED with the reason.
+   method that a subclass can call (any but a private:internal one) that returns it in any of its return statements
+   (return new X(...), return m for such a member or local, a value that contains one, such as {"d": m} or (m,), or
+   the value of a call of a function or method of the same file of any visibility that returns one, followed to a
+   fixed point, also through a local assigned that value), through a method that passes it to a method of the class
+   that a subclass can override (any but a private:internal, static or final one), through a definition that passes
+   it to a callable that its caller gives (a call of a parameter, or call_function() or call_function_args() with
+   one), or through one that assigns it to a reference parameter: the class domain is checked when the object is
+   created, and the module's code creates it, so a caller restricted from the domain would get a debugger or a
+   ProgramControl, whose methods are not checked again.  An object that the caller gives is one that it has already,
+   and does not count.  A class of the domain, the normal methods and the members of a class whose constructors
+   declare the domain (but not its static methods), and a function or method that declares the domain do not count
+   (see rule 4), but a definition that gives the value of one of them does, as a caller's missing PO_ALLOW_DEBUGGER
+   is not checked through module code.  Not followed: a value that the code
+   stores in a container or a global and reads back elsewhere, other files, closures, parameters that a definition
+   passes on to another one (a callable or a reference that the caller gives and a helper uses), calls through an
+   object (obj.m()) or a call reference, and create_object() with a class name that is not a literal.  The
+   definitions that no caller can call (a function that is not public, a method of a class that is not public or a
+   private:internal one) count only through the definitions that a caller can call and that give their value.  A
+   site that must stay is listed in DOMAIN_OBJECT_ALLOWED with the reason.
 
 Usage: test_program_state_domains.py [-v]
 """
@@ -1023,12 +1030,18 @@ def rule6_code(text):
     return inv.strip(CREATE_OBJECT.sub(lambda m: ("new %s(" % m.group(1)).ljust(len(m.group(0))), text), True)
 
 
+#! a call of a function or a method (also with a class or namespace): name(...), Class::name(...)
+CALLEE = re.compile(r"(?<![\w.$:])((?:\w+::)*\w+)\s*\(")
+
+
 def domain_object_sites(code, path, bases, ctor_classes):
     """Returns the sites of rule 6 in a Qore source file (without comments and strings; see rule6_code()): [(path,
-    line, class or definition, the member, "return" or "arg:<method>", what)] for each member that a subclass of a
-    public class can see that holds an object of a class of the domain that the module creates, each public function
-    and each method of such a class that a subclass can call that returns one (also inside a value), and each such
-    method that passes one to a method of the class that a subclass can override.
+    line, class or definition, the member, "return", "arg:<method>", "callback:<param>" or "ref:<param>", what)] for
+    each member that a subclass of a public class can see that holds an object of a class of the domain that the
+    module creates, each public function and each method of such a class that a subclass can call that returns one
+    (also inside a value, or as the value of a call of a definition of the file that returns one), that passes one to
+    a callable that its caller gives or assigns one to a reference parameter, and each such method that passes one to
+    a method of the class that a subclass can override.
 
     bases: {class: {base}} of all the files that the scan reads; ctor_classes: the classes whose constructors declare
     the domain (see ctor_domain_classes()), of all the files."""
@@ -1124,45 +1137,177 @@ def domain_object_sites(code, path, bases, ctor_classes):
                 rv |= can_override(b, seen)
             return rv
 
+        def ancestors(cls):
+            """the class and its base classes, nearest first"""
+            rv, todo = [], [cls]
+            while todo:
+                c = todo.pop(0)
+                if c not in rv:
+                    rv.append(c)
+                    todo.extend(sorted(bases.get(c, ())))
+            return rv
+
+        # every definition of the file that can give a domain object: (start, name, header, class or None, body
+        # with "self." and "$." blanked); one that declares the domain does not count itself, but a definition that
+        # calls it does, as a caller's missing PO_ALLOW_DEBUGGER is not checked through module code
+        defs = []
         for dstart, dend, name in spans:
             header = header_before(code, dstart)
+            cls = name.split("::")[0] if "::" in name else None
+            if cls and (name.split("::")[-1] in ("constructor", "destructor", "copy") or domain_class(cls)):
+                continue
+            dbody = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[dstart:dend])
+            defs.append((dstart, name, header, cls, dbody))
+
+        # the definitions (of any visibility) that return a domain object: {name: class of the object}, followed
+        # through the calls of the file's own functions and methods to a fixed point
+        producers = {}
+
+        def resolve(callee, cls):
+            """the name in producers of the definition that a call of callee in a method of cls (None in a function)
+            calls, or None"""
+            parts = callee.split("::")
+            if len(parts) > 1:
+                key = "::".join(parts[-2:])
+                return key if key in producers else (parts[-1] if parts[-1] in producers else None)
+            for c in ancestors(cls) if cls else ():
+                if "%s::%s" % (c, callee) in producers:
+                    return "%s::%s" % (c, callee)
+            return callee if callee in producers else None
+
+        def produced(expr, cls):
+            """(class, callee, whole) for a call in the expression of a definition in producers whose value is not
+            the receiver of a call, member access or index (whole: the call is the whole expression), or (None, None,
+            False)"""
+            for c in CALLEE.finditer(expr):
+                if re.search(r"\bnew\s*$", expr[:c.start()]):
+                    continue
+                key = resolve(c.group(1), cls)
+                if not key:
+                    continue
+                aend = close_paren(expr, c.end())
+                if aend > 0 and re.match(r"\s*(?:[.\[{]|::)", expr[aend:]):
+                    continue
+                return producers[key], key, not expr[:c.start()].strip() and aend > 0 and not expr[aend:].strip()
+            return None, None, False
+
+        def created_for(cls, dbody):
+            """{name: class} of the names that hold a domain object in the body: those of created_in(), the members
+            that the class creates, and the names assigned the value of a definition in producers"""
+            created = dict(created_by.get(cls, {})) if cls else {}
+            created.update(created_in(dbody))
+            for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*((?:\w+::)*\w+)\s*\(",
+                                 dbody):
+                key = resolve(m.group(2), cls)
+                if key and m.group(2) != "new":
+                    created.setdefault(m.group(1), producers[key])
+            return created
+
+        def contained(expr, created, cls):
+            """(class, kind) of the domain object that the expression is ("is") or contains ("contains"), or that a
+            definition in producers that it calls returns ("call:<name>" for the whole expression, "callin:<name>" in
+            it), or (None, None)"""
+            n = re.match(r"\s*new\s+([\w:]+)\s*\(", expr)
+            if n and domain_class(n.group(1)):
+                return n.group(1).split("::")[-1], "is"
+            v = re.fullmatch(r"\s*(\w+)\s*", expr)
+            if v and v.group(1) in created:
+                return created[v.group(1)], "is"
+            what = holds(expr, created)
+            if what:
+                return what, "contains"
+            what, key, whole = produced(expr, cls)
+            if what:
+                return what, ("call:" if whole else "callin:") + key
+            return None, None
+
+        def returned(cls, dbody, created):
+            """(class, kind) of contained() for the first return statement of the body that gives a domain object
+            (every return statement counts), or (None, None)"""
+            for r in re.finditer(r"\breturn\b([^;]*);", dbody):
+                what, kind = contained(r.group(1), created, cls)
+                if what:
+                    return what, kind
+            return None, None
+
+        changed = True
+        while changed:
+            changed = False
+            for dstart, name, header, cls, dbody in defs:
+                if name in producers:
+                    continue
+                what = returned(cls, dbody, created_for(cls, dbody))[0]
+                if what:
+                    producers[name] = what
+                    changed = True
+
+        for dstart, name, header, cls, dbody in defs:
             if INTERNAL_BLOCK.search(header) or header_declares_domain(header):
                 continue
-            if "::" in name:
-                cls, meth = name.split("::")[0], name.split("::")[-1]
+            if cls:
                 static = re.search(r"\bstatic\b", header)
-                if cls not in public_classes or meth in ("constructor", "destructor", "copy") or domain_class(cls) \
-                        or (not static and inv.inherits(cls, ctor_classes)):
+                if cls not in public_classes or (not static and inv.inherits(cls, ctor_classes)):
                     continue
             elif not (re.search(r"\bpublic\b", header) and re.search(r"\bsub\b", header)):
                 continue
-            else:
-                cls = None
-            dbody = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[dstart:dend])
-            created = dict(created_by.get(cls, {})) if cls else {}
-            created.update(created_in(dbody))
+            created = created_for(cls, dbody)
             line = code.count("\n", 0, dstart) + 1
-            for r in re.finditer(r"\breturn\b([^;]*);", dbody):
-                expr = r.group(1)
-                n = re.match(r"\s*new\s+([\w:]+)\s*\(", expr)
-                what = n.group(1).split("::")[-1] if n and domain_class(n.group(1)) else None
-                if not what:
-                    v = re.fullmatch(r"\s*(\w+)\s*", expr)
-                    what = created.get(v.group(1)) if v else None
+            what, kind = returned(cls, dbody, created)
+            if what:
+                rv.append((path, line, name, "return",
+                           "returns an object of %s" % what if kind == "is"
+                           else "returns a value that contains an object of %s" % what if kind == "contains"
+                           else "returns an object of %s that %s() returns" % (what, kind[5:])
+                           if kind.startswith("call:")
+                           else "returns a value that contains an object of %s that %s() returns" % (what,
+                                                                                                     kind[7:])))
+            # a domain object passed to a callable that the caller gives (a call of a parameter, or call_function()
+            # or call_function_args() with one)
+            pdecls = split_top(params_of(header))
+            params = all_params(params_of(header))
+            for c in re.finditer(r"(?<![\w.$:])(\w+)\s*\(", dbody):
+                callee, aend = c.group(1), close_paren(dbody, c.end())
+                args = dbody[c.end():aend - 1 if aend > 0 else len(dbody)]
+                if callee in ("call_function", "call_function_args"):
+                    first = split_top(args)
+                    if not first or first[0] not in params:
+                        continue
+                    callee, args = first[0], ",".join(first[1:])
+                elif callee not in params:
+                    continue
+                what = None
+                for a in split_top(args):
+                    what = contained(a, created, cls)[0]
+                    if what:
+                        break
                 if what:
-                    rv.append((path, line, name, "return", "returns an object of %s" % what))
+                    rv.append((path, line, name, "callback:" + callee,
+                               "passes an object of %s to %s, a callable that the caller gives" % (what, callee)))
                     break
-                what = holds(expr, created)
-                if what:
-                    rv.append((path, line, name, "return", "returns a value that contains an object of %s" % what))
-                    break
+            # a domain object assigned to a reference parameter
+            for p in pdecls:
+                words = p.split("=", 1)[0].split()
+                if len(words) < 2 or not re.match(r"\*?reference\b", words[0]):
+                    continue
+                pname = words[-1].lstrip("$")
+                for a in re.finditer(r"(?<![\w.$:])%s\s*=(?!=)([^;]*);" % re.escape(pname), dbody):
+                    what = contained(a.group(1), created, cls)[0]
+                    if what:
+                        rv.append((path, line, name, "ref:" + pname,
+                                   "assigns an object of %s to the reference parameter %s" % (what, pname)))
+                        break
             if cls:
                 targets = can_override(cls)
                 for c in re.finditer(r"(?<![\w.$:])(\w+)\s*\(", dbody):
                     if c.group(1) not in targets:
                         continue
                     aend = close_paren(dbody, c.end())
-                    what = holds(dbody[c.end():aend - 1 if aend > 0 else len(dbody)], created)
+                    args = dbody[c.end():aend - 1 if aend > 0 else len(dbody)]
+                    what = None
+                    for a in split_top(args) or [args]:
+                        what = contained(a, created, cls)[0]
+                        if what:
+                            break
                     if what:
                         rv.append((path, line, name, "arg:" + c.group(1),
                                    "passes an object of %s to %s(), which a subclass can override" % (what,
@@ -2307,6 +2452,138 @@ public class Pass2 inherits PassBase {
                           "returns a value that contains an object of Dbg", "returns an object of Dbg",
                           "returns an object of Dbg", "passes an object of Dbg to handle(), which a subclass can "
                           "override", "passes an object of Dbg to hook(), which a subclass can override"],
+                         [s[4] for s in sites])
+
+    def test_domain_object_calls(self):
+        # rule 6 follows the calls of the file's own definitions of any visibility, every return statement, the
+        # callables that the caller gives and reference parameters (qore#9125)
+        bases = {"Dbg": {"DebugProgram"}, "Hid": set(), "Pub": set(), "PubSub": {"Pub"}}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+class Hid {
+    static Dbg mk() {
+        return new Dbg();
+    }
+}
+public namespace N {
+    object sub priv_make() {
+        return new Dbg();
+    }
+    object sub priv_chain() {
+        return priv_make();
+    }
+    object sub priv_dom() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+    public object sub wrapper() {
+        return priv_make();
+    }
+    # a helper that calls one defined after it
+    object sub priv_fwd_a() {
+        return priv_fwd_b();
+    }
+    object sub priv_fwd_b() {
+        return new Dbg();
+    }
+    public object sub forward() {
+        return priv_fwd_a();
+    }
+    public object sub chained() {
+        return priv_chain();
+    }
+    public object sub hidden_static() {
+        return Hid::mk();
+    }
+    public object sub via_local() {
+        auto r = priv_make();
+        return r;
+    }
+    public object sub in_value() {
+        return {"r": N::priv_make()};
+    }
+    public object sub alias() {
+        return wrapper();
+    }
+    public object sub dom_helper() {
+        return priv_dom();
+    }
+    public int sub receiver() {
+        return priv_make().getId();
+    }
+    public auto sub early(bool b) {
+        if (b) {
+            return NOTHING;
+        }
+        Dbg d();
+        return d;
+    }
+    public sub with_cb(code cb) {
+        cb(new Dbg());
+    }
+    public sub with_cb_value(code cb) {
+        cb(1, priv_make());
+    }
+    public sub with_call_function(code cb) {
+        Dbg d();
+        call_function(cb, d);
+    }
+    public sub with_cb_int(code cb) {
+        cb(1);
+    }
+    public sub with_ref(reference<auto> r) {
+        r = new Dbg();
+    }
+    public sub with_ref_int(reference<auto> r) {
+        r = 1;
+    }
+}
+public class Pub {
+    private Dbg helper() {
+        return new Dbg();
+    }
+    private:internal Dbg ihelper() {
+        return new Dbg();
+    }
+    Dbg get() {
+        return helper();
+    }
+    Dbg iget() {
+        return ihelper();
+    }
+}
+public class PubSub inherits Pub {
+    Dbg sget() {
+        return helper();
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        # a helper that declares the domain counts only through a definition that gives its value without
+        # declaring the domain; a call whose value is the receiver of a call and a callable or a reference that the
+        # definition gives no domain object do not count; a non-public helper does not count by itself, only through
+        # the public definitions that give its value
+        self.assertEqual([("wrapper", "return"), ("forward", "return"), ("chained", "return"),
+                          ("hidden_static", "return"), ("via_local", "return"), ("in_value", "return"),
+                          ("alias", "return"), ("dom_helper", "return"), ("early", "return"),
+                          ("with_cb", "callback:cb"), ("with_cb_value", "callback:cb"),
+                          ("with_call_function", "callback:cb"), ("with_ref", "ref:r"), ("Pub::helper", "return"),
+                          ("Pub::get", "return"), ("Pub::iget", "return"), ("PubSub::sget", "return")],
+                         [(s[2], s[3]) for s in sites])
+        self.assertEqual(["returns an object of Dbg that priv_make() returns",
+                          "returns an object of Dbg that priv_fwd_a() returns",
+                          "returns an object of Dbg that priv_chain() returns",
+                          "returns an object of Dbg that Hid::mk() returns", "returns an object of Dbg",
+                          "returns a value that contains an object of Dbg that priv_make() returns",
+                          "returns an object of Dbg that wrapper() returns",
+                          "returns an object of Dbg that priv_dom() returns", "returns an object of Dbg",
+                          "passes an object of Dbg to cb, a callable that the caller gives",
+                          "passes an object of Dbg to cb, a callable that the caller gives",
+                          "passes an object of Dbg to cb, a callable that the caller gives",
+                          "assigns an object of Dbg to the reference parameter r", "returns an object of Dbg",
+                          "returns an object of Dbg that Pub::helper() returns",
+                          "returns an object of Dbg that Pub::ihelper() returns",
+                          "returns an object of Dbg that Pub::helper() returns"],
                          [s[4] for s in sites])
 
     def test_domain_object_allowed_stale(self):
