@@ -48,11 +48,16 @@ public namespace CsvUtil {
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) before a \c "quote" character in a quoted field that make it part of the field's text, in addition to doubling it; if not given or an empty string (the default), or if it is the quote character itself, a quote character in a quoted field is only escaped by doubling it and a backslash is an ordinary character, as in RFC 4180 CSV data; set to \c '\\' for data written by %CsvUtil before 1.12 with its default \c "quote_escape" (@since %CsvUtil 1.12)
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
         |\c "source_row"|\c bool|if @ref True "True" (default @ref False "False"), adds an \c int field named \
-            \c "source_row" to each returned record holding the 1-based physical line number on which the record \
-            starts in the input, counting title, header, blank, and comment lines; for a quoted multi-line record \
-            this is its first physical line (which differs from the record sequence number returned by \
-            @ref AbstractCsvIterator::index() "index()"); raises \c ABSTRACTCSVITERATOR-ERROR if the input already \
-            defines a column/field named \c "source_row" (@since %CsvUtil 1.14)
+            \c "source_row" to each returned record hash (not to @ref AbstractCsvIterator::getRecordList() \
+            "getRecordList()", which returns only CSV column values) holding the 1-based physical line number on \
+            which the record starts in the input, counting title, header, blank, and any other physical lines; for \
+            a quoted multi-line record this is its first physical line (which differs from the record sequence \
+            number returned by @ref AbstractCsvIterator::index() "index()"); raises \c ABSTRACTCSVITERATOR-ERROR \
+            if the input already defines a column/field named \c "source_row" (checked at construction when \
+            \c "headers", \c "fields", or a multi-type spec come from options, and at the first \c next(), \
+            \c peek(), \c getRecordType(), or \c searchRecords() when headers are read from the input via \
+            \c "header_names"; the check is case-sensitive unless \c "tolwr" is @ref True "True", so \
+            \c "Source_Row" without \c "tolwr" is not a collision) (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
         |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column or field count than other lines, a \c CSVFILEITERATOR-DATA-ERROR exception is thrown
@@ -677,7 +682,7 @@ string quote_escape = i.getQuoteEscape();
                 }
                 rv.source_row = new QoreDataField("source_row",
                     "The 1-based physical line number on which the record starts in the input (differs from the "
-                    "record sequence number when header, blank, comment, or multi-line quoted rows are present)",
+                    "record sequence number when title, header, blank, or multi-line quoted rows are present)",
                     AbstractDataProviderType::get(IntType));
             }
             return rv;
