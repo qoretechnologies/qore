@@ -540,7 +540,14 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   `p.get()`), directly or through a local (typed with a state type, `auto` or untyped), through calls of other
   definitions of the same file, or stored in a member on which its class calls a tagged method, unless it declares the
   domain or inherits a debugger class, whatever domains its module declares (`PROXY_ALLOWED` lists reviewed sites;
-  empty).  It does not follow values through other files, closures, globals, or containers built in the function and
+  empty).  A method of a class that is not public counts when a public class of its module inherits it (also
+  `private`, through any number of classes, but not through a `private:internal` base class), with the exemptions of
+  that public class.  Unlike rule 6, it does not count a class that is not public and is reached only through an
+  object that a public definition returns: the only such classes with sites today, `QoreRepl`'s
+  `ReplEventDispatcher`, `ReplEventDelivery` and `ReflectionCompletionProvider` (21 sites if every class counted), are
+  created by `QoreRepl`, whose constructors declare the domain, and kept in its private members, in a private
+  registry or in a local engine of a private method, so a caller restricted from the domain does not get them.  It
+  does not follow values through other files, closures, globals, or containers built in the function and
   read back.  A module whose code calls a tagged method on a variable, parameter or member of a state type, or creates
   an Expression, declares the domain (`MODULE_DOMAIN_ALLOWED`: `DebugProgramControl`, a debugger of the Programs that
   the host registers with it, and `LineCoverage`, a debugger whose `create_recorder()`, which creates one for its
@@ -551,14 +558,27 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   parameter), unless the definition or the class's constructors declare the domain or the definition is a method of a
   class of the domain (a definition that gives the value of one of those counts, as a caller's missing
   `PO_ALLOW_DEBUGGER` is not checked through module code and the class domain of an object that the module creates is
-  checked against the module; `DOMAIN_OBJECT_ALLOWED`: empty).  A call's value that is only the receiver of a call,
-  member access or index does not count; `Class::name()` walks `Class` and its base classes (nearest first) for a
-  visible static method, and a bare `name()` in a method resolves to a visible own or inherited method (nearest first,
-  skipping non-static methods in a static caller and skipping base `private:internal` methods in a subclass) before a
-  function.  It does not follow values through other files, closures,
-  globals, containers read back (also a local container that the definition returns), parameters passed on to other
-  definitions, calls through an object or a call reference, or `create_object()` with a class name that is not a
-  literal.
+  checked against the module; `DOMAIN_OBJECT_ALLOWED`: empty).  The methods and members of every class count, public
+  or not: a caller reaches those of a class that is not public through a public class that inherits it and through an
+  object of the class that a public definition returns.  A call's value that is only the receiver of a call, member
+  access or index does not count.  A call counts every method that it can reach, as Qore 3.0 resolves it in modules
+  parsed with bare references (`%new-style`, as all of them are), searching a class and its base classes depth first,
+  in the order of declaration, and skipping a base class's `private:internal` methods: `Class::name()` in a method of
+  a class related to `Class` (`Class`, a base class or a subclass of it) is the caller's own `private:internal` static
+  method (or, in a non-static method, its own `private:internal` non-static method if it also has a static one), and
+  otherwise the static methods, then, only in a non-static method of a related class, the non-static ones, and with
+  no such method the function (also when the qualifier is a namespace); a bare `name()` in a non-static method is the
+  caller's own `private:internal` static method, then the non-static methods, then the static ones, in a static
+  method the static ones, and then the function.  A bare call of a non-static method also reaches the overrides in
+  the subclasses at any depth (it is dispatched on the object), not `private:internal` ones, also when the class
+  declares it `abstract` (an abstract method has no body, so the scan counts the overrides whenever the class and its
+  base classes define no method of the name).  The variants of a method are merged
+  over the hierarchy: a method of a class searched first hides one of a base class only with the same parameter
+  types; the arguments of a call are not matched, so every variant that a call can reach counts.  It does not see
+  the methods of classes in other files (a qualified call of such a class also counts the function of the name), and
+  it does not follow values through other files, closures, globals, containers read back (also a local container
+  that the definition returns), parameters passed on to other definitions, calls through an object or a call
+  reference, `call_function()` with a function name, or `create_object()` with a class name that is not a literal.
 
 ## Performance
 

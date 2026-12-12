@@ -78,6 +78,7 @@ Usage: test_program_state_domains.py [-v]
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -633,6 +634,101 @@ CLASS_DEF = re.compile(r"(?<![\w.:$])class\s+(\w+)\b[^{;]*\{")
 #! the access of a block of member declarations that a subclass cannot see
 INTERNAL_BLOCK = re.compile(r"private\s*:\s*internal")
 
+#! the static modifier in the header of a method
+STATIC_WORD = re.compile(r"\bstatic\b")
+
+#! a class header with base classes: its name and the base list
+CLASS_INHERITS = re.compile(r"(?<![\w.:$])class\s+(\w+)\s+inherits\s+([^{;]*)\{")
+
+
+def class_scan_info(code):
+    """Returns (public, order, internal) for the classes defined in code (without comments and strings): public is the
+    set of the public classes, order is {class: [base, ...]} in the order of declaration (as Qore searches the base
+    classes for a method: depth first, in that order), and internal is {class: {base}} of the base classes inherited
+    private:internal, whose methods and members a subclass cannot see."""
+    public = set(re.findall(r"\bpublic\s+(?:(?:abstract|final)\s+)*class\s+(\w+)", code))
+    order = {}
+    internal = {}
+    for m in CLASS_INHERITS.finditer(code):
+        for part in m.group(2).split(","):
+            # a qualified name (Ns::A), not an access (private:internal)
+            words = [w for w in re.findall(r"[A-Za-z_]\w*(?:::\w+)*", part)
+                     if w not in ("public", "private", "internal", "hierarchy", "virtual")]
+            if not words:
+                continue
+            base = words[0].split("::")[-1]
+            order.setdefault(m.group(1), []).append(base)
+            if INTERNAL_BLOCK.search(part):
+                internal.setdefault(m.group(1), set()).add(base)
+    return public, order, internal
+
+
+def merge_class_scan_info(infos):
+    """Returns the class_scan_info() of several files merged into one."""
+    public, order, internal = set(), {}, {}
+    for pub, ordr, intl in infos:
+        public |= pub
+        for cls, bases in ordr.items():
+            order.setdefault(cls, bases)
+        for cls, bases in intl.items():
+            internal.setdefault(cls, set()).update(bases)
+    return public, order, internal
+
+
+def source_module(rel):
+    """Returns the module that a Qore source belongs to, from its path relative to the tree: qlib/<Module>.qm and
+    qlib/<Module>/... are <Module>, modules/<name>/... is modules/<name>; the classes of a module are scanned together,
+    as a module sees its own classes that are not public, and other modules' classes with the same names are others."""
+    parts = rel.split("/")
+    if parts[0] == "qlib" and len(parts) > 1:
+        return re.sub(r"\.q[mc]$", "", parts[1])
+    if parts[0] == "modules" and len(parts) > 1:
+        return "modules/" + parts[1]
+    return rel
+
+
+def module_scans(codes, bases):
+    """Returns {path: (scan, exposers)} for {path: code} (path relative to the tree): scan is the
+    merge_class_scan_info() of the files of its module, with the base class order of the other modules' classes
+    after its own, and exposers the class_exposers() of that scan with bases ({class: {base}} of all the files)."""
+    by_module = {}
+    for rel, code in codes.items():
+        by_module.setdefault(source_module(rel), []).append(class_scan_info(code))
+    merged = {m: merge_class_scan_info(infos) for m, infos in by_module.items()}
+    all_order = {}
+    for m in sorted(merged):
+        for cls, order in merged[m][1].items():
+            all_order.setdefault(cls, order)
+    rv = {}
+    cache = {}
+    for rel in codes:
+        m = source_module(rel)
+        if m not in cache:
+            public, order, internal = merged[m]
+            full_order = dict(all_order)
+            full_order.update(order)
+            scan = (public, full_order, internal)
+            cache[m] = (scan, class_exposers(public, bases, internal))
+        rv[rel] = cache[m]
+    return rv
+
+
+def class_exposers(public, bases, internal):
+    """Returns {class: [public class]}: the public classes (of public) through which a caller or a subclass reaches
+    each class, the class itself if it is public and those that inherit it ({class: {base}} of bases) through no base
+    class inherited private:internal (internal: see class_scan_info())."""
+    rv = {}
+    for p in sorted(public):
+        todo, seen = [p], set()
+        while todo:
+            c = todo.pop()
+            if c in seen:
+                continue
+            seen.add(c)
+            rv.setdefault(c, []).append(p)
+            todo.extend(b for b in bases.get(c, ()) if b not in internal.get(c, ()))
+    return rv
+
 
 def visible_members(code):
     """Returns {class: (names, carriers)} for the classes defined in code: names maps the members that a subclass can
@@ -883,7 +979,7 @@ SCALAR_TYPES = {"string", "int", "bool", "float", "number", "date", "binary", "s
                 "softfloat", "softnumber", "softdate"}
 
 
-def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None, getters=None):
+def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None, getters=None, exposers=None):
     """Returns the proxy sites of a Qore source file (without comments and strings): [(path, line, definition,
     parameter, use)], for each call of a method in tagged, or construction of an Expression, on a parameter of a
     public function or method that can hold a state type that the caller gives, or on a local variable assigned from
@@ -891,12 +987,13 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
     the name of the callee, through any number of calls).  A method of a public class that a subclass can call or
     override counts as public, and the members that a subclass can set (members: see visible_members(), of all the
     files that the scan reads; those of code if not given) count as its parameters, as do the values of its methods
-    that a subclass can override (getters: see visible_getters(), of all the files; those of code if not given)."""
+    that a subclass can override (getters: see visible_getters(), of all the files; those of code if not given).  A
+    method of a class that is not public counts as a public class that inherits it does (exposers: see
+    class_exposers(), of the module's files; those of code if not given), with the exemptions of that class."""
     bases = inv.BASES if bases is None else bases
     members = visible_members(code) if members is None else members
     getters = visible_getters(code) if getters is None else getters
     ctor_classes = ctor_domain_classes(code) if ctor_classes is None else ctor_classes
-    public_classes = set(re.findall(r"\bpublic\s+(?:(?:abstract|final)\s+)*class\s+(\w+)", code))
     local_bases = {}
     defs = []
     spans = inv.definitions_in(code, local_bases)
@@ -916,6 +1013,9 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
     all_bases = dict(bases)
     for k, v in local_bases.items():
         all_bases.setdefault(k, set()).update(v)
+    if exposers is None:
+        public, _, internal = class_scan_info(code)
+        exposers = class_exposers(public, all_bases, internal)
 
     # {callee name: {position}}: the arguments that a definition of that name (in any class) uses as above
     unsafe = {}
@@ -941,8 +1041,9 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
             continue
         if "::" in name:
             cls = name.split("::")[0]
-            # a subclass can call or override every method but a private:internal one
-            if cls not in public_classes or INTERNAL_BLOCK.search(header):
+            # a subclass can call or override every method but a private:internal one, of a public class or of a
+            # class that a public class inherits (exposers)
+            if INTERNAL_BLOCK.search(header) or not exposers.get(cls):
                 continue
             # the class domain refuses a caller restricted from the domain an object of the class and a subclass
             # that it creates, and rule 6 keeps the modules from giving it one that they create, and so its normal
@@ -954,9 +1055,9 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
             saved = inv.BASES
             inv.BASES = all_bases
             try:
-                if inv.inherits(cls, DOMAIN_CLASSES) and (not static or re.search(r"\bprivate\b", header)):
-                    continue
-                if not static and inv.inherits(cls, ctor_classes):
+                # counted if one of the public classes through which it is reached is not exempt
+                if all((inv.inherits(p, DOMAIN_CLASSES) and (not static or re.search(r"\bprivate\b", header)))
+                       or (not static and inv.inherits(p, ctor_classes)) for p in exposers[cls]):
                     continue
             finally:
                 inv.BASES = saved
@@ -1001,9 +1102,12 @@ def proxy_problems(tagged, allowed=None):
             getters.setdefault(k, {}).update(v)
     problems = []
     found = set()
+    rels = {f: f.relative_to(ROOT).as_posix() for f in codes}
+    scans = module_scans({rels[f]: code for f, code in codes.items()}, bases)
     for f, code in codes.items():
-        rel = f.relative_to(ROOT).as_posix()
-        for path, line, name, param, use in proxy_sites(code, rel, tagged, bases, members, ctor_classes, getters):
+        rel = rels[f]
+        for path, line, name, param, use in proxy_sites(code, rel, tagged, bases, members, ctor_classes, getters,
+                                                        scans[rel][1]):
             key = (path, name, param)
             found.add(key)
             if key in allowed:
@@ -1038,7 +1142,7 @@ def rule6_code(text):
 CALLEE = re.compile(r"(?<![\w.$:])((?:\w+::)*\w+)\s*\(")
 
 
-def domain_object_sites(code, path, bases, ctor_classes):
+def domain_object_sites(code, path, bases, ctor_classes, scan=None):
     """Returns the sites of rule 6 in a Qore source file (without comments and strings; see rule6_code()): [(path,
     line, class or definition, the member, "return", "arg:<method>", "callback:<param>" or "ref:<param>", what)] for
     each member that a subclass of a public class can see that holds an object of a class of the domain that the
@@ -1047,8 +1151,12 @@ def domain_object_sites(code, path, bases, ctor_classes):
     a callable that its caller gives or assigns one to a reference parameter, and each such method that passes one to
     a method of the class that a subclass can override.
 
+    Every class counts as public, as a class that is not public is reached through a public class that inherits it,
+    and its objects through a public definition that returns one.
+
     bases: {class: {base}} of all the files that the scan reads; ctor_classes: the classes whose constructors declare
-    the domain (see ctor_domain_classes()), of all the files."""
+    the domain (see ctor_domain_classes()), of all the files; scan: the class_scan_info() of the module's files (see
+    module_scans(); that of code if None), for the order of the base classes."""
     saved = inv.BASES
     inv.BASES = bases
     try:
@@ -1080,8 +1188,25 @@ def domain_object_sites(code, path, bases, ctor_classes):
                     return created[m.group(1)]
             return None
 
-        public_classes = set(re.findall(r"\bpublic\s+(?:(?:abstract|final)\s+)*class\s+(\w+)", code))
-        exempt = {c for c in public_classes if domain_class(c) or inv.inherits(c, ctor_classes)}
+        base_order = (scan if scan is not None else class_scan_info(code))[1]
+
+        ancestor_cache = {}
+
+        def ancestors(cls):
+            """the class and its base classes in the order in which Qore searches them for a method: depth first, the
+            base classes of a class in the order of declaration"""
+            if cls in ancestor_cache:
+                return ancestor_cache[cls]
+            rv = ancestor_cache[cls] = []
+            todo = [cls]
+            while todo:
+                c = todo.pop(0)
+                if c in rv:
+                    continue
+                rv.append(c)
+                todo[0:0] = base_order.get(c) or sorted(bases.get(c, ()))
+            return rv
+
         rv = []
         # the members of each class that hold an object of a class of the domain that the class creates:
         # {class: {member: class of the object}}
@@ -1091,7 +1216,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
             created_by.setdefault(cm.group(1), {}).update(created_in(code[start:close_brace(code, start)]))
         for cm in CLASS_DEF.finditer(code):
             cls = cm.group(1)
-            if cls not in public_classes or cls in exempt:
+            if domain_class(cls) or inv.inherits(cls, ctor_classes):
                 continue
             start = cm.end() - 1
             end = close_brace(code, start)
@@ -1141,16 +1266,6 @@ def domain_object_sites(code, path, bases, ctor_classes):
                 rv |= can_override(b, seen)
             return rv
 
-        def ancestors(cls):
-            """the class and its base classes, nearest first"""
-            rv, todo = [], [cls]
-            while todo:
-                c = todo.pop(0)
-                if c not in rv:
-                    rv.append(c)
-                    todo.extend(sorted(bases.get(c, ())))
-            return rv
-
         # every definition of the file that can give a domain object: (start, name, header, class or None, body
         # with "self." and "$." blanked); one that declares the domain, or a method of a class of the domain, is not
         # reported itself, but a definition that gives its value is, as a caller's missing PO_ALLOW_DEBUGGER is not
@@ -1173,41 +1288,95 @@ def domain_object_sites(code, path, bases, ctor_classes):
         # through the calls of the file's own functions and methods to a fixed point
         producers = {}
 
-        def method_visible(c, mname, caller_cls, static_only):
-            """True if class c defines a method mname visible from caller_cls (skipping base private:internal methods
-            when c != caller_cls, and skipping non-static methods when static_only is True)"""
-            hdrs = methods.get(c, {}).get(mname)
-            if not hdrs:
-                return False
-            for h in hdrs:
-                if c != caller_cls and INTERNAL_BLOCK.search(h):
-                    continue
-                if static_only and not re.search(r"\bstatic\b", h):
-                    continue
-                return True
-            return False
+        def signature(header):
+            """the parameter types of a method header (an untyped parameter is "")"""
+            rv = []
+            for decl in split_top(params_of(header)):
+                words = decl.split("=", 1)[0].split()
+                rv.append(" ".join(words[:-1]) if len(words) > 1 else "")
+            return tuple(rv)
+
+        def variants(c, mname, caller_cls, static):
+            """the signatures of the static (static is True) or non-static methods mname of class c that a method of
+            caller_cls (None in a function) can see: a private:internal method only in its own class"""
+            return [signature(h) for h in methods.get(c, {}).get(mname, ())
+                    if (c == caller_cls or not INTERNAL_BLOCK.search(h)) and bool(STATIC_WORD.search(h)) == static]
+
+        def own_internal(cls, mname, static):
+            """True if cls defines a private:internal static (static is True) or non-static method mname"""
+            return any(INTERNAL_BLOCK.search(h) and bool(STATIC_WORD.search(h)) == static
+                       for h in methods.get(cls, {}).get(mname, ()))
+
+        def reached(classes, mname, caller_cls, static):
+            """the classes (in the order given) whose static (static is True) or non-static methods mname a call can
+            reach: Qore merges the variants of a method over the hierarchy, and a variant is hidden only by one with
+            the same parameter types in a class searched before it"""
+            rv, hidden = [], set()
+            for c in classes:
+                sigs = variants(c, mname, caller_cls, static)
+                if any(sig not in hidden for sig in sigs):
+                    rv.append(c)
+                hidden.update(sigs)
+            return rv
+
+        descendant_cache = {}
+
+        def descendants(cls):
+            """the classes of the file that inherit cls (not cls itself)"""
+            if cls not in descendant_cache:
+                descendant_cache[cls] = sorted(c for c in methods if c != cls and cls in ancestors(c))
+            return descendant_cache[cls]
 
         def resolve(callee, cls, caller_static=False):
-            """the name in producers of the definition that a call of callee in a method of cls (None in a function)
-            calls, or None: Class::name() walks Class and its base classes (nearest first) for a visible static
-            method (a qualifier that is not a class is a namespace, so the call is of the function), and a bare
-            name() in a method walks cls and its base classes (nearest first, skipping non-static methods when the
-            caller is static and skipping base private:internal methods in a subclass) before a function"""
+            """the name in producers of a definition that a call of callee in a method of cls (None in a function;
+            caller_static: in a static method) can call, or None, as Qore resolves it (checked with qore 3.0):
+            - Class::name() in a method of a class related to Class (Class, a base class or a subclass of it) is the
+              caller's own private:internal static method name, or, in a non-static method, its own private:internal
+              non-static method name if it also has a static one; otherwise (and in any other caller) the static
+              methods name of Class and its base classes, and then, only in a non-static method of a related class,
+              the non-static ones; with no such method, the function name (also when Class is a class, and when the
+              qualifier is a namespace)
+            - a bare name() in a non-static method is the caller's own private:internal static method name, then the
+              non-static methods name of the class and its base classes, then the static ones; in a static method,
+              the static ones; then the function.  A bare call in a non-static method also reaches the non-static
+              methods name (not private:internal) of the subclasses of the file at any depth, as it is dispatched on
+              the object, also when the class has none (an abstract method has no body, so the scan does not see it)
+            A private:internal method counts only in its own class; the classes are searched in ancestors() order,
+            and every method that a call can reach counts (see reached()).  Overloaded variants are told apart only
+            by their parameter types, not by the arguments of the call."""
             parts = callee.split("::")
+            mname = parts[-1]
             if len(parts) > 1:
-                qual, mname = parts[-2], parts[-1]
-                if qual in bases or qual in methods:
-                    for c in ancestors(qual):
-                        if method_visible(c, mname, cls, True):
-                            key = "%s::%s" % (c, mname)
-                            return key if key in producers else None
-                    return None
-                return mname if mname in producers else None
-            for c in ancestors(cls) if cls else ():
-                if method_visible(c, callee, cls, caller_static):
-                    key = "%s::%s" % (c, callee)
-                    return key if key in producers else None
-            return callee if callee in producers else None
+                qual = parts[-2]
+                if qual not in bases and qual not in methods:
+                    return mname if mname in producers else None
+                related = bool(cls) and (qual in ancestors(cls) or cls in ancestors(qual))
+                if related and (own_internal(cls, mname, True)
+                                or (not caller_static and own_internal(cls, mname, False)
+                                    and any(STATIC_WORD.search(h) for h in methods.get(cls, {}).get(mname, ())))):
+                    found = [cls]
+                else:
+                    found = reached(ancestors(qual), mname, cls, True)
+                    if not found and related and not caller_static:
+                        found = reached(ancestors(qual), mname, cls, False)
+                if not found:
+                    return mname if mname in producers else None
+            elif cls:
+                if caller_static:
+                    found = reached(ancestors(cls), mname, cls, True)
+                elif own_internal(cls, mname, True):
+                    found = [cls]
+                else:
+                    # the overrides in the subclasses (any depth), also of an abstract method, which has no body
+                    # and so is not among the methods of the file
+                    overrides = [c for c in descendants(cls) if variants(c, mname, None, False)]
+                    found = reached(ancestors(cls), mname, cls, False)
+                    found = found + overrides if found else overrides + reached(ancestors(cls), mname, cls, True)
+                if not found:
+                    return callee if callee in producers else None
+            else:
+                return callee if callee in producers else None
+            return next(("%s::%s" % (c, mname) for c in found if "%s::%s" % (c, mname) in producers), None)
 
         def receiver(text, aend):
             """True if the value of the call that ends at aend in text is the receiver of a call, member access or
@@ -1288,8 +1457,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
             if cls:
                 static = re.search(r"\bstatic\b", header)
                 caller_static = bool(static)
-                if cls not in public_classes or domain_class(cls) \
-                        or (not static and inv.inherits(cls, ctor_classes)):
+                if domain_class(cls) or (not static and inv.inherits(cls, ctor_classes)):
                     continue
             elif not (re.search(r"\bpublic\b", header) and re.search(r"\bsub\b", header)):
                 continue
@@ -1373,11 +1541,13 @@ def domain_object_problems(allowed=None):
     ctor_classes = set()
     for code in codes.values():
         ctor_classes |= ctor_domain_classes(code)
+    rels = {f: f.relative_to(ROOT).as_posix() for f in codes}
+    scans = module_scans({rels[f]: code for f, code in codes.items()}, bases)
     problems = []
     found = set()
     for f, code in codes.items():
-        rel = f.relative_to(ROOT).as_posix()
-        for path, line, name, member, what in domain_object_sites(code, rel, bases, ctor_classes):
+        rel = rels[f]
+        for path, line, name, member, what in domain_object_sites(code, rel, bases, ctor_classes, scans[rel][0]):
             key = (path, name, member)
             found.add(key)
             if key in allowed:
@@ -2606,14 +2776,7 @@ public class PubSub inherits Pub {
         # declaring the domain; a call whose value is the receiver of a call and a callable or a reference that the
         # definition gives no domain object do not count; a non-public helper does not count by itself, only through
         # the public definitions that give its value
-        self.assertEqual([("wrapper", "return"), ("forward", "return"), ("chained", "return"),
-                          ("hidden_static", "return"), ("via_local", "return"), ("in_value", "return"),
-                          ("alias", "return"), ("dom_helper", "return"), ("early", "return"),
-                          ("with_cb", "callback:cb"), ("with_cb_value", "callback:cb"),
-                          ("with_call_function", "callback:cb"), ("with_ref", "ref:r"), ("Pub::helper", "return"),
-                          ("Pub::get", "return"), ("Pub::iget", "return"), ("PubSub::sget", "return")],
-                         [(s[2], s[3]) for s in sites])
-        self.assertEqual(["returns an object of Dbg that priv_make() returns",
+        self.assertEqual(["returns an object of Dbg", "returns an object of Dbg that priv_make() returns",
                           "returns an object of Dbg that priv_fwd_a() returns",
                           "returns an object of Dbg that priv_chain() returns",
                           "returns an object of Dbg that Hid::mk() returns", "returns an object of Dbg",
@@ -2633,9 +2796,10 @@ public class PubSub inherits Pub {
         # rule 6: methods of a domain class (static and non-static) are followed as producers and not reported,
         # call_function_args() and optional reference parameters count, a comparison with a reference parameter,
         # a local assigned through the receiver of a call, Class::name() and Ns::Class::name() of a class with no
-        # such producer do not; a bare name() in a method resolves to a visible own or inherited method (nearest
-        # first, skipping non-static methods in a static caller and base private:internal methods in a subclass)
-        # before a function, and Sub::smk() follows inherited static methods (qore#9125)
+        # such producer do not; a bare name() in a method resolves to a visible own or inherited method (skipping
+        # non-static methods in a static caller and base private:internal methods in a subclass; see
+        # test_domain_object_bare_calls() for the order) before a function, and Sub::smk() follows inherited static
+        # methods (qore#9125)
         # Ext: a class of another file
         bases = {"Dbg": {"DebugProgram"}, "Other": set(), "Own": set(), "OwnSub": {"Own"}, "NotOwn": set(),
                  "Ext": set(), "S": set(), "SStatic": set(), "B": set(), "BSub": {"B"},
@@ -2759,20 +2923,759 @@ public class PubSub inherits Pub {
 }
 """)
         sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
-        self.assertEqual([("via_domain_static", "return"), ("via_inherited_static", "return"),
-                          ("with_call_function_args", "callback:cb"), ("with_opt_ref", "ref:r"),
-                          ("ns_call", "return"), ("NotOwn::fn", "return"),
-                          ("S::p1_static_calls_function", "return"), ("BSub::p3_base_internal", "return")],
-                         [(s[2], s[3]) for s in sites])
-        self.assertEqual(["returns an object of Dbg that Dbg::make() returns",
+        self.assertEqual(["returns an object of Dbg", "returns an object of Dbg that Dbg::make() returns",
                           "returns an object of Dbg that Fac::mk() returns",
                           "passes an object of Dbg to cb, a callable that the caller gives",
                           "assigns an object of Dbg to the reference parameter r",
                           "returns an object of Dbg that priv_make() returns",
                           "returns an object of Dbg that priv_make() returns",
                           "returns an object of Dbg that priv_make() returns",
-                          "returns an object of Dbg that priv_make() returns"],
+                          "returns an object of Dbg that priv_make() returns",
+                          "returns an object of Dbg that priv_make() returns", "returns an object of Dbg"],
                          [s[4] for s in sites])
+
+    def test_domain_object_qualified_calls(self):
+        # rule 6: Class::name() as Qore resolves it, each case checked with qore 3.0.0 (qore#9125): in a non-static
+        # method of Class, a base class or a subclass of it, the first static method of Class and its base classes
+        # and then the first non-static one (static first: SFSub::h() is SF's static h, not SFSub's own non-static
+        # one); in a static method, a function or an unrelated class only a static one (Pub::helper() there is a
+        # parse error); the caller's own private:internal static method first (and its own private:internal
+        # non-static one if it also has a static one); a base private:internal method is skipped
+        bases = {"Dbg": {"DebugProgram"}, "Pub": set(), "PubSub": {"Pub"}, "Own": set(), "Other": set(),
+                 "Base2": set(), "Sub3": {"Base2"}, "SF": set(), "SFSub": {"SF"}, "IB": set(), "ISub": {"IB"},
+                 "IOther": set(), "E4B": set(), "E4Sub": {"E4B"}, "E3dB": set(), "E3dSub": {"E3dB"}, "A": set(),
+                 "B": {"A"}, "C": {"B"}, "Fac2": set()}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+class Pub {
+    Dbg helper() {
+        return new Dbg();
+    }
+}
+public class PubSub inherits Pub {
+    int helper() {
+        return 1;
+    }
+    auto qualified_base_nonstatic() {
+        return Pub::helper();
+    }
+    static auto static_qualified_base_nonstatic() {
+        return Pub::helper();
+    }
+}
+public class Own {
+    private Dbg mk() {
+        return new Dbg();
+    }
+    auto viaq() {
+        return Own::mk();
+    }
+    static auto static_viaq() {
+        return Own::mk();
+    }
+}
+public class Other {
+    auto unrelated() {
+        return Pub::helper();
+    }
+}
+public class Base2 {
+    auto via_subclass() {
+        return Sub3::make();
+    }
+    static auto static_via_subclass() {
+        return Sub3::make();
+    }
+}
+class Sub3 inherits Base2 {
+    Dbg make() {
+        return new Dbg();
+    }
+}
+class SF {
+    static Dbg h() {
+        return new Dbg();
+    }
+    static int g() {
+        return 1;
+    }
+}
+public class SFSub inherits SF {
+    int h() {
+        return 1;
+    }
+    private:internal Dbg g() {
+        return new Dbg();
+    }
+    auto static_first() {
+        return SFSub::h();
+    }
+    auto static_first_int() {
+        return SFSub::g();
+    }
+}
+class IB {
+    static int mk() {
+        return 1;
+    }
+}
+public class ISub inherits IB {
+    private:internal static Dbg mk() {
+        return new Dbg();
+    }
+    auto own_internal_static() {
+        return IB::mk();
+    }
+    static auto static_own_internal_static() {
+        return IB::mk();
+    }
+}
+public class IOther {
+    private:internal static Dbg mk() {
+        return new Dbg();
+    }
+    auto unrelated_own_internal() {
+        return IB::mk();
+    }
+}
+class E4B {
+    static int m() {
+        return 1;
+    }
+}
+public class E4Sub inherits E4B {
+    static int m(int x) {
+        return x;
+    }
+    private:internal Dbg m() {
+        return new Dbg();
+    }
+    auto own_internal_nonstatic() {
+        return E4B::m();
+    }
+}
+class E3dB {
+    int bmk() {
+        return 1;
+    }
+}
+public class E3dSub inherits E3dB {
+    private:internal Dbg bmk() {
+        return new Dbg();
+    }
+    auto no_own_static() {
+        return E3dB::bmk();
+    }
+}
+class A {
+    static Dbg mk() {
+        return new Dbg();
+    }
+    static int nk() {
+        return 1;
+    }
+}
+class B inherits A {
+    private:internal static int mk() {
+        return 1;
+    }
+    private:internal static Dbg nk() {
+        return new Dbg();
+    }
+}
+public class C inherits B {
+    auto base_internal_skipped() {
+        return C::mk();
+    }
+    auto base_internal_skipped_int() {
+        return C::nk();
+    }
+}
+object sub fmk() {
+    return new Dbg();
+}
+class Fac2 {
+    int fmk() {
+        return 1;
+    }
+    static object smk() {
+        return fmk();
+    }
+}
+public namespace N {
+    public auto sub fn_qualified_nonstatic() {
+        return Pub::helper();
+    }
+    public auto sub fn_base_internal_skipped() {
+        return C::mk();
+    }
+    public auto sub via_static_calling_function() {
+        return Fac2::smk();
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        # not flagged: PubSub::static_qualified_base_nonstatic, Own::static_viaq, Other::unrelated,
+        # Base2::static_via_subclass and N::fn_qualified_nonstatic (parse errors in Qore), SFSub::static_first_int
+        # (SF::g, static first), IOther::unrelated_own_internal (IB::mk: the caller is not related to IB),
+        # E3dSub::no_own_static (E3dB::bmk: E3dSub has no static bmk) and C::base_internal_skipped_int (A::nk);
+        # SF::h and A::mk are reported as the methods that SFSub::h() and C::mk() reach (static first, B::mk is
+        # private:internal)
+        self.assertEqual(["returns an object of Dbg", "returns an object of Dbg that Pub::helper() returns",
+                          "returns an object of Dbg", "returns an object of Dbg that Own::mk() returns",
+                          "returns an object of Dbg that Sub3::make() returns", "returns an object of Dbg",
+                          "returns an object of Dbg", "returns an object of Dbg that SF::h() returns",
+                          "returns an object of Dbg that ISub::mk() returns",
+                          "returns an object of Dbg that ISub::mk() returns",
+                          "returns an object of Dbg that E4Sub::m() returns", "returns an object of Dbg",
+                          "returns an object of Dbg that A::mk() returns",
+                          "returns an object of Dbg that fmk() returns",
+                          "returns an object of Dbg that A::mk() returns",
+                          "returns an object of Dbg that Fac2::smk() returns"],
+                         [s[4] for s in sites])
+
+    def test_domain_object_bare_calls(self):
+        # rule 6: a bare name() as Qore resolves it, each case checked with qore 3.0.0 (qore#9125): in a non-static
+        # method, the caller's own private:internal static method, then the first non-static method of the class and
+        # its base classes, then the first static one (normal first: NF's own static h does not hide NB's non-static
+        # h); in a static method the first static one; then the function; the base classes depth first in the order
+        # of declaration (MD: MX's base MZ before MY; ME: MAb before MAa)
+        bases = {"Dbg": {"DebugProgram"}, "NB": set(), "NF": {"NB"}, "NB2": set(), "NF2": {"NB2"}, "NB3": set(),
+                 "NF3": {"NB3"}, "MZ": set(), "MX": {"MZ"}, "MY": set(), "MD": {"MX", "MY"}, "MAb": set(),
+                 "MAa": set(), "ME": {"MAb", "MAa"}}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+class NB {
+    private Dbg h() {
+        return new Dbg();
+    }
+}
+public class NF inherits NB {
+    static int h() {
+        return 1;
+    }
+    auto normal_first() {
+        return h();
+    }
+    static auto static_caller() {
+        return h();
+    }
+}
+class NB2 {
+    int k() {
+        return 1;
+    }
+}
+public class NF2 inherits NB2 {
+    private:internal static Dbg k() {
+        return new Dbg();
+    }
+    auto own_internal_static_first() {
+        return k();
+    }
+}
+class NB3 {
+    int j() {
+        return 1;
+    }
+}
+public class NF3 inherits NB3 {
+    static Dbg j() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+    auto normal_first_int() {
+        return j();
+    }
+}
+class MZ {
+    private Dbg h() {
+        return new Dbg();
+    }
+}
+class MX inherits MZ {
+}
+class MY {
+    int h() {
+        return 1;
+    }
+}
+public class MD inherits MX, MY {
+    auto depth_first() {
+        return h();
+    }
+}
+class MAb {
+    int h() {
+        return 1;
+    }
+}
+class MAa {
+    private Dbg h() {
+        return new Dbg();
+    }
+}
+public class ME inherits MAb, MAa {
+    auto declaration_order() {
+        return h();
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        # not flagged: NF::static_caller (NF's static h), NF3::normal_first_int (NB3::j, normal first) and
+        # ME::declaration_order (MAb::h, declared first); MAa::h is not reported as ME reaches MAb::h instead; NB::h
+        # and MZ::h are private, so they are reported only as a subclass of NF and MD calls them
+        self.assertEqual(["returns an object of Dbg", "returns an object of Dbg that NB::h() returns",
+                          "returns an object of Dbg that NF2::k() returns", "returns an object of Dbg",
+                          "returns an object of Dbg that MZ::h() returns", "returns an object of Dbg"],
+                         [s[4] for s in sites])
+
+    def test_domain_object_every_class(self):
+        # rule 6: the methods and members of every class count, public or not: a caller reaches those of a class that
+        # is not public through a public class that inherits it (an object of it, PubB3::sm(), or a subclass of it
+        # that calls or overrides them, also through private inheritance), and through an object of the class that a
+        # public definition returns (checked with qore 3.0.0); private:internal ones, the methods of a class of the
+        # domain and the normal ones of a class whose constructors declare the domain do not count (qore#9125)
+        bases = {"Dbg": {"DebugProgram"}, "B3": set(), "PubB3": {"B3"}, "BI": set(), "PubBI": {"BI"}, "BG": set(),
+                 "BD": {"DebugProgram"}, "BN": set()}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+class B3 {
+    public {
+        Dbg held;
+    }
+    constructor() {
+        held = new Dbg();
+    }
+    Dbg m() {
+        return new Dbg();
+    }
+    static Dbg sm() {
+        return new Dbg();
+    }
+    private Dbg pm() {
+        return new Dbg();
+    }
+    private:internal Dbg im() {
+        return new Dbg();
+    }
+    Dbg over() {
+        return new Dbg();
+    }
+}
+public class PubB3 inherits B3 {
+    int over() {
+        return 1;
+    }
+}
+class BI {
+    public {
+        Dbg held = new Dbg();
+    }
+    Dbg m() {
+        return new Dbg();
+    }
+}
+public class PubBI inherits private:internal BI {
+}
+class BG {
+    constructor() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+    }
+    Dbg m() {
+        return new Dbg();
+    }
+    static Dbg sm() {
+        return new Dbg();
+    }
+}
+class BD inherits DebugProgram {
+    Dbg m() {
+        return new Dbg();
+    }
+}
+class BN {
+    Dbg m() {
+        return new Dbg();
+    }
+}
+public namespace N {
+    public object sub get_bn() {
+        return new BN();
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, {"BG"})
+        self.assertEqual([("B3", "held"), ("BI", "held"), ("B3::m", "return"), ("B3::sm", "return"),
+                          ("B3::pm", "return"), ("B3::over", "return"), ("BI::m", "return"), ("BG::sm", "return"),
+                          ("BN::m", "return")],
+                         [(s[2], s[3]) for s in sites])
+
+    def test_domain_object_reachable_calls(self):
+        # rule 6: every method that a call can reach, each case checked with qore 3.0.0 (qore#9125): Class::name()
+        # with no method name that the caller can call is the function name (Mod::mk() in a function, a method and a
+        # static method of class Mod, and Mod2::mk() in a static method of Mod2, whose mk is not static), but a
+        # method that it can call comes first (Mod2::nf(), Mod3::mk()); a method with other parameter types does not
+        # hide one of a base class (Qore merges the variants: OP's m(int) and OB's m(), SP's static sm(int) and SB's
+        # sm()), one with the same types does (OQ); a bare call of a non-static method also reaches the overrides of
+        # the subclasses (VB::viaB() calls VS::h() on a VS), but not a private:internal one (VS2), a static method
+        # (VS3) or a qualified call (VB4::viaQ()); OP3's m2(string) does not hide OB3's m2(int) (same arity); a bare
+        # call reaches the override of a grandchild (VG6) and the overrides of an abstract method (AB::viaAbstract()
+        # calls AS::h()), but in a static method only the static methods (VB5::static_caller())
+        bases = {"Dbg": {"DebugProgram"}, "Mod": set(), "Mod2": set(), "Mod3": set(), "OB": set(), "OP": {"OB"},
+                 "OB2": set(), "OQ": {"OB2"}, "SB": set(), "SP": {"SB"}, "VB": set(), "VS": {"VB"}, "VB2": set(),
+                 "VS2": {"VB2"}, "VB3": set(), "VS3": {"VB3"}, "VB4": set(), "VS4": {"VB4"}, "OB3": set(),
+                 "OP3": {"OB3"}, "AB": set(), "AS": {"AB"}, "VB6": set(), "VM6": {"VB6"}, "VG6": {"VM6"},
+                 "VB5": set(), "VS5": {"VB5"}}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+public namespace Mod {
+    object sub mk() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+    object sub mk3() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+    public auto sub fallback_function() {
+        return Mod::mk();
+    }
+    public auto sub method_first() {
+        return Mod3::mk3();
+    }
+    public class Mod {
+        auto fallback_method() {
+            return Mod::mk();
+        }
+        static auto fallback_static() {
+            return Mod::mk();
+        }
+    }
+    public class Mod2 {
+        int mk() {
+            return 1;
+        }
+        static auto fallback_static_unreachable() {
+            return Mod2::mk();
+        }
+        auto nf() {
+            return Mod2::mk();
+        }
+    }
+    public class Mod3 {
+        static int mk3() {
+            return 1;
+        }
+    }
+}
+public class OB {
+    Dbg m() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class OP inherits OB {
+    int m(int x) {
+        return x;
+    }
+    auto overload_bare() {
+        return m();
+    }
+}
+public class OB2 {
+    Dbg m() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class OQ inherits OB2 {
+    int m() {
+        return 1;
+    }
+    auto same_types_bare() {
+        return m();
+    }
+}
+public class SB {
+    static Dbg sm() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class SP inherits SB {
+    static int sm(int x) {
+        return x;
+    }
+    static auto overload_static() {
+        return SP::sm();
+    }
+}
+public class VB {
+    int h() {
+        return 1;
+    }
+    auto viaB() {
+        return h();
+    }
+}
+public class VS inherits VB {
+    Dbg h() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class VB2 {
+    int h() {
+        return 1;
+    }
+    auto viaB() {
+        return h();
+    }
+}
+public class VS2 inherits VB2 {
+    private:internal Dbg h() {
+        return new Dbg();
+    }
+}
+public class VB3 {
+    static int s() {
+        return 1;
+    }
+    auto viaS() {
+        return s();
+    }
+    static auto static_viaS() {
+        return s();
+    }
+}
+public class VS3 inherits VB3 {
+    static Dbg s() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class OB3 {
+    Dbg m2(int x) [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class OP3 inherits OB3 {
+    int m2(string x) {
+        return 1;
+    }
+    auto overload_same_arity() {
+        return m2(1);
+    }
+}
+public class AB {
+    abstract object h();
+    auto viaAbstract() {
+        return h();
+    }
+}
+public class AS inherits AB {
+    object h() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class VB6 {
+    int h() {
+        return 1;
+    }
+    auto viaB() {
+        return h();
+    }
+}
+public class VM6 inherits VB6 {
+}
+public class VG6 inherits VM6 {
+    Dbg h() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class VB5 {
+    static int h() {
+        return 1;
+    }
+    static auto static_caller() {
+        return h();
+    }
+}
+public class VS5 inherits VB5 {
+    Dbg h() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+public class VB4 {
+    int h() {
+        return 1;
+    }
+    auto viaQ() {
+        return VB4::h();
+    }
+}
+public class VS4 inherits VB4 {
+    Dbg h() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+        return new Dbg();
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        # not reported: Mod2::nf() (Mod2's mk), method_first() (Mod3's static mk3), OQ::same_types_bare() (OQ's m()),
+        # VB2::viaB() (VS2's h is private:internal), VB3::viaS() and VB3::static_viaS()
+        # (static) and VB4::viaQ() (qualified)
+        self.assertEqual([("fallback_function", "return"), ("Mod::fallback_method", "return"),
+                          ("Mod::fallback_static", "return"), ("Mod2::fallback_static_unreachable", "return"),
+                          ("OP::overload_bare", "return"), ("SP::overload_static", "return"),
+                          ("VB::viaB", "return"), ("OP3::overload_same_arity", "return"),
+                          ("AB::viaAbstract", "return"), ("VB6::viaB", "return")],
+                         [(s[2], s[3]) for s in sites])
+        self.assertEqual(["returns an object of Dbg that mk() returns"] * 4
+                         + ["returns an object of Dbg that OB::m() returns",
+                            "returns an object of Dbg that SB::sm() returns",
+                            "returns an object of Dbg that VS::h() returns",
+                            "returns an object of Dbg that OB3::m2() returns",
+                            "returns an object of Dbg that AS::h() returns",
+                            "returns an object of Dbg that VG6::h() returns"],
+                         [s[4] for s in sites])
+
+    def proxies_inherited(self, source, bases=None, exposers=None):
+        return proxy_sites(inv.strip(source, True), "qlib/Probe.qm",
+                           {"Program": {"callFunction", "getGlobalVariable"}, "ProgramControl": set(),
+                            "Expression": set()}, bases if bases is not None else {}, exposers=exposers)
+
+    def test_proxy_inherited(self):
+        # rule 4: a method of a class that is not public counts when a public class inherits it, also private and
+        # through other classes, but not through a private:internal base class (PubMid inherits Mid, which inherits
+        # Bx private:internal: Mid counts, Bx does not), with the exemptions of the public class (PubBG's
+        # constructors declare the domain: BG's normal method does not count, its static one does); a class that no
+        # public class inherits does not count (qore#9125)
+        sites = self.proxies_inherited("""
+public class C {
+    run(Program p) {
+        p.callFunction("f");
+    }
+}
+class B {
+    run2(Program p) {
+        p.callFunction("f");
+    }
+}
+public class PubB inherits B {
+}
+class BP {
+    run3(Program p) {
+        p.callFunction("f");
+    }
+}
+public class PubBP inherits private BP {
+}
+class Bx {
+    run4(Program p) {
+        p.callFunction("f");
+    }
+}
+class Mid inherits private:internal Bx {
+    run5(Program p) {
+        p.callFunction("f");
+    }
+}
+public class PubMid inherits Mid {
+}
+class BG {
+    run6(Program p) {
+        p.callFunction("f");
+    }
+    static run7(Program p) {
+        p.callFunction("f");
+    }
+}
+public class PubBG inherits BG {
+    constructor() [dom=EMBEDDED_LOGIC] {
+    }
+}
+class Hidden {
+    run8(Program p) {
+        p.callFunction("f");
+    }
+}
+""")
+        self.assertEqual([("C::run", "p"), ("B::run2", "p"), ("BP::run3", "p"), ("Mid::run5", "p"),
+                          ("BG::run7", "p")],
+                         [(s[2], s[3]) for s in sites])
+
+    def test_proxy_problems_module_scope(self):
+        # rules 4 and 6 over the files of each module (qore#9125): a public class in one file of a module that
+        # inherits a class that is not public in another file counts, and a class of another module with the same
+        # names (Z's PubA inherits its own Base private:internal) does not hide it
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "qlib" / "A").mkdir(parents=True)
+            main = root / "qlib" / "A.qm"
+            part = root / "qlib" / "A" / "Base.qc"
+            other = root / "qlib" / "Z.qm"
+            main.write_text("""public class PubA inherits Base {
+}
+""", encoding="utf-8")
+            part.write_text("""class Base {
+    run(Program p) {
+        p.callFunction("f");
+    }
+}
+""", encoding="utf-8")
+            other.write_text("""class Base {
+}
+public class PubA inherits private:internal Base {
+}
+""", encoding="utf-8")
+            with mock.patch(__name__ + ".qore_sources", return_value=[main, part, other]), \
+                    mock.patch(__name__ + ".ROOT", root):
+                problems = proxy_problems({"Program": {"callFunction"}, "ProgramControl": set(), "Expression": set()},
+                                          {})
+        self.assertEqual(1, len(problems), problems)
+        self.assertTrue(problems[0].startswith("qlib/A/Base.qc:3: Base::run() takes 'p' from its caller"), problems)
+
+    def test_module_scans(self):
+        # the class information of each module: its own public classes, private:internal base classes and base class
+        # order first, then the order of the other modules' classes
+        codes = {"qlib/A.qm": "public class D inherits X, Y {\n}\n",
+                 "qlib/A/Part.qc": "class E inherits private:internal X {\n}\n",
+                 "qlib/Z.qm": ("public class E inherits Y, X {\n}\nclass D inherits Y, X {\n}\n"
+                               "class F inherits Y, X {\n}\n"),
+                 "modules/m/qlib/M.qm": "public class F inherits X {\n}\n"}
+        bases = {"D": {"X", "Y"}, "E": {"X", "Y"}, "F": {"X", "Y"}, "X": set(), "Y": set()}
+        scans = module_scans(codes, bases)
+        self.assertIs(scans["qlib/A.qm"], scans["qlib/A/Part.qc"])
+        (public, order, internal), exposers = scans["qlib/A.qm"]
+        self.assertEqual({"D"}, public)
+        self.assertEqual(["X", "Y"], order["D"])
+        self.assertEqual(["Y", "X"], order["F"])
+        self.assertEqual({"E": {"X"}}, internal)
+        self.assertEqual({"D": ["D"], "X": ["D"], "Y": ["D"]}, exposers)
+        (public, order, internal), exposers = scans["qlib/Z.qm"]
+        self.assertEqual({"E"}, public)
+        self.assertEqual(["Y", "X"], order["D"])
+        self.assertEqual({}, internal)
+        self.assertEqual({"E": ["E"], "X": ["E"], "Y": ["E"]}, exposers)
+        self.assertEqual(["X"], scans["modules/m/qlib/M.qm"][0][1]["F"])
+        self.assertEqual("modules/m", source_module("modules/m/qlib/M.qm"))
+        self.assertEqual("A", source_module("qlib/A/Part.qc"))
+
+    def test_class_scan_info(self):
+        # the public classes, the base classes in the order of declaration and those inherited private:internal
+        public, order, internal = class_scan_info(rule6_code("""
+public class P inherits private:internal Ns::A, private B, public C, private : internal D {
+}
+class Q inherits Z, Y {
+}
+public final class R {
+}
+"""))
+        self.assertEqual({"P", "R"}, public)
+        self.assertEqual({"P": ["A", "B", "C", "D"], "Q": ["Z", "Y"]}, order)
+        self.assertEqual({"P": {"A", "D"}}, internal)
+        # the base classes that the scan records (inv.BASES) have the same names
+        self.assertEqual({"A", "B", "C", "D"},
+                         inv.base_names(" inherits private:internal Ns::A, private B, public C, private : internal D "))
+        self.assertEqual(({"P", "S"}, {"P": ["A"], "S": ["T"]}, {"P": {"A", "B"}}),
+                         merge_class_scan_info([({"P"}, {"P": ["A"]}, {"P": {"A"}}),
+                                                ({"S"}, {"P": ["X"], "S": ["T"]}, {"P": {"B"}})]))
 
     def test_domain_object_allowed_stale(self):
         with mock.patch(__name__ + ".qore_sources", return_value=[]):
