@@ -61,7 +61,8 @@ that release:
   - **Relative to `origin/develop`:** a version already on `develop` counts as published, so a further security
     behaviour change bumps the minor version again (for example, `ConnectionProvider` `3.2` is on `develop`, so the
     next security change bumps it to `3.3`).  Only a version bumped in a batch that has not yet merged to `develop`
-    absorbs further changes.
+    absorbs further changes: a later security or behaviour change in the same cycle, before the merge, adds its
+    release-note line to that same version section and does not bump again.
   - **Bundled binary modules (`modules/*`):** their version tracks Qore's top-level `VERSION` rather than being bumped
     independently; add the entry under the current Qore version section in `modules/<module>/docs/release-notes.dox.tmpl`
     (or `.doxygen.tmpl` where used).

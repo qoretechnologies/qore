@@ -2302,8 +2302,9 @@ public namespace Bar {
     so a further security behaviour change bumps the minor version again (for example, <tt>ConnectionProvider</tt>
     <tt>3.2</tt> is on <tt>develop</tt>, so the next security change bumps it to <tt>3.3</tt>; otherwise
     <tt>%%requires ConnectionProvider &gt;= 3.2</tt> would accept a <tt>develop</tt> build without the fix).  Only a
-    version bumped in a batch that has not yet merged to <tt>develop</tt> absorbs further changes.  No automated
-    checker enforces this rule; it is enforced during code review.
+    version bumped on a branch that has not yet merged to <tt>develop</tt> absorbs further changes: a later security
+    or behaviour change in the same cycle, before the merge, adds its release-note line to that same version section
+    and does not bump again.  No automated checker enforces this rule; it is enforced during code review.
 
     - <b>User modules (<tt>qlib/</tt>):</b> increment the minor component of the \c version attribute in the module's
       \c module declaration block (e.g. <tt>version = "3.3";</tt>) and add a release-note entry under the new version

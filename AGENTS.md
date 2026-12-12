@@ -69,7 +69,9 @@
   - Bump the **minor** version of the owning `qlib/` user module or external binary module (e.g. `ConnectionProvider`
     `3.2` -> `3.3`) so callers can floor on `%requires <Module> >= <version>`.
   - Bump relative to `origin/develop`: a version already on `develop` counts as published and bumps again; only a
-    version bumped in a batch not yet merged to `develop` absorbs further changes.
+    version bumped in a batch not yet merged to `develop` absorbs further changes — a later security or behaviour
+    change in the same cycle, before the merge, adds its release-note line to that same version section and does not
+    bump again.
   - Bundled binary modules (`modules/*`) track Qore's top-level `VERSION` and are not bumped independently.
   - Always add a module release-note entry; add a language `_updated_modules` entry only when released behaviour
     changes.
