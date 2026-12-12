@@ -11,6 +11,7 @@
 */
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
@@ -21,6 +22,20 @@
 %requires ../../TlsClientOptionsFixture.qm
 
 %exec-class UrlDownloaderTlsOptionsTest
+
+#! The code of the callers restricted from the file system and of the unrestricted callers
+const CallerSource = "%modern
+%requires UrlDownloader
+# the error of the creation of a downloader, or ok
+hash<auto> sub dl(hash<auto> opts) {
+    try {
+        new UrlDownloader(cast<hash<UrlDownloadOptions>>(opts));
+        return {\"err\": \"ok\"};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+";
 
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -38,6 +53,7 @@ public class UrlDownloaderTlsOptionsTest inherits QUnit::Test {
         addTestCase("downloads", \downloads());
         addTestCase("the options of the same purpose", \conflicts());
         addTestCase("option value types", \valueTypes());
+        addTestCase("the client certificate files of a restricted caller", \restrictedCertFiles());
         set_return_value(main());
     }
 
@@ -154,6 +170,46 @@ public class UrlDownloaderTlsOptionsTest inherits QUnit::Test {
         dl = new UrlDownloader(<UrlDownloadOptions>{"output": "-", "env_proxy": False, "ca_file": s.pki.ca_file,
             "ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file});
         UrlDownloaderTlsOptionsTest::download(dl, s.mtls_url);
+    }
+
+    #! Returns a Program with the given parse options that runs CallerSource
+    static Program getCaller(int po) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse(CallerSource, "caller");
+        return p;
+    }
+
+    #! The ssl_cert_path and ssl_key_path options of a caller restricted from the file system are refused by the
+    #! downloader itself with PERMISSION-DENIED before anything is read, and the path is not shown; without the
+    #! downloader's own check, the reading of the file would refuse it with a DOWNLOAD-IO-ERROR (qore#9130)
+    restrictedCertFiles() {
+        checkPki();
+        Program nofs = UrlDownloaderTlsOptionsTest::getCaller(PO_NO_FILESYSTEM);
+        string missing = s.client_cert_file + "-missing-9130";
+        foreach hash<auto> opts in ({"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file},
+                {"ssl_cert_path": s.client_cert_file},
+                # the key file alone, with a certificate given as data
+                {"ssl_cert_data": s.client_cert, "ssl_key_path": s.client_key_file},
+                # a file that does not exist is refused the same way: nothing is read
+                {"ssl_cert_path": missing}) {
+            string what = opts.keys().join(", ");
+            hash<auto> rv = nofs.callFunction("dl", opts);
+            assertEq("PERMISSION-DENIED", rv.err, what);
+            assertRegex("the ssl_cert_path and ssl_key_path options cannot be used: the calling code is restricted "
+                "from the FILESYSTEM functional domain", rv.desc ?? "", what);
+            foreach string path in (s.client_cert_file, s.client_key_file, missing) {
+                assertFalse((rv.desc ?? "").find(path) >= 0, what + ": the path is not shown");
+            }
+        }
+        # the options without a file are not refused
+        assertEq("ok", nofs.callFunction("dl", {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key}).err,
+            "restricted: data");
+        # an unrestricted caller reads the files
+        Program unr = UrlDownloaderTlsOptionsTest::getCaller(0);
+        assertEq("ok", unr.callFunction("dl", {"ssl_cert_path": s.client_cert_file,
+            "ssl_key_path": s.client_key_file}).err, "unrestricted");
+        assertEq("DOWNLOAD-IO-ERROR", unr.callFunction("dl", {"ssl_cert_path": missing}).err,
+            "unrestricted: a file that does not exist");
     }
 
     #! The other options still work, and TLS options of the wrong type are refused with the option's name, without
