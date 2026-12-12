@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The A2A client data providers created their A2aClient from the url option alone, so that a private CA, a trust
+    store, a pinned certificate, a verification mode or a client certificate could not be given (qore#9130).  They
+    now take the TLS client options of the tls_options option, checked with http_client_tls_client_options().
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires A2aClient
+%requires A2aClientDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class A2aClientDataProviderTlsOptionsTest
+
+#! Answers every request with a JSON object, which the client takes for an agent card
+class CardHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True, "name": "test-agent"}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+public class A2aClientDataProviderTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("A2aClientDataProviderTlsOptionsTest", "1.0") {
+        addTestCase("A2A client of the url option", \urlClient());
+        addTestCase("A2A data provider", \dataProvider());
+        addTestCase("option value types", \valueTypes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new CardHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static card(A2aClient a2a) {
+        hash<auto> card = a2a.getAgentCard();
+        if (card.ok !== True) {
+            throw "TEST-ERROR", sprintf("unexpected agent card: %y", card);
+        }
+    }
+
+    private matrix(string label, code make) {
+        TlsClientOptionsMatrix m(self, s, label, sub (string url, hash<auto> opts) {
+            A2aClientDataProviderTlsOptionsTest::card(make(url, opts));
+        });
+        m.invalid_err = "HTTPCLIENT-OPTION-ERROR";
+        m.verify_mode = True;
+        m.run();
+    }
+
+    urlClient() {
+        checkPki();
+        matrix("A2aClientDataProviderBase::getA2aClient()", A2aClient sub (string url, hash<auto> opts) {
+            return A2aClientDataProviderBase::getA2aClient({"url": url, "tls_options": opts});
+        });
+    }
+
+    dataProvider() {
+        checkPki();
+        matrix("A2aClientDataProvider", A2aClient sub (string url, hash<auto> opts) {
+            return new A2aClientDataProvider({"url": url, "tls_options": opts}).getA2aClient();
+        });
+    }
+
+    #! The tls_options option takes a hash, or no value; TLS options of the wrong type are refused with the option's
+    #! name, without the value
+    valueTypes() {
+        assertEq(True, A2aClientDataProviderBase::ConstructorOptions.tls_options.sensitive, "tls_options is sensitive");
+        foreach auto v in (NOTHING, {}, {"ssl_ca_file": NOTHING}, {"ssl_verify_cert": True}) {
+            assertEq("https://127.0.0.1:1", A2aClientDataProviderBase::getA2aClient({"url": "https://127.0.0.1:1",
+                "tls_options": v}).getUrl());
+        }
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_key_password": 1}) {
+            string opt = tls.firstKey();
+            bool reached = False;
+            try {
+                A2aClientDataProviderBase::getA2aClient({"url": "https://127.0.0.1:1", "tls_options": tls});
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = sprintf("%s: %s", ex.err, ex.desc);
+                assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                assertRegex(opt, msg, opt + ": named");
+                assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+            }
+            assertFalse(reached, opt + ": accepted");
+        }
+    }
+}

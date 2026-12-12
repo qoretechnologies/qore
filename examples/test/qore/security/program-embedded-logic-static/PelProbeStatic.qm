@@ -1,0 +1,33 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a library module of program-embedded-logic-static.qtest (qore#9125): a class that inherits the functional domain of
+# a builtin class, whose static method code restricted from the domain may not call, and one that does not
+
+%new-style
+%require-types
+%strict-args
+
+module PelProbeStatic {
+    version = "1.0";
+    desc = "test module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PelProbeStatic {
+#! inherits the THREAD_CLASS domain of Mutex
+public class Locked inherits Qore::Thread::Mutex {
+    static int value() {
+        return 1;
+    }
+}
+
+#! has no functional domain
+public class Plain {
+    static int value() {
+        return 2;
+    }
+}
+}

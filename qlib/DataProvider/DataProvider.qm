@@ -50,8 +50,10 @@
 
 module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
-    # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
-    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync());
+    # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
+    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
     version = "3.15";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
@@ -1877,6 +1879,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
       raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
       <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     - the \c TYPE-OPTION-ERROR of @ref DataProvider::AbstractDataProviderType::setOptions() "setOptions()" for an option
       of the wrong type now shows a plain value, as
@@ -1891,6 +1896,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c ENCODING-CONVERSION-ERROR for UTF-16; @ref DataProvider::DpqlActionSession "DpqlActionSession" describes an
       unsupported \c token_format or \c field_format that is not valid in its encoding the same way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the data types and fields that the static factories of
+      @ref DataProvider::AbstractDataProviderType "AbstractDataProviderType" create for the code of a tenant of an
+      isolation domain, and those that the type builds of the REST schema modules create for it in a schema that its
+      own code constructs, belong to that tenant (see @ref sandbox_object_ownership,
+      @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"
+      and
+      @ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
@@ -1901,12 +1914,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DpqlSandboxDenialErrorCodes "DataProvider::DpqlSandboxDenialErrorCodes" so callers can
       detect and inspect this contract
       (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
-    - the record update and delete methods of
+    - the record creation, update and delete methods of
       @ref DataProvider::AbstractDataProvider "AbstractDataProvider" raise a sandbox or security policy denial (one
       of @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes" or a code that it describes,
-      such as \c TABLE-ACCESS-DENIED) with its own code, not wrapped in \c UPDATE-RECORDS-ERROR or
-      \c DELETE-RECORDS-ERROR
-      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+      such as \c TABLE-ACCESS-DENIED or \c DB-SANDBOX-ERROR) with its own code, not wrapped in
+      \c CREATE-RECORD-ERROR, \c UPDATE-RECORDS-ERROR or \c DELETE-RECORDS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - fixed a bug where resolving the connection of an app action with a connection scheme
       (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
       with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module

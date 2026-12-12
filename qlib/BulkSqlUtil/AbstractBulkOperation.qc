@@ -96,9 +96,15 @@ on_error ds.rollback();
             };
         }
 
-        private {
-            #! the target table object
+        private:internal {
+            # the target table object; private:internal, as the library prepares the SQL that the table's insert()
+            # gives on the table's connection: a subclass that put a table that it was lent in place of a table of a
+            # class of its own would have its SQL run on the lent table's connection (qore#8977); subclasses read it
+            # with getTable()
             SqlUtil::AbstractTable table;
+        }
+
+        private {
 
             #! bulk operation block size
             softint block_size;
@@ -166,6 +172,8 @@ on_error ds.rollback();
               is registered (default: @ref True "True"); see @ref bulk_bounded_streams
         */
         constructor(string name, SqlUtil::Table target, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             opname = name;
             table = target.getTable();
             init(opts);
@@ -185,6 +193,8 @@ on_error ds.rollback();
               is registered (default: @ref True "True"); see @ref bulk_bounded_streams
         */
         constructor(string name, SqlUtil::AbstractTable target, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             opname = name;
             table = target;
             init(opts);
@@ -880,12 +890,31 @@ on_error ds.rollback();
         }
 
         #! returns the underlying SqlUtil::AbstractTable object
-        SqlUtil::AbstractTable getTable() {
+        /** @note final since %BulkSqlUtil 1.6: the library's code of the class uses the table that the constructor was
+            given, not a table that a subclass returns (qore#8977)
+        */
+        final SqlUtil::AbstractTable getTable() {
             return table;
         }
 
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, owns neither the table of the object
+            nor its datasource (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+            "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code: the connection is not
+            given to code that was only lent the object or its table (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            # the connection is the table's: it belongs to the table's owner, which is the code that created the table
+            # or the owner of the object that the table was created with, and to code whose sandbox created its
+            # datasource (see SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner())
+            *int owner = table.getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return table.getDatasource();
         }
 

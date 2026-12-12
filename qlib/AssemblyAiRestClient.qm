@@ -768,10 +768,12 @@ public class AssemblyAiTranscriber inherits QoreSpeechUtils::AbstractTranscriber
             throw "SPEECH-CONFIG-ERROR",
                 "TranscriberConfig.api_key is required for the AssemblyAI backend";
         }
+        # the TLS client options of the configuration; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
         rest = new AssemblyAiRestClientIo({
             "apikey": config.api_key,
             "url": config.url ?? AssemblyAiRestClientBase::DefaultUrl,
-        });
+        } + HttpClientIo::http_client_tls_client_options(config.tls_options));
         model = config.model;
     }
 

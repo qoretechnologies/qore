@@ -221,6 +221,13 @@ module DebugProgramControl {
       from a file or from standard input only if the calling code may use the file system or the terminal, and the
       source of a program that it created is given from its text; the source of another program's file is read only
       if the calling code may use the file system (qore#8205)
+    - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass
+      @ref DebugProgramControl::DebugProgramControl "DebugProgramControl", a @ref Qore::DebugProgram "DebugProgram"
+      that controls other Programs (see @ref sandbox_program_capability;
+      <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - @ref DebugProgramControl::DebugProgramControl::setTimeZone() "DebugProgramControl::setTimeZone()" requires the
+      @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain of the calling code
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @subsection dc_v0_1_2 v0.1.2
     - return breakpointId and statementId when creating breakpoint
@@ -588,8 +595,11 @@ public namespace DebugProgramControl {
             \c qore
 
             @throw TIME-ZONE-ERROR the UTC offset is not valid
+
+            Requires the @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain of the calling code, as
+            it changes the given program (see @ref sandbox_program_capability)
         */
-        static setTimeZone(Program pgm, string zone) {
+        static setTimeZone(Program pgm, string zone) [dom=EMBEDDED_LOGIC] {
             if (zone !~ /^[-+]/) {
                 pgm.setTimeZoneRegion(zone);
                 return;

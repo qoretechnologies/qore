@@ -2490,17 +2490,19 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     // add call to call stack; push builtin location on the stack if executing builtin c++ code
     if (ct == CT_BUILTIN) {
         stack_loc = update_get_runtime_stack_builtin_location(this, stmt, pgm, old_runtime_loc, frame_pgm);
-        // the frame of a builtin variant is not a foreign call reference call frame (see the destructor)
-        call_ref_foreign = false;
     } else {
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, frame_pgm);
-        // the frame of a call that library code made for a call reference that other code created (qore#9172);
-        // call_ref_po, which shares its storage, is not read once the frame is pushed
-        if (call_ref_foreign) [[unlikely]] {
-            old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
-        }
     }
     restore_stack = true;
+    // the frame of a call that library code made for a call reference that other code created (qore#9172), of Qore
+    // code or of a builtin function or method: the frame of a builtin that the reference names (a reference to
+    // Datasource::exec()) records the Program of the library code that runs the reference, which did not make the
+    // call (qore#9135); the destructor restores the previous frame when call_ref_foreign and restore_stack are set.
+    // call_ref_po, which shares its storage, is read only by the variant search, which is done before the frame is
+    // pushed
+    if (call_ref_foreign) [[unlikely]] {
+        old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
+    }
 }
 
 void CodeEvaluationHelper::init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
@@ -5201,6 +5203,13 @@ static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po) {
     return (neg & opts) | (pos & ~opts);
 }
 
+// returns true if \a variant, a user variant, is a variant of a static method
+static bool is_user_static_method_variant(const AbstractQoreFunctionVariant* variant) {
+    assert(variant->isUser());
+    const MethodVariantBase* mvb = variant->getMethodVariantBase();
+    return mvb && mvb->method()->isStatic();
+}
+
 int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
         const QoreCallerCode* caller_code, const QoreProgram* run_pgm,
@@ -5214,6 +5223,15 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // the Program that defines the variant
     if (variant->isUser()) {
         int64 declared = variant->getUserVariantBase()->getDeclaredDomain();
+        // a static method of a Qore class that inherits functional domains from a builtin class: the class domain is
+        // checked against the restrictions of the caller as well, as the parse-time check of a call of the method
+        // checks it against the options of the calling code; a static method has no object, which, when the caller
+        // holds one, is a capability given to the caller (the constructor checks the class domain against the
+        // restrictions of the creator).  Its own options are those of the module that defines the class, which allow
+        // the domain (qore#9125)
+        if ((vflags & ~declared) && is_user_static_method_variant(variant)) {
+            declared = vflags;
+        }
         if (declared) {
             const QoreParseOptions& dom_po = user_dom_po ? *user_dom_po : ppo;
             // code of a module that declares a domain may use it, also in a call resolved at run time

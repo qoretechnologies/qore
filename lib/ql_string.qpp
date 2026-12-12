@@ -2668,7 +2668,7 @@ nothing chomp() [flags=RUNTIME_NOOP] {
 string tstr = trim(str);
     @endcode
 
-    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
+    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the start or end of \a str cannot be decoded
  */
 string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
@@ -2690,7 +2690,7 @@ string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 trim(\str);
     @endcode
 
-    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
+    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the start or end of \a str cannot be decoded
  */
 *string trim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2711,8 +2711,8 @@ trim(\str);
 nothing trim() [flags=RUNTIME_NOOP] {
 }
 
-//! Removes byte characters from the start of a string and returns the new string
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start of a string and returns the new string
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
     @param chars the characters to trim from the start of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
@@ -2724,14 +2724,16 @@ nothing trim() [flags=RUNTIME_NOOP] {
 string tstr = ltrim(" ABC ");
 # returns string "ABC "
     @endcode
+
+    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", or if a character examined at the start of \a str cannot be decoded
  */
 string ltrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trimLeading(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the start of a reference to an lvalue containing a string and returns string after processing
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start of a reference to an lvalue containing a string and returns the string after processing
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
 
@@ -2744,6 +2746,8 @@ string ltrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
     @code{.py}
 ltrim(\str);
     @endcode
+
+    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", or if a character examined at the start of \a str cannot be decoded
  */
 *string ltrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2772,7 +2776,7 @@ string tstr = rtrim(str);
 # returns string " ABC"
     @endcode
 
-    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
+    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the end of \a str cannot be decoded
  */
 string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
@@ -2794,7 +2798,7 @@ string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 rtrim(\str);
     @endcode
 
-    @throw INVALID-ENCODING if \a str or \a chars contains invalid character sequences for its @ref character_encoding "character encoding"
+    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the end of \a str cannot be decoded
  */
 *string rtrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);

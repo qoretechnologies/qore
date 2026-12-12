@@ -8730,7 +8730,8 @@ QoreValue qore_read_access_base(const QoreValue& ref, ExceptionSink* xsink) {
     return rv;
 }
 
-QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink) {
+//! Reads the lvalue that a reference refers to (see qore_local_reference_eval())
+static QoreValue local_reference_read(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink) {
     lvalue_ref* lr = lvalue_ref::get(&ref);
     // a reference to a closure-bound variable itself has the variable as its lvalue (ClosureVarValue::getReference()),
     // which is read without the context of the reference if that changes nothing (qore#7268)
@@ -8765,6 +8766,24 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
         return QoreValue();
     }
     return reference_read_result(erh.takeValue(needs_deref), needs_deref, xsink);
+}
+
+QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink) {
+    QoreValue rv = local_reference_read(ref, needs_deref, xsink);
+    // an object that the referenced variable gives through a weak reference is borrowed, and other code can assign
+    // that variable during the statement - through the reference, or through a closure - and so release the weak
+    // reference while an earlier part of the statement still uses the object: the statement holds a weak reference of
+    // its own to the object (qore#8997; see VarRefNode::evalImpl()).  The read above resolves the reference with the
+    // temp scope of the statement suspended (RuntimeReferenceHelper), so the hold is made here, after it.  Only a
+    // read through a reference pays for the test
+    if (!needs_deref) {
+        if (QoreObject* obj = qore_peek_weak_object_borrow(rv)) [[unlikely]] {
+            if (!*xsink) {
+                QoreStatementTempScope::holdWeakRead(&ref, obj, xsink);
+            }
+        }
+    }
+    return rv;
 }
 
 int LocalVarValue::getLValue(LValueHelper& lvh, bool for_remove, const QoreTypeInfo* typeInfo,

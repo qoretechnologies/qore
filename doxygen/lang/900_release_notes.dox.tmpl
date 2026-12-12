@@ -91,10 +91,16 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
-    Code with \c PO_NO_EXTERNAL_INFO or any @ref Qore::SandboxManager "SandboxManager" (including a trusting sandbox)
-    now receives \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" when
-    reading credentials, tokens, headers, or OAuth2 options from an unowned @ref RestClient::RestClient "RestClient"
-    or @ref RestClient::RestConnection "RestConnection" (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
+    Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
+    \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on unowned clients
+    or connections, and clients from lent \c get() or \c getAsync() are creator-owned and target-bound
+    (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
+
+    @par Subclasses Cannot Change the SQL That the Library Builds
+    Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
+    creates no object of its own subclass of a library class that runs SQL and changes only copies of a table's
+    description (see @ref sandbox_raw_sql;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
@@ -125,6 +131,11 @@
     builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
     constructor-less base are parse errors — drop the duplicate entry or the arguments (see
     @ref base_class_constructor_args "constructor argument lists"; <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
+    @par Code Restricted From Embedded Logic Cannot Use Program Objects
+    Code with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot reach the code, data or settings of a
+    %Program through @ref Qore::Program "Program", @ref Qore::Expression "Expression", debugger or reflection calls,
+    nor delete their objects, also ones that other code gave it (see
+    @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
 
     @par Module Load Failures Memoized Within a Parse or Load
     System module-load and parse failures are memoized for the outermost parse or load on the thread (stored chains are
@@ -498,6 +509,12 @@
     object's class reaches that parent class first (see @ref multiple_inheritance_order;
     <a href="https://github.com/qoretechnologies/qore/issues/6798">issue 6798</a>).
 
+    @par Connection Information Masks the Passwords of URLs in Option Values
+    Connection information without passwords and ping results give the URLs that option values hold, such as
+    \c proxy, with their passwords masked, as the URL of the connection is (see
+    @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
+    <a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>).
+
     @par A Connection That Was Never Checked Is Not Up
     A connection is not up until a successful ping or connection proves it up: one that was never checked reports
     \c up @ref False with the status \c "not checked", and a REST connection's ping without \c ping_method connects
@@ -732,10 +749,32 @@
     first argument of the Oracle \c in expression is bound (issue #6574).
 
     @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
-    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
-    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
-    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
-    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
+    In @ref sqlutilintro "SqlUtil", restricted code, tenants and code that may not access a database
+    (\c PO_NO_DATABASE) get only the tables that they were given or created in a query (else \c TABLE-ACCESS-DENIED)
+    and give a lent table no \c "tablecode" option (see @ref sqlutil_sandbox_table_names; issues #8947 and #8977).
+
+    @par A Lent SqlUtil Object Gives No Connection to Code That Does Not Own It
+    The \c getDatasource(), \c tryExec*(), \c getStatement*(), \c getRowIterator*() and \c setDatasource() methods
+    of SqlUtil, TableMapper, BulkSqlUtil and Schema objects, also through \c methodGate() of the wrappers, raise
+    \c PERMISSION-DENIED for restricted code, tenants and \c PO_NO_DATABASE code that owns neither the object nor its
+    datasource (see @ref sqlutil_sandbox_connection_owner; issue #8977).
+
+    @par A Lent SqlUtil Object Runs No SQL Text of Code That Does Not Own It
+    The SqlUtil table and database methods that take SQL text (ex: \c addTrigger(), \c addCustomCopOperator(),
+    \c addColumn(), \c makeFunction(), \c doDrop(), \c getAlignSql()) or give a table's description objects (ex:
+    \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
+    @ref sqlutil_sandbox_connection_sql_text; issue #8977).
+
+    @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
+    The members that hold their table, database object or statement are \c private:internal; \c getTable() of
+    AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
+    Tables that take a datasource and those of the DbDataProvider classes that run SQL text are final (see
+    @ref sqlutil_sandbox_subclasses; issue #8977).
+
+    @par A Tenant Uses Its Own and Provided Datasources Only
+    A tenant's SqlUtil and DbDataProvider objects give it the connection and run its SQL on a datasource that it
+    created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
+    another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
@@ -1977,6 +2016,11 @@
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
+    @par The Type Caches of REST Schema Objects Are Private
+    The \c dataType and \c orNothingDataType members of REST schema objects are private: read the cached types with
+    @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "AbstractRestSchemaObject::getCachedDataType()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>).
+
     @par HTTPClient Refuses Control Characters in Credentials
     @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
     "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
@@ -1984,12 +2028,18 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
     @par HTTPClient Decodes URL Credentials
-    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode the user name and password of a URL before
-    sending them, so a password with \c '%' and two hexadecimal digits sends other credentials; undecodable ones and a
-    user name with \c ':' after decoding are refused (see @ref httpclient_url_userinfo;
-    <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode URL credentials (2.x sent them as given)
+    and refuse ones that decode to invalid UTF-8 (\c "100%ab"), a control character or a user name with \c ':';
+    @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
+    (@ref httpclient_url_userinfo; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par A Sandbox Can Refuse SQL Text
+    @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
+    that a sandbox governs, also on datasources that it owns and in the SQL fragments and names of structured
+    requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
+    @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
@@ -2866,6 +2916,12 @@
     with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
 
+    @par The Host Hands Objects to a Sandboxed Program
+    @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
+    sandboxed %Program, such as a datasource provisioned for a tenant; a datasource given to a tenant gives it the
+    connection, including SQL text, while lent objects give neither (see @ref sqlutil_sandbox_sql_text;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
     At tenant isolation, the code of a class that sandboxed code declared cannot read a non-public member of an object
     that its sandbox did not create, whole-object reads show it the public members only, and a copy keeps the source's
@@ -2895,10 +2951,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/6852">issue 6852</a>).
 
     @par The Immediate Caller of Library Code
-    @ref Qore::SandboxManager::getImmediateCaller() and @ref Qore::SandboxManager::isImmediateCallerModule() tell
-    library code which code called it immediately (module code that serves its caller, or a callback of restricted
-    code), so that it hands a capability only to code of a given module; see @ref sandbox_immediate_caller
-    (<a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>).
+    @ref Qore::SandboxManager::getImmediateCaller() and related methods tell library code which code called it,
+    directly or through given library modules (see @ref sandbox_immediate_caller;
+    <a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>).
 
     @par The Tenant of an Object's Class
     Library code can identify the sandboxed %Program whose code declares the class of an object, to mark what such an
@@ -3197,6 +3253,9 @@
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
         (<a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - code parsed with \c PO_NO_PROCESS_CONTROL can no longer call \c registerChild(), \c addCatalogChangeListener(),
         or \c removeCatalogChangeListener(); these APIs now declare the \c PROCESS_CONTROL @ref function_domains "functional domain"
       - added DPQL, the Data Provider Query Language (see @ref dataprovider_dpql)
@@ -3238,6 +3297,10 @@
         @ref datasourceprovider_raw_datasources "host-configured providers", a snapshot identifying the host's choice
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
@@ -3257,6 +3320,9 @@
       - stopped threads read and set variables and evaluate expressions; breakpoints have conditions, hit conditions
         and log messages
       - data breakpoints, which all clients share (see @ref debugging_data_breakpoints)
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass its class, a
+        debugger class, nor call its static method that changes a Program
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref dc_v0_1_3 for all changes
 
     - @ref debugutilintro "DebugUtil" module
@@ -3565,6 +3631,12 @@
       - @ref QUnit::Test::assertContains() "Test::assertContains()" and
         @ref QUnit::Test::assertNContains() "Test::assertNContains()" test that a list has an element, a hash a key or
         a string a substring (issue #3374)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot create a
+        @ref QUnit::DependencyInjectedTest "DependencyInjectedTest"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref qunit_v0_5_2 for all changes
 
     - @ref reflectionintro "reflection" module
@@ -3644,6 +3716,9 @@
         (@ref Schema::DataSchema "DataSchema") and the \c qschema CLI tool
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref schema_relnotes (versions 1.5.0 to 1.9.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
@@ -3820,6 +3895,12 @@
       - restricted templates for template authors who are not fully trusted: templates are compiled under a
         sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
         @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - templates are not compiled for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref webutil_v1_10, @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module
@@ -4173,6 +4254,9 @@
       @ref Qore::Program::parsePending() "Program::parsePending()" added, as @ref Qore::Program::parseCommit()
       "Program::parseCommit()" does, where it stayed pending; so does an empty file or stream that the C++ API parses
       (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>)
+    - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
+      returning @ref nothing and leaking the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
 
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
@@ -4191,6 +4275,9 @@
       matches with unset groups and no longer returns overlapping matches; every global match, count, split and
       iterator finds the same matches as PCRE2 and Perl (see @ref qore_3_0_0_compatibility;
       <a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+    - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
+      restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
+      (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
@@ -6537,6 +6624,10 @@
       @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
       a pattern or layout that an event being formatted in this or another thread still uses, which could crash
       (<a href="https://github.com/qoretechnologies/qore/issues/8061">issue 8061</a>)
+    - @ref httpserverintro "HttpServer" module: a certificate reload
+      (@ref HttpServer::HttpServer::reloadListenerCertificate() "reloadListenerCertificate()") reads its files without
+      the listener lock, so a slow file system no longer delays other listener calls (a listener stopped meanwhile
+      raises \c INVALID-LISTENER-ERROR) (<a href="https://github.com/qoretechnologies/qore/issues/9134">issue 9134</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

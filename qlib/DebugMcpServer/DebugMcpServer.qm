@@ -30,6 +30,7 @@
 %requires HttpServer
 %requires DataProvider
 %requires WebSocketClient
+%requires HttpClientIo
 %requires Logger
 %requires yaml
 %requires json
@@ -41,6 +42,10 @@
 %no-child-restrictions
 
 module DebugMcpServer {
+    # EMBEDDED_LOGIC: the Programs that the module's debugger creates for the scripts that it debugs
+    # (DebugMcpLocalSession); never a Program, Expression or ProgramControl that a caller gives, also through a member
+    # that a subclass sets or a method that it calls (the proxy check of qore#9125 guards that)
+    domains = "EMBEDDED_LOGIC";
     version = "1.0";
     desc = "user module providing an MCP server that debugs Qore programs for coding agents";
     author = "Qore Technologies, s.r.o.";

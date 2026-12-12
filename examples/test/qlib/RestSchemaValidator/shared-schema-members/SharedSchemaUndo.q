@@ -56,15 +56,23 @@ Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULA
 p.setSandboxManager(new SandboxManager());
 p.parse(TenantCode, "tenant");
 
+# a private type cache of a schema object, read through reflection
+auto sub cache_member(object so, string name) {
+    return cast<Reflection::NormalMember>(Reflection::Class::forName("RestSchemaValidator::AbstractRestSchemaObject")
+        .getMember(name)).getValue(so);
+}
+
 # the state of the caches of the schema's objects: the types and fields that they hold, by identity
 string sub snapshot(OpenApi3Schema schema) {
     list<string> l = ();
     foreach hash<auto> i in (schema.components.schemas.pairIterator()) {
         SchemaObject so = i.value;
-        l += sprintf("%s: %y %y", i.key, so.dataType ? so.dataType.uniqueHash() : NOTHING,
-            so.orNothingDataType ? so.orNothingDataType.uniqueHash() : NOTHING);
+        *object t = cache_member(so, "dataType");
+        *object ot = cache_member(so, "orNothingDataType");
+        l += sprintf("%s: %y %y", i.key, t ? t.uniqueHash() : NOTHING, ot ? ot.uniqueHash() : NOTHING);
         foreach hash<auto> p in (so.properties.pairIterator()) {
-            l += sprintf("%s.%s: %y", i.key, p.key, p.value.dataType ? p.value.dataType.uniqueHash() : NOTHING);
+            *object pt = cache_member(p.value, "dataType");
+            l += sprintf("%s.%s: %y", i.key, p.key, pt ? pt.uniqueHash() : NOTHING);
         }
     }
     return join("\n", l);

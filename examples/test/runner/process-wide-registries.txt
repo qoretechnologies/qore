@@ -108,6 +108,7 @@ entry data-only lib/ql_thread.qpp set_default_thread_stack_size
 gate - lib/thread.cpp QoreCallerSandboxHelper::QoreCallerSandboxHelper
 gate - lib/thread.cpp QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper
 gate - lib/thread.cpp QoreSandboxContext::QoreSandboxContext
+gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program
 gate - lib/thread.cpp qore_caller_created_object
@@ -249,7 +250,11 @@ entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDa
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setGenericApiCallChildBuilder
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setTemplateCallbacks
 gate - qlib/DataProvider/AbstractDataProviderFactory.qc AbstractDataProviderFactory::checkSandboxCreate
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::buildsForCallerTenant
 gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::checkChange
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::get
+gate - qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getFromGraph
+gate - qlib/DataProvider/AbstractDataProviderType.qc get_data_type
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::addOptions data-provider-options
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistration
@@ -373,6 +378,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderPipeline.qc DataProvid
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistrationOf
@@ -381,6 +387,8 @@ gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::i
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
+gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear
 gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getLock
@@ -428,7 +436,6 @@ gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
 gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed
-gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::makeTableDesc
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
@@ -665,6 +672,7 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::g
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getField rest-schema-types
 entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types
+gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
@@ -678,6 +686,7 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc 
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
+gate - qlib/SqlUtil/AbstractSqlUtilBase.qc AbstractSqlUtilBase::checkCallerSqlMayUseConnection
 gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromObject
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get
@@ -686,10 +695,15 @@ entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_lacks_host_data_access
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql_intern
+helper - qlib/SqlUtil/SqlUtil.qm sqlutil_check_lending_caller
+entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_lend_datasource lent-datasources
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_credential_resolver
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_deserializer
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_serializer
 entry handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_table_resolver table-resolver
+entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_return_datasource lent-datasources
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRecordTypeImpl rest-schema-types
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRequestTypeImpl rest-schema-types
 getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getResponseTypeImpl rest-schema-types

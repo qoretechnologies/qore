@@ -548,6 +548,55 @@ static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restrict
     return rv;
 }
 
+// converts the names of library modules to the default encoding for the walks past their frames (qore#8966); returns
+// 0 for success, -1 if an exception was raised
+static int qore_sandbox_module_names(const QoreListNode* modules, std::vector<std::string>& names,
+        ExceptionSink* xsink) {
+    try {
+        names.reserve(modules->size());
+        ConstListIterator li(modules);
+        while (li.next()) {
+            // an element of the list<string> argument can be an inline short string, which no QoreStringNode holds
+            // (qore#7038): the value is read with a string helper, and anything else is refused
+            const QoreValue v = li.getValue();
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "element %zu of the list of module names is type "
+                    "'%s'; expecting 'string'", static_cast<size_t>(li.index()), v.getFullTypeName());
+                return -1;
+            }
+            QoreStringValueHelper str(v, QCS_DEFAULT, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            // the whole name, also with an embedded NUL character (which no module name has)
+            names.emplace_back(str->c_str(), str->size());
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+// returns an ImmediateCallerInfo hash for a caller (SandboxManager::getImmediateCaller())
+static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCallerInfo& info, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclImmediateCallerInfo, xsink), xsink);
+    h->setKeyValue("program_id", static_cast<int64>(info.pgm_id), xsink);
+    if (info.module_name) {
+        h->setKeyValue("module", new QoreStringNode(*info.module_name), xsink);
+    }
+    h->setKeyValue("library", info.library_module, xsink);
+    h->setKeyValue("restricted", info.restricted, xsink);
+    h->setKeyValue("frame", info.frame, xsink);
+    if (info.trusted_frame >= 0) {
+        h->setKeyValue("trusted_frame", info.trusted_frame, xsink);
+    }
+    if (*xsink) {
+        return nullptr;
+    }
+    return h.release();
+}
+
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
@@ -695,6 +744,11 @@ hashdecl SandboxConfigInfo {
     /** @since %Qore 3.0
     */
     bool raw_datasource_policy;
+    //! Whether code that the sandbox governs may give SQL text to the library's SQL text paths (see
+    //! SandboxManager::setRawSqlAllowed())
+    /** @since %Qore 3.0
+    */
+    bool raw_sql_policy;
     //! The enforcement level of the sandbox (see SandboxManager::setEnforcementLevel())
     /** @ref QSEL_TENANT_ISOLATION or @ref QSEL_CODE_SAFETY
 
@@ -1717,6 +1771,60 @@ nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
 */
 bool SandboxManager::getRawDatasourcePolicy() [flags=RET_VALUE_ONLY] {
     return sm->getRawDatasourcePolicy();
+}
+
+//! Sets whether code that the sandbox governs may give SQL text to the library
+/** SQL text is an SQL statement or query that the code gives and that the database runs as it is, such as the SQL of
+    a \c tryExecRaw() call or of a \c DbExecSqlDataProvider request.  A sandbox that allows it (the default) lets the
+    code give it where the rules of the library allow it: on a connection that the code was given or owns (see
+    @ref sqlutil_sandbox_sql_text).  A sandbox that refuses it refuses the code of every %Program that it governs all
+    SQL text (\c DB-SANDBOX-ERROR), also on a datasource that the code owns, such as one that the host transferred to it
+    so that it owns its credentials: credential ownership and SQL text are separate permissions.  The code gives no SQL
+    text to the \c exec(), \c select*(), \c describe() and \c prepare*() methods of
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
+    @ref Qore::SQL::SQLStatement "SQLStatement" (also through a class that dispatches to them, or a binary module's
+    method that runs them), nor to the methods of the library that take SQL text (see
+    @ref sqlutil_sandbox_raw_sql_policy).  The SQL that the code of a library module runs (a module of the trusted
+    module path; not a module that the code or other restricted code loaded from a path of its own) is not refused, so
+    the structured operations of the library (a select, insert, update or delete, the DDL of a table description) and
+    the record operations of the data providers still work.
+
+    When more than one sandbox governs the code, it may give SQL text only if every one of them allows it; copy() and
+    getConfiguration() carry the setting.  Only code that no sandbox governs allows it: refusing it only adds a
+    restriction.  The library reads the setting with isCallerRawSqlAllowed().
+
+    @param allowed @ref Qore::True "True" (the default) to let the code give SQL text where the library's rules allow
+    it, @ref Qore::False "False" to refuse it all SQL text
+
+    @par Example:
+    @code{.py}
+SandboxManager sm();
+# the tenant owns the credentials of its datasources, but gives no SQL text
+sm.setRawSqlAllowed(False);
+pgm.setSandboxManager(sm);
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR sandboxed code, or code whose functional domains are restricted, tried to allow SQL
+    text for a sandbox that its own Program did not create
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setRawSqlAllowed(bool allowed = True) [flags=NAMED_ARGS] {
+    // refusing only adds restrictions (see qore_sandbox_manager_check_change())
+    if (allowed && qore_sandbox_manager_check_change(sm, "SandboxManager::setRawSqlAllowed()", xsink)) {
+        return QoreValue();
+    }
+    sm->setRawSqlPolicy(allowed);
+}
+
+//! Returns whether code that the sandbox governs may give SQL text to the library
+/** @return @ref Qore::True "True" if the sandbox allows it (setRawSqlAllowed(), the default); for a composition,
+    @ref Qore::True "True" only if every member does
+
+    @since %Qore 3.0
+*/
+bool SandboxManager::getRawSqlAllowed() [flags=RET_VALUE_ONLY] {
+    return sm->getRawSqlPolicy();
 }
 
 //! Returns whether code that the sandbox governs may use uncontrolled APIs
@@ -3147,6 +3255,57 @@ static *string SandboxManager::getCallerIsolationDomain() {
     return new QoreStringNode(domain.c_str(), QCS_UTF8);
 }
 
+//! Returns the @ref sandbox_isolation_domains "isolation domain" of the %Program of the code that calls the library
+/** The %Program is that of getCallerProgramId(): the nearest %Program on the call stack whose code is not a module's.
+    Unlike getCallerIsolationDomain(), which gives the domain of every sandbox that governs the calling code, also of
+    the sandboxed code that it serves, this method gives the domain of the sandbox that governs that %Program itself
+    (its own sandbox manager, combined with the sandbox of the code that created it): host code that a tenant calls
+    (a closure or a function of the host that the tenant was given) is the host's code, with no domain, while the
+    tenant's own code, also when the host calls it, has the tenant's domain.  Library code that decides by the
+    %Program of its caller (as getCallerProgramId() and checkSecretAccess() do), such as the rule of the SQL text that
+    a tenant gives (see @ref sqlutil_sandbox_sql_text), uses it to tell the host's code that serves a tenant from the
+    tenant's code.
+
+    It fails closed: for code that restricted code created or declared and that runs in another %Program (the method of
+    a class that it declared, or code compiled in its %Program), where the %Program is not known, or where the
+    sandboxes cannot be resolved, it gives the domain of getCallerIsolationDomain().
+
+    It reveals only the isolation domain that governs the caller, so it is not restricted itself.
+
+    @return the isolation domain of the sandbox that governs the %Program of the calling code, or @ref nothing if no
+    sandbox governs it or its sandbox has no domain
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different tenants govern the %Program together, or the domain is
+    decided as getCallerIsolationDomain() decides it, and the sandboxes of different tenants govern the calling code
+    together
+
+    @par Example:
+    @code{.py}
+# the tenant's own code, not host code that serves it
+bool tenant_code = exists SandboxManager::getCallerProgramIsolationDomain();
+    @endcode
+
+    @see
+    - getCallerIsolationDomain()
+    - getCallerProgramId()
+
+    @since %Qore 3.0
+*/
+static *string SandboxManager::getCallerProgramIsolationDomain() {
+    std::string domain = qore_caller_program_isolation_domain();
+    if (domain.empty()) {
+        return QoreValue();
+    }
+    // fails closed: no value names a tenant for code that belongs to none (qore#7009)
+    if (qore_isolation_domain_is_mixed(domain)) {
+        xsink->raiseException("SANDBOX-ISOLATION-ERROR", "SandboxManager::getCallerProgramIsolationDomain(): the "
+            "sandboxes of more than one isolation domain govern the calling code together, so it belongs to no "
+            "isolation domain");
+        return QoreValue();
+    }
+    return new QoreStringNode(domain.c_str(), QCS_UTF8);
+}
+
 //! Refuses a change to a process-wide registry of callbacks, hooks, handlers or listeners by sandboxed code
 /** A registry that a module keeps for the whole process (in a static class member or a module variable) is shared by
     the code of every %Program: a module from the module path is loaded once per process, and what its registry holds
@@ -4127,6 +4286,63 @@ static nothing SandboxManager::transferObjectToCaller(object obj) {
     qore_transfer_object_to_caller(*obj, xsink);
 }
 
+//! Hands an object that trusted code created to the code of a Program, whose sandbox then owns it
+/** The host provisions an object, such as a datasource or a datasource pool, for the code of a sandboxed %Program
+    with this method, so that the code of that %Program owns it as if its sandbox had created it (see
+    isObjectOwnedByCaller() and @ref sandbox_object_ownership): unlike transferObjectToCaller(), it needs no call of
+    the %Program's code to serve, so the host can transfer an object that it creates when it sets the %Program up, or
+    that a helper %Program of its own creates (a pool, for example).  The transfer is one-way: the code of the
+    %Program can then change the object, close it or delete it, as it can its own objects, and the host keeps no rights
+    to it that it would not have to any object of that %Program.
+
+    The object is owned by the sandbox that governs the code of \a pgm (its own sandbox manager, combined with the
+    sandbox of the code that created the %Program, if any): the code of \a pgm, and of every %Program that the same
+    sandbox governs, owns it; code of other sandboxes does not.  Only a sandbox at the
+    @ref sandbox_enforcement_level "enforcement level" of tenant isolation owns objects, so \a pgm must be governed by
+    one.
+
+    The method is in the \c EMBEDDED_LOGIC functional domain, as it changes what the code of another %Program owns:
+    code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot call it (see
+    @ref sandbox_program_capability).
+
+    The transfer is refused if:
+    - the calling code is sandboxed or acts for sandboxed code (use transferObjectToCaller() to hand an object to the
+      sandboxed code that the calling code serves)
+    - \a obj is a system constant object or a @ref sandbox_shared_objects "shared object", or a sandbox owns it already
+    - \a obj was created while trusted code served the code of a sandbox at the enforcement level of tenant isolation
+      that does not govern \a pgm (an object made for another tenant is never handed to this one)
+    - no sandbox at the enforcement level of tenant isolation governs the code of \a pgm
+    - the sandboxes of several tenants govern the code of \a pgm (sandboxes at that level with different
+      @ref sandbox_isolation_domains "isolation domains", or several without one; such as a %Program that one tenant
+      created and the host put under the sandbox of another), as each of them would own \a obj
+
+    @param obj the object to hand over
+    @param pgm the %Program whose code is to own \a obj
+
+    @throw SANDBOX-ACCESS-ERROR the transfer is refused; see above
+
+    @par Example:
+    @code{.py}
+# the host provisions a datasource for a tenant's Program, whose code then owns it
+Datasource ds(connstr);
+SandboxManager::transferObjectToProgram(ds, tenant_pgm);
+tenant_pgm.callFunction("setup", ds);
+    @endcode
+
+    @see
+    - transferObjectToCaller()
+    - isObjectOwnedByCaller()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreProgram] pgm) [dom=EMBEDDED_LOGIC] {
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*pgm, xsink, "transferring an object to a Program")) {
+        return QoreValue();
+    }
+    qore_transfer_object_to_program(*obj, **pgm, xsink);
+}
+
 //! Returns the code that made the call immediately before the running code
 /** The running code is the code that calls this method; its immediate caller is the code of the nearest frame below
     it on the thread's call stack whose %Program is another one.  For library module code that asks, this is the code
@@ -4185,21 +4401,100 @@ static *hash<ImmediateCallerInfo> SandboxManager::getImmediateCaller() [flags=RE
     if (qore_get_immediate_caller(info)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclImmediateCallerInfo, xsink), xsink);
-    h->setKeyValue("program_id", static_cast<int64>(info.pgm_id), xsink);
-    if (info.module_name) {
-        h->setKeyValue("module", new QoreStringNode(*info.module_name), xsink);
-    }
-    h->setKeyValue("library", info.library_module, xsink);
-    h->setKeyValue("restricted", info.restricted, xsink);
-    h->setKeyValue("frame", info.frame, xsink);
-    if (info.trusted_frame >= 0) {
-        h->setKeyValue("trusted_frame", info.trusted_frame, xsink);
-    }
-    if (*xsink) {
+    return qore_sandbox_immediate_caller_hash(info, xsink);
+}
+
+//! Returns the code that called the running code through the code of the given library modules only
+/** As getImmediateCaller(), but the frames directly below the running code that are the code of the library modules
+    named in \a modules are passed: it returns the first frame below them that is other code, which called the running
+    code through the named modules only.  The code of a module of another name, of a module that is not library code
+    (one loaded by its path, also a module of one of the given names) and of any other %Program ends the walk, and is
+    returned as the caller: library code that needs a given caller (the restricted code of a tenant, for example)
+    checks the result, and other code in between makes it fail that check.
+
+    The caller is unknown, and the method returns @ref nothing, where the walk would pass a frame (also one of the
+    running code) in which a closure or call reference that restricted or sandboxed code created (or a method of an
+    object that code restricted from a domain that a host grant lends created) was called: the code below such a frame
+    did not make the call through the named modules alone, as code that restricted code chose ran between; and where
+    getImmediateCaller() returns @ref nothing for a frame that the walk reaches (the start of the thread, the
+    initialization of library code or a trusted build, the start of work that the thread runs for other code).  An
+    unknown caller must be treated as restricted code that did not call through the named modules only.
+
+    It reveals only what is on the current thread's call stack, so it is not restricted itself.
+
+    @param modules the names of the library modules whose frames are passed
+
+    @return the caller past the frames of the given library modules, or @ref nothing if it is unknown
+
+    @par Example:
+    @code{.py}
+# hand the objects built here only to the tenant's own code that called through the schema modules alone
+*hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCallerPast(("OpenApi3", "RestSchemaValidator"));
+bool hand_over = caller && !caller.library && !exists caller.module && caller.restricted;
+    @endcode
+
+    @see getImmediateCaller()
+
+    @since %Qore 3.0
+*/
+static *hash<ImmediateCallerInfo> SandboxManager::getImmediateCallerPast(list<string> modules)
+        [flags=RET_VALUE_ONLY] {
+    std::vector<std::string> names;
+    if (qore_sandbox_module_names(modules, names, xsink)) {
         return QoreValue();
     }
-    return h.release();
+    QoreImmediateCallerInfo info;
+    if (qore_get_caller_past_modules(info, names)) {
+        return QoreValue();
+    }
+    return qore_sandbox_immediate_caller_hash(info, xsink);
+}
+
+//! Returns @ref True if the code below the running code called it from the given frame through the given library modules only
+/** The walk of getImmediateCallerPast() from the immediate caller of the running code, past the frames of the
+    library modules named in \a modules, must reach the frame numbered \a frame (as the \c frame of
+    @ref Qore::ImmediateCallerInfo "ImmediateCallerInfo", counted from the bottom of the thread's call stack): every
+    frame between them is then the code of one of those modules, and no other code lies between them (the code of
+    another module, a re-entry of any %Program, such as a method of an object of another %Program that the code of
+    the modules calls).  The frames below a frame that is still on the stack do not change, so its number names it
+    while the code above it runs.
+
+    Library code uses it to bind work that it does later on the same call stack, while its own frame is still on the
+    stack, to a caller that it found with getImmediateCallerPast() before: for example, to hand an object only to the
+    code that called it through the named modules, and not to other code that that code (or the code of the modules)
+    calls in turn.
+
+    Unlike getImmediateCallerPast(), a frame that is passed is not checked for a call of a closure or call reference
+    that restricted code created: the closures that the code of the modules creates while it serves restricted code
+    count as such, and they run as the code of the modules.  A closure or call reference that the code of another
+    %Program created runs as that %Program's code, in a frame of its own, which ends the walk.  The code that names the
+    frame must therefore have checked the frames below it with getImmediateCallerPast(); this method only tells
+    whether the running code is still called from it through the code of the modules alone.  It fails closed:
+    @ref False where the walk finds no caller (see getImmediateCallerPast()).
+
+    It reveals only what is on the current thread's call stack, so it is not restricted itself.
+
+    @param modules the names of the library modules whose frames are passed
+    @param frame the number of the frame
+
+    @return @ref True if the walk past the frames of the given library modules reaches that frame
+
+    @par Example:
+    @code{.py}
+# hand an object over only to code that the frame of the build calls through the schema modules alone
+bool hand_over = SandboxManager::isCalledPastModulesFrom(("OpenApi3", "RestSchemaValidator"), build_frame);
+    @endcode
+
+    @see getImmediateCallerPast()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCalledPastModulesFrom(list<string> modules, int frame) [flags=RET_VALUE_ONLY] {
+    std::vector<std::string> names;
+    if (qore_sandbox_module_names(modules, names, xsink)) {
+        return QoreValue();
+    }
+    return qore_is_called_past_modules_from(names, frame);
 }
 
 //! Returns @ref True if the immediate caller of the running code is the unrestricted code of the given library module
@@ -4571,7 +4866,6 @@ class Client {
     @see
     - callerMayReceiveHostSecrets()
     - getCallerProgramId()
-    - isRestricted()
 
     @since %Qore 3.0
 */
@@ -4718,6 +5012,25 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 static bool SandboxManager::isRawDatasourceCreationAllowed() [flags=RET_VALUE_ONLY] {
     return qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
         && !qore_caller_restricts_domain(QDOM_DATABASE);
+}
+
+//! Returns @ref Qore::True "True" if the sandboxes that govern the code that the library acts for allow it SQL text
+/** The code is the code of the %Program that the library acts for, decided as for
+    getCallerProgramIsolationDomain(): host code that sandboxed code calls is the host's code.  The sandboxes that
+    govern that %Program must all allow it (setRawSqlAllowed()); code that no sandbox governs may give it.  The library
+    calls it from its one test for SQL text that the caller gives (see @ref sqlutil_sandbox_sql_text); it decides
+    nothing about the SQL that the library writes itself.  The core makes the same decision for the SQL text that the
+    code gives a connection or a statement itself.
+
+    Like isSandboxed(), it reveals only whether the calling code is restricted, so it is not restricted itself.
+
+    @return @ref Qore::True "True" if the code may give SQL text, @ref Qore::False "False" if a sandbox that governs
+    its %Program refuses it
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCallerRawSqlAllowed() [flags=RET_VALUE_ONLY] {
+    return qore_caller_program_allows_raw_sql();
 }
 
 //! Returns @ref True if a sandbox that does not trust the current thread's code governs it, also inside a policy barrier

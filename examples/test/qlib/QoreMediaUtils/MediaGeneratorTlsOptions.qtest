@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The image and video generators of the BFL and Stability AI backends created their REST clients from the API key
+    and the URL of their configuration only, so that a private CA, a trust store, a pinned certificate, a verification
+    mode or a client certificate could not be given (qore#9130).  They now take the TLS client options of
+    ImageGeneratorConfig::tls_options and VideoGeneratorConfig::tls_options, checked with
+    http_client_tls_client_options(), for every client that they create.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires QoreMediaUtils
+%requires BflRestClient
+%requires StabilityAiRestClient
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class MediaGeneratorTlsOptionsTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+# each generator exposes the REST client that it created
+class TestBflImageGenerator inherits BflImageGenerator {
+    constructor(hash<ImageGeneratorConfig> c) : BflImageGenerator(c) {}
+    RestClientIo::RestClientIo client() { return rest; }
+}
+
+class TestBflVideoGenerator inherits BflVideoGenerator {
+    constructor(hash<VideoGeneratorConfig> c) : BflVideoGenerator(c) {}
+    RestClientIo::RestClientIo client() { return rest; }
+}
+
+class TestStabilityAiImageGenerator inherits StabilityAiImageGenerator {
+    constructor(hash<ImageGeneratorConfig> c) : StabilityAiImageGenerator(c) {}
+    RestClientIo::RestClientIo client() { return rest; }
+}
+
+public class MediaGeneratorTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("MediaGeneratorTlsOptionsTest", "1.0") {
+        addTestCase("BFL image generator", \bflImage());
+        addTestCase("BFL video generator", \bflVideo());
+        addTestCase("Stability AI image generator", \stabilityAi());
+        addTestCase("option value types", \valueTypes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! Runs the matrix with the client that a call creates
+    private matrix(string label, code make, bool always_verifies) {
+        TlsClientOptionsMatrix m(self, s, label, sub (string url, hash<auto> opts) {
+            RestClientIo::RestClientIo client = make(url, opts);
+            hash<auto> body = client.restGet("/v1/test").body;
+            if (body.ok !== True) {
+                throw "TEST-ERROR", sprintf("unexpected response: %y", body);
+            }
+        });
+        m.invalid_err = "HTTPCLIENT-OPTION-ERROR";
+        m.verify_mode = True;
+        m.always_verifies = always_verifies;
+        m.run();
+    }
+
+    #! The BFL client takes only the HTTPS origins of BFL (and HTTP loopback fixtures), so the TLS options of the
+    #! client that the generator created are given to a client of the local server, with the client's own
+    #! verification policy (an https client always verifies its server)
+    static RestClientIo::RestClientIo bflClient(RestClientIo::RestClientIo rest, string url) {
+        hash<auto> opts = rest.getConstructorOptions(){HttpClientIo::HttpClientTlsOptions};
+        return new RestClientIo::RestClientIo({"url": url} + opts);
+    }
+
+    bflImage() {
+        checkPki();
+        matrix("BflImageGenerator", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            TestBflImageGenerator g(<ImageGeneratorConfig>{"api_key": "test-key", "url": "https://api.bfl.ai",
+                "tls_options": opts});
+            return MediaGeneratorTlsOptionsTest::bflClient(g.client(), url);
+        }, True);
+    }
+
+    bflVideo() {
+        checkPki();
+        matrix("BflVideoGenerator", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            TestBflVideoGenerator g(<VideoGeneratorConfig>{"api_key": "test-key", "url": "https://api.bfl.ai",
+                "tls_options": opts});
+            return MediaGeneratorTlsOptionsTest::bflClient(g.client(), url);
+        }, True);
+    }
+
+    stabilityAi() {
+        checkPki();
+        matrix("StabilityAiImageGenerator", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            TestStabilityAiImageGenerator g(<ImageGeneratorConfig>{"api_key": "test-key", "url": url,
+                "tls_options": opts});
+            return g.client();
+        }, True);
+    }
+
+    #! A valid configuration without TLS options, also with provider options of every type, still creates the
+    #! generators; TLS options of the wrong type are refused with the option's name, without the value
+    valueTypes() {
+        hash<auto> provider_options = {"i": 1, "b": True, "h": {"a": 1}, "l": (1, 2), "n": NOTHING};
+        foreach auto tls in (NOTHING, {}, {"ssl_ca_file": NOTHING}, {"ssl_verify_cert": True},
+                {"ssl_verify_cert": 1}) {
+            assertEq("bfl", new BflImageGenerator(<ImageGeneratorConfig>{"api_key": "k",
+                "provider_options": provider_options, "tls_options": tls}).getMode());
+            assertEq("stability-ai", new StabilityAiImageGenerator(<ImageGeneratorConfig>{"api_key": "k",
+                "tls_options": tls}).getMode());
+        }
+        assertEq("bfl", new BflVideoGenerator(<VideoGeneratorConfig>{"api_key": "k",
+            "provider_options": {"duration": 5, "seed": 1}}).getMode());
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_key_password": 1}) {
+            string opt = tls.firstKey();
+            foreach code make in (
+                    sub () { new BflImageGenerator(<ImageGeneratorConfig>{"api_key": "k", "tls_options": tls}); },
+                    sub () { new BflVideoGenerator(<VideoGeneratorConfig>{"api_key": "k", "tls_options": tls}); },
+                    sub () { new StabilityAiImageGenerator(<ImageGeneratorConfig>{"api_key": "k",
+                        "tls_options": tls}); }) {
+                bool reached = False;
+                try {
+                    make();
+                    reached = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    string msg = sprintf("%s: %s", ex.err, ex.desc);
+                    assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                    assertRegex(opt, msg, opt + ": named");
+                    assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+                }
+                assertFalse(reached, opt + ": accepted");
+            }
+        }
+    }
+}

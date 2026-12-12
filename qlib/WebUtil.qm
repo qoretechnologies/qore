@@ -33,6 +33,11 @@
 %modern
 
 module WebUtil {
+    # EMBEDDED_LOGIC: the Programs that the module creates for its templates and for the file root confinement of
+    # FileHandler; never a Program, Expression or ProgramControl that a caller gives, also through a member that a
+    # subclass sets or a method that it overrides (the proxy check of qore#9125 guards that); a template is not
+    # compiled for code restricted from the domain
+    domains = "EMBEDDED_LOGIC";
     version = "1.10";
     desc = "user module supporting web server operations";
     author = "David Nichols <david@qore.org>";
@@ -229,6 +234,17 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
       (@ref WebUtil::FileHandler::getResourceName() "FileHandler::getResourceName()"): a percent-encoded \c "?" is a
       character of the name (\c "/a%3Fb" names \c "a?b", \c "/a%253Fb" names \c "a%3Fb"), also under a URL root;
       it served \c "a" for \c "/a%3Fb" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - @ref WebUtil::StaticTextTemplateBase::add() "StaticTextTemplateBase::add()", which compiles a template into
+      a Program that its caller gives, is refused to code restricted with
+      @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - templates are not compiled for code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC",
+      which cannot create a @ref WebUtil::TextTemplateBase "TextTemplateBase" either, and a subclass of
+      @ref WebUtil::StaticTemplateManager "StaticTemplateManager" cannot set its templates
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @subsection webutil_v1_9 WebUtil v1.9
     - @ref WebUtil::FileHandler "FileHandler" and @ref WebUtil::FileTemplate "FileTemplate" (also when
@@ -708,7 +724,32 @@ public class StaticTextTemplateBase {
 
         @since WebUtil 1.9
     */
-    private static checkTemplateSandboxUnchanged(Program p, SandboxManager template_sandbox, hash<auto> baseline) {
+    private static checkTemplateSandboxUnchanged(Program p, SandboxManager template_sandbox, hash<auto> baseline)
+            [dom=EMBEDDED_LOGIC] {
+        StaticTextTemplateBase::checkSandboxUnchangedIntern(p, template_sandbox, baseline);
+    }
+
+    #! verifies that the sandbox manager of a restricted template still has the configuration it was accepted with
+    /** @param t the template, whose own Program is checked: code restricted from the \c EMBEDDED_LOGIC functional
+        domain renders a template that it was given, but cannot create one (the constructor of TextTemplateBase is in
+        the domain), so the check needs no domain
+        @param template_sandbox the sandbox manager of restricted templates
+        @param baseline the configuration of the manager when it was accepted (see getSandboxSnapshot())
+
+        @throw TEMPLATE-SANDBOX-ERROR the configuration of the manager, or of the manager of the template's Program, is
+        not \a baseline
+
+        @since WebUtil 1.10
+    */
+    private static checkTemplateSandboxUnchanged(TextTemplateBase t, SandboxManager template_sandbox,
+            hash<auto> baseline) {
+        StaticTextTemplateBase::checkSandboxUnchangedIntern(t.getProgram(), template_sandbox, baseline);
+    }
+
+    #! verifies that the sandbox manager of a restricted template Program still has the configuration it was accepted
+    #! with
+    private:internal static checkSandboxUnchangedIntern(Program p, SandboxManager template_sandbox,
+            hash<auto> baseline) {
         if (StaticTextTemplateBase::getSandboxSnapshot(template_sandbox) != baseline) {
             throw "TEMPLATE-SANDBOX-ERROR", "the sandbox manager of restricted templates was changed after it was "
                 "accepted";
@@ -730,7 +771,8 @@ public class StaticTextTemplateBase {
 
         @since WebUtil 1.9
     */
-    private static checkTemplateProgram(Program p, *SandboxManager template_sandbox, *hash<auto> baseline) {
+    private static checkTemplateProgram(Program p, *SandboxManager template_sandbox, *hash<auto> baseline)
+            [dom=EMBEDDED_LOGIC] {
         if (!template_sandbox) {
             return;
         }
@@ -818,10 +860,14 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
         description does not contain the source of the template, which is in the \c source key of the exception's
         \c arg (see @ref webutil_restricted_templates)
 
+        @par Restrictions:
+        @ref Qore::PO_NO_EMBEDDED_LOGIC: the method parses code into \a p, which code restricted from the
+        \c EMBEDDED_LOGIC functional domain may not do to a @ref Qore::Program "Program"
+
         @since WebUtil 1.9: the source of the template of a Program with a sandbox manager of its own is not in the
-        description of a \c TEMPLATE-ERROR
+        description of a \c TEMPLATE-ERROR; refused to code restricted from the \c EMBEDDED_LOGIC functional domain
     */
-    static string add(Qore::Program p, string fn, string name, string src) {
+    static string add(Qore::Program p, string fn, string name, string src) [dom=EMBEDDED_LOGIC] {
         # a Program with a sandbox manager of its own is restricted: the source of the template is not given in the
         # description of an error
         return StaticTextTemplateBase::addIntern(p, fn, name, src, exists p.getSandboxManager());
@@ -838,9 +884,20 @@ StaticTextTemplateBase::add(p, "/html/index.qhtml", qhtml, "t0");
 
         @return the source code of the generated template (without @ref Qore::Program "Program" overhead)
 
+        @throw PERMISSION-DENIED the calling code is restricted from the
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain
+
         @since WebUtil 1.9
     */
-    private static string addIntern(Qore::Program p, string fn, string name, string src, bool restricted) {
+    private static string addIntern(Qore::Program p, string fn, string name, string src, bool restricted)
+            [dom=EMBEDDED_LOGIC] {
+        # a template is code: code restricted from embedded logic may not have it compiled, whatever the restrictions
+        # of the Program that it would run in, as for %EVAL= in Util (qore#9125); EMBEDDED_LOGIC is never lent to a
+        # borrower, so a template that a lent object compiles in a method for such code is refused as well
+        if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+            throw "PERMISSION-DENIED", sprintf("template %y cannot be compiled: the calling code is restricted from "
+                "the EMBEDDED_LOGIC functional domain", name);
+        }
         # break down source into components
         list<hash> l();
 
@@ -993,11 +1050,16 @@ public class TextTemplateBase inherits StaticTextTemplateBase {
 
         @throw TEMPLATE-SANDBOX-ERROR \a template_sandbox has no wall time or memory limit
 
+        Requires the @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain of the calling code: the
+        object holds the Program of a template, on which its subclasses (such as
+        @ref WebUtil::FileTemplate "FileTemplate") compile and run the template
+
         @since
         - WebUtil 1.9: the \a template_sandbox, \a sandbox_baseline and \a carried_restrictions arguments
+        - WebUtil 1.10: requires the \c EMBEDDED_LOGIC functional domain
     */
     constructor(int po = DefaultProgramOptions, *SandboxManager template_sandbox, *hash<auto> sandbox_baseline,
-            int carried_restrictions = 0) {
+            int carried_restrictions = 0) [dom=EMBEDDED_LOGIC] {
         self.template_sandbox = template_sandbox;
         if (template_sandbox) {
             self.sandbox_baseline = sandbox_baseline ?? StaticTextTemplateBase::getSandboxSnapshot(template_sandbox);
@@ -1194,7 +1256,7 @@ hash<HttpResponseInfo> h = qft.render(ctx);
 
         if (template_sandbox) {
             # the manager may have been changed after the template was compiled
-            StaticTextTemplateBase::checkTemplateSandboxUnchanged(p, template_sandbox, sandbox_baseline);
+            StaticTextTemplateBase::checkTemplateSandboxUnchanged(self, template_sandbox, sandbox_baseline);
         }
 
         # restricted template code gets the context without the credentials of the request (qore#7303); a
@@ -1477,12 +1539,16 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
     @ref webutil_restricted_templates
     */
 public class StaticTemplateManager inherits public WebUtil::StaticTextTemplateBase {
-    private {
-        #! Maps template names to TextTemplateBase objects
+    private:internal {
+        # Maps template names to TextTemplateBase objects; a subclass cannot set them, as the Program of each is
+        # called when a template is rendered (qore#9125)
         hash<string, TextTemplateBase> toh;
 
-        #! Maps template names to function names
+        # Maps template names to function names
         hash<string, hash<auto>> th;
+    }
+
+    private {
 
         #! Sequence for template function names
         Sequence seq();
@@ -1630,15 +1696,17 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
         if (!vth) {
             throw "TEMPLATE-ERROR", sprintf("no template %y exists; known templates: %y", tname, keys th);
         }
+        # a typed receiver and arguments: the call is resolved when the module is parsed
+        Program tp = toh{tname}.getProgram();
+        string func = vth.func;
         if (template_sandbox) {
             StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
-            StaticTextTemplateBase::checkTemplateSandboxUnchanged(toh{tname}.getProgram(), template_sandbox,
-                sandbox_baseline);
+            StaticTextTemplateBase::checkTemplateSandboxUnchanged(toh{tname}, template_sandbox, sandbox_baseline);
         }
 
         return <HttpResponseInfo>{
             "code": code,
-            "body": toh{tname}.getProgram().callFunction(vth.func, ctx),
+            "body": tp.callFunction(func, ctx),
             "hdr": hdr + {"Content-Type": vth.ct},
         };
     }
@@ -1667,15 +1735,17 @@ hash<HttpResponseInfo> h = tm.render("html/index.qhtml", ctx);
         if (!vth) {
             return;
         }
+        # a typed receiver and arguments: the call is resolved when the module is parsed
+        Program tp = toh{tname}.getProgram();
+        string func = vth.func;
         if (template_sandbox) {
             StaticTextTemplateBase::checkTemplateData(ctx, "the template context");
-            StaticTextTemplateBase::checkTemplateSandboxUnchanged(toh{tname}.getProgram(), template_sandbox,
-                sandbox_baseline);
+            StaticTextTemplateBase::checkTemplateSandboxUnchanged(toh{tname}, template_sandbox, sandbox_baseline);
         }
 
         return <HttpResponseInfo>{
             "code": code,
-            "body": toh{tname}.getProgram().callFunction(vth.func, ctx),
+            "body": tp.callFunction(func, ctx),
             "hdr": hdr + {"Content-Type": vth.ct},
         };
     }
@@ -2190,9 +2260,12 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
 
     #! runs the given code in the file root confinement in restricted mode, otherwise directly
     private:internal auto fsCall(code c, ...) {
-        return fs_pgm
-            ? fs_pgm.callFunction("webutil_fs_call", c, argv)
-            : call_function_args(c, argv);
+        if (!fs_pgm) {
+            return call_function_args(c, argv);
+        }
+        # a typed receiver: the call is resolved when the module is parsed
+        Program p = fs_pgm;
+        return p.callFunction("webutil_fs_call", c, argv);
     }
 
     #! returns the status of a file to serve in restricted mode by its real path, without following a link

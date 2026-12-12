@@ -204,7 +204,7 @@ Constant con = Constant::forName(pgm, "Option::HAVE_FORK");
     @note searches namespace constants only; does not search class constants
     @throw REFLECTION-ACCESS-ERROR the calling code may not look up symbols in the given Program (see @ref reflection_caller_privilege)
  */
-static Constant Constant::forName(Program[QoreProgram] pgm, string path) [flags=RET_VALUE_ONLY] {
+static Constant Constant::forName(Program[QoreProgram] pgm, string path) [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, *pgm, "look up symbols in", xsink)) {
@@ -269,7 +269,8 @@ list<Constant> l = Constant::findAllRegex(pgm, "^T");
     @note searches namespace constants only; does not search class constants
     @throw REFLECTION-ACCESS-ERROR the calling code may not look up symbols in the given Program (see @ref reflection_caller_privilege)
 */
-static list<Constant> Constant::findAllRegex(Program[QoreProgram] pgm, string pattern, *int re_opts) [flags=RET_VALUE_ONLY] {
+static list<Constant> Constant::findAllRegex(Program[QoreProgram] pgm, string pattern, *int re_opts)
+        [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, *pgm, "look up symbols in", xsink)) {

@@ -26,10 +26,13 @@
 public namespace DbDataProvider {
 #! Defines the record iterator class for Table-based iterators
 public class DbTableRecordIterator inherits AbstractDbRecordIterator {
-    private {
-        #! The table being iterated
+    private:internal {
+        # the table being iterated; private:internal, as a subclass that put a table that it was lent in place of a
+        # table of a class of its own would have the library act on the lent table's connection (qore#8977)
         AbstractTable table;
+    }
 
+    private {
         #! the \c "recursive" search option, if any: the rows are those of a recursive query
         *hash<auto> recursive;
     }

@@ -1287,8 +1287,8 @@ protected:
     //! the options that module code takes from its own Program (see runtime_suspend_module_own_access_override())
     bool resume_module_own_access = false;
     //! true if library code makes the call for a call reference that other code created (qore#9172); once the frame
-    //! is pushed (restore_stack), true only if it is the thread's innermost foreign call reference call frame, whose
-    //! predecessor old_foreign_call_ref_frame then holds: the frame of a builtin variant is not one
+    //! is pushed (restore_stack), the frame, of Qore code or of a builtin (qore#9135), is the thread's innermost
+    //! foreign call reference call frame, whose predecessor old_foreign_call_ref_frame then holds
     bool call_ref_foreign = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to

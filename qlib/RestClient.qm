@@ -3594,8 +3594,8 @@ hash<auto> h = rest.getDefaultHeaders();
     #! Hands the secrets of the client to another owner, for the client that a connection creates for a restricted borrower
     /** Called by @ref RestClient::AbstractRestConnection "AbstractRestConnection" for the client that it creates for
         code that is restricted: the client is the connection creator's, so the borrower never owns the connection's
-        tokens, headers and options.  Refused for code that does not own the client and is restricted or a tenant, as
-        the getters are
+        tokens, headers and options.  Refused for code that does not own the client and is sandboxed, a tenant, or
+        \c PO_NO_EXTERNAL_INFO, as the getters are
 
         @param owner the program id of the new owner, or @ref nothing for none (only code that is not restricted, and
         library code, then use the secrets)
@@ -4455,7 +4455,8 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Returns the user name of the client; refused to restricted code that does not own the client
-    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, and does not own the client
+    /** @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
+        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
     */
     *string getUsername() {
         SandboxManager::checkSecretAccess(owner_pgm_id, "user name");
@@ -4463,7 +4464,8 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Returns the password of the client; refused to restricted code that does not own the client
-    /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, and does not own the client
+    /** @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
+        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
     */
     *string getPassword() {
         SandboxManager::checkSecretAccess(owner_pgm_id, "password");
@@ -9633,8 +9635,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         RestClient rc = credentials.cert || credentials.key
             ? new RestClient(opts, !connect, credentials)
             : new RestClient(opts, !connect);
-        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's that
-        # it was created for (qore#7864)
+        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's
+        # (NETWORK-restricted, sandboxed, tenant, or PO_NO_EXTERNAL_INFO non-owner; qore#7864, qore#9224)
         if (isRestrictedBorrower()) {
             rc.setSecretOwner(getCreatorProgramId());
         }

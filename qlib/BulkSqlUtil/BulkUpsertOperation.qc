@@ -126,7 +126,7 @@ on_error ds.rollback();
         #! executes bulk DML upserts in the database with internally queued data
         private flushImpl() {
             if (!upsert) {
-                upsert = table.getBulkUpsertClosure(hbuf + cval, upsert_strategy);
+                upsert = getTable().getBulkUpsertClosure(hbuf + cval, upsert_strategy);
             }
 
             # execute the statement on the args

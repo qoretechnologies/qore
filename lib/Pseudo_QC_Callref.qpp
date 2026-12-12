@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -72,12 +72,20 @@ bool <callref>::val() [const;flags=CONSTANT] {
 }
 
 //! Evaluates the code with the arguments given and returns the result
-/** @param ... the arguments to the code to be called
+/** @par Example:
+    @code{.py}
+code c = int sub (int a, int b) { return a + b; };
+int i = c.exec(1, 2); # returns 3
+    @endcode
+
+    @param ... the arguments to the code to be called
 
     @return the return value of the code called
+
+    @note an exception raised by the code called propagates to the caller
 */
 auto <callref>::exec(...) {
-    c->invoke(args, xsink);
+    return c->invoke(args, xsink);
 }
 
 //! Returns @ref True because this is a callable type

@@ -77,8 +77,10 @@ public class DataSchema inherits AbstractVersionedSchema {
         @param opts schema options (data_ts, index_ts, db_opts)
         @param al the access level (see @ref schema_upgrade_access)
 
-        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or it is @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" and
-        a key of the schema gives SQL text (see @ref schema_upgrade_access)
+        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or the effective access level is
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" (either explicitly or because the caller is restricted by
+        @ref Schema::SchemaAccessCheck::RestrictedCallerDomains "RestrictedCallerDomains") and a key of the schema
+        gives SQL text (see @ref schema_upgrade_access)
     */
     constructor(Qore::SQL::AbstractDatasource ds, string file_path,
             *hash<SchemaOptionInfo> opts, string al = AL_TRUSTED) {
@@ -94,8 +96,10 @@ public class DataSchema inherits AbstractVersionedSchema {
         @param opts schema options
         @param al the access level (see @ref schema_upgrade_access)
 
-        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or it is @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" and
-        a key of the schema gives SQL text (see @ref schema_upgrade_access)
+        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or the effective access level is
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" (either explicitly or because the caller is restricted by
+        @ref Schema::SchemaAccessCheck::RestrictedCallerDomains "RestrictedCallerDomains") and a key of the schema
+        gives SQL text (see @ref schema_upgrade_access)
     */
     constructor(Qore::SQL::AbstractDatasource ds, hash<auto> data,
             *hash<SchemaOptionInfo> opts, string al = AL_TRUSTED) {
@@ -103,6 +107,27 @@ public class DataSchema inherits AbstractVersionedSchema {
         schema_data = data;
         checkAccess();
         initDataSchema(ds, opts);
+    }
+
+    #! Returns the SQL source of the schema, if any (qore#9135)
+    /** The schema is checked as a schema at the untrusted access level (see @ref schema_upgrade_access); the sections
+        and tables that a subclass gives in place of the schema data are checked as SqlUtil descriptions
+    */
+    final private *string getDataSchemaSqlTextImpl() {
+        try {
+            SchemaAccessCheck::checkUntrustedDescription(schema_data);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SCHEMA-ACCESS-ERROR") {
+                rethrow;
+            }
+            return ex.desc;
+        }
+        hash<auto> rest = schema - ("tables", "table_map");
+        # the tables of a subclass that does not give the expanded tables of the schema data
+        if (schema.tables != expanded_tables) {
+            rest.tables = schema.tables;
+        }
+        return SqlUtil::sqlutil_description_sql_text(rest, True);
     }
 
     #! Refuses a schema at the untrusted access level (or from a parse-option-restricted caller) that gives SQL text, before it does anything (qore#6578, qore#9216)

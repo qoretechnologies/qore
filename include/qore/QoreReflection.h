@@ -982,7 +982,10 @@ public:
     /** Allowed when the caller runs in the target Program, when the caller's Program created the target (directly
         or through Programs it created), or when the caller is at least as privileged as the target: its runtime
         parse options restrict no functional domain that the target allows, allow every domain that the target
-        allows explicitly, and no sandbox manager governs the caller other than the target's own.
+        allows explicitly, and no sandbox manager governs the caller other than the target's own.  A caller
+        restricted with PO_NO_EMBEDDED_LOGIC is never privileged for another Program that it did not create, except
+        for Access::Structural (the declarations), unless the target is the Program of a module or the caller is
+        library module code that reflects into its own caller.
 
         @param target the Program to navigate; nullptr is always allowed
         @param what a description of the access for the error message, e.g. "navigate the namespaces of"

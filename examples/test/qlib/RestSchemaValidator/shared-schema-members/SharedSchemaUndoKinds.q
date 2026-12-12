@@ -152,8 +152,8 @@ auto sub member(object o, string name) {
 # the caches of a schema object
 hash<auto> sub so_caches(object so) {
     hash<auto> rv = {
-        "dataType": so.dataType,
-        "orNothingDataType": so.orNothingDataType,
+        "dataType": member(so, "dataType"),
+        "orNothingDataType": member(so, "orNothingDataType"),
         "replacedDataType": member(so, "replacedDataType"),
         "fieldmap": member(so, "fieldmap"),
         "usemap": member(so, "usemap"),
@@ -305,7 +305,7 @@ doc.getTypeForReference("Other");
     SchemaObject so = doc.components.schemas.Other;
     *object prev_ref;
     # the type cached by an earlier build, which only the cache holds
-    prev_ref := so.dataType;
+    prev_ref := member(so, "dataType");
     string name = prev_ref.getName();
     list<string> fields = keys prev_ref.getFields();
     string rv = fail_build(doc, sub () {
@@ -316,8 +316,9 @@ doc.getTypeForReference("Other");
             delete h;
         }
     });
-    printf("a replaced type: %s, restored: %y, the same object: %y, intact: %y\n", rv, exists so.dataType,
-        so.dataType == prev_ref, so.dataType.getName() == name && keys so.dataType.getFields() == fields);
+    *object restored = member(so, "dataType");
+    printf("a replaced type: %s, restored: %y, the same object: %y, intact: %y\n", rv, exists restored,
+        restored == prev_ref, restored.getName() == name && keys restored.getFields() == fields);
 }
 
 # the records of a build are not readable by sandboxed code, nor the code that restores them callable
@@ -349,6 +350,6 @@ doc.getTypeForReference("Other");
     fdoc.fail = False;
     rv = p.callFunction("build_ref", fdoc, "Item");
     printf("a build that a tenant starts and that succeeds: %s, the type is cached: %y, the field of the string: %y\n",
-        rv, exists fdoc.components.schemas.Item.dataType,
+        rv, exists member(fdoc.components.schemas.Item, "dataType"),
         exists member(fdoc.components.schemas.Item.properties.name, "fieldmap").name);
 }

@@ -52,7 +52,8 @@ int QoreMultiplyEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseConte
 
 QoreValue QoreMultiplyEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink *xsink) const {
     // the operand is a statement of its own where the other execution modes evaluate it so
-    QoreMutationOperandHolder res(left, right, false, xsink);
+    // a borrowed operand is pinned while the path of the lvalue is evaluated (qore#8997)
+    QoreMutationOperandHolder res(left, right, false, xsink, true);
     if (*xsink)
         return QoreValue();
 

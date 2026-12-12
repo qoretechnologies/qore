@@ -14,6 +14,8 @@
 class AbstractQoreNode;
 class ResolvedCallReferenceNode;
 class QoreObject;
+class QoreProgram;
+class ExceptionSink;
 class QoreSandboxContext;
 struct QoreProgramCreationRecord;
 
@@ -124,9 +126,6 @@ private:
     DLLLOCAL static bool checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon, const char* path,
             int mode, ExceptionSink* xsink);
 };
-
-class QoreProgram;
-class QoreObject;
 
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
 /** @param code_pgm the Program whose code an object created now runs (its class's), or nullptr for an object of a
@@ -355,6 +354,48 @@ DLLLOCAL bool qore_owner_check_caller_created_object(const QoreObject& obj);
     compared
 */
 DLLLOCAL QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext* creation);
+//! Why qore_sandbox_program_owner_context() made no owner context (qore#9135)
+enum class QoreSandboxProgramOwnerError {
+    //! no error: an owner context was made
+    None,
+    //! no sandbox at the enforcement level of tenant isolation governs the Program's code
+    NoTenantSandbox,
+    //! a sandbox at the enforcement level of tenant isolation that does not govern the Program governed the creation
+    //! of the object
+    OtherSandbox,
+    //! the sandboxes at the enforcement level of tenant isolation that govern the Program's code are not those of one
+    //! tenant: they have different isolation domains, or several of them have none
+    MixedTenants,
+    //! the sandboxes could not be resolved or compared for lack of memory
+    NoMemory,
+};
+//! Returns the owner context of an object that trusted code hands to the code of a Program, or nullptr (qore#9135)
+/** The context names the sandbox that governs the code of \a pgm (its own manager combined with the sandbox of the
+    code that created it, see qore_program_private::getSandboxManagerRef()), so that the owner rules give the object to
+    code whose sandboxes at the enforcement level of tenant isolation are all among those (the code of \a pgm and of
+    every Program that the same sandbox governs).  Only if such a sandbox governs \a pgm, and only for an object whose
+    creation (\a creation, its provenance; nullptr for an object that trusted code created while it served no
+    sandboxed code) no other sandbox at that level governed: an object created for another tenant is never handed to
+    this one; nor is an object handed to a %Program that the sandboxes of several tenants govern (sandboxes at that
+    level with different isolation domains, or several without one), as the owner rules would give it to each of
+    them.  The context is referenced for the caller and keeps the functional-domain restrictions of \a creation.
+    Fails closed (nullptr, \a err set) if the sandboxes cannot be resolved
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_program_owner_context(QoreProgram& pgm, const QoreSandboxContext* creation,
+    QoreSandboxProgramOwnerError& err);
+//! Returns the isolation domain of the sandbox that governs the Program of the calling code (qore#9135)
+/** The Program of qore_get_caller_program(); the domain of qore_caller_isolation_domain() for code that restricted
+    code created or declared and that runs in another Program, or if the Program is not known; empty if none,
+    QoreSandboxComposition::MixedIsolationDomain if mixed or if the sandboxes cannot be resolved (fails closed).  See
+    SandboxManager::getCallerProgramIsolationDomain()
+*/
+DLLLOCAL std::string qore_caller_program_isolation_domain();
+//! Hands an object that trusted code created to the code of a Program, whose sandbox then owns it (qore#9135)
+/** See SandboxManager::transferObjectToProgram(); raises \c SANDBOX-ACCESS-ERROR if the transfer is refused
+
+    @return 0 if the code of \a pgm owns \a obj now, -1 if an exception was raised
+*/
+DLLLOCAL int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, ExceptionSink* xsink);
 //! Returns the provenance of an object that trusted class code creates in a method of an object that a sandbox owns
 //! (qore#6842)
 /** The object is owned as the object whose method creates it, whose owner context is \a owner: the result names the

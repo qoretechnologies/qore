@@ -62,9 +62,22 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         @param response_timeout the time that the session waits for an answer of the debug server; the default is
         @ref DefaultResponseTimeout; a negative value waits until the answer arrives or the connection ends.  The end
         of the connection ends a wait at once, with an error, also without a time limit
+        @param tls_options the TLS client options of the connection to a \c wss:// debug server (qore#9130):
+        the options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"
+        (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+        \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+        \c ssl_key_path, \c ssl_key_data, \c ssl_key_der and \c ssl_key_password), checked with
+        @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()"; other keys are
+        ignored.  They apply to the origin of \a url; without a verification setting, the server's TLS certificate
+        and host name are verified as the process-wide TLS verification mode says (see
+        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies them by default
+
+        @throw DEBUG-MCP-ERROR the URL does not start with \c ws:// or \c wss://
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option has a value of the wrong type; the exception names the
+        option but not its value
     */
-    constructor(string url, *string token, *Logger::LoggerInterface logger, *timeout response_timeout)
-            : DebugMcpSession(logger) {
+    constructor(string url, *string token, *Logger::LoggerInterface logger, *timeout response_timeout,
+            *hash<auto> tls_options) : DebugMcpSession(logger) {
         if (url !~ /^[a-z][a-z0-9+.-]*:\/\//i) {
             url = "ws://" + url;
         }
@@ -82,8 +95,10 @@ public class DebugMcpRemoteSession inherits DebugMcpSession {
         if (token.val()) {
             headers.Authorization = "Bearer " + token;
         }
-        # the URL of the debug server is the caller's, and the session takes no TLS options yet (qore#9130)
-        wsc = new WebSocketClient(\wscEvent(), {"url": url});
+        # the URL of the debug server is the caller's, with the caller's TLS client options; the server's TLS
+        # certificate and host name are verified unless they opt out (qore#9130)
+        wsc = new WebSocketClient(\wscEvent(), {"url": url}
+            + HttpClientIo::http_client_tls_client_options(tls_options));
     }
 
     #! Connects to the debug server, and makes its first program, and its stopped thread, the current ones

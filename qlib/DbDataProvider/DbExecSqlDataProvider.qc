@@ -66,7 +66,7 @@ public class DbExecSqlDataProvider inherits DbDataProviderBase {
 
     #! Returns the data provider description
     *string getDesc() {
-        return sprintf("Data provider for database `%s` for executing SQL", db.getDatasourceDesc());
+        return sprintf("Data provider for database `%s` for executing SQL", getDatabaseObject().getDatasourceDesc());
     }
 
     #! Makes a request and returns the response
@@ -74,10 +74,13 @@ public class DbExecSqlDataProvider inherits DbDataProviderBase {
         @param request_options the request options after processing by validateRequestOptions()
 
         @return the response to the request
+
+        @note final since DbDataProvider 2.5: it runs the SQL text of its argument on the connection of the database
+        object, which is decided by the owner of the database object (qore#8977)
     */
-    private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        DbDataProviderBase::checkRawSqlAllowed("an SQL statement to execute");
-        AbstractDatasource ds = db.getDatasource();
+    final private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        checkSqlOnConnection("an SQL statement to execute");
+        AbstractDatasource ds = getDatabaseObject().getDatasource();
         DbOperationTransactionHelper trans(ds);
         return {
             "result": ds.vexec(req.sql, req.args),

@@ -364,10 +364,21 @@ class HttpClientRedirectTlsTest inherits QUnit::Test {
         foreach string api in (Apis) {
             HTTPClient hc = client({"ssl_verify_cert": False});
             on_exit hc.disconnect();
-            # a request that names B itself is made with the client's settings: the opt-out applies, and the
-            # connection made for it stays in the client's pool
-            assertEq("B-OK", hc.sendUrl(NOTHING, "GET", url_b + "/target").body, api);
+            # a request that names B itself is not made with the client's opt-out either (qore#9281)
+            try {
+                hash<auto> resp = hc.sendUrl(NOTHING, "GET", url_b + "/target");
+                fail(sprintf("%s: sendUrl() reached an unverified server: %y", api, resp.body));
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(exists tls_verify_error(ex), sprintf("%s: %s", api, tls_error_text(ex)));
+            }
+            assertEq((), peer_b.take(), api);
+            assertNotVerified(hc, api, "/to-b", "redirect after sendUrl() to B");
+            # a connection that the client made to B with the opt-out, while B was the client's origin, stays in the
+            # client's pool and is not used for a redirect to B once the client's origin is A again
+            hc.setURL(url_b);
+            assertEq("B-OK", get(hc, api, "/target"), api);
             assertEq(({"path": "target", "cert": False},), peer_b.take(), api);
+            hc.setURL(url_a);
             assertNotVerified(hc, api, "/to-b", "pooled connection to B");
             # the other origin is verified on every redirect, also after a failed one
             assertNotVerified(hc, api, "/to-b", "second redirect");

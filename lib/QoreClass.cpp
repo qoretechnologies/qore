@@ -2564,6 +2564,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         type_param_default_types(old.type_param_default_types),
         parameterized_vparents(old.parameterized_vparents),
         domain(old.domain),
+        delete_domain(old.delete_domain),
         num_methods(old.num_methods),
         num_user_methods(old.num_user_methods),
         num_static_methods(old.num_static_methods),
@@ -3591,6 +3592,8 @@ static void do_sig(QoreString& csig, ConstantList& clist) {
 
 // Called before publication from source parsing, builtin member initialization, and AOT class commit.
 static void inherit_builtin_member_gates(qore_class_private& cls, const qore_class_private& base) {
+    // the functional domains that deleting an object needs (qore#9125)
+    cls.delete_domain |= base.delete_domain;
     if (!cls.member_write_gate && base.member_write_gate) {
         cls.member_write_gate = base.member_write_gate;
         cls.member_write_gate_classid = base.member_write_gate_classid;
@@ -21694,6 +21697,10 @@ QoreBuiltinClass::QoreBuiltinClass(QoreProgram* pgm, const char* name, const cha
         pgm->depRef();
         priv->dep_source_program = true;
     }
+}
+
+void qore_class_set_delete_domain(QoreClass& cls, int64 dom) {
+    qore_class_private::get(cls)->delete_domain |= dom;
 }
 
 QoreBuiltinClass::QoreBuiltinClass(const char* name, const char* path, int64 n_domain)

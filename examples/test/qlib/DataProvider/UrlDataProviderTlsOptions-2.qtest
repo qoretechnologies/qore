@@ -1,0 +1,37 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# part 2 of UrlDataProviderTlsOptions.qc: Unstructured, Vertex AI, AWS Textract, Azure Document Intelligence, Bedrock and the option types (qore#9130)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../LiveProviderTest.qm
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires ChromaDataProvider
+%requires ExaDataProvider
+%requires LlamaParseDataProvider
+%requires MilvusDataProvider
+%requires WeaviateDataProvider
+%requires PineconeDataProvider
+%requires UnstructuredDataProvider
+%requires VertexAiDataProvider
+%requires AwsTextractDataProvider
+%requires AzureDocumentIntelligenceDataProvider
+%requires BedrockDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+
+%include UrlDataProviderTlsOptions.qc
+%exec-class UrlDataProviderTlsOptionsPart2
+
+class UrlDataProviderTlsOptionsPart2 inherits UrlDataProviderTlsOptionsBase {
+    constructor() : UrlDataProviderTlsOptionsBase("UrlDataProviderTlsOptionsPart2", 2) {
+    }
+}

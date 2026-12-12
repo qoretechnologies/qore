@@ -6019,7 +6019,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     if (type instanceof AbstractDataProviderType) {
                         info.type = type;
                     } else {
-                        info.type = AbstractDataProviderType::get(type, NOTHING, i.value.option_type_name ? {
+                        info.type = Priv::get_data_type(type, NOTHING, i.value.option_type_name ? {
                             "qore.external_name": i.value.option_type_name,
                         } : NOTHING);
                     }
@@ -6233,7 +6233,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         HashDataType rv(mand ? AutoHashType : AutoHashOrNothingType, action.action);
         # the type stays open: keys that are not options are accepted as they are, as by the type without fields;
         # this is set before the fields are added, as adding a field otherwise refuses other keys
-        rv.setDefaultOtherFieldType(AbstractDataProviderType::get(AbstractDataProviderType::anyType));
+        rv.setDefaultOtherFieldType(Priv::get_data_type(AbstractDataProviderType::anyType));
         map rv.addField($1), fields.iterator();
         return rv;
     }

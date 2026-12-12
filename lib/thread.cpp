@@ -11663,6 +11663,19 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool
     return !past_trusting || !qore_thread_reached_context_restricted(td, policy);
 }
 
+bool qore_thread_sandbox_allows_raw_sql() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return true;
+    }
+    // every manager that governs the code that runs must allow it: the first that denies it ends the walk (qore#9135)
+    auto allows = [](QoreSandboxManager* sm) -> bool {
+        return sm->getRawSqlPolicy();
+    };
+    return visit_thread_sandbox_stack(td, nullptr, true, false, allows)
+        && visit_thread_provenance(td, true, false, allows);
+}
+
 int64 qore_thread_sandbox_uncontrolled_api_state(bool policy, bool* found, bool past_trusting) {
     // no manager exists: none can refuse them or restrict a class (qore#7374); none is found, as in
     // qore_thread_sandbox_allows_uncontrolled_apis()
@@ -12360,6 +12373,28 @@ static bool qore_builtin_call_has_program(ThreadData* td, bool (*pred)(const Qor
         }
     }
     return false;
+}
+
+bool qore_builtin_caller_is_library_code() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    // the frame of the builtin, which records the Program of the code that calls it: the code of a library module (a
+    // module of a trusted module path; not a module that a tenant or restricted code loaded from a path of its own)
+    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
+    if (!own || !qore_program_is_library_module(own->getProgram())) {
+        return false;
+    }
+    // nor a call that library code made for a call reference that other code created (a reference to a builtin method,
+    // such as \ds.exec(), that the borrower gave it): the frame records the Program of the library code that runs the
+    // reference, but the code that created the reference made the call (qore#9135, qore#9172)
+    if (own == td->foreign_call_ref_frame) {
+        return false;
+    }
+    // not code that restricted code created and that runs here, nor a class that restricted code declared
+    // (qore#7202): such code is restricted wherever its code runs
+    return !qore_foreign_calling_code_program() && !qore_calling_class_is_restricted();
 }
 
 bool qore_caller_of_builtin_caller_is_library_code() {
@@ -14489,7 +14524,36 @@ static int qore_get_program_switches(ThreadData* td, std::vector<QoreProgramSwit
     return 0;
 }
 
-int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
+//! returns true if \a pgm is the Program of a library module whose name is in \a names (qore#8966)
+static bool qore_immediate_caller_pgm_is_named_library_module(const QoreProgram* pgm,
+        const std::vector<std::string>& names) {
+    if (!pgm || !qore_immediate_caller_pgm_is_library_module(pgm)) {
+        return false;
+    }
+    const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    if (!pp->module_name_set.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const std::string& name : names) {
+        if (pp->module_name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! finds the immediate caller of the running code, or the caller past the frames of the given library modules
+/** @param info set to the caller
+    @param past if not null, the names of library modules whose frames directly below the running code are passed
+    (see qore_get_caller_past_modules())
+    @param past_taint if false, a frame that is passed is not checked for a call of a closure or call reference that
+    restricted code created (see qore_is_called_past_modules_from()): the walk then only tells the Program and frame
+    that it reaches
+
+    @return 0 if the caller was found, -1 if it is unknown
+*/
+static int qore_get_immediate_caller_intern(QoreImmediateCallerInfo& info, const std::vector<std::string>* past,
+        bool past_taint = true) {
     info = QoreImmediateCallerInfo();
     ThreadData* td = thread_data.get();
     if (!td || !td->current_pgm) {
@@ -14580,6 +14644,29 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     if (j > visible || !frame_pgm(j)) {
         return -1;
     }
+    if (past) {
+        // the frames of the named library modules below the running code are passed, but only those in which no
+        // closure or call reference of restricted code was called, nor in the frames of the running code above them:
+        // such a frame was reached through code that restricted code chose, so the code below it is not known to
+        // have made the call through the named modules only (fail closed); not checked where only the frame that
+        // the walk reaches is asked for (see qore_is_called_past_modules_from())
+        if (past_taint) {
+            for (size_t i = 0; i < j; ++i) {
+                if (tainted[i]) {
+                    return -1;
+                }
+            }
+        }
+        while (qore_immediate_caller_pgm_is_named_library_module(frame_pgm(j), *past)) {
+            if (past_taint && tainted[j]) {
+                return -1;
+            }
+            ++j;
+            if (j > visible || !frame_pgm(j)) {
+                return -1;
+            }
+        }
+    }
     const QoreProgram* pgm = frame_pgm(j);
     const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
     const bool module = qore_immediate_caller_is_module_pgm(pgm);
@@ -14633,6 +14720,22 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
         info.trusted_frame = static_cast<int64>(n - k);
     }
     return 0;
+}
+
+int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
+    return qore_get_immediate_caller_intern(info, nullptr);
+}
+
+int qore_get_caller_past_modules(QoreImmediateCallerInfo& info, const std::vector<std::string>& modules) {
+    return qore_get_immediate_caller_intern(info, &modules);
+}
+
+bool qore_is_called_past_modules_from(const std::vector<std::string>& modules, int64 frame) {
+    QoreImmediateCallerInfo info;
+    if (qore_get_immediate_caller_intern(info, &modules, false)) {
+        return false;
+    }
+    return info.frame == frame;
 }
 
 // qore#8257: fail-closed caller-provenance attestation for host services ------------------------------------------
@@ -17120,6 +17223,80 @@ QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext
         return rv;
     } catch (std::bad_alloc&) {
         // the sandboxes cannot be compared: fails closed
+        return nullptr;
+    }
+}
+
+QoreSandboxContext* qore_sandbox_program_owner_context(QoreProgram& pgm, const QoreSandboxContext* creation,
+        QoreSandboxProgramOwnerError& err) {
+    err = QoreSandboxProgramOwnerError::None;
+    try {
+        // the sandbox that governs the Program's code; referenced, and released unless it is given to the context
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(pgm)->getSandboxManagerRef(), nullptr);
+        if (!*sm) {
+            err = QoreSandboxProgramOwnerError::NoTenantSandbox;
+            return nullptr;
+        }
+        // only a sandbox at the enforcement level of tenant isolation owns objects
+        std::vector<const QoreSandboxManager*> target;
+        if (const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(*sm)) {
+            target.insert(target.end(), members->begin(), members->end());
+        } else {
+            target.push_back(*sm);
+        }
+        target.erase(std::remove_if(target.begin(), target.end(),
+            [](const QoreSandboxManager* m) { return !qore_sandbox_owner_rules_apply(*m); }), target.end());
+        if (target.empty()) {
+            err = QoreSandboxProgramOwnerError::NoTenantSandbox;
+            return nullptr;
+        }
+        // the sandboxes of one tenant only: the owner rules give the object to the code of each sandbox that the
+        // context names, so a Program that the sandboxes of several tenants govern (a Program that one tenant
+        // created and the host put under the sandbox of another) is refused (qore#9135)
+        if (target.size() > 1) {
+            std::string domain;
+            for (const QoreSandboxManager* m : target) {
+                std::string d;
+                if (QoreSandboxComposition::foldIsolationDomain(m, d) != 1
+                        || (!domain.empty() && d != domain)) {
+                    err = QoreSandboxProgramOwnerError::MixedTenants;
+                    return nullptr;
+                }
+                domain = std::move(d);
+            }
+        }
+        // an object created while trusted code served sandboxed code at that level is for that code: it is handed
+        // only to a Program that the same sandboxes govern
+        if (creation) {
+            std::vector<const QoreSandboxManager*> creation_managers;
+            qore_add_sandbox_context_managers(*creation, creation_managers);
+            for (const QoreSandboxManager* m : creation_managers) {
+                if (qore_sandbox_owner_rules_apply(*m)
+                        && std::find(target.begin(), target.end(), m) == target.end()) {
+                    err = QoreSandboxProgramOwnerError::OtherSandbox;
+                    return nullptr;
+                }
+            }
+        }
+        // a context that governs as no sandbox does, with the Program's sandbox as its manager; the owner rules
+        // compare only the managers that it names
+        QoreSandboxContext* ctx = new QoreSandboxContext(nullptr, QoreSandboxContext::CopyGoverning::Copy);
+        // released by the context's destructor from here on
+        ctx->manager = sm.release();
+        try {
+            ctx->pgm_id = pgm.getProgramId();
+            ctx->program_ids.push_back(ctx->pgm_id);
+            if (creation) {
+                ctx->origin_restrictions = creation->origin_restrictions;
+            }
+        } catch (...) {
+            ctx->deref();
+            throw;
+        }
+        return ctx;
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: fails closed
+        err = QoreSandboxProgramOwnerError::NoMemory;
         return nullptr;
     }
 }

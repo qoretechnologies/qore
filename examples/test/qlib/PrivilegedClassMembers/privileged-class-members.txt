@@ -202,7 +202,6 @@ SqlUtil::AbstractTable member foreignConstraints
 SqlUtil::AbstractTable member has_check_description
 SqlUtil::AbstractTable member inDb
 SqlUtil::AbstractTable member indexes
-SqlUtil::AbstractTable member m_customCopMap
 SqlUtil::AbstractTable member manual
 SqlUtil::AbstractTable member name
 SqlUtil::AbstractTable member native_case
@@ -278,6 +277,7 @@ SqlUtil::AbstractTable method copyImpl(object<::SqlUtil::AbstractTable> old)
 SqlUtil::AbstractTable method createAsSelectBindsValuesImpl()
 SqlUtil::AbstractTable method createPartitionsInCreateTableImpl()
 SqlUtil::AbstractTable method delIntern(*hash<auto> cond, *reference<string> sql, *hash<auto> opt, *reference<softlist<auto>> args)
+SqlUtil::AbstractTable method describeForLibrary()
 SqlUtil::AbstractTable method describeImpl()
 SqlUtil::AbstractTable method doColumnOperatorIntern(reference<hash<::SqlUtil::QueryInfo>> info, auto cop, auto arg, *string cve, auto column, *reference<string> expr)
 SqlUtil::AbstractTable method doColumnOperatorIntern(reference<hash<::SqlUtil::QueryInfo>> info, hash<auto> cvc)
@@ -391,6 +391,7 @@ SqlUtil::AbstractTable method getGroupByListUnlocked(hash<::SqlUtil::QueryInfo> 
 SqlUtil::AbstractTable method getGroupOrderByListIntern(hash<::SqlUtil::QueryInfo> info, string key, list<auto> coll)
 SqlUtil::AbstractTable method getIndexDescriptionOptionsImpl(object<::SqlUtil::AbstractIndex> index)
 SqlUtil::AbstractTable method getIndexOptions()
+SqlUtil::AbstractTable method getIndexesForLibrary()
 SqlUtil::AbstractTable method getIndexesImpl()
 SqlUtil::AbstractTable method getIndexesUnlocked()
 SqlUtil::AbstractTable method getInsertFromIteratorOptions()
@@ -419,6 +420,7 @@ SqlUtil::AbstractTable method getPerRowBulkUpdateClosure()
 SqlUtil::AbstractTable method getPlaceholdersAndValues(hash<auto> row)
 SqlUtil::AbstractTable method getPrimaryKeyColumn()
 SqlUtil::AbstractTable method getPrimaryKeyDescriptionOptionsImpl(object<::SqlUtil::AbstractPrimaryKey> primary_key)
+SqlUtil::AbstractTable method getPrimaryKeyForLibrary()
 SqlUtil::AbstractTable method getPrimaryKeyImpl()
 SqlUtil::AbstractTable method getPrimaryKeyUnlocked()
 SqlUtil::AbstractTable method getPseudoColumnHash()
@@ -463,6 +465,7 @@ SqlUtil::AbstractTable method getTableDescriptionHashOptions()
 SqlUtil::AbstractTable method getTableOptions()
 SqlUtil::AbstractTable method getTableStorageShape()
 SqlUtil::AbstractTable method getTriggerOptions()
+SqlUtil::AbstractTable method getTriggersForLibrary()
 SqlUtil::AbstractTable method getTriggersImpl()
 SqlUtil::AbstractTable method getTriggersUnlocked()
 SqlUtil::AbstractTable method getTruncatePartitionOptions()

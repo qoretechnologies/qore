@@ -36,8 +36,10 @@ public namespace SqlUtil {
     etc.
 */
 public class Database {
-    private {
-        #! the embedded AbstractDatabase object that actually provides the functionality for this class
+    private:internal {
+        # the embedded AbstractDatabase object that actually provides the functionality for this class;
+        # private:internal, as a subclass that replaced it would act on another object's connection with the checks of
+        # this one (qore#8977)
         AbstractDatabase db;
     }
 
@@ -106,8 +108,80 @@ AbstractDatabase db("pgsql:user/pass@db%host");
         return db;
     }
 
+    #! returns the datasource of the contained AbstractDatabase object
+    /** The method is declared rather than reached through methodGate(), whose call of the contained object's
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" is a call of the library's own code: it
+        gives the connection to the code that AbstractDatabase::getDatasource() gives it to (qore#8977)
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, owns
+        neither the contained object nor its datasource (see
+        @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "AbstractSqlUtilBase::getCallerConnectionOwner()")
+        and is not library code
+
+        @since %SqlUtil 3.11.0 the restriction
+    */
+    Qore::SQL::AbstractDatasource getDatasource() {
+        # the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = db.getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "datasource");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return db.getDatasource();
+    }
+
+    public {
+        #! The methods of the contained AbstractDatabase object that methodGate() forwards for any caller
+        /** methodGate() forwards these methods for any code that holds the wrapper: they neither give the connection
+            of the contained object nor run SQL or prepare a statement that the caller gives on it, take no SQL text
+            and give no description object of a table (see @ref sqlutil_sandbox_connection_sql_text).  methodGate()
+            forwards any other method (the methods that give the connection or run SQL that the caller gives, such as
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" and the \c tryExec*() methods, and the
+            public methods of a driver's subclass) only for code that may take the connection: the check fails closed
+            for a method that is not in this list (qore#8977; see getDatasource())
+
+            @since %SqlUtil 3.11.0
+        */
+        const ForwardedMethods = {
+            "beginTransaction": True, "callerMayUseConnection": True, "commit": True, "computeStatistics": True,
+            "doDropSql": True, "dropFunctionIfExists": True, "dropProcedureIfExists": True,
+            "dropSequenceIfExists": True, "dropTableIfExists": True, "dropTempTable": True, "dropViewIfExists": True,
+            "features": True, "functionIterator": True, "get": True, "getCallerConnectionOwner": True,
+            "getCurrentSchemaPhysicalSize": True, "getCurrentSequenceValue": True, "getDatasourceDesc": True,
+            "getDatasourceOwner": True, "getDriverName": True, "getDriverOptionKeys": True,
+            "getDropFunctionSqlIfExists": True, "getDropProcedureSqlIfExists": True, "getDropSchemaSql": True,
+            "getDropSequenceSqlIfExists": True, "getDropTableSqlIfExists": True, "getFunction": True,
+            "getMaterializedViewRefreshOptions": True, "getMaximumPrecision": True, "getNextSequenceValue": True,
+            "getPhysicalSize": True, "getProcedure": True, "getSchemaPhysicalSize": True, "getSequence": True,
+            "getSqlFromList": True, "getSqlIdentifier": True, "getTable": True, "getView": True,
+            "isLockNotAvailable": True, "listFunctions": True, "listMaterializedViews": True, "listProcedures": True,
+            "listSequences": True, "listTables": True, "listViews": True, "lockNotAvailableReleasesLocks": True,
+            "makeSequence": True, "makeSequenceFromDescription": True, "procedureIterator": True, "rebuildIndex": True,
+            "reclaimSpace": True, "refreshMaterializedView": True, "requiresScale": True, "rollback": True,
+            "sequenceIterator": True, "supportsLockWait": True, "supportsMaterializedViews": True,
+            "supportsPackages": True, "supportsSequences": True, "supportsTempTables": True, "supportsTypes": True,
+            "supportsViewComments": True, "tableIterator": True, "usesDatasource": True, "viewIterator": True,
+        };
+    }
+
     #! executes a method on the contained AbstractDatabase object
     auto methodGate(string meth) {
+        # methodGate() is library code that calls the method that the caller names: the methods of the contained
+        # object that give the connection, or run SQL that the caller gives on it, check the frame of their caller,
+        # which is this method then, so methodGate() makes the check itself for every method that is not in the
+        # allow-list ForwardedMethods (qore#8977): it fails closed for a method that the list does not name; the
+        # check is in this method itself, as it reads the frame of the method that calls it
+        if (!ForwardedMethods{meth}) {
+            *int owner = db.getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
+            # no method of a driver's database object takes SQL text that it runs (see DriverSqlTextMethods); the
+            # methods that SqlUtil defines refuse the caller of this method themselves (qore#9135)
+        }
         return call_object_method_args(db, meth, argv);
     }
 }

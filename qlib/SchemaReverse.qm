@@ -349,8 +349,24 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             m_options = opts ?? {};
         }
 
+        private:internal {
+            # the ID of the Program whose code created the object, which datasource() needs (qore#8977)
+            transient *int ds_owner = SandboxManager::getCallerProgramId();
+        }
+
         #! @return current AbstractDatasource
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
+            datasource and is not library code: the connection is not given to code that was only lent the object (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         AbstractDatasource datasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, m_ds);
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return m_ds;
         }
 
@@ -358,6 +374,8 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         Database database() {
             if (!m_db) {
                 m_db = new SqlUtil::Database(m_ds);
+                # the database object belongs to this object's owner, whoever's call creates it (qore#8977)
+                m_db.getDatabase().setDatasourceOwner(ds_owner);
             }
             return m_db;
         }

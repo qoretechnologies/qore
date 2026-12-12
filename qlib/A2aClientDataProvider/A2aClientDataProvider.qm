@@ -27,6 +27,7 @@
 %requires(reexport) DataProvider
 %requires(reexport) ConnectionProvider
 %requires(reexport) A2aClient
+%requires HttpClientIo
 
 %modern
 

@@ -1,0 +1,80 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a library module (found in the module path), for library-call-reference-sql.qtest (qore#9135)
+module SqlCallbackLib {
+    version = "1.0";
+    desc = "test library module that runs the callables of its caller";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+#! library code that runs the callables that its caller gives it in several ways, and SQL of its own
+public class SclRunner {
+    #! calls a callable of its caller with an argument
+    auto callback(code c, auto arg) {
+        return c(arg);
+    }
+
+    #! calls a callable of its caller as the code of a foldl expression
+    auto callbackFoldl(code c, auto a, auto b) {
+        return foldl c($1, $2), (a, b);
+    }
+
+    #! calls a callable of its caller as the code of a map expression
+    list<auto> callbackMap(code c, auto arg) {
+        return map c($1), (arg,);
+    }
+
+    #! calls a callable of its caller in a thread that it starts with the background operator; raises the error of
+    #! the call, if any
+    nothing callbackBackground(code c, auto arg) {
+        Queue q();
+        background sub () {
+            try {
+                c(arg);
+                q.push({});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        hash<auto> h = q.get(60s);
+        if (h.err) {
+            throw h.err, h.desc;
+        }
+    }
+
+    #! calls a callable of its caller with call_function_args() and arguments that its caller gives it
+    auto callbackArgs(code c, list<auto> args) {
+        return call_function_args(c, args);
+    }
+
+    #! runs SQL of its own
+    nothing exec(AbstractDatasource ds, string sql) {
+        ds.exec(sql);
+    }
+
+    #! runs SQL of its own after it calls a callable of its caller
+    nothing execAfter(AbstractDatasource ds, string sql, code c) {
+        c();
+        ds.exec(sql);
+    }
+
+    #! runs SQL of its own after it calls a callable of its caller that raises an error, which it ignores
+    nothing execAfterError(AbstractDatasource ds, string sql, code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            # the callable's error is expected; the SQL of the library runs as before
+        }
+        ds.exec(sql);
+    }
+
+    #! the number of rows in table t
+    int count(AbstractDatasource ds) {
+        return ds.selectRow("select count(1) as c from t").c.toInt();
+    }
+}
