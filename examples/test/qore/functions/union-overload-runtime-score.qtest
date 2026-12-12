@@ -1,0 +1,264 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A union keeps a value of a member's own type as it is (qore#6407), so in the run-time selection of a variant the
+# value has the score of that member, not that of an earlier member that would convert it, as at parse time: a call
+# selects the same variant whether its argument's type is known at parse time or only at run time, and the variant
+# selected gets the value unconverted (qore#9141).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class UnionOverloadRuntimeScoreTest
+
+# each variant returns its name and the type of the value it got
+string sub d1(data p) { return "data:" + p.type(); }
+string sub d1(union<softint, string> p) { return "union:" + p.type(); }
+string sub d1r(union<softint, string> p) { return "union:" + p.type(); }
+string sub d1r(data p) { return "data:" + p.type(); }
+
+string sub d2(softint p) { return "softint:" + p.type(); }
+string sub d2(union<softint, string> p) { return "union:" + p.type(); }
+string sub d2r(union<softint, string> p) { return "union:" + p.type(); }
+string sub d2r(softint p) { return "softint:" + p.type(); }
+
+string sub d3(*softstring p) { return "*softstring:" + p.type(); }
+string sub d3(union<softint, string> p) { return "union:" + p.type(); }
+string sub d3r(union<softint, string> p) { return "union:" + p.type(); }
+string sub d3r(*softstring p) { return "*softstring:" + p.type(); }
+
+# softlist<string> and a union with a string member, both declaration orders and both member orders
+string sub s1(softlist<string> p) { return "softlist:" + p.type(); }
+string sub s1(union<softint, string> p) { return "union:" + p.type(); }
+string sub s2(union<softint, string> p) { return "union:" + p.type(); }
+string sub s2(softlist<string> p) { return "softlist:" + p.type(); }
+string sub s3(softlist<string> p) { return "softlist:" + p.type(); }
+string sub s3(union<string, softint> p) { return "union:" + p.type(); }
+string sub s4(union<string, softint> p) { return "union:" + p.type(); }
+string sub s4(softlist<string> p) { return "softlist:" + p.type(); }
+string sub s5(*softlist<string> p) { return "softlist:" + p.type(); }
+string sub s5(union<softint, string> p) { return "union:" + p.type(); }
+string sub s6(union<softint, string> p) { return "union:" + p.type(); }
+string sub s6(*softlist<string> p) { return "softlist:" + p.type(); }
+
+# an int for a union whose first member converts it (softstring) and an int member
+string sub i1(softstring p) { return "softstring:" + p.type(); }
+string sub i1(union<softstring, int> p) { return "union:" + p.type(); }
+string sub i1r(union<softstring, int> p) { return "union:" + p.type(); }
+string sub i1r(softstring p) { return "softstring:" + p.type(); }
+
+# a list for a union of a generic and a typed list: containers keep the score of the union's first member that
+# accepts them, at parse time and at run time
+string sub l1(*list<int> p) { return "*list<int>:" + p.type(); }
+string sub l1(union<list<auto>, list<int>> p) { return "union:" + p.type(); }
+string sub l1r(union<list<auto>, list<int>> p) { return "union:" + p.type(); }
+string sub l1r(*list<int> p) { return "*list<int>:" + p.type(); }
+
+hashdecl Foo {
+    int a = 1;
+}
+
+# a hash for a union whose first member, a softlist, converts it (wraps it in a list), and a later member that has
+# the hash's own type: as for lists, a hash keeps the score of the union's first member that accepts it
+string sub h1(union<softlist<hash<Foo>>, *hash<Foo>> p) { return "union:" + p.type(); }
+string sub h1(hash<auto> p) { return "hash<auto>:" + p.type(); }
+string sub h1r(hash<auto> p) { return "hash<auto>:" + p.type(); }
+string sub h1r(union<softlist<hash<Foo>>, *hash<Foo>> p) { return "union:" + p.type(); }
+string sub h2(union<softlist<hash<Foo>>, *hash<Foo>> p) { return "union:" + p.type(); }
+string sub h2(*hash<Foo> p) { return "*hash<Foo>:" + p.type(); }
+string sub h2r(*hash<Foo> p) { return "*hash<Foo>:" + p.type(); }
+string sub h2r(union<softlist<hash<Foo>>, *hash<Foo>> p) { return "union:" + p.type(); }
+
+# a union with a member that accepts any value without having its type (any, *any) before the member that has the
+# value's type: the member that keeps the value is the one with its type, whatever the order of the members; a union
+# with an auto member is auto, which takes every value as it is with the lowest score
+string sub a1(softint p) { return "softint:" + p.type(); }
+string sub a1(union<softint, any, string> p) { return "union:" + p.type(); }
+string sub a1r(union<softint, any, string> p) { return "union:" + p.type(); }
+string sub a1r(softint p) { return "softint:" + p.type(); }
+string sub a2(*softstring p) { return "*softstring:" + p.type(); }
+string sub a2(union<softint, *any, string> p) { return "union:" + p.type(); }
+string sub a2r(union<softint, *any, string> p) { return "union:" + p.type(); }
+string sub a2r(*softstring p) { return "*softstring:" + p.type(); }
+string sub a3(data p) { return "data:" + p.type(); }
+string sub a3(union<softint, auto, string> p) { return "union:" + p.type(); }
+string sub a3r(union<softint, auto, string> p) { return "union:" + p.type(); }
+string sub a3r(data p) { return "data:" + p.type(); }
+
+enum SE {
+    SA = "a",
+    SB = "b",
+}
+
+enum IE {
+    IA = 1,
+    IB = 2,
+}
+
+# an enum value for a union with an enum type of its enum after a member that converts it: the enum type keeps the
+# value as an enum value (qore#6277), and the value has the score of the enum type
+string sub e1(softint p) { return "softint:" + p.type(); }
+string sub e1(union<softint, string, SE> p) { return "union:" + p.type() + ":" + (p == SE::SA ? "SA" : "?"); }
+string sub e1r(union<softint, string, SE> p) { return "union:" + p.type() + ":" + (p == SE::SA ? "SA" : "?"); }
+string sub e1r(softint p) { return "softint:" + p.type(); }
+string sub e2(*string p) { return "*string:" + p.type(); }
+string sub e2(union<softint, SE> p) { return "union:" + p.type() + ":" + (p == SE::SA ? "SA" : "?"); }
+string sub e2r(union<softint, SE> p) { return "union:" + p.type() + ":" + (p == SE::SA ? "SA" : "?"); }
+string sub e2r(*string p) { return "*string:" + p.type(); }
+string sub e3(softstring p) { return "softstring:" + p.type(); }
+string sub e3(union<softstring, int, IE> p) { return "union:" + p.type() + ":" + (p == IE::IA ? "IA" : "?"); }
+string sub e3r(union<softstring, int, IE> p) { return "union:" + p.type() + ":" + (p == IE::IA ? "IA" : "?"); }
+string sub e3r(softstring p) { return "softstring:" + p.type(); }
+
+# an enum value for a union without an enum type of its enum: the union converts it to its base value, which a member
+# of the base value's type keeps, and the value has the score of that member
+string sub e4(softint p) { return "softint:" + p.type(); }
+string sub e4(union<softint, string> p) { return "union:" + p.type(); }
+string sub e4r(union<softint, string> p) { return "union:" + p.type(); }
+string sub e4r(softint p) { return "softint:" + p.type(); }
+string sub e5(*softstring p) { return "*softstring:" + p.type(); }
+string sub e5(union<softnumber, string> p) { return "union:" + p.type(); }
+string sub e5r(union<softnumber, string> p) { return "union:" + p.type(); }
+string sub e5r(*softstring p) { return "*softstring:" + p.type(); }
+
+# the same selection for method calls: a static method, a method of an object, called with a typed and an untyped
+# object, and call_object_method()
+class K {
+    static string s(softint p) { return "softint:" + p.type(); }
+    static string s(union<softint, any, string> p) { return "union:" + p.type(); }
+    static string sr(union<softint, any, string> p) { return "union:" + p.type(); }
+    static string sr(softint p) { return "softint:" + p.type(); }
+    string m(softint p) { return "softint:" + p.type(); }
+    string m(union<softint, string, SE> p) { return "union:" + p.type(); }
+    string mr(union<softint, string, SE> p) { return "union:" + p.type(); }
+    string mr(softint p) { return "softint:" + p.type(); }
+}
+
+class UnionOverloadRuntimeScoreTest inherits QUnit::Test {
+    constructor() : Test("UnionOverloadRuntimeScore", "1.0") {
+        addTestCase("#9141 pairs", \pairsTest());
+        addTestCase("softlist<string> and unions", \softlistTest());
+        addTestCase("int for a union with a converting first member", \intTest());
+        addTestCase("a list for a union of list types", \listTest());
+        addTestCase("a hash for a union with a softlist first member", \hashTest());
+        addTestCase("a union with a member that accepts any value", \anyMemberTest());
+        addTestCase("an enum value for a union with its enum type", \enumTest());
+        addTestCase("method calls", \methodTest());
+        set_return_value(main());
+    }
+
+    # the variant selected and the value it got are the same for a static call (\a static_res), an untyped argument
+    # (\a untyped_res), a call reference and call_function(), and are \a expect
+    private check(string label, string expect, string static_res, string untyped_res, code ref, string fname,
+            auto arg) {
+        assertEq(expect, static_res, label + ": static call");
+        assertEq(expect, untyped_res, label + ": untyped argument");
+        assertEq(expect, ref(arg), label + ": call reference");
+        assertEq(expect, call_function(fname, arg), label + ": call_function()");
+    }
+
+    pairsTest() {
+        string s = "1";
+        auto as = s;
+        check("data, union<softint, string>", "union:string", d1(s), d1(as), \d1(), "d1", s);
+        check("union<softint, string>, data", "union:string", d1r(s), d1r(as), \d1r(), "d1r", s);
+        check("softint, union<softint, string>", "union:string", d2(s), d2(as), \d2(), "d2", s);
+        check("union<softint, string>, softint", "union:string", d2r(s), d2r(as), \d2r(), "d2r", s);
+        check("*softstring, union<softint, string>", "union:string", d3(s), d3(as), \d3(), "d3", s);
+        check("union<softint, string>, *softstring", "union:string", d3r(s), d3r(as), \d3r(), "d3r", s);
+    }
+
+    softlistTest() {
+        string s = "1";
+        auto as = s;
+        check("softlist<string>, union<softint, string>", "union:string", s1(s), s1(as), \s1(), "s1", s);
+        check("union<softint, string>, softlist<string>", "union:string", s2(s), s2(as), \s2(), "s2", s);
+        check("softlist<string>, union<string, softint>", "union:string", s3(s), s3(as), \s3(), "s3", s);
+        check("union<string, softint>, softlist<string>", "union:string", s4(s), s4(as), \s4(), "s4", s);
+        check("*softlist<string>, union<softint, string>", "union:string", s5(s), s5(as), \s5(), "s5", s);
+        check("union<softint, string>, *softlist<string>", "union:string", s6(s), s6(as), \s6(), "s6", s);
+    }
+
+    intTest() {
+        int i = 1;
+        auto ai = i;
+        check("softstring, union<softstring, int>", "union:integer", i1(i), i1(ai), \i1(), "i1", i);
+        check("union<softstring, int>, softstring", "union:integer", i1r(i), i1r(ai), \i1r(), "i1r", i);
+    }
+
+    listTest() {
+        list<int> l = (1,);
+        auto al = l;
+        check("*list<int>, union<list<auto>, list<int>>", "*list<int>:list", l1(l), l1(al), \l1(), "l1", l);
+        check("union<list<auto>, list<int>>, *list<int>", "*list<int>:list", l1r(l), l1r(al), \l1r(), "l1r", l);
+    }
+
+    anyMemberTest() {
+        string s = "1";
+        auto as = s;
+        check("softint, union<softint, any, string>", "union:string", a1(s), a1(as), \a1(), "a1", s);
+        check("union<softint, any, string>, softint", "union:string", a1r(s), a1r(as), \a1r(), "a1r", s);
+        check("*softstring, union<softint, *any, string>", "union:string", a2(s), a2(as), \a2(), "a2", s);
+        check("union<softint, *any, string>, *softstring", "union:string", a2r(s), a2r(as), \a2r(), "a2r", s);
+        check("data, union<softint, auto, string>", "data:string", a3(s), a3(as), \a3(), "a3", s);
+        check("union<softint, auto, string>, data", "data:string", a3r(s), a3r(as), \a3r(), "a3r", s);
+    }
+
+    enumTest() {
+        SE e = SE::SA;
+        auto ae = e;
+        check("softint, union<softint, string, SE>", "union:string:SA", e1(e), e1(ae), \e1(), "e1", e);
+        check("union<softint, string, SE>, softint", "union:string:SA", e1r(e), e1r(ae), \e1r(), "e1r", e);
+        check("*string, union<softint, SE>", "union:string:SA", e2(e), e2(ae), \e2(), "e2", e);
+        check("union<softint, SE>, *string", "union:string:SA", e2r(e), e2r(ae), \e2r(), "e2r", e);
+        IE i = IE::IA;
+        auto ai = i;
+        check("softstring, union<softstring, int, IE>", "union:integer:IA", e3(i), e3(ai), \e3(), "e3", i);
+        check("union<softstring, int, IE>, softstring", "union:integer:IA", e3r(i), e3r(ai), \e3r(), "e3r", i);
+        check("softint, union<softint, string>", "union:string", e4(e), e4(ae), \e4(), "e4", e);
+        check("union<softint, string>, softint", "union:string", e4r(e), e4r(ae), \e4r(), "e4r", e);
+        check("*softstring, union<softnumber, string>", "union:string", e5(e), e5(ae), \e5(), "e5", e);
+        check("union<softnumber, string>, *softstring", "union:string", e5r(e), e5r(ae), \e5r(), "e5r", e);
+    }
+
+    methodTest() {
+        string s = "1";
+        auto as = s;
+        assertEq("union:string", K::s(s), "static method: static call");
+        assertEq("union:string", K::s(as), "static method: untyped argument");
+        assertEq("union:string", call_static_method("K", "s", as), "static method: call_static_method()");
+        assertEq("union:string", K::sr(s), "static method (union first): static call");
+        assertEq("union:string", K::sr(as), "static method (union first): untyped argument");
+        assertEq("union:string", call_static_method("K", "sr", as),
+            "static method (union first): call_static_method()");
+        SE e = SE::SA;
+        auto ae = e;
+        K k();
+        auto ak = k;
+        foreach string m in (("m", "mr")) {
+            assertEq("union:string", call_object_method(k, m, e), m + ": call_object_method()");
+            assertEq("union:string", call_object_method(ak, m, ae), m + ": call_object_method() untyped");
+        }
+        assertEq("union:string", k.m(e), "method: static call");
+        assertEq("union:string", k.m(ae), "method: untyped argument");
+        assertEq("union:string", ak.m(ae), "method: untyped object");
+        assertEq("union:string", k.mr(e), "method (union first): static call");
+        assertEq("union:string", k.mr(ae), "method (union first): untyped argument");
+        assertEq("union:string", ak.mr(ae), "method (union first): untyped object");
+    }
+
+    hashTest() {
+        hash<Foo> h();
+        auto ah = h;
+        check("union<softlist<hash<Foo>>, *hash<Foo>>, hash<auto>", "hash<auto>:hash", h1(h), h1(ah), \h1(), "h1", h);
+        check("hash<auto>, union<softlist<hash<Foo>>, *hash<Foo>>", "hash<auto>:hash", h1r(h), h1r(ah), \h1r(), "h1r",
+            h);
+        check("union<softlist<hash<Foo>>, *hash<Foo>>, *hash<Foo>", "*hash<Foo>:hash", h2(h), h2(ah), \h2(), "h2", h);
+        check("*hash<Foo>, union<softlist<hash<Foo>>, *hash<Foo>>", "*hash<Foo>:hash", h2r(h), h2r(ah), \h2r(), "h2r",
+            h);
+    }
+}

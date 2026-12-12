@@ -1131,9 +1131,12 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         assertEq("A", sl_ret_c(usli, usli, iv));
         assertEq("A", (\sl_ret_c())(usli, usli, iv));
 
-        # Union with earlier non-IDENT softlist<T> before exact member stops at the earlier spec
-        assertEq("V1-num", u_sl_first_num(iv));
-        assertEq("V1-num", (\u_sl_first_num())(iv));
+        # a union keeps an int through its int member, so an earlier softlist<number> member that would convert it
+        # does not score it, at parse time or at run time (qore#9141); a container still stops at the earlier spec
+        auto aiv = iv;
+        assertEq("V2-union", u_sl_first_num(iv));
+        assertEq("V2-union", u_sl_first_num(aiv));
+        assertEq("V2-union", (\u_sl_first_num())(iv));
         assertEq("V2-base", u_sl_first_hd(h, sf, sf, sf));
         assertEq("V2-base", (\u_sl_first_hd())(h, sf, sf, sf));
         assertEq("V2-base", u_sl_first_hd_rev(h, sf, sf, sf));

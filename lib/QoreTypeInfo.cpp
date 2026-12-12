@@ -8508,6 +8508,67 @@ struct LexicalTypeMatchPolicy {
     }
 };
 
+//! the run-time score of a plain value \a n, of base type \a vt, for a union whose first spec \a t that accepts it
+//! converts it (score \a rv): the score of the spec of the member that keeps it as it is, if any (see
+//! qore_union_kept_value_score())
+template <typename Policy>
+static qore_type_result_e qore_union_kept_plain_value_score(const QoreTypeInfo* ti, const QoreAcceptSpec& t,
+        const QoreValue& n, qore_type_t vt, qore_type_result_e rv, bool fold, const Policy& policy) {
+    if (!ti->unionAcceptsExactly(n, vt)) {
+        return rv;
+    }
+    // the first later spec of a member that keeps the value as it is: a plain type of the value's base type, or a
+    // class of which the value is an object (see QoreUnionTypeInfo::hasExactMember())
+    const auto& specs = ti->getAcceptSpecs();
+    for (const QoreAcceptSpec* u = &t + 1, *e = specs.data() + specs.size(); u != e; ++u) {
+        if (u->map || !qore_union_member_spec_keeps_plain_value(u->spec, n, vt)) {
+            continue;
+        }
+        qore_type_result_e urv = u->spec.runtimeAcceptsValueImpl(n, u->exact, fold, policy);
+        if (urv != QTI_NOT_EQUAL) {
+            return urv;
+        }
+    }
+    return rv;
+}
+
+//! the run-time score of a value that is not a list or a hash for a union whose first spec \a t that accepts it
+//! converts it (score \a rv): if the union keeps the value as it is, the value has the score of the member that keeps
+//! it, as at parse time (qore#9141)
+/** The member is the one that the binding of the value keeps it with (QoreTypeSpec::acceptInputImpl()): an enum type
+    of the value's enum for an enum value (qore#6277), and otherwise a member whose type is the value's own type
+    (qore#6407, qore#7782); without an enum type of its enum, an enum value is converted to its base value, which a
+    member of the base value's type keeps.  A member that accepts the value without having its type, such as \c any,
+    does not keep it, and its score is not the value's, whatever the order of the members.
+
+    A list or a hash keeps the score of the first spec, as the parse-time ranking of containers stops at the first
+    spec too (see the container call-argument ranking above qore_adjust_runtime_container_call_match()).
+*/
+template <typename Policy>
+static QORE_INTERN_NOINLINE qore_type_result_e qore_union_kept_value_score(const QoreTypeInfo* ti,
+        const QoreAcceptSpec& t, const QoreValue& n, qore_type_result_e rv, bool fold, const Policy& policy) {
+    qore_type_t vt = n.getType();
+    if (vt == NT_LIST || vt == NT_HASH || vt == NT_WEAKREF_LIST || vt == NT_WEAKREF_HASH) {
+        return rv;
+    }
+    if (n.isEnum()) {
+        // an enum type of the value's enum keeps it as an enum value, wherever it is in the union
+        const QoreEnumMember* em = n.getEnumMember();
+        const QoreEnumDecl* ed = em->getEnumDecl();
+        const auto& specs = ti->getAcceptSpecs();
+        for (const QoreAcceptSpec* u = &t + 1, *e = specs.data() + specs.size(); u != e; ++u) {
+            if (u->spec.getTypeSpec() == QTS_ENUM && u->spec.acceptsEnumDecl(ed)) {
+                qore_type_result_e urv = u->spec.runtimeAcceptsValueImpl(n, u->exact, fold, policy);
+                return urv != QTI_NOT_EQUAL ? urv : rv;
+            }
+        }
+        // a union without one converts it to its base value (an int, a string, a float or a number)
+        QoreValue base_val = em->getValue();
+        return qore_union_kept_plain_value_score(ti, t, base_val, base_val.getType(), rv, fold, policy);
+    }
+    return qore_union_kept_plain_value_score(ti, t, n, vt, rv, fold, policy);
+}
+
 //! the match of a call argument in the run-time selection of a variant: a deleted object, or a list or hash freed under
 //! a weak reference, is matched as no value, as the argument is accepted (qore#7760)
 template <typename BasePolicy>
@@ -8519,6 +8580,13 @@ struct CallArgTypeMatchPolicy : BasePolicy {
         for (auto& t : ti->getAcceptSpecs()) {
             qore_type_result_e rv = t.spec.runtimeAcceptsValueImpl(n, t.exact, fold, *this);
             if (rv != QTI_NOT_EQUAL) {
+                // a union keeps a value of a member's own type as it is, whatever the order of its members
+                // (qore#6407), so the value has the score of that member, not that of an earlier member that would
+                // convert it, as at parse time (qore#9141); only a union has such members, and the inline check
+                // keeps the helper's call out of the calls of the other types that convert a value
+                if (t.map && rv != QTI_IDENT && ti->isUnion()) [[unlikely]] {
+                    rv = qore_union_kept_value_score(ti, t, n, rv, fold, *this);
+                }
                 // a typed callable selects only the callables of compatible signatures (qore#6660)
                 return ti->complexCodeAcceptsCallable(n) ? rv : QTI_NOT_EQUAL;
             }
@@ -13317,10 +13385,11 @@ static bool qore_is_softlist_auto_elem(const QoreTypeInfo* elem_ti, int depth = 
 // Checks how parseAccepts(param, arg) achieved QTI_IDENT on a non-list return spec rspec:
 //   1: the first matching accept spec in param is QTS_COMPLEXSOFTLIST (softlist wrapping, capped to QTI_NEAR at
 //      runtime by QoreTypeSpec::runtimeAcceptsValueImpl).
-//  -1: an earlier non-softlist accept spec matched rspec with a non-IDENT score before a later QTS_COMPLEXSOFTLIST
-//      spec produced QTI_IDENT (e.g. union<*hash<Foo>, softlist<hash<Foo>>> or union<number, softlist<int>>);
-//      first_rc receives that first spec's runtime-equivalent score.
-//   0: an exact non-softlist spec matched first, or no softlist spec was involved.
+//  -1: an earlier accept spec matched rspec with a non-IDENT score before a later QTS_COMPLEXSOFTLIST spec produced
+//      QTI_IDENT (e.g. union<*hash<Foo>, softlist<hash<Foo>>> or union<number, softlist<int>>); first_rc receives
+//      that first spec's runtime-equivalent score.
+//   0: an exact non-softlist spec matched rspec, first or after other specs (a union keeps a value of a member's own
+//      type, and run time scores it by that member: qore#9141), or no softlist spec was involved.
 static int qore_check_nonlist_softlist_ident_match(const QoreTypeInfo* param, const QoreTypeSpec& rspec,
         qore_type_result_e& first_rc) {
     auto rts = rspec.getTypeSpec();
@@ -13351,9 +13420,7 @@ static int qore_check_nonlist_softlist_ident_match(const QoreTypeInfo* param, co
                 first_at = &at;
                 first_s = s;
             }
-        } else if (s == QTI_IDENT && at.exact
-                && (at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST
-                    || first_at->spec.getTypeSpec() == QTS_COMPLEXSOFTLIST)) {
+        } else if (s == QTI_IDENT && at.exact && at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST) {
             if (first_at->spec.getTypeSpec() == QTS_COMPLEXSOFTLIST
                     && qore_is_softlist_auto_elem(first_at->spec.getComplexList())) {
                 first_rc = QTI_WILDCARD;
