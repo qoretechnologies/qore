@@ -51,6 +51,11 @@ the one that the source is now (`AOT-MODULE-STALE`), and the error of the module
 without a variant.  When the variant also fails because one more module is missing, the variant for both is tried; so a
 module that requests two optional modules has a variant for each non-empty set of them.
 
+A variant of a build tree is checked like the module itself (`qore_build_aot_module_is_stale()`): it has a dependency
+file of its own, and when one of the sources that it lists has changed since the variant was compiled, the variant is
+not loaded, and the error of the module stands, followed by the variant's `AOT-MODULE-STALE`: the source is loaded, if
+any, as without a variant (qore#9306).
+
 Nothing in the AOT binary format changes: the existing `unavailable_optional_modules` field identifies a variant, and
 the loader derives the candidate from the name of the missing module.
 
@@ -75,9 +80,11 @@ when its dependency is loaded from the dependency's variant:
 
 `QORE_USER_MODULE_AOT_RULES()` (`cmake/QoreMacros.cmake`) compiles the variants of a module whose sources request one
 of `QORE_QMOD_OPTIONAL_VARIANT_MODULES` (`xml;msgpack` by default) with `%try-module`: one per non-empty set of the
-requested modules (`<name>-qmod-variants`, after `<name>-qmod`), linked into the source `qlib` directory beside the
+requested modules, linked into the source `qlib` directory beside the
 module's link (`QORE_AOT_LINK_SOURCE_MODULES`), and installed beside the module's `.qmod`.  `QORE_QMOD_OPTIONAL_VARIANTS`
-(on by default) turns them off.
+(on by default) turns them off.  The module's target `<name>-qmod` builds its variants too, as they are compiled from
+the module's sources: rebuilding a module rebuilds them, and never leaves variants compiled from its old sources beside
+it (qore#9306); `<name>-qmod-variants` builds them by name.
 
 The variants are installed by the qmod install component (`qore-qlib-aot`) with the module's `.qmod`, so the
 `qore-qlib-aot` target, which `install-qore-qlib-aot` builds first, builds them too: it depends on every target

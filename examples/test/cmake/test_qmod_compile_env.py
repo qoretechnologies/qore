@@ -289,6 +289,23 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod"}, set(self.build_all("Probe-qmod-variants")))
         self.assertEqual({}, self.build_all("Probe-qmod-variants"))
 
+    def test_module_target_builds_its_variants(self):
+        """The target of a module builds its --without-module variants too, and rebuilds them when the module's source
+        changes: a module rebuilt by its target never sits beside variants compiled from its old source (qore#9306)"""
+        source = self.source / "qlib" / "Probe.qm"
+        source.write_text("%modern\n%try-module xml\n")
+        # the variants are new: the build tool must know them before they are built
+        result = self.configure()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod", "Other.qmod"}, set(self.build_all()))
+        self.assertEqual({}, self.build_all())
+        # the module's source changes: its target rebuilds the module and its variant, and nothing else
+        source.write_text("%modern\n%try-module xml\n# changed\n")
+        self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod"}, set(self.build_all()))
+        self.assertEqual({}, self.build_all())
+        # the variants' target still builds them by name
+        self.assertEqual({}, self.build_all("Probe-qmod-variants"))
+
     def test_target_and_its_file(self):
         """A target in the dependencies is built before the compile, and the file it writes, listed too, compiles the
         module again when it changes"""

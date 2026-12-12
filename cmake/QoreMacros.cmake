@@ -3755,42 +3755,6 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         set(_qmod_source_link_dep ${_qmod_source_link})
     endif()
 
-    add_custom_target(${_name}-qmod ALL DEPENDS
-        ${_qmod_out}
-        ${_qmod_source_link_dep}
-        ${_qmod_resource_copies})
-    # every target that builds a file that the qmod install component installs is registered in
-    # QORE_QMOD_INSTALL_COMPONENT_TARGETS, on which a target that builds the component depends (qore-qlib-aot, qore#8499)
-    set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod)
-    # Collect qmod targets so a post-build "ensure symlinks" step can run after
-    # all of them and self-heal any source qmod symlink the format-change cleanup
-    # removed but a partial/up-to-date build did not recreate.
-    if (QORE_AOT_LINK_SOURCE_MODULES)
-        set_property(GLOBAL APPEND PROPERTY QORE_SOURCE_QMOD_LINK_TARGETS ${_name}-qmod)
-    endif()
-    # Ensure qcc executable + libqore.so are built before this qmod
-    # rule runs — target-level deps, not mtime deps, so a newer qcc
-    # binary doesn't force a qmod rebuild on its own.
-    if (TARGET qcc)
-        add_dependencies(${_name}-qmod qcc)
-    endif()
-    if (TARGET qcc-format-version)
-        add_dependencies(${_name}-qmod qcc-format-version)
-    endif()
-    if (TARGET qcc-format-source-qmod-clean)
-        add_dependencies(${_name}-qmod qcc-format-source-qmod-clean)
-    endif()
-    if (_qmod_cache_launcher AND TARGET qore-qmod-cache-context)
-        add_dependencies(${_name}-qmod qore-qmod-cache-context)
-    endif()
-    if (DEFINED QORE_AOT_BINARY_MODULE_TARGETS)
-        foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
-            if (TARGET ${_qore_aot_binary_module})
-                add_dependencies(${_name}-qmod ${_qore_aot_binary_module})
-            endif()
-        endforeach()
-    endif()
-
     # Install qmods into an arch-specific module directory.  Split-dir module
     # qmods keep their resources beside the qmod so get_script_dir() resolves
     # the same way it does in the build tree.
@@ -3989,11 +3953,54 @@ endif()"
                         "${_qmod_variant_file}" "${QORE_QMOD_INSTALL_COMPONENT}")
                 endif()
             endforeach()
-            add_custom_target(${_name}-qmod-variants ALL DEPENDS ${_qmod_variant_outs})
-            add_dependencies(${_name}-qmod-variants ${_name}-qmod)
+            # the variants are built by the module's target (below); this target builds them by name
+            add_custom_target(${_name}-qmod-variants ALL)
             # the variants are installed with the module's .qmod (above)
             set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod-variants)
         endif()
+    endif()
+
+    # the module's target builds its optional-module variants (below) as well: they are compiled from the module's
+    # sources, so a module rebuilt without them would leave variants compiled from its old sources (qore#9306)
+    add_custom_target(${_name}-qmod ALL DEPENDS
+        ${_qmod_out}
+        ${_qmod_source_link_dep}
+        ${_qmod_resource_copies}
+        ${_qmod_variant_outs})
+    # every target that builds a file that the qmod install component installs is registered in
+    # QORE_QMOD_INSTALL_COMPONENT_TARGETS, on which a target that builds the component depends (qore-qlib-aot, qore#8499)
+    set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod)
+    # Collect qmod targets so a post-build "ensure symlinks" step can run after
+    # all of them and self-heal any source qmod symlink the format-change cleanup
+    # removed but a partial/up-to-date build did not recreate.
+    if (QORE_AOT_LINK_SOURCE_MODULES)
+        set_property(GLOBAL APPEND PROPERTY QORE_SOURCE_QMOD_LINK_TARGETS ${_name}-qmod)
+    endif()
+    # Ensure qcc executable + libqore.so are built before this qmod
+    # rule runs — target-level deps, not mtime deps, so a newer qcc
+    # binary doesn't force a qmod rebuild on its own.
+    if (TARGET qcc)
+        add_dependencies(${_name}-qmod qcc)
+    endif()
+    if (TARGET qcc-format-version)
+        add_dependencies(${_name}-qmod qcc-format-version)
+    endif()
+    if (TARGET qcc-format-source-qmod-clean)
+        add_dependencies(${_name}-qmod qcc-format-source-qmod-clean)
+    endif()
+    if (_qmod_cache_launcher AND TARGET qore-qmod-cache-context)
+        add_dependencies(${_name}-qmod qore-qmod-cache-context)
+    endif()
+    if (DEFINED QORE_AOT_BINARY_MODULE_TARGETS)
+        foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
+            if (TARGET ${_qore_aot_binary_module})
+                add_dependencies(${_name}-qmod ${_qore_aot_binary_module})
+            endif()
+        endforeach()
+    endif()
+
+    if (TARGET ${_name}-qmod-variants)
+        add_dependencies(${_name}-qmod-variants ${_name}-qmod)
     endif()
 ENDMACRO (QORE_USER_MODULE_AOT_RULES)
 
