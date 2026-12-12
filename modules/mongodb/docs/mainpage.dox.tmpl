@@ -206,9 +206,10 @@ list<hash<auto>> docs = users.aggregate((
     \c serverSelectionTimeoutMS).  The destruction of the last reference to a client, database, collection or cursor
     waits for a call of the client in progress in another thread and cannot be cancelled itself: it is bounded by
     the cancellation of the thread that makes the call, or by that call's timeouts, which apply to each exchange with
-    the server (\c socketTimeoutMS, 5 minutes by default, for a reply), not to the call: a call that makes many
-    exchanges, such as @ref mongodb::MongoCursor::toList() "MongoCursor::toList()", which gets every batch of the
-    cursor, holds the lock for all of them, and with \c socketTimeoutMS=0 a call has no time limit.
+    the server, not to the call: the wait for a reply is at most \c socketTimeoutMS (5 minutes by default;
+    \c socketTimeoutMS=0 also gives the default), and a call that makes several exchanges, such as
+    @ref mongodb::MongoCursor::toList() "MongoCursor::toList()", which gets every batch of the cursor, holds the lock
+    for all of them.
     @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call of the cursor in another thread to
     end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
     @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
