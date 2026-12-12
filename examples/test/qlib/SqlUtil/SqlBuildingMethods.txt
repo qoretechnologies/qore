@@ -131,7 +131,6 @@ SqlUtil::AbstractTable method getWhereClauseListIntern(reference<hash<::SqlUtil:
 SqlUtil::AbstractTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
 SqlUtil::AbstractTable method getWhereColumnIntern(hash<::SqlUtil::QueryInfo> info, string column_name, *string cprefix) private
 SqlUtil::AbstractTable method getWhereConditionIntern(reference<hash<::SqlUtil::QueryInfo>> info, auto cond, *string cprefix) private
-SqlUtil::AbstractTable method getWhereExpressionIntern(reference<hash<::SqlUtil::QueryInfo>> info, hash<::DataProvider::DataProviderExpression> cond, *string cprefix) private
 SqlUtil::AbstractTable method getWhereOperatorMap() public
 SqlUtil::AbstractTable method partitionSqlExecutedByCallback(*hash<auto> opt) private
 SqlUtil::AbstractTable method prepareCreateSqlOptionsImpl(reference<hash<auto>> opt) private

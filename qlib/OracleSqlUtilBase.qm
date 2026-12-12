@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -411,6 +411,20 @@ hash schema = (
 */
 /** @page ora_relnotes Release Notes
 
+    @section oracle18 OracleSqlUtilBase v1.8
+    - implemented @ref SqlUtil::AbstractDatabase::listTablespaces() "OracleDatabase::listTablespaces()" and
+      @ref SqlUtil::AbstractDatabase::tablespaceExists() "OracleDatabase::tablespaceExists()" querying
+      \c user_tablespaces with Oracle identifier-folding and quoting rules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+    - wrapped Oracle \c ROWNUM-limited queries containing \c DISTINCT, aggregate functions without \c GROUP BY, or
+      window functions in an inline view so \c ROWNUM is applied after aggregation/deduplication, and moved user
+      optimizer hints to the inner select while combining hints before plain comments on unwrapped queries
+      (<a href="https://github.com/qoretechnologies/qore/issues/8967">issue 8967</a>)
+    - refused populated zone-aware timestamp alignments to non-temporal types (such as @c VARCHAR2 or @c NUMBER)
+      with @c TIMESTAMP-ZONE-ALIGNMENT-ERROR / @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED while keeping plain
+      <tt>ALTER TABLE MODIFY</tt> for empty columns
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
+
     @section oracle17 OracleSqlUtilBase v1.7
     - @ref OracleSqlUtilBase::OracleDatabase "OracleDatabase" reimplements the private method \c getTableImpl() of
       @ref SqlUtil::AbstractDatabase "AbstractDatabase" instead of
@@ -687,6 +701,25 @@ string sub oracle_get_sql_identifier(string name) {
     return AbstractSqlUtilBase::getDelimitedIdentifier(name.upr(), "\"", "\"", "Oracle");
 }
 
+# resolves a tablespace name (quoted or unquoted) to its Oracle catalog tablespace_name matching CREATE TABLE ... TABLESPACE
+string sub oracle_resolve_tablespace_name(string name) {
+    if (name =~ /\A"(.*)"\z/s) {
+        string inner = name.substr(1, name.length() - 2);
+        AbstractSqlUtilBase::checkIdentifier(inner, "Oracle");
+        if (inner.find("\"") >= 0) {
+            throw "IDENTIFIER-ERROR", sprintf("Oracle: the tablespace name %s has a double quote inside quotes, "
+                "which Oracle does not allow in an identifier",
+                DataProvider::AbstractDataProvider::getErrorName(name));
+        }
+        return inner;
+    }
+    if (name.find("\"") >= 0) {
+        throw "IDENTIFIER-ERROR", sprintf("Oracle: the tablespace name %s has a double quote, which Oracle does not "
+            "allow in an identifier", DataProvider::AbstractDataProvider::getErrorName(name));
+    }
+    return name.upr();
+}
+
 # returns a name in the form "name" or "schema.name", where the schema is a name of word characters, for SQL, each part
 # as oracle_get_sql_identifier() returns it
 string sub oracle_get_sql_object_name(string name) {
@@ -839,6 +872,9 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
     }
 
     private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+        if (!exists cast<OracleColumn>(target).timestampHasZone()) {
+            return False;
+        }
         OracleTable table = t;
         if (table.inDb() || table.checkExistence()) {
             int rows = countTimestampValues(t);
@@ -932,7 +968,7 @@ list<string> l = col.getModifySql(t, newcol);
         # get new native type declaration string
         string nts = c.getNativeTypeString();
         *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
-        if (exists zone && changesTimestampZone(c)) {
+        if (exists zone && changesTimestampZone(c) && exists c.timestampHasZone()) {
             OracleTable table = t;
             l += table.getTimestampRedefinitionSql(ddl_name, native_type, nts, timestampHasZone(), zone);
         } else if (getNativeTypeString() != nts) {
@@ -2782,6 +2818,31 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return getListIntern("VIEW");
     }
 
+    #! returns a list of Oracle tablespace names from \c user_tablespaces
+    /** Queries \c user_tablespaces rather than \c dba_tablespaces because \c user_tablespaces is accessible to every
+        Oracle role without extra dictionary privileges, reports the tablespaces actually usable by the connected
+        user, and returns the same tablespaces as \c dba_tablespaces for DBA users with unlimited tablespace access.
+        Honors the \c native_case option like @ref listTables().
+
+        @since OracleSqlUtilBase 1.8
+    */
+    private *list<string> listTablespacesImpl() {
+        return getListIntern(ds.select("select tablespace_name from user_tablespaces order by tablespace_name").tablespace_name ?? ());
+    }
+
+    #! returns @ref True if the named tablespace exists in \c user_tablespaces
+    /** Queries \c user_tablespaces (see @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for
+        rationale) using Oracle identifier-folding
+        and quoting rules: double-quoted names preserve case as given (inner double quotes are refused with
+        \c IDENTIFIER-ERROR), and unquoted names fold to uppercase.
+
+        @since OracleSqlUtilBase 1.8
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        string target = oracle_resolve_tablespace_name(name);
+        return exists ds.selectRow("select 1 as found from user_tablespaces where tablespace_name = %v", target);
+    }
+
     private list<string> getListIntern(string type) {
         return getListIntern(ds.select("select object_name from user_objects where object_type = %v order by 1", type).object_name);
     }
@@ -3155,9 +3216,6 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     public {
         #! The leading keyword of a select query; an optimizer hint is only recognized directly after it
         const SelectKeyword = "select";
-
-        #! The keyword introducing the "from" clause of a select query
-        const FromKeyword = " from ";
 
         #! The alias of the base table in a locked page query; see doSelectForUpdateWithLimitSqlIntern()
         const ForUpdatePageTableAlias = "qore_fu_t";
@@ -5333,23 +5391,105 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         return False;
     }
 
-    private insertLimitOptimizerHint(hash<auto> qh, reference<string> sql) {
+    private:internal {
+        #! Column operators whose result changes if ROWNUM is evaluated in the same query block's WHERE clause
+        const RownumWrapColumnOperators = {
+            COP_DISTINCT: True,
+            COP_MIN: True,
+            COP_MAX: True,
+            COP_AVG: True,
+            COP_SUM: True,
+            COP_COUNT: True,
+            COP_OVER: True,
+            COP_CUME_DIST: True,
+            COP_DENSE_RANK: True,
+            COP_FIRST_VALUE: True,
+            COP_LAST_VALUE: True,
+            COP_NTILE: True,
+            COP_PERCENT_RANK: True,
+            COP_RANK: True,
+            COP_ROW_NUMBER: True,
+        };
+    }
+
+    #! Returns True if a column specification (or list of specifications) uses DISTINCT, an aggregate, or a window function
+    private:internal static bool hasDistinctOrAggregateColumn(auto col) {
+        switch (col.typeCode()) {
+            case NT_LIST: {
+                foreach auto elem in (col) {
+                    if (OracleTable::hasDistinctOrAggregateColumn(elem)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+            case NT_HASH: {
+                if (col instanceof hash<DataProviderExpression>) {
+                    if (RownumWrapColumnOperators{col.exp}
+                            || (exists OperatorAliasMap{col.exp}
+                                && RownumWrapColumnOperators{OperatorAliasMap{col.exp}})) {
+                        return True;
+                    }
+                    return exists col.args ? OracleTable::hasDistinctOrAggregateColumn(col.args) : False;
+                }
+                if (col.hasKey("cop")) {
+                    if (RownumWrapColumnOperators{col.cop}) {
+                        return True;
+                    }
+                    if (col.hasKey("column") && exists col.column
+                            && OracleTable::hasDistinctOrAggregateColumn(col.column)) {
+                        return True;
+                    }
+                    if (col.hasKey("arg") && exists col.arg
+                            && OracleTable::hasDistinctOrAggregateColumn(col.arg)) {
+                        return True;
+                    }
+                    return False;
+                }
+                # Plain helper hashes inside column operator args (for example cop_coalesce's {"args": (...)})
+                foreach auto v in (col.iterator()) {
+                    if (OracleTable::hasDistinctOrAggregateColumn(v)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+        }
+        return False;
+    }
+
+    #! Moves a caller-supplied hint onto the inner select before wrapping it in an outer ROWNUM query
+    private:internal static insertUserHint(reference<hash<QueryInfo>> info, reference<string> sql) {
+        if (info.query_hash.hint) {
+            string hint = AbstractTable::checkCommentText("hint", remove info.query_hash.hint);
+            @assert(sql.substr(0, SelectKeyword.size()) == SelectKeyword);
+            sql = sprintf("%s /*+ %s */%s", SelectKeyword, hint, sql.substr(SelectKeyword.size()));
+        }
+    }
+
+    private insertLimitOptimizerHint(hash<auto> qh, reference<string> sql, *string user_hint) {
         # http://www.oracle.com/technetwork/issue-archive/2006/06-sep/o56asktom-086197.html
         # /*+ first_rows(n) */ is an optimizer hint that we want the first rows as fast as possible
         # NOTE: an optimizer hint is only recognized directly after the leading SQL keyword; when placed anywhere
         # else (such as after the "from" clause) Oracle silently treats it as a plain comment and ignores it
         # the select generated here starts with the select keyword
         @assert(sql.substr(0, SelectKeyword.size()) == SelectKeyword);
-        sql = sprintf("%s /*+ first_rows(%d) */%s", SelectKeyword, qh.limit, sql.substr(SelectKeyword.size()));
+        string hint = exists user_hint
+            ? sprintf("%s first_rows(%d)", user_hint, qh.limit)
+            : sprintf("first_rows(%d)", qh.limit);
+        sql = sprintf("%s /*+ %s */%s", SelectKeyword, hint, sql.substr(SelectKeyword.size()));
     }
 
     #! Returns @ref True if the rows of a select are limited with \c ROWNUM in its where clause
     /** A select with \c limit and without \c orderby, when the limit cannot be given with
-        <tt>FETCH NEXT ... ROWS ONLY</tt> (see optimizedLimit()); a select with \c groupby or \c having is limited
-        by a select from it instead, as \c ROWNUM in its where clause would limit the rows that are grouped
+        <tt>FETCH NEXT ... ROWS ONLY</tt> (see optimizedLimit()); a select with \c groupby, \c having,
+        \c DISTINCT, an aggregate, or a window function is limited by an outer select from it instead, as
+        \c ROWNUM in its where clause would restrict the rows before grouping, deduplication, aggregation,
+        or windowing
     */
     private bool rownumInWhere(*hash<auto> qh) {
-        return qh.limit && !qh.orderby && !optimizedLimit(qh) && !qh.groupby && !qh.having;
+        return qh.limit && !qh.orderby && !optimizedLimit(qh) && !qh.groupby && !qh.having
+            && !OracleTable::hasDistinctOrAggregateColumn(qh.columns);
     }
 
     #! Returns @ref True if a select is a locked page: a select with \c forupdate, \c orderby and \c limit or
@@ -5415,6 +5555,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         # is calculated; see:
         # - https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/ROWNUM-Pseudocolumn.html#GUID-2E40EC12-3FCF-4A4F-B5F2-6BC669021726
         # - https://stackoverflow.com/questions/15091849/how-to-use-oracle-order-by-and-rownum-correctly/15091900
+        OracleTable::insertUserHint(\info, \sql);
         sql = sprintf("select * from (select /*+ first_rows(%d) */ a.*, rownum rnum from (%s order by %s) a "
             "where rownum <= %v) where rnum > %v", limit, sql, sort);
         if (offset) {
@@ -5457,7 +5598,7 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
         cannot be locked by the query that selects them.
 
         Instead the page is reduced to the \c ROWIDs of its rows in an inline view, which is joined to the base
-        table by \c ROWID; @ref doForUpdate() then locks only the rows of the base table with
+        table by \c ROWID; @ref doForUpdateQueryIntern() then locks only the rows of the base table with
         <tt>FOR UPDATE OF</tt>, which Oracle allows.
 
         The page view must be joined rather than used as a <tt>rowid in (subquery)</tt> predicate: the optimizer
@@ -5500,11 +5641,16 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             ? SelectKeyword + " " + ForUpdatePageTableAlias + ".*"
             : select_prefix;
         string from = sql.substr(select_prefix.size());
+        # Place a caller-supplied hint on the innermost driving table scan, where the base table is unaliased
+        # and the WHERE / ORDER BY clauses execute
+        string inner_hint = info.query_hash.hint
+            ? sprintf(" /*+ %s */", AbstractTable::checkCommentText("hint", remove info.query_hash.hint))
+            : "";
 
         sql = sprintf("%s from %s %s, (select %s from (select /*+ first_rows(%d) */ %s, rownum rnum from "
-            "(select rowid %s%s order by %s) where rownum <= %v) where rnum > %v) %s%s%s",
+            "(select%s rowid %s%s order by %s) where rownum <= %v) where rnum > %v) %s%s%s",
             collist, getSqlName(), ForUpdatePageTableAlias, ForUpdatePageRowidColumn, limit,
-            ForUpdatePageRowidColumn, ForUpdatePageRowidColumn, from, sort, ForUpdatePageViewAlias,
+            ForUpdatePageRowidColumn, inner_hint, ForUpdatePageRowidColumn, from, sort, ForUpdatePageViewAlias,
             ForUpdatePageJoin, sort);
 
         if (offset) {
@@ -5561,14 +5707,18 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
             return;
         }
 
-        # the limit of a select without groupby and having is in its where clause (see getSelectWhereSqlIntern());
-        # a select with them is limited by a select from it, as ROWNUM in its where clause would limit the rows that
-        # are grouped
+        # the limit of a select without groupby, having, DISTINCT, aggregates, or window functions is in its
+        # where clause (see getSelectWhereSqlIntern()); otherwise it is limited by an outer select so ROWNUM does
+        # not restrict input rows before grouping, deduplication, aggregation, or windowing
+        *string user_hint;
         if (!rownumInWhere(info.query_hash)) {
+            OracleTable::insertUserHint(\info, \sql);
             sql = sprintf("select * from (%s) where rownum <= %%v", sql);
             info.args += info.query_hash.limit.toInt();
+        } else if (info.query_hash.hint) {
+            user_hint = AbstractTable::checkCommentText("hint", remove info.query_hash.hint);
         }
-        insertLimitOptimizerHint(info.query_hash, \sql);
+        insertLimitOptimizerHint(info.query_hash, \sql, user_hint);
     }
 
     #! returns the types that the "delete_others" upsert option converts the values of numeric, date, time and fixed-length character key columns to (issues #6635, #6675)

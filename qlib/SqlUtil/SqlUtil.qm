@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.11.0";
+    version = "3.12.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -694,6 +694,20 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_12_0 SqlUtil v3.12.0
+    - added @ref SqlUtil::AbstractDatabase::tablespaceExists() "AbstractDatabase::tablespaceExists()" and
+      @ref SqlUtil::AbstractDatabase::listTablespaces() "AbstractDatabase::listTablespaces()" (forwarded by
+      @ref SqlUtil::Database "Database") to check tablespace existence and list tablespaces using read-only
+      parameterized catalog queries matching each database's DDL identifier-folding rules, returning @ref nothing
+      ("not applicable") on databases without tablespaces
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+    - guarded populated zone-aware timestamp alignments to non-temporal types whose formatted or numeric
+      representation depends on the session time zone (see @ref sqlutil_timestamp_alignment;
+      <a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
+    - enforced @c timestamp_source_zones alignment rules on PostgreSQL composite-type attributes backing typed tables
+      (including domains over temporal types) and added @c AbstractColumn::validateTimestampSourceZone()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8729">issue 8729</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - added the @ref select_option_forshare "forshare" select option and
@@ -2994,11 +3008,14 @@ if (sh) {
     were written. This includes a DATE converted to a zoned timestamp: a date-only value represents midnight in
     the supplied zone, while an Oracle DATE also carries a time of day. In the reverse direction, supply the zone
     whose local date or wall time the new column should store. The same guard covers TIME against MariaDB/MySQL
-    TIMESTAMP, SQL Server DATETIMEOFFSET, and Firebird TIME WITH TIME ZONE. When explicitly converting TIME
+    TIMESTAMP, SQL Server DATETIMEOFFSET, and Firebird TIME WITH TIME ZONE, as well as changing any populated
+    zone-aware timestamp column to a non-temporal type (such as text, VARCHAR, or a numeric type), whose formatted
+    value would otherwise depend on the session's time zone. When explicitly converting TIME
     to TIMESTAMP, MariaDB supplies the current date. To use a historical date, migrate the values explicitly.
     Alignment raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR with the table, column, and number of non-NULL values
     when a zone is missing. SQL callbacks run after this preflight. New columns, empty tables, all-NULL
-    columns, and changes of precision alone retain their usual driver behavior.
+    columns, wall-clock timestamps converted to non-temporal types, and changes of precision alone retain their
+    usual driver behavior.
 
     @code{.py}
 hash<auto> opt = {"timestamp_source_zones": {"orders": {"placed_at": "America/New_York"}}};
@@ -3011,18 +3028,36 @@ list<auto> sql = live_orders.getAlignSql(template_orders, opt);
     creation options when aligning through Schema. PostgreSQL date and timestamp arrays follow the same rule.
     For times without a calendar date, choose UTC or a fixed offset; a region alone cannot resolve DST.
     For a PostgreSQL array of zoned times without dates, convert the elements explicitly before removing
-    their offsets. Native and JDBC PostgreSQL apply the explicit zone to the cast. A plan for an empty column
-    rechecks for values under the table lock when executed. MariaDB gives its ALTER statement a local
-    @c time_zone setting; named zones require the server's zone tables. Its session setting is preserved
+    their offsets. Native and JDBC PostgreSQL apply the explicit zone to the cast, including @c timestamptz (and
+    @c timestamptz[]) converted to built-in character/text types (which run under <tt>SET LOCAL TIME ZONE</tt>
+    so the formatted text includes the explicit zone offset and the session @c TimeZone is restored); @c timetz
+    converted to built-in character/text types prints each value's stored offset independent of @c TimeZone and
+    therefore aligns without @c timestamp_source_zones, whereas @c timetz to numeric or non-text targets and
+    @c timestamptz to numeric or other non-text targets raise
+    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED on populated columns. A plan for an empty column
+    rechecks for values under the table lock when executed. PostgreSQL composite types backing typed tables
+    (<tt>CREATE TABLE ... OF type</tt>) follow the same @c timestamp_source_zones rule: populated typed tables
+    require a single shared explicit zone (conflicting zones across populated typed tables, date-less @c time
+    with a DST region, @c timetz to @c time or non-text targets, and @c timestamptz to non-text non-temporal
+    types raise @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED), and empty
+    typed tables are rechecked under lock when the plan runs. MariaDB gives its ALTER statement a local
+    @c time_zone setting for both temporal and non-temporal targets (such as @c VARCHAR or @c BIGINT); named
+    zones require the server's zone tables. Its session setting is preserved
     after the statement. A maintenance window must cover planning and execution when returning standalone
     DDL on other engines; a population check at planning time describes the data visible to that transaction.
 
-    Oracle uses online redefinition for populated timestamp conversions when the table and session support it.
+    Oracle uses online redefinition for populated timestamp-to-timestamp conversions when the table and session
+    support it, and raises @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED for populated zone-aware timestamp
+    conversions to non-temporal types (such as @c VARCHAR2 or @c NUMBER).
     See @ref oracle_timestamp_migration for privileges, interruption recovery and manual migration.
     Firebird and MySQL require an explicit column migration and raise @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
-    when a zone is supplied for a populated conversion. The SQL Server drivers also refuse recognized
-    @c datetimeoffset transitions. SQL Server @c timestamp is a row version. SQLite has no native zoned
-    timestamp type.
+    when a zone is supplied for a populated conversion, except that Firebird <tt>TIMESTAMP WITH TIME ZONE</tt>
+    and <tt>TIME WITH TIME ZONE</tt> converted to character/text types preserve each value's stored zone
+    deterministically without depending on the session time zone. The SQL Server drivers also refuse recognized
+    @c datetimeoffset transitions (including numeric targets), while allowing deterministic @c datetimeoffset
+    conversions to character/text types (<tt>varchar</tt>, <tt>nvarchar</tt>, <tt>char</tt>, <tt>nchar</tt>,
+    <tt>text</tt>, <tt>ntext</tt>), which preserve the stored offset because SQL Server has no session time zone.
+    SQL Server @c timestamp is a row version. SQLite has no native zoned timestamp type.
 
     @section creating_new_objects Creating New Objects
 
@@ -12355,11 +12390,34 @@ list l = col.getModifySql(t, newcol);
             return supportsTimestampSourceZone(t, zone);
         }
 
-        #! True for a change between a wall clock and a timestamp representing an instant
+        #! Whether converting this zone-aware timestamp column to a non-temporal target preserves the stored zone
+        #! deterministically without depending on the session time zone
+        private bool nonTemporalTargetPreservesZone(AbstractColumn target) {
+            return False;
+        }
+
+        #! True when converting to target changes timestamp zone semantics, including converting a zone-aware
+        #! timestamp column to a non-temporal type whose string or numeric form depends on the session zone
         bool changesTimestampZone(AbstractColumn target) {
             *bool old_zone = timestampHasZone();
             *bool new_zone = target.timestampHasZone();
-            return exists old_zone && exists new_zone && old_zone != new_zone;
+            if (!exists old_zone) {
+                return False;
+            }
+            if (!exists new_zone) {
+                return old_zone && !nonTemporalTargetPreservesZone(target);
+            }
+            return old_zone != new_zone;
+        }
+
+        #! Validates an explicit source zone value from timestamp_source_zones
+        private static validateTimestampSourceZone(auto zone, string target_table, string target_column) {
+            if (zone.typeCode() != NT_STRING || (zone != "UTC"
+                    && zone !~ /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-][A-Za-z0-9_+-]*)+\z/
+                    && zone !~ /^([+-](0[0-9]|1[0-3]):[0-5][0-9]|\+14:00)\z/)) {
+                throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
+                    target_table, target_column);
+            }
         }
 
         #! Checks the catalog column before emitting DDL, using the destination names to select an explicit zone
@@ -12369,12 +12427,7 @@ list l = col.getModifySql(t, newcol);
             }
             auto zone = opt.timestamp_source_zones{target_table}{target.name};
             if (exists zone) {
-                if (zone.typeCode() != NT_STRING || (zone != "UTC"
-                        && zone !~ /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-][A-Za-z0-9_+-]*)+\z/
-                        && zone !~ /^([+-](0[0-9]|1[0-3]):[0-5][0-9]|\+14:00)\z/)) {
-                    throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
-                        target_table, target.name);
-                }
+                validateTimestampSourceZone(zone, target_table, target.name);
                 if (supportsTimestampSourceZone(t, target, zone)) {
                     return;
                 }

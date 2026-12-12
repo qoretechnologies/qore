@@ -504,10 +504,10 @@
     process-wide module path if the source needs a denied @ref function_domains "functional domain".
 
     @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
-    Aligning a populated date or time column to or from a zone-aware type now raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
-    see @ref sqlutil_timestamp_alignment and
-    <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
+    Aligning a populated date/time column (or PostgreSQL typed-table attribute) across zone semantics, or from a
+    zone-aware type to a session-zone-dependent non-temporal type, now raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless
+    @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment
+    (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>, <a href="https://github.com/qoretechnologies/qore/issues/8729">8729</a>, <a href="https://github.com/qoretechnologies/qore/issues/8739">8739</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
@@ -3817,7 +3817,11 @@
         @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
         @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
         on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
-      - see @ref sqlutilv3_11_0 for all changes
+      - added @ref SqlUtil::AbstractDatabase::tablespaceExists() "AbstractDatabase::tablespaceExists()" and
+        @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
+        (filegroups), returning @ref nothing on databases without tablespaces
+        (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - see @ref tablemapperv1_3_1 for all changes
