@@ -2033,6 +2033,12 @@
     @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
     (@ref httpclient_url_userinfo; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
+    @par Overload Ties at Run Time Are Broken by Exact Matches
+    A call resolved at run time (an untyped argument, a call reference or @ref Qore::call_function() "call_function()")
+    now prefers, among variants with the same score, the one with more arguments that match their parameters exactly,
+    as a call resolved at parse time does, so it can call another variant than %Qore 2 did (see
+    @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par A Sandbox Can Refuse SQL Text
     @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code

@@ -46,6 +46,10 @@ const CommitCases = (
     {"p1": "*list<int>", "p2": "list<auto>", "at": "list<int>", "av": "(1,)", "expect": "R1"},
     {"p1": "*list<number>", "p2": "list", "at": "list<int>", "av": "(1,)", "expect": "R1"},
     {"p1": "list", "p2": "list<auto>", "at": "list<int>", "av": "(1,)", "expect": "R1"},
+    # softlist<T> wraps the value, and the softlist whose element type is the value's own type ranks first
+    {"p1": "softlist<hash<Foo>>", "p2": "softlist<hash<auto>>", "at": "hash<Foo>", "av": "hash<Foo>{}", "expect": "R1"},
+    {"p1": "softlist<hash<string, int>>", "p2": "softlist<hash<auto>>", "at": "hash<string, int>",
+        "av": "{\"a\": 1}", "expect": "R1"},
 );
 
 # --- runtime ties are broken by the number of exact matches, as at parse time (both orders) ---
@@ -146,6 +150,13 @@ string sub sl_hash(softlist<hash<string, int>> x) { return "SL"; }
 class SoftlistUnionArg {
     string m(softlist<int> x) { return "SL"; }
 }
+
+# --- *list<number> and *list<int> for a list<int>: the parameter of the argument's own element type wins at run time
+# as at parse time (both orders) ---
+string sub ol_num_first(*list<number> l) { return "opt-number"; }
+string sub ol_num_first(*list<int> l) { return "opt-int"; }
+string sub ol_int_first(*list<int> l) { return "opt-int"; }
+string sub ol_int_first(*list<number> l) { return "opt-number"; }
 
 # --- auto and softlist<auto> for a value that is not a list: declaration order decides ---
 string sub auto_first(auto a) { return "auto"; }
@@ -274,6 +285,16 @@ string sub direct_vs_sl_buf(softlist<buffer> b) { return "softlist"; }
 
 string sub sl_vs_sl_hd(softlist<hash<auto>> h) { return "sl-auto"; }
 string sub sl_vs_sl_hd(softlist<hash<Foo>> h) { return "sl-foo"; }
+string sub sl_vs_sl_hd_r(softlist<hash<Foo>> h) { return "sl-foo"; }
+string sub sl_vs_sl_hd_r(softlist<hash<auto>> h) { return "sl-auto"; }
+string sub sl_ch_auto_first(softlist<hash<auto>> h) { return "sl-auto"; }
+string sub sl_ch_auto_first(softlist<hash<string, int>> h) { return "sl-ch-int"; }
+string sub sl_ch_int_first(softlist<hash<string, int>> h) { return "sl-ch-int"; }
+string sub sl_ch_int_first(softlist<hash<auto>> h) { return "sl-auto"; }
+string sub sl_l_auto_first(softlist<list<auto>> l) { return "sl-l-auto"; }
+string sub sl_l_auto_first(softlist<list<int>> l) { return "sl-l-int"; }
+string sub sl_l_int_first(softlist<list<int>> l) { return "sl-l-int"; }
+string sub sl_l_int_first(softlist<list<auto>> l) { return "sl-l-auto"; }
 
 string sub ch_wid_vs_sl(hash<string, number> h) { return "ch-num"; }
 string sub ch_wid_vs_sl(softlist<hash<string, int>> h) { return "sl-ch"; }
@@ -562,6 +583,8 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         addTestCase("reflection Type::isAssignableFrom stability", \reflectionTest());
         addTestCase("parse-time commit by match quality", \parseTimeCommitTest());
         addTestCase("runtime ties broken by exact matches", \exactMatchTieTest());
+        addTestCase("optional typed lists with the argument's element type", \optionalListElementTypeTest());
+        addTestCase("softlist element types rank wrapped containers", \softlistWrapElementTypeTest());
         set_return_value(main());
     }
 
@@ -1052,7 +1075,16 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         assertEq("hash-auto", (\direct_vs_sl_ha())(h));
         assertEq("buffer", direct_vs_sl_buf(b64));
         assertEq("buffer", (\direct_vs_sl_buf())(b64));
-        assertEq(sl_vs_sl_hd(h), (\sl_vs_sl_hd())(h));
+        # the softlist with the value's own element type ranks first, in both declaration orders, at parse time and
+        # at run time
+        auto ah_sl = h;
+        assertEq("sl-foo", sl_vs_sl_hd(h));
+        assertEq("sl-foo", sl_vs_sl_hd(ah_sl));
+        assertEq("sl-foo", (\sl_vs_sl_hd())(h));
+        assertEq("sl-foo", call_function("sl_vs_sl_hd", h));
+        assertEq("sl-foo", sl_vs_sl_hd_r(h));
+        assertEq("sl-foo", sl_vs_sl_hd_r(ah_sl));
+        assertEq("sl-foo", (\sl_vs_sl_hd_r())(h));
         assertEq("ch-num", ch_wid_vs_sl(hsi));
         assertEq("ch-num", (\ch_wid_vs_sl())(hsi));
 
@@ -1387,6 +1419,15 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
     }
 
     parseTimeCommitTest() {
+        # a scalar that softlist<T> wraps after a conversion of its element type has the best score at run time of the
+        # element's match, which the softlist<T> match handler sets, so a softlist<auto> declared first, which scores
+        # less, does not leave the call to run time
+        foreach list<string> a in ((("int", "1"), ("float", "1.0"))) {
+            assertEq("R1", commitOf("R2 sub f(softlist<auto> x) { return new R2(); }\n"
+                "R1 sub f(softlist<number> x) { return new R1(); }\n", sprintf("%s a = %s;", a[0], a[1]), "f(a)"),
+                "softlist<auto> then softlist<number> with " + a[0]);
+        }
+
         # the parameter's match quality decides between variants with the same score at parse time, so the call is
         # committed at parse time to the variant that the run-time resolution would select (positional and method
         # calls: parseFindVariant(), named calls: parseFindVariantNamed(), the type of a call of a method pending the
@@ -1406,9 +1447,9 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
                 assertEq(c.expect, commitOf(cdecl, arg, "(new C()).m(a)"), "method: " + label);
                 # the type of a pending call is found without the arguments' values, so an optional variant declared
                 # before the one selected could take an argument without a value, and the type is not known (also
-                # for m(*string) and m(string))
+                # for m(*string) and m(string)); softlist<T> takes no value too (as an empty list)
                 string pdecls = first ? m1 + " " + m2 : m2 + " " + m1;
-                string pexpect = (!first && c.p2 =~ /^\*/) ? "runtime" : c.expect;
+                string pexpect = (!first && c.p2 =~ /^(\*|softlist)/) ? "runtime" : c.expect;
                 assertEq(pexpect, pendingCommitOf(pdecls, arg, "m(a)"), "pending method: " + label);
                 assertEq(pexpect, pendingCommitOf(pdecls, arg, "self.m(a)"), "pending self method: " + label);
             }
@@ -1437,5 +1478,48 @@ class OptionalContainerOverloadTest inherits QUnit::Test {
         code c2 = \np_soft_first();
         assertEq("softstring,auto", c1(s, l));
         assertEq("softstring,auto", c2(s, l));
+    }
+
+    # a container wrapped by softlist<T> ranks the softlist whose element type is the container's own type first, in
+    # both declaration orders, for a static call, an untyped argument, a call reference and call_function()
+    softlistWrapElementTypeTest() {
+        hash<string, int> hsi = {"a": 1};
+        auto ahsi = hsi;
+        foreach string fn in (("sl_ch_auto_first", "sl_ch_int_first")) {
+            assertEq("sl-ch-int", call_function(fn, hsi), fn + " call_function()");
+        }
+        assertEq("sl-ch-int", sl_ch_auto_first(hsi));
+        assertEq("sl-ch-int", sl_ch_auto_first(ahsi));
+        assertEq("sl-ch-int", (\sl_ch_auto_first())(hsi));
+        assertEq("sl-ch-int", sl_ch_int_first(hsi));
+        assertEq("sl-ch-int", sl_ch_int_first(ahsi));
+        assertEq("sl-ch-int", (\sl_ch_int_first())(hsi));
+
+        # a list of lists is the softlist's own list
+        list<list<int>> lli = ((1,),);
+        auto alli = lli;
+        assertEq("sl-l-int", sl_l_auto_first(lli));
+        assertEq("sl-l-int", sl_l_auto_first(alli));
+        assertEq("sl-l-int", (\sl_l_auto_first())(lli));
+        assertEq("sl-l-int", sl_l_int_first(lli));
+        assertEq("sl-l-int", sl_l_int_first(alli));
+        assertEq("sl-l-int", (\sl_l_int_first())(lli));
+    }
+
+    optionalListElementTypeTest() {
+        list<int> li = (1, 2);
+        auto ali = li;
+        code r_num_first = \ol_num_first();
+        code r_int_first = \ol_int_first();
+        # parse time
+        assertEq("opt-int", ol_num_first(li));
+        assertEq("opt-int", ol_int_first(li));
+        # run time: *list<int> has the argument's own element type, *list<number> accepts it by a conversion
+        assertEq("opt-int", ol_num_first(ali));
+        assertEq("opt-int", ol_int_first(ali));
+        assertEq("opt-int", r_num_first(li));
+        assertEq("opt-int", r_int_first(li));
+        assertEq("opt-int", call_function("ol_num_first", li));
+        assertEq("opt-int", call_function("ol_int_first", li));
     }
 }

@@ -368,6 +368,9 @@ static qore_type_result_e match_QTS_COMPLEXREF(const QoreTypeSpec& self, QoreTyp
         case QTS_EMPTYHASH: {
             // check if types match
             if (!self.getComplexReference() || self.getComplexReference()->isAcceptVecEmpty()) {
+                // the best score at run time is at least the result, as for every other match (parseAcceptsCallArg()'s
+                // callers rely on max_result >= the result)
+                ctx.max_result = QTI_AMBIGUOUS;
                 return QTI_AMBIGUOUS;
             }
             qore_type_result_e rv = QTI_NOT_EQUAL;

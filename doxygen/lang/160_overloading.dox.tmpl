@@ -203,6 +203,11 @@ total(strs);    # calls total(list<string>), which gets a list<string>
     with more parameters that match the types of their arguments exactly is preferred, then the one whose arguments
     match best, for a call resolved at parse time and for one resolved at run time alike.
 
+    A \c softlist<T> parameter that wraps a value that is not a list in a list ranks below a parameter that takes the
+    value as it is; among such parameters, the one whose element type is the value's own type ranks first: with
+    <tt>g(softlist<hash<auto>> a)</tt> and <tt>g(softlist<hash<Foo>> a)</tt>, a \c hash<Foo> argument calls the
+    second variant in either order of declaration.
+
     An empty untyped container is accepted by every typed container parameter, and is not checked, so the first such
     variant declared is called.  A hash argument is not converted to a @ref hashdecl "hashdecl" type, as an
     assignment does not convert it, but a hash element of an untyped container is converted to a hashdecl element

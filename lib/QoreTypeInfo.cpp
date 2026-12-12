@@ -10529,6 +10529,14 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_runtime_elem_type_accepted(const Qore
     return false;
 }
 
+// the quality of a value that is not a list wrapped by softlist<T> (or a list wrapped as a single element), which
+// scores QTI_NEAR: 1 if T takes the value as a value of its own type (ex: softlist<hash<Foo>> with a hash<Foo>), else
+// 0 (ex: softlist<hash<auto>> with a hash<Foo>), so a softlist with the value's own element type ranks first, as at
+// parse time (qore_softlist_wrap_quality_parse(); qore#8993)
+static QORE_INTERN_NOINLINE int qore_softlist_wrap_quality_runtime(const QoreTypeInfo* elem_ti, const QoreValue& n) {
+    return QoreTypeInfo::runtimeAcceptsValue(elem_ti, n) == QTI_IDENT ? 1 : 0;
+}
+
 static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(const QoreTypeInfo* ti,
         const QoreAcceptSpec& t, const QoreValue& n, qore_type_t ot, const QoreListNode* l, const QoreHashNode* h,
         qore_type_result_e& rv, int& quality) {
@@ -10600,7 +10608,7 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
                     }
                     break;
                 case QTS_COMPLEXSOFTLIST:
-                    quality = (rv == QTI_NEAR) ? 1 : rv;
+                    quality = (rv == QTI_NEAR) ? qore_softlist_wrap_quality_runtime(t.spec.getComplexList(), n) : rv;
                     return;
                 default:
                     break;
@@ -10638,7 +10646,7 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
                 }
                 break;
             case QTS_COMPLEXSOFTLIST:
-                quality = (rv == QTI_NEAR) ? 1 : rv;
+                quality = (rv == QTI_NEAR) ? qore_softlist_wrap_quality_runtime(t.spec.getComplexList(), n) : rv;
                 return;
             default:
                 break;
@@ -10675,8 +10683,10 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
                 return;
             }
             // fold / may_not_match conversion keeps QTI_AMBIGUOUS; softlist wrapping the list as a single element
-            // (e.g. softlist<list<int>> with list<int>) gets quality 1 like softlist wrapping hash/buffer
-            quality = (ts == QTS_COMPLEXSOFTLIST && rv == QTI_NEAR) ? 1 : rv;
+            // (e.g. softlist<list<int>> with list<int>) gets the quality of softlist wrapping hash/buffer
+            quality = (ts == QTS_COMPLEXSOFTLIST && rv == QTI_NEAR)
+                ? qore_softlist_wrap_quality_runtime(elem_ti, n)
+                : rv;
             return;
         }
         if (ts == QTS_TYPE && t.spec.isRuntimeBaseType(NT_LIST)) {
@@ -10705,7 +10715,7 @@ static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(c
         quality = 3;
         return;
     } else if (ts == QTS_COMPLEXSOFTLIST) {
-        quality = (rv == QTI_NEAR) ? 1 : rv;
+        quality = (rv == QTI_NEAR) ? qore_softlist_wrap_quality_runtime(t.spec.getComplexList(), n) : rv;
         return;
     }
     quality = rv;
@@ -13327,6 +13337,14 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
     }
 
     bool ok = false;
+    // the exits that return a match without a spec's own result set max_result to at least the result, like every
+    // other match (parseAcceptsCallArg()'s callers rely on max_result >= the result)
+    auto ambiguous_match = [&max_result] () -> qore_type_result_e {
+        if (max_result == QTI_UNASSIGNED || max_result < QTI_AMBIGUOUS) {
+            max_result = QTI_AMBIGUOUS;
+        }
+        return QTI_AMBIGUOUS;
+    };
     for (auto& rt : typeInfo->return_vec) {
         bool t_no_match = true;
         for (auto& at : getAcceptSpecs()) {
@@ -13349,13 +13367,13 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
             if (!may_not_match) {
                 may_not_match = true;
                 if (ok) {
-                    return QTI_AMBIGUOUS;
+                    return ambiguous_match();
                 }
             }
         }
     }
     if (ok) {
-        return QTI_AMBIGUOUS;
+        return ambiguous_match();
     }
     may_not_match = may_not_match_in;
     return QTI_NOT_EQUAL;
@@ -13433,6 +13451,42 @@ static int qore_check_nonlist_softlist_ident_match(const QoreTypeInfo* param, co
         }
     }
     return 0;
+}
+
+// the quality of a value of the return spec \a rspec, which is not a list, wrapped by softlist<T> with the element
+// type \a elem_ti (or a list wrapped as a single element), as at run time (qore_softlist_wrap_quality_runtime()): 1 if
+// the first accept spec of T that matches it takes it as a value of its own type, else 0 (qore#8993)
+static int qore_softlist_wrap_quality_parse(const QoreTypeInfo* elem_ti, const QoreTypeSpec& rspec) {
+    if (!QoreTypeInfo::hasType(elem_ti)) {
+        return 0;
+    }
+    for (const auto& at : elem_ti->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        qore_type_result_e s = at.spec.match(rspec, mnm, mnf, mr, true);
+        if (s == QTI_NOT_EQUAL) {
+            continue;
+        }
+        // a nested softlist wraps the value again, which is not an exact match at run time
+        return (at.exact && s == QTI_IDENT && !mnm && at.spec.getTypeSpec() != QTS_COMPLEXSOFTLIST) ? 1 : 0;
+    }
+    return 0;
+}
+
+// the element type of the first accept spec of \a param that matches \a rspec if it is a softlist<T> spec, else
+// nullptr
+static const QoreTypeInfo* qore_first_softlist_elem_type(const QoreTypeInfo* param, const QoreTypeSpec& rspec) {
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        if (at.spec.match(rspec, mnm, mnf, mr, true) == QTI_NOT_EQUAL) {
+            continue;
+        }
+        return at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST ? at.spec.getComplexList() : nullptr;
+    }
+    return nullptr;
 }
 
 // true if the first accept spec of \a param that matches the list return spec \a rspec is softlist<T>'s catch-all
@@ -13754,7 +13808,7 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
         if (sl_match > 0) {
             if (is_typed_nonlist_container) {
                 rc = QTI_AMBIGUOUS;
-                quality = 1;
+                quality = qore_softlist_wrap_quality_parse(qore_first_softlist_elem_type(param, rspec), rspec);
                 container_rank = true;
             } else {
                 rc = QTI_NEAR;
@@ -13908,7 +13962,7 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
                 break;
             case QTS_COMPLEXSOFTLIST:
                 if (qore_softlist_wrap_runtime_near(matched_at->spec.getComplexList(), rspec)) {
-                    quality = 1;
+                    quality = qore_softlist_wrap_quality_parse(matched_at->spec.getComplexList(), rspec);
                     container_rank = true;
                     if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
                         max_result = QTI_NEAR;
@@ -13980,7 +14034,7 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
                 break;
             case QTS_COMPLEXSOFTLIST:
                 if (qore_softlist_wrap_runtime_near(matched_at->spec.getComplexList(), rspec)) {
-                    quality = 1;
+                    quality = qore_softlist_wrap_quality_parse(matched_at->spec.getComplexList(), rspec);
                     container_rank = true;
                     if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
                         max_result = QTI_NEAR;
@@ -14018,7 +14072,7 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
                     // softlist<list<T>> wrapping list<T> as a single element scores QTI_NEAR with quality 1 at runtime;
                     // cap rc to QTI_AMBIGUOUS (max_result = QTI_NEAR) so direct container variants win at parse time too.
                     rc = QTI_AMBIGUOUS;
-                    quality = 1;
+                    quality = qore_softlist_wrap_quality_parse(elem_ti, rspec);
                     container_rank = true;
                     if (max_result == QTI_IDENT || max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
                         max_result = QTI_NEAR;
@@ -14050,7 +14104,7 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
                 return rc;
             }
             if (ts == QTS_COMPLEXSOFTLIST && qore_softlist_wrap_runtime_near(elem_ti, rspec)) {
-                quality = 1;
+                quality = qore_softlist_wrap_quality_parse(elem_ti, rspec);
                 container_rank = true;
                 if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
                     max_result = QTI_NEAR;
@@ -14108,7 +14162,7 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
         return rc;
     } else if (ts == QTS_COMPLEXSOFTLIST) {
         if (qore_softlist_wrap_runtime_near(matched_at->spec.getComplexList(), rspec)) {
-            quality = 1;
+            quality = qore_softlist_wrap_quality_parse(matched_at->spec.getComplexList(), rspec);
             container_rank = true;
             if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
                 max_result = QTI_NEAR;
