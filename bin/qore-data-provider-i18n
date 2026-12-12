@@ -1424,17 +1424,25 @@ class QoreDataProviderI18nCmd {
         *string real_ctx = tryRealpath(ctx);
         foreach hash<auto> entry in (loaded.pairIterator()) {
             hash<auto> info = entry.value;
+            list<string> mod_paths = ();
             if (info.filename.val()) {
-                string norm_fn = normalize_dir(info.filename);
-                if (ctx == info.filename || norm_ctx == norm_fn) {
+                mod_paths += info.filename;
+            }
+            if (info.path.val() && info.path != info.filename) {
+                mod_paths += info.path;
+            }
+            foreach string mp in (mod_paths) {
+                if (ctx == mp || norm_ctx == normalize_dir(mp)) {
                     return entry.key;
                 }
                 if (real_ctx.val()) {
-                    *string real_fn = tryRealpath(info.filename);
-                    if (real_fn.val() && real_ctx == real_fn) {
+                    *string real_mp = tryRealpath(mp);
+                    if (real_mp.val() && real_ctx == real_mp) {
                         return entry.key;
                     }
                 }
+            }
+            if (info.filename.val()) {
                 string mod_dir = normalize_dir(dirname(info.filename));
                 if (basename(mod_dir) == entry.key) {
                     if (norm_ctx.startsWith(mod_dir + DirSep)) {
@@ -1445,17 +1453,6 @@ class QoreDataProviderI18nCmd {
                         if (real_mod_dir.val() && real_ctx.startsWith(real_mod_dir + DirSep)) {
                             return entry.key;
                         }
-                    }
-                }
-            }
-            if (info.path.val()) {
-                if (ctx == info.path || norm_ctx == normalize_dir(info.path)) {
-                    return entry.key;
-                }
-                if (real_ctx.val()) {
-                    *string real_path = tryRealpath(info.path);
-                    if (real_path.val() && real_ctx == real_path) {
-                        return entry.key;
                     }
                 }
             }
