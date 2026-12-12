@@ -34,6 +34,7 @@
 
 #include "qore/intern/LexicalSemanticPolicy.h"
 
+#include <cstdint>
 #include <unordered_map>
 #include <type_traits>
 #include <memory>
@@ -146,10 +147,20 @@ public:
         earlier part of the statement still uses it.  The scope then holds a weak reference to the object
         (QoreObject::tRef()) until the statement ends: the object can be deleted as before (a weak reference does not
         keep it alive), but its memory stays valid, so a deleted object is used instead of freed memory (qore#8997).
-        Nothing is done if there is no scope.
+        The scope holds the object itself, with no WeakReferenceNode, in an entry whose site key is marked as weak
+        (weakSite()), so that the hold allocates no memory unless the entries must grow.
+
+        The hold is made in the innermost scope of the thread, whatever code makes it: the IR interpreter and native
+        code read through a reference with qore_local_reference_eval() as well, and, when they run under a statement
+        of the AST interpreter (in tiered mode, or a function of theirs called by AST code), the hold goes into the
+        scope of that statement and lasts until it ends; only a weak reference is kept, so this only delays the release
+        of the object's memory.  Nothing is done if there is no scope (IR or native code that no AST statement runs).
 
         @param site the variable reference read, or the reference read through; a read again by the same site in the
-        same scope, for a later element of a map, replaces the previous weak reference, which is released
+        same scope, for a later element of a map, replaces what the site held before, which is released.  Two reads
+        through the same reference in one statement have the same site (the reference), so the later read replaces
+        the hold of the earlier one, whose object an operator that still uses it pins itself
+        (QoreLeftOperandEvalHolder, QoreBorrowedValuePin)
         @param obj the object read
         @param xsink for exceptions raised by the destructor of a value replaced
     */
@@ -182,6 +193,11 @@ public:
     }
 
 private:
+    //! a temporary held: the value, under the key of the site that created it
+    /** The key is the site, or weakSite() of the site for an object held with a weak reference (holdWeakRead()), whose
+        value is the QoreObject itself, which the scope has a weak reference to (QoreObject::tRef()); a site has one
+        entry, whatever it holds
+    */
     struct Entry {
         const void* site;
         QoreValue value;
@@ -211,14 +227,46 @@ private:
     //! in each value, for example), so that each hold does not scan them all
     std::unique_ptr<std::unordered_map<const void*, size_t>> site_index;
 
+    //! the bit of an entry's key that marks an object held with a weak reference (see weakSite())
+    static constexpr uintptr_t WeakSiteBit = 2;
+
+    //! returns the key of an entry that holds an object with a weak reference: @p site with WeakSiteBit set
+    /** A site is the address of a node, or that address + 1 (QoreAssignmentOperatorNode), and a node is aligned to at
+        least 4 bytes (see the static_assert in AbstractStatement.cpp), so the bit is clear in every site; the hold
+        functions assert it
+    */
+    DLLLOCAL static const void* weakSite(const void* site) {
+        return reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(site) | WeakSiteBit);
+    }
+
+    //! returns true if the entry of @p key holds an object with a weak reference (see weakSite())
+    DLLLOCAL static bool isWeakSite(const void* key) {
+        return reinterpret_cast<uintptr_t>(key) & WeakSiteBit;
+    }
+
+    //! returns the site of an entry's key, without the mark of a weak hold
+    DLLLOCAL static const void* siteOf(const void* key) {
+        return reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(key) & ~WeakSiteBit);
+    }
+
+    //! releases the weak reference of the object of a weak hold (QoreObject::tDeref()); runs no Qore code
+    /** The object is a plain pointer (holdWeakRead()), read without the checks of QoreValue::get().  Out of line and
+        cold, so that releaseIntern() and put() do not grow by the code of tDeref()
+    */
+    DLLLOCAL static void releaseWeak(const QoreValue& value);
+
     //! releases the temporaries held, if there are any (see release())
     DLLLOCAL void releaseIntern();
 
-    //! returns the position of the entry of the site, or count if there is none
+    //! returns the position of the entry of the site, whatever it holds, or count if there is none
     DLLLOCAL size_t find(const void* site);
 
-    //! puts the value at the end of the entries; returns the value that the site held before, if any
-    DLLLOCAL QoreValue put(const void* site, QoreValue value);
+    //! puts the value at the end of the entries under @p key (a site, or weakSite() of one); returns the value that
+    //! the site held before, if any, which the caller releases
+    /** If the site held an object weakly, put() releases the weak reference itself (releaseWeak(), which runs no Qore
+        code) and returns no value, so that the callers release a replaced value as they did before weak holds
+    */
+    DLLLOCAL QoreValue put(const void* key, QoreValue value);
 
     DLLLOCAL QoreStatementTempScope(const QoreStatementTempScope&) = delete;
     DLLLOCAL QoreStatementTempScope& operator=(const QoreStatementTempScope&) = delete;
