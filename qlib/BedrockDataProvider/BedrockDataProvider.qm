@@ -27,7 +27,7 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) AwsRestClient >= 1.5
-%requires(reexport) BedrockRestClient
+%requires(reexport) BedrockRestClient >= 1.3
 %requires RestClientIo
 %requires RestSchemaActions
 %requires OpenApi3

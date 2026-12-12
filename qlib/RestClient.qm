@@ -10134,7 +10134,7 @@ public class RestConnection inherits AbstractRestConnection {
                 # the message of the exception of parse_url() can hold the URL, with a password
                 throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", name);
             }
-            if (uh.host.val() && uh.host != "x") {
+            if (uh.host.val() && uh.host.lwr() != "x") {
                 hash<auto> eh = parse_url(endpoint);
                 int port = uh.port ?? RestConnection::getUrlDefaultPort(uh.protocol, eh);
                 list<string> urls = (endpoint,);
