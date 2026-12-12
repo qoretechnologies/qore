@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
+    and threads running code compiled by their %Program, redacting foreign call-site locations to \c <builtin>:-1
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
+
     @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
     Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
     \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on unowned clients

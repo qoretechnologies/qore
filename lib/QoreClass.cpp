@@ -19251,7 +19251,7 @@ namespace {
     Keep this in sync with CodeEvaluationHelper::CodeEvaluationHelper(), CodeEvaluationHelper::initImpl() and
     CodeEvaluationHelper::~CodeEvaluationHelper() (lib/Function.cpp); see design/object-construction-cost.md
 */
-class QoreDirectBuiltinCall : public QoreStackLocation {
+class QoreDirectBuiltinCall : public QoreInternalStackLocation {
 public:
     //! takes the call site (\a hide_call_site: hides it, as for a destructor) and the pending call reference call
     QoreDirectBuiltinCall(RuntimeConfig& rc, const qore_class_private* qc, const QoreFunction* func,
@@ -19337,6 +19337,10 @@ public:
         return pgm;
     }
 
+    virtual const QoreProgram* getCodeProgram() const override {
+        return pgm;
+    }
+
     virtual const AbstractStatement* getStatement() const override {
         return stmt;
     }
@@ -19394,7 +19398,7 @@ private:
     Keep this in sync with CodeEvaluationHelper::CodeEvaluationHelper(), CodeEvaluationHelper::initImpl() and
     CodeEvaluationHelper::~CodeEvaluationHelper() (lib/Function.cpp); see design/object-construction-cost.md
 */
-class QoreDirectUserCall : public QoreStackLocation {
+class QoreDirectUserCall : public QoreInternalStackLocation {
 public:
     //! takes the call site and the pending call reference call
     QoreDirectUserCall(RuntimeConfig& rc, const qore_class_private* qc, const QoreFunction* func)
@@ -19466,6 +19470,9 @@ public:
         old_rtflags = QoreRuntimeFlags::get(rc);
         QoreRuntimeFlags::set(rc, static_cast<q_rt_flags_t>(variant->getFlags()));
         restore_rtflags = true;
+        // Record the Program that compiled the constructor BEFORE pushing the frame (qore#9219).
+        const UserVariantBase* uvb = variant && variant->isUser() ? variant->getUserVariantBase() : nullptr;
+        code_pgm = uvb ? uvb->pgm : nullptr;
         // the frame shows the caller's Program for a call that entered the class's Program
         stack_loc = update_get_runtime_stack_location(this, stmt, pgm, pgm_ctx ? old_pgm : nullptr);
         restore_stack = true;
@@ -19514,6 +19521,11 @@ public:
         return exec_pgm;
     }
 
+    //! returns the Program that compiled the called constructor (UserVariantBase::pgm; qore#9219)
+    virtual const QoreProgram* getCodeProgram() const override {
+        return code_pgm;
+    }
+
     virtual QoreProgram* getProgram() const override {
         return pgm;
     }
@@ -19547,6 +19559,8 @@ private:
     CodeEvaluationCallName call_name;
     QoreProgram* pgm = nullptr;
     QoreProgram* exec_pgm = nullptr;
+    //! the Program that compiled the called constructor (UserVariantBase::pgm; qore#9219)
+    const QoreProgram* code_pgm = nullptr;
     const AbstractStatement* stmt = nullptr;
     const QoreStackLocation* stack_loc = nullptr;
     QoreProgram* old_call_program_context = nullptr;

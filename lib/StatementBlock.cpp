@@ -1003,6 +1003,9 @@ int StatementBlock::parseInitIntern(QoreParseContext& parse_context, statement_l
 }
 
 void StatementBlock::parseCommit(QoreProgram* pgm) {
+    if (!code_pgm && pgm) {
+        code_pgm = pgm;
+    }
     // add block to the list only when no statements inside
     qore_program_private::registerStatement(pgm, this, statement_list.empty());
     for (statement_list_t::iterator i = statement_list.begin(), e = statement_list.end(); i != e; ++i) {
@@ -1041,6 +1044,9 @@ int StatementBlock::parseInitImpl(QoreParseContext& parse_context) {
 
 int StatementBlock::parseInit(UserVariantBase* uvb, const QoreClass* class_ctx) {
     QORE_TRACE("StatementBlock::parseInit");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     VariableBlockHelper vbh;
 
@@ -1074,6 +1080,9 @@ int StatementBlock::parseCheckReturn(const UserVariantBase* uvb) {
 
 int StatementBlock::parseInitMethod(const QoreTypeInfo* typeInfo, UserVariantBase* uvb) {
     QORE_TRACE("StatementBlock::parseInitMethod");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     VariableBlockHelper vbh;
 
@@ -1095,6 +1104,9 @@ int StatementBlock::parseInitMethod(const QoreTypeInfo* typeInfo, UserVariantBas
 int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVariantBase* uvb, BCAList* bcal,
         const QoreClass& cls) {
     QORE_TRACE("StatementBlock::parseInitConstructor");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     BCList* bcl = qore_class_private::getBaseClassList(cls);
 
@@ -1154,6 +1166,9 @@ int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVaria
 
 int StatementBlock::parseInitClosure(UserVariantBase* uvb, UserClosureFunction* cf) {
     QORE_TRACE("StatementBlock::parseInitClosure");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     ClosureParseEnvironment cenv(cf->getVList(), cf);
     UserParamListLocalVarHelper ph(uvb, cf->getClassType());

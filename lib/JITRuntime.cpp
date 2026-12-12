@@ -15648,7 +15648,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_with_base_aot(
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 // Stack location for JIT/AOT-executed frames.
-class QoreJITStackLocation : public QoreStackLocation {
+class QoreJITStackLocation : public QoreInternalStackLocation {
 public:
     //! \a call_name must outlive the location: the variant's name (UserVariantBase::getCallName()), built once, or a
     //! static string, so that a call does not copy it (qore#6623); inlined explicitly: on a hot path whose inlining
@@ -15674,6 +15674,13 @@ public:
     DLLLOCAL QoreProgram* getProgram() const override {
         // chosen here rather than assigned once the location is pushed: other threads can read it from then on
         return pgm ? pgm : saved_pgm;
+    }
+
+    //! returns the Program that compiled this frame's code (from StatementBlock::getCodeProgram(); qore#9219)
+    DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        const StatementBlock* blk = reinterpret_cast<const StatementBlock*>(
+            reinterpret_cast<uintptr_t>(statements) & ~static_cast<uintptr_t>(1));
+        return blk ? blk->getCodeProgram() : nullptr;
     }
 
     //! returns the statement of the caller that made the call, as the frames of the AST interpreter do
@@ -15720,7 +15727,7 @@ private:
     runtime location; the frame restores the caller's when it is popped.  The caller gets the thread's data once
     when it is entered, so pushing and popping, which happen on every such call, make no thread-local lookup.
 */
-class QoreNativeCallStackLocation : public QoreStackLocation {
+class QoreNativeCallStackLocation : public QoreInternalStackLocation {
 public:
     //! Pushes the frame
     /** @param call_loc the location of the call, or nullptr for the caller's current location: the JIT keeps the
@@ -15764,6 +15771,14 @@ public:
 
     DLLLOCAL QoreProgram* getProgram() const override {
         return saved_pgm;
+    }
+
+    //! returns the Program that compiled this frame's code (from StatementBlock::getCodeProgram(), nullptr for
+    //! frames without a StatementBlock so restricted callers fail closed; qore#9219)
+    DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        const StatementBlock* blk = reinterpret_cast<const StatementBlock*>(
+            reinterpret_cast<uintptr_t>(statements) & ~static_cast<uintptr_t>(1));
+        return blk ? blk->getCodeProgram() : nullptr;
     }
 
     //! returns the statement of the caller that made the call, as the frames of the AST interpreter do
