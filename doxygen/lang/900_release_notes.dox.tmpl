@@ -4336,6 +4336,11 @@
       restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
       (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
+    - a parse that failed in a namespace declaration no longer adds the namespace to the paths of the classes,
+      enumerations and hashdecls of the next parses on the thread, and the classes of a module loaded in a namespace
+      block are no longer given the path of that namespace, as the serialization of reflection Class objects
+      showed (<a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
+
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for

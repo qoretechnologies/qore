@@ -253,11 +253,15 @@ static void check_broken_op(YYLTYPE* yylloc, const char* got, const char* expect
     }
 }
 
-// Parenthesis depth for @assert skip state
-static thread_local int assert_paren_depth = 0;
-
-// Brace depth for @debug block skip state
-static thread_local int debug_brace_depth = 0;
+// Returns a @debug or @assert token with whether it is enabled: a disabled statement is parsed like an enabled one,
+// with the same lexical and grammar rules, and discarded by the parser (qore#9184)
+static int scanner_debug_token(QoreParseState* state, YYSTYPE* yylval, int tok) {
+    yylval->b = (getProgram()->getParseOptions() & PO_ENABLE_DEBUG) ? true : false;
+    if (!yylval->b) {
+        ++state->debug_discard_depth;
+    }
+    return tok;
+}
 
 // Brace depth for brace-delimited regex states
 static thread_local int regex_brace_depth = 0;
@@ -1806,7 +1810,7 @@ static size_t scan_deprecated_message(const char* text, size_t len, bool& modifi
    is active */
 %s generic_rescan
 
-%x str_state char_dq_state char_sq_state regex_state incl p_def p_ifdef p_ifndef p_if p_skip_to_endif p_skip_to_endif_or_else case_state regex_googleplex regex_negative_universe regex_subst1 regex_subst2 line_comment block_comment1 block_comment2 exec_class_state requires_state regex_trans1 regex_trans2 regex_extract_state disable_warning enable_warning append_path_state append_module_state prepend_module_state module_cmd set_zone try_module try_child_module p_skip_to_endtry angle_state p_skip_assert p_skip_debug_block regex_brace_state regex_extract_brace_state regex_subst1_brace regex_subst2_brace_wait regex_subst2_brace regex_trans1_brace regex_trans2_brace_wait regex_trans2_brace find_state
+%x str_state char_dq_state char_sq_state regex_state incl p_def p_ifdef p_ifndef p_if p_skip_to_endif p_skip_to_endif_or_else case_state regex_googleplex regex_negative_universe regex_subst1 regex_subst2 line_comment block_comment1 block_comment2 exec_class_state requires_state regex_trans1 regex_trans2 regex_extract_state disable_warning enable_warning append_path_state append_module_state prepend_module_state module_cmd set_zone try_module try_child_module p_skip_to_endtry angle_state regex_brace_state regex_extract_brace_state regex_subst1_brace regex_subst2_brace_wait regex_subst2_brace regex_trans1_brace regex_trans2_brace_wait regex_trans2_brace find_state
 
 HEX_DIGIT       [0-9A-Fa-f]
 HEX_CONST       0x{HEX_DIGIT}+
@@ -2669,69 +2673,6 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
    \n                                   // ignore
    .                                    // the rest of a line after a directive, as the CR of a CRLF line (issue #6512)
    <<EOF>>                              {
-                                            QORE_FLEX_DO_EOF
-                                        }
-}
-<p_skip_assert>{
-   \(                                   {
-                                            ++assert_paren_depth;
-                                        }
-   \)                                   {
-                                            if (assert_paren_depth > 0) {
-                                                --assert_paren_depth;
-                                                if (assert_paren_depth == 0) {
-                                                    // finished skipping assert expression
-                                                    // Check for invalid @debug(exp) {...} or @assert(exp) {...} syntax
-                                                    int c;
-                                                    while ((c = yyinput(yyscanner)) != EOF && (c == ' ' || c == '\t'));
-                                                    if (c == '{') {
-                                                        parse_error(*get_loc(yylloc),
-                                                            "invalid @debug/@assert syntax; use '@debug(exp);' or "
-                                                            "'@debug { ... }', not '@debug(exp) { ... }'");
-                                                    }
-                                                    if (c != EOF) unput(c);
-                                                    BEGIN(INITIAL);
-                                                }
-                                            }
-                                        }
-   \#[^\n]*                            // skip line comments (must not misread quotes/parens in comment text)
-   \/\*([^*]|\*+[^*/])*\*+\/            // skip block comments (same reason)
-   \"([^\"\\]|\\.)*\"                   // skip string literals (to handle parens in strings)
-   \'([^\'\\]|\\.)*\'                   // skip single-quoted strings
-   [^()\"\'\#\/\n]+                     // skip other characters (leave # and / to the comment rules above)
-   \/                                   // skip a lone slash that is not the start of a block comment
-   \n                                   // skip newlines
-   <<EOF>>                              {
-                                            if (!yyextra->stop) {
-                                                parse_error(*get_loc(yylloc), "unexpected end of file in @assert expression");
-                                            }
-                                            QORE_FLEX_DO_EOF
-                                        }
-}
-<p_skip_debug_block>{
-   \{                                   {
-                                            ++debug_brace_depth;
-                                        }
-   \}                                   {
-                                            if (debug_brace_depth > 0) {
-                                                --debug_brace_depth;
-                                                if (debug_brace_depth == 0) {
-                                                    // finished skipping debug block
-                                                    BEGIN(INITIAL);
-                                                }
-                                            }
-                                        }
-   \#[^\n]*                            // skip line comments (must not misread quotes/braces in comment text)
-   \/\*([^*]|\*+[^*/])*\*+\/            // skip block comments (same reason)
-   \"([^\"\\]|\\.)*\"                   // skip string literals (to handle braces in strings)
-   \'([^\'\\]|\\.)*\'                   // skip single-quoted strings
-   [^{}\"\'\#\/\n]+                     // skip other characters (leave # and / to the comment rules above)
-   \/                                   // skip a lone slash that is not the start of a block comment
-   \n                                   // skip newlines
-   <<EOF>>                              {
-                                            if (!yyextra->stop) {
-                                                parse_error(*get_loc(yylloc), "unexpected end of file in @debug block");
-                                            }
                                             QORE_FLEX_DO_EOF
                                         }
 }
@@ -3985,30 +3926,9 @@ cast<\*{WS}*({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval-
 @[Ii][Nn][Ff]@n                         yylval->num = new QoreNumberNode("@inf@"); return NUMBER;
 @discard                               return TOK_DISCARD;
 @override/[^A-Za-z0-9_]                return TOK_OVERRIDE;
-@assert/{WS}*\(                         {
-                                           if (getProgram()->getParseOptions() & PO_ENABLE_DEBUG) {
-                                               return TOK_ASSERT;
-                                           }
-                                           // skip assert when disabled - enter skip state
-                                           assert_paren_depth = 0;
-                                           BEGIN(p_skip_assert);
-                                        }
-@debug/{WS}*\(                          {
-                                           if (getProgram()->getParseOptions() & PO_ENABLE_DEBUG) {
-                                               return TOK_DEBUG;
-                                           }
-                                           // skip debug when disabled - enter skip state
-                                           assert_paren_depth = 0;
-                                           BEGIN(p_skip_assert);
-                                        }
-@debug/{WS}*\{                          {
-                                           if (getProgram()->getParseOptions() & PO_ENABLE_DEBUG) {
-                                               return TOK_DEBUG_BLOCK;
-                                           }
-                                           // skip debug block when disabled - enter skip state
-                                           debug_brace_depth = 0;
-                                           BEGIN(p_skip_debug_block);
-                                        }
+@assert/{WS}*\(                         return scanner_debug_token(yyextra, yylval, TOK_ASSERT);
+@debug/{WS}*\(                          return scanner_debug_token(yyextra, yylval, TOK_DEBUG);
+@debug/{WS}*\{                          return scanner_debug_token(yyextra, yylval, TOK_DEBUG_BLOCK);
 {DIGIT}+n                               yylval->num = new QoreNumberNode(yytext); return NUMBER;
 {DIGIT}+"."{DIGIT}+n                    yylval->num = new QoreNumberNode(yytext); return NUMBER;
 {DIGIT}+[eE][+-]?{DIGIT}+n              yylval->num = new QoreNumberNode(yytext); return NUMBER;

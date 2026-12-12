@@ -1,0 +1,919 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires reflection
+
+%exec-class DebugSkipLexicalParityTest
+
+#! Tests that disabled @debug/@assert statements are parsed like enabled ones and then discarded (qore#9184)
+/** The scanner returns the same tokens for a disabled statement as for an enabled one; the parser parses it with the
+    same grammar and discards it.  So the statement ends at the same token in both modes, a source is rejected with
+    the same error at the same location in both modes, and the code of a discarded statement leaves no state behind
+    that changes how the code after it, or another Program parsed on the same thread, is parsed.
+*/
+class DebugSkipLexicalParityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DebugSkipLexicalParityTest", "1.0", \ARGV) {
+        addTestCase("mode premise: release and debug Programs differ in PO_ENABLE_DEBUG (S1)", \modePremiseTest());
+        addTestCase("regex delimiters in @debug/@assert/@debug-block do not end skip early", \regexDelimitersTest());
+        addTestCase("all regex operators (m, s, tr, x, case) in disabled debug statements", \allRegexOperatorsTest());
+        addTestCase("multiline strings, escapes, char literals, and backquotes", \stringsAndLiteralsTest());
+        addTestCase("line and block comments containing delimiters and quotes", \commentsTest());
+        addTestCase("keyword-paren and typed-hash-brace tokens in skipped statements", \specialTokensTest());
+        addTestCase("nested @debug/@assert inside @debug block", \nestedDebugInBlockTest());
+        addTestCase("skipped @debug block preserves statement boundary in if/else/while/for/foreach (B1)",
+            \braceBlockStatementBoundaryTest());
+        addTestCase("missing semicolon after @debug/@assert(...) is rejected in both modes (B2)",
+            \missingSemicolonAfterParenTest());
+        addTestCase("mismatched closing delimiters inside skipped region are rejected (S4)",
+            \mismatchedDelimiterTest());
+        addTestCase("error cases: @debug(exp) { ... } and unterminated constructs (S5)", \errorCasesTest());
+        addTestCase("child qore parity with and without --enable-debug", \childProcessParityTest());
+        addTestCase("discarded map/select/closures leave no argv reference state (seat 1 B1)", \argvRefStateTest());
+        addTestCase("discarded statements do not change other Programs parsed on the thread (seat 1 x01)",
+            \crossProgramArgvRefTest());
+        addTestCase("a parse error in map or a closure does not change the next parse on the thread",
+            \parseErrorArgvRefTest());
+        addTestCase("the locations after a multi-line statement are the same in both modes", \locationParityTest());
+        addTestCase("a discarded statement declares nothing", \discardedDeclarationsTest());
+        addTestCase("declarations in a discarded statement are checked against the parse options in both modes",
+            \discardedDeclarationRestrictionsTest());
+        addTestCase("a public thread_local declaration in a module is rejected in both modes",
+            \modulePublicThreadLocalTest());
+        addTestCase("a module parsed within a statement keeps the argv reference state of the statement",
+            \nestedParseArgvRefTest());
+        addTestCase("a parse error in a namespace or a class does not change the paths of the next parse on the thread",
+            \parseErrorNamePathTest());
+        addTestCase("a discarded top-level statement is rejected at the same location in both modes",
+            \topLevelLocationTest());
+        addTestCase("parse directives in a disabled @debug block take effect in both modes", \directiveInBlockTest());
+        addTestCase("$1 in a disabled statement lets a function accept excess arguments in both modes",
+            \strictArgsImplicitArgTest());
+        addTestCase("the syntax of a discarded statement does not keep its function from native execution",
+            \discardedNativeParseInfoTest());
+        addTestCase("a construct that the parse options restrict is rejected in both modes",
+            \discardedRestrictedConstructTest());
+        set_return_value(main());
+    }
+
+    modePremiseTest() {
+        # Verify the test harness's own premise: release mode skips @debug blocks while debug mode executes them
+        string src = "
+            hash<auto> sub run() {
+                bool ran = False;
+                @debug { ran = True; }
+                return {\"ran\": ran};
+            }
+        ";
+        assertEq({"ran": False}, runInMode(src, False), "release Program skips @debug block");
+        assertEq({"ran": True}, runInMode(src, True), "debug Program executes @debug block");
+    }
+
+    private hash<auto> runInMode(string body, bool enable_debug) {
+        int opts = PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0);
+        Program p(opts);
+        p.parse("%modern\n" + body, enable_debug ? "debug-mode" : "release-mode");
+        return p.callFunction("run");
+    }
+
+    private assertModeParity(string body, hash<auto> expected, string label) {
+        hash<auto> rel = runInMode(body, False);
+        hash<auto> dbg = runInMode(body, True);
+        assertEq(expected, rel, label + " (release mode)");
+        assertEq(expected, dbg, label + " (debug mode)");
+        assertEq(dbg, rel, label + " (release == debug)");
+    }
+
+    # returns the exception that parsing the source raises in a release or a debug Program
+    private hash<ExceptionInfo> getParseException(string src, bool enable_debug, string label) {
+        Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+        try {
+            p.parse(src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-PARSE-ERROR", sprintf("%s: parsing in %s mode raised no error", label,
+            enable_debug ? "debug" : "release");
+    }
+
+    # checks that the source is rejected with the same error at the same location in both modes
+    private hash<ExceptionInfo> assertSameParseError(string src, string label, string desc_part) {
+        hash<ExceptionInfo> rel = getParseException(src, False, label);
+        hash<ExceptionInfo> dbg = getParseException(src, True, label);
+        # the error and the description, line and end line of every exception of the chain
+        assertEq(getErrorChain(dbg), getErrorChain(rel), label + ": the same errors in both modes");
+        string first = rel.err + ": " + rel.desc;
+        assertNeq(-1, first.find(desc_part), sprintf("%s: %y in %y", label, desc_part, first));
+        return rel;
+    }
+
+    # returns the error, description, line and end line of each exception of a chain
+    private list<hash<auto>> getErrorChain(hash<ExceptionInfo> ex) {
+        list<hash<auto>> rv = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            push rv, e{"err", "desc", "line", "endline"};
+        }
+        return rv;
+    }
+
+    regexDelimitersTest() {
+        # Exact issue #9184 form: ')' inside regex must not terminate @debug(...) or @assert(...) early
+        string src = "
+            hash<auto> sub run() {
+                string x = \"ok\";
+                *string u;
+                @debug(x =~ /\\); u = \"pwned_debug\"; #/);
+                @assert(x !~ /\\); u = \"pwned_assert\"; #/);
+                @debug {
+                    bool b = (x =~ /\\}; u = \"pwned_block\"; #/);
+                }
+                int after = 42;
+                return {\"u\": u, \"after\": after};
+            }
+        ";
+        assertModeParity(src, {"u": NOTHING, "after": 42}, "issue #9184 regex delimiter injection");
+    }
+
+    allRegexOperatorsTest() {
+        string src = "
+            hash<auto> sub run() {
+                string x = \"abc\";
+                string s = \"abc\";
+                *string u;
+                @debug(x =~ m/\\); u = \"p1\"; #/);
+                @debug(x =~ m{a\\(b\\); u = \"p2\"; #});
+                @debug(x !~ m{\\); u = \"p3\"; #});
+                @debug(s =~ s/\\); u = \"p4\"; #/\\); u = \"p5\"; #/);
+                @debug(s =~ s{\\); u = \"p6\"; #}{\\); u = \"p7\"; #});
+                @debug(s =~ tr/)/(/);
+                @debug(s =~ tr{\\); u = \"p8\"; #}{a});
+                @debug(x =~ x/(\\); u = \"p9\"; #)/);
+                @debug(x =~ x{(\\); u = \"p10\"; #)});
+                @assert(x !~ m/\\); u = \"p11\"; #/);
+                @debug {
+                    string t = \"abc\";
+                    t =~ s/\\}; u = \"b1\"; #/\\}; u = \"b2\"; #/;
+                    t =~ s{\\}; u = \"b3\"; #}{\\}; u = \"b4\"; #};
+                    t =~ tr/}/{/;
+                    auto r1 = (t =~ x/(\\}; u = \"b5\"; #)/);
+                    auto r2 = (t =~ x{(\\}; u = \"b5b\"; #)});
+                    switch (x) {
+                        case /\\}; u = \"b6\"; #/: break;
+                        case m{\\}; u = \"b7\"; #}: break;
+                    }
+                }
+                return {\"u\": u, \"after\": 99};
+            }
+        ";
+        assertModeParity(src, {"u": NOTHING, "after": 99}, "all regex operators");
+    }
+
+    stringsAndLiteralsTest() {
+        # Multiline double-quoted & single-quoted strings, escapes, char literals, and backquotes
+        string src = "
+            hash<auto> sub run() {
+                *string u;
+                @debug(\"line1\n); u = \\\"p1\\\"; #\nline3\");
+                @debug('line1\n); u = \"p2\"; #\nline3');
+                @debug(\"escaped \\\" ); u = \\\"p3\\\"; # still string\");
+                @debug(c\")\" == c\")\");
+                @debug(c')' == c')');
+                @debug(False && `echo ); u = \"p4\"; #`);
+                @assert(\"multi\n); u = \\\"p5\\\"; #\".size() > 0);
+                @assert('multi\n); u = \"p6\"; #'.size() > 0);
+                @debug {
+                    string a = \"multi\n}; u = \\\"b1\\\"; #\nend\";
+                    string b = 'multi\n}; u = \"b2\"; #\nend';
+                    char c1 = c\"}\";
+                    char c2 = c'}';
+                    if (False) {
+                        auto out = `echo }; u = \"b3\"; #`;
+                    }
+                }
+                return {\"u\": u, \"after\": 7};
+            }
+        ";
+        assertModeParity(src, {"u": NOTHING, "after": 7}, "multiline strings, escapes, char literals, backquotes");
+    }
+
+    commentsTest() {
+        string src = "
+            hash<auto> sub run() {
+                *string u;
+                @debug(
+                    # ); u = \"p1\"; \"unclosed quote in comment
+                    /* ); u = \"p2\"; 'unclosed quote in block comment */
+                    1 == 1
+                );
+                @assert(
+                    # ); u = \"p3\";
+                    /* ); u = \"p4\"; */
+                    True
+                );
+                @debug {
+                    # }; u = \"b1\"; \"unclosed
+                    /* }; u = \"b2\"; 'unclosed */
+                    int k = 1;
+                }
+                return {\"u\": u, \"after\": 13};
+            }
+        ";
+        assertModeParity(src, {"u": NOTHING, "after": 13}, "line and block comments");
+    }
+
+    specialTokensTest() {
+        # KW_IDENTIFIER_OPENPAREN (exists(, map(, select(, ...) and HASHDECL_IDENTIFIER_OPENCURLY (<Decl>{, hash<Decl>{)
+        string src = "
+            hashdecl MyDecl { int x = 1; }
+            int sub map(int v) { return v * 2; }
+            int sub select(int v) { return v + 1; }
+            hash<auto> sub run() {
+                hash<auto> h = {\"a\": 1};
+                *string u;
+                @debug(exists(h.a) && (map(3) == 6) && (h.a =~ /\\); u = \"k1\"; #/ ? False : True));
+                @assert(exists(h.a));
+                @assert(map(2) == 4);
+                @assert(select(2) == 3);
+                @debug {
+                    hash<MyDecl> d1 = <MyDecl>{\"x\": 10};
+                    hash<MyDecl> d2 = hash<MyDecl>{\"x\": 20};
+                    if (d1.x == 999) {
+                        u = \"k2\";
+                    }
+                }
+                return {\"u\": u, \"after\": 55};
+            }
+        ";
+        assertModeParity(src, {"u": NOTHING, "after": 55}, "KW_IDENTIFIER_OPENPAREN and HASHDECL_IDENTIFIER_OPENCURLY");
+    }
+
+    nestedDebugInBlockTest() {
+        string src = "
+            hash<auto> sub run() {
+                string x = \"ok\";
+                *string u;
+                @debug {
+                    @assert(x !~ /\\}; u = \"n1\"; #/);
+                    @debug(x =~ /\\); u = \"n2\"; #/);
+                    @debug {
+                        bool b = (x =~ /\\}; u = \"n3\"; #/);
+                    }
+                }
+                return {\"u\": u, \"after\": 88};
+            }
+        ";
+        assertModeParity(src, {"u": NOTHING, "after": 88}, "nested @debug/@assert inside @debug block");
+    }
+
+    errorCasesTest() {
+        # @debug(exp) { ... } and @assert(exp) { ... } are rejected with the same message in both modes
+        assertSameParseError("%modern\nsub t() { string x = \"a\"; @debug(x =~ /\\)/) { int y = 1; } }",
+            "@debug(exp) { ... }", "invalid @debug/@assert syntax; use '@debug(exp);' or '@debug { ... }'");
+        assertSameParseError("%modern\nsub t() { @assert(True) { int y = 1; } }", "@assert(exp) { ... }",
+            "invalid @debug/@assert syntax");
+
+        # unterminated statements at the end of the input
+        assertSameParseError("%modern\nsub t() { string x = \"a\"; @debug(x =~ /\\)/; ", "eof @debug(",
+            "syntax error");
+        assertSameParseError("%modern\nsub t() { string x = \"a\"; @assert(x !~ /\\)/; ", "eof @assert(",
+            "syntax error");
+        assertSameParseError("%modern\nsub t() { string x = \"a\"; @debug { x = \"}\"; ", "eof @debug {",
+            "syntax error");
+        # an error from a grammar action in a discarded statement is reported in both modes
+        assertSameParseError("%modern\nsub t() { string x = \"a\"; @debug { x =~ /\\}/; } }",
+            "statement without effect", "expression has no effect as a statement");
+
+        # a syntax error in a discarded statement is an error in both modes
+        assertSameParseError("%modern\nsub t() { @debug { int x = ; } }", "syntax error in a block", "syntax error");
+        assertSameParseError("%modern\nsub t() { @debug(1 +); }", "syntax error in an expression", "syntax error");
+    }
+
+    private hash<auto> runChildScript(string qore_bin, string script, bool enable_debug) {
+        int rc;
+        string cmd = sprintf("%s %s'%s' 2>&1", qore_bin, enable_debug ? "--enable-debug " : "", script);
+        string out = backquote(cmd, \rc);
+        return {"rc": rc, "out": out};
+    }
+
+    braceBlockStatementBoundaryTest() {
+        # B1: a skipped @debug { ... } must act as one empty statement so the next statement never becomes the
+        # body of an enclosing if/else/while/foreach/for, and `if (False) @debug { } else ...` parses in both modes.
+        list<hash<auto>> cases = (
+            {
+                "name": "if (False) @debug {} u = ran",
+                "body": "*string u; bool c = False; if (c) @debug { int z = 1; } u = \"ran\";",
+                "expected": "u=\"ran\"\n",
+            },
+            {
+                "name": "if (False) @debug {} else u = ran",
+                "body": "*string u; if (False) @debug { int z = 1; } else u = \"ran\";",
+                "expected": "u=\"ran\"\n",
+            },
+            {
+                "name": "if (True) {} else @debug {} u = ran",
+                "body": "*string u; if (True) {} else @debug { int z = 1; } u = \"ran\";",
+                "expected": "u=\"ran\"\n",
+            },
+            {
+                "name": "while (n++ < 0) @debug {} u = ran",
+                "body": "*string u; int n = 0; while (n++ < 0) @debug { int z = 1; } u = \"ran\";",
+                "expected": "u=\"ran\"\n",
+            },
+            {
+                "name": "foreach int i in (()) @debug {} u = ran",
+                "body": "*string u; foreach int i in (()) @debug { int z = 1; } u = \"ran\";",
+                "expected": "u=\"ran\"\n",
+            },
+            {
+                "name": "for (0 iters) @debug {} u = ran",
+                "body": "*string u; for (int i = 0; i < 0; ++i) @debug { int z = 1; } u = \"ran\";",
+                "expected": "u=\"ran\"\n",
+            },
+        );
+        foreach hash<auto> c in (cases) {
+            string fn_src = sprintf("hash<auto> sub run() { %s return {\"u\": u}; }", c.body);
+            assertModeParity(fn_src, {"u": "ran"}, "B1 in-process: " + c.name);
+        }
+
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            return;
+        }
+        TmpDir td("qore-9184-b1-");
+        int idx = 0;
+        foreach hash<auto> c in (cases) {
+            string script = sprintf("%s/b1_%d.qr", td.path, ++idx);
+            {
+                File f();
+                f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(sprintf("%%modern\n%%disable-warning unreferenced-variable\n%s\nprintf(\"u=%%y\\n\", u);\n", c.body));
+            }
+            hash<auto> rel = runChildScript(qore_bin_opt, script, False);
+            hash<auto> dbg = runChildScript(qore_bin_opt, script, True);
+            assertEq(0, rel.rc, "B1 child release rc: " + c.name);
+            assertEq(0, dbg.rc, "B1 child debug rc: " + c.name);
+            assertEq(c.expected, rel.out, "B1 child release output: " + c.name);
+            assertEq(c.expected, dbg.out, "B1 child debug output: " + c.name);
+        }
+    }
+
+    missingSemicolonAfterParenTest() {
+        # B2: @debug(exp) and @assert(exp) require a trailing ';' in both release and debug modes; trailing code
+        # without ';' must never execute in release mode.
+        list<hash<auto>> cases = (
+            {
+                "name": "@debug(x) u = ran",
+                "body": "*string u; string x = \"a\"; @debug(x) u = \"ran\"; printf(\"u=%y\\n\", u);",
+            },
+            {
+                "name": "@assert(True) u = ran",
+                "body": "*string u; @assert(True) u = \"ran\"; printf(\"u=%y\\n\", u);",
+            },
+            {
+                "name": "@debug(1)(u = ran)",
+                "body": "*string u; @debug(1)(u = \"ran\"); printf(\"u=%y\\n\", u);",
+            },
+            {
+                "name": "@debug(1)<newline>u = ran",
+                "body": "*string u; @debug(1)\n u = \"ran\"; printf(\"u=%y\\n\", u);",
+            },
+            {
+                "name": "@debug(1) ++u",
+                "body": "int u = 0; @debug(1) ++u; printf(\"u=%d\\n\", u);",
+            },
+            {
+                "name": "@debug(1) @debug(2);",
+                "body": "*string u; @debug(1) @debug(2); printf(\"u=%y\\n\", u);",
+            },
+            {
+                "name": "@debug(1) at EOF",
+                "body": "@debug(1)",
+            },
+        );
+        foreach hash<auto> c in (cases) {
+            assertSameParseError("%modern\n" + c.body, "B2 " + c.name, "syntax error");
+        }
+
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            return;
+        }
+        TmpDir td("qore-9184-b2-");
+        int idx = 0;
+        foreach hash<auto> c in (cases) {
+            string script = sprintf("%s/b2_%d.qr", td.path, ++idx);
+            {
+                File f();
+                f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write("%modern\n" + c.body + "\n");
+            }
+            hash<auto> rel = runChildScript(qore_bin_opt, script, False);
+            hash<auto> dbg = runChildScript(qore_bin_opt, script, True);
+            assertNeq(0, rel.rc, "B2 child release must fail: " + c.name);
+            assertNeq(0, dbg.rc, "B2 child debug must fail: " + c.name);
+            assertFalse(rel.out =~ /u=/, "B2 child release must not execute trailing statement: " + c.name);
+            assertFalse(dbg.out =~ /u=/, "B2 child debug must not execute trailing statement: " + c.name);
+        }
+    }
+
+    mismatchedDelimiterTest() {
+        # S4: mismatched closing delimiter of the other kind inside a skipped region must fail in both modes.
+        list<hash<auto>> cases = (
+            {"name": "} inside @debug(...)", "src": "%modern\nsub f() { *string u; @debug(}); u = \"ran\"; }"},
+            {"name": "{ unclosed in @debug(...)", "src": "%modern\nsub f() { *string u; @debug({); u = \"ran\"; }"},
+            {"name": ") inside @debug { ... }", "src": "%modern\nsub f() { *string u; @debug { ) } u = \"ran\"; }"},
+            {"name": "( unclosed in @debug { ... }", "src": "%modern\nsub f() { *string u; @debug { ( } u = \"ran\"; }"},
+            # interleaved delimiters (fu1 delta review S1)
+            {"name": "interleaved in @debug(...)", "src": "%modern\n*string u; @debug(( { ) }); u = \"ran\";"},
+            {"name": "interleaved in @debug { ... }", "src": "%modern\n*string u; @debug { ( { ) } } u = \"ran\";"},
+        );
+        foreach hash<auto> c in (cases) {
+            assertSameParseError(c.src, "S4 " + c.name, "syntax error");
+        }
+    }
+
+    childProcessParityTest() {
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            testSkip("skipping child-process parity test under wrapper (valgrind, etc.)");
+            return;
+        }
+        string qore_bin = qore_bin_opt;
+        TmpDir td("qore-9184-");
+        string script = td.path + "/parity.qr";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern
+hashdecl Item { int v = 1; }
+string x = \"hello\";
+*string u;
+@debug(x =~ /\\); u = \"pwned1\"; #/);
+@assert(x !~ /\\); u = \"pwned2\"; #/);
+@debug(\"multi\n); u = \\\"pwned3\\\"; #\");
+@debug('multi\n); u = \"pwned4\"; #');
+@debug {
+    bool b = (x =~ /\\}; u = \"pwned5\"; #/);
+    hash<Item> it = <Item>{\"v\": 2};
+    @assert(x !~ /\\}; u = \"pwned6\"; #/);
+}
+printf(\"u=%y after=%d\\n\", u, 123);
+");
+        }
+        string rel_out = backquote(sprintf("%s '%s' 2>&1", qore_bin, script));
+        string dbg_out = backquote(sprintf("%s --enable-debug '%s' 2>&1", qore_bin, script));
+        assertEq("u=null after=123\n", rel_out, "release child qore output");
+        assertEq("u=null after=123\n", dbg_out, "debug child qore output");
+        assertEq(dbg_out, rel_out, "release and --enable-debug child qore outputs match");
+    }
+
+    # the seat 1 sources of qore#9184 B1: map, select and closures in discarded statements; %strict-args fails a
+    # function whose use of $1 is not counted
+    const ArgvRefCases = (
+        {
+            "name": "map in @debug(...) before a function",
+            "src": "@debug(map $1 * 2, (1, 2));\nsub g() { return $1; }",
+            "func": "g",
+        },
+        {
+            "name": "closure in @debug { ... }",
+            "src": "sub g() {\n    auto v = $1;\n    @debug { code c = sub () { return 1; }; }\n    return v;\n}",
+            "func": "g",
+        },
+        {
+            "name": "closure called in @debug(...)",
+            "src": "sub g() {\n    auto v = $1;\n    @debug((sub () { return 1; })() == 1);\n    return v;\n}",
+            "func": "g",
+        },
+        {
+            "name": "map in @debug { ... } in the function",
+            "src": "sub g() {\n    @debug { list l = map $1, (1, 2); }\n    return $1;\n}",
+            "func": "g",
+        },
+        {
+            "name": "select and foldl in @assert(...)",
+            "src": "@assert((select (1, 2), $1 > 1).size() == 1 && (foldl $1 + $2, (1, 2)) == 3);\n"
+                "sub g() { return $1; }",
+            "func": "g",
+        },
+    );
+
+    argvRefStateTest() {
+        foreach hash<auto> c in (ArgvRefCases) {
+            foreach bool enable_debug in ((False, True)) {
+                Program p(PO_NEW_STYLE | PO_STRICT_ARGS | (enable_debug ? PO_ENABLE_DEBUG : 0));
+                p.parse(c.src, "argv-ref");
+                assertEq(42, p.callFunction(c.func, 42), sprintf("%s (%s mode)", c.name,
+                    enable_debug ? "debug" : "release"));
+            }
+        }
+
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            return;
+        }
+        TmpDir td("qore-9184-argv-");
+        int idx = 0;
+        foreach hash<auto> c in (ArgvRefCases) {
+            string script = sprintf("%s/argv_%d.q", td.path, ++idx);
+            {
+                File f();
+                f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(sprintf("%%new-style\n%%strict-args\n%s\nprintf(\"r=%%y\\n\", %s(42));\n", c.src, c.func));
+            }
+            hash<auto> rel = runChildScript(qore_bin_opt, script, False);
+            hash<auto> dbg = runChildScript(qore_bin_opt, script, True);
+            assertEq({"rc": 0, "out": "r=42\n"}, rel, "child release: " + c.name);
+            assertEq({"rc": 0, "out": "r=42\n"}, dbg, "child debug: " + c.name);
+        }
+    }
+
+    crossProgramArgvRefTest() {
+        # a discarded statement in one Program must not change how a later Program on the thread is parsed
+        foreach string src in ("@debug(map $1, (1,));", "@debug { code c = sub () { return 1; }; }",
+                "sub f() { @assert((select (1, 2), $1).size() == 2); }") {
+            Program a(PO_NEW_STYLE);
+            a.parse(src, "A");
+            Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_ENABLE_DEBUG);
+            b.parse("sub g() { return $1; }", "B");
+            assertEq(42, b.callFunction("g", 42), "Program B after Program A: " + src);
+        }
+
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            return;
+        }
+        TmpDir td("qore-9184-x01-");
+        string script = td.path + "/x01.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%new-style
+Program a(PO_NEW_STYLE);
+a.parse(\"@debug(map $1, (1,));\", \"A\");
+Program b(PO_NEW_STYLE | PO_STRICT_ARGS | PO_ENABLE_DEBUG);
+b.parse(\"sub g() { return $1; }\", \"B\");
+printf(\"B: g(42)=%y\\n\", b.callFunction(\"g\", 42));
+");
+        }
+        assertEq({"rc": 0, "out": "B: g(42)=42\n"}, runChildScript(qore_bin_opt, script, False), "child release");
+        assertEq({"rc": 0, "out": "B: g(42)=42\n"}, runChildScript(qore_bin_opt, script, True), "child debug");
+    }
+
+    parseErrorArgvRefTest() {
+        # a parse that ends in a parse error within a map, a select or a closure leaves the contexts that only the
+        # grammar actions remove; each parse has its own argv reference stack, so the next one counts $1 correctly
+        foreach string src in ("sub f() { list l = map $1, (1, ", "sub f() { list l = select (1, 2), ",
+                "sub f() { code c = sub () { int x = ; }; }", "sub f() { code c = sub () { return 1; ") {
+            foreach bool enable_debug in ((False, True)) {
+                Program a(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+                assertThrows("PARSE-EXCEPTION", \a.parse(), (src, "A"), "the parse fails: " + src);
+                Program b(PO_NEW_STYLE | PO_STRICT_ARGS);
+                b.parse("sub g() { return $1; }", "B");
+                assertEq(42, b.callFunction("g", 42), sprintf("Program B after %y (%s mode)", src,
+                    enable_debug ? "debug" : "release"));
+            }
+        }
+    }
+
+    locationParityTest() {
+        # multi-line strings, regular expressions and substitutions in multi-line statements, then an error
+        string head = "%modern
+sub t() {
+    @debug {
+        string s = \"a
+b
+c\";
+        s =~ s/x
+/y/;
+    }
+    @debug(
+      \"multi
+line\" =~ /\\)
+/);
+    @assert('also
+multi' != '');
+";
+        # line 16: a syntax error
+        hash<ExceptionInfo> ex = assertSameParseError(head + "    int x = ;\n}\n", "syntax error after statements",
+            "syntax error");
+        assertEq(16, ex.line, "the line of the syntax error");
+        # line 16: a call of an undefined function, which is reported when the code is resolved
+        ex = assertSameParseError(head + "    undefined_function_xyz();\n}\n", "undefined function after statements",
+            "undefined_function_xyz");
+        assertEq(16, ex.line, "the line of the undefined function");
+    }
+
+    discardedDeclarationsTest() {
+        # a global variable declared in a discarded block is not declared; in debug mode it is
+        string src = "%modern\n@debug { our int gx = 1; }\nint sub get() { return gx; }";
+        {
+            Program p(PO_NEW_STYLE | PO_ENABLE_DEBUG);
+            p.parse(src, "debug");
+            p.run();
+            assertEq(1, p.callFunction("get"), "debug mode declares and sets the variable");
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", "gx", \p.parse(), (src, "release"),
+                "release mode declares nothing");
+        }
+        # the declaration forms of thread_local and global variables: declared in debug mode, not in release mode
+        foreach hash<auto> c in ((
+                {"decl": "thread_local int tl = 1;", "get": "tl", "val": 1},
+                {"decl": "our (int ga, string gb) = (1, \"x\");", "get": "gb", "val": "x"},
+                {"decl": "our (int gc, int gd) = (2, 3);", "get": "gd", "val": 3},
+                {"decl": "thread_local (int te, int tf) = (4, 5);", "get": "te", "val": 4},
+                {"decl": "our hash<auto> gh = {\"a\": 1};", "get": "gh", "val": {"a": 1}},
+                # types that are resolved after the grammar: a class and a hash type in a list
+                {"decl": "our (int gi, Mutex gm) = (6, new Mutex());", "get": "gi", "val": 6},
+                {"decl": "our (auto! gj, hash<auto> gk) = (7, {});", "get": "gj", "val": 7},
+            )) {
+            string csrc = "%modern\n@debug { " + c.decl + " }\nauto sub get() { return " + c.get + "; }";
+            Program dp(PO_NEW_STYLE | PO_ENABLE_DEBUG);
+            dp.parse(csrc, "debug");
+            dp.run();
+            assertEq(c.val, dp.callFunction("get"), "debug mode declares and sets: " + c.decl);
+            Program rp(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", c.get, \rp.parse(), (csrc, "release"), "release mode: " + c.decl);
+        }
+
+        # after a syntax error in a discarded statement, the declarations that follow it are made: the only error
+        # is the syntax error (a debug build of the library also asserts that every discarded statement was ended)
+        foreach string bad in ("@debug(1 +);", "@debug { int x = ; }", "@assert(True) { }") {
+            foreach bool enable_debug in ((False, True)) {
+                hash<ExceptionInfo> ex = getParseException("%modern\nsub t() { " + bad + " }\n"
+                    "int sub u() { our int gy = 2; return gy; }", enable_debug, "after-error");
+                list<hash<auto>> errs = getErrorChain(ex);
+                assertEq(1, errs.size(), sprintf("only the error of %y (%s mode): %y", bad,
+                    enable_debug ? "debug" : "release", errs));
+            }
+        }
+    }
+
+    discardedDeclarationRestrictionsTest() {
+        # the restrictions of the parse options on declarations are errors in both modes, at the same location
+        foreach hash<auto> c in ((
+                {"po": "%no-global-vars", "decl": "our int gx = 1;", "msg": "NO_GLOBAL_VARS"},
+                {"po": "%no-global-vars", "decl": "our (int ga, int gb);", "msg": "NO_GLOBAL_VARS"},
+                {"po": "%require-types", "decl": "our gy = 1;", "msg": "without type information"},
+                {"po": "%no-thread-control", "decl": "thread_local int tl = 1;", "msg": "NO_THREAD_CONTROL"},
+                {"po": "%no-global-vars", "decl": "our (int gc, Mutex gm);", "msg": "NO_GLOBAL_VARS"},
+                {"po": "%require-types", "decl": "our (Mutex gm, gd);", "msg": "without type information"},
+            )) {
+            foreach string form in ("@debug { %s }", "@debug(%s);", "@assert(True); @debug { if (True) { %s } }") {
+                string stmt = sprintf(form, c.decl);
+                if (form == "@debug(%s);") {
+                    # an expression: without the ';' of the declaration
+                    stmt = sprintf(form, c.decl.substr(0, -1));
+                }
+                assertSameParseError(sprintf("%%new-style\n%s\nsub f() {\n    %s\n}\n", c.po, stmt),
+                    sprintf("%s %s", c.po, stmt), c.msg);
+            }
+        }
+        # an element with a scope of its own in a local variable declaration list gives the same errors in both
+        # modes: with %require-types, only the error of the type of the local list
+        assertSameParseError("%new-style\n%require-types\nsub f() {\n    @debug { my (thread_local int x, int y); }"
+            "\n}\n", "my (thread_local x, y)", "without type information");
+
+        # a declaration with a constructor call: with a type, it is accepted in both modes; without one, it is the
+        # same error in both modes
+        foreach bool enable_debug in ((False, True)) {
+            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse("class Foo9184 { constructor(int i) {} }\nint sub f() {\n    @debug { our Foo9184 gf(1); }\n"
+                "    @debug { thread_local Foo9184 tf(2); }\n    @debug { our (int a, Foo9184 gm); }\n    return 1;\n}\n",
+                "new-call");
+            assertEq(1, p.callFunction("f"), sprintf("typed constructor call declarations in %s mode",
+                enable_debug ? "debug" : "release"));
+        }
+        # a list of them and a catch parameter are declarations with an effect in both modes: no parse error (parse()
+        # would throw) and no INVALID-CATCH warning
+        foreach bool enable_debug in ((False, True)) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            *hash<ExceptionInfo> warn = p.parse("class Foo9184 { constructor(int i) {} }\nint sub f() {\n"
+                "    @debug { our Foo9184 x3(1), our Foo9184 x4(2); }\n"
+                "    @debug { try { } catch (our hash<ExceptionInfo> e(1)) { } }\n    return 1;\n}\n", "new-call-list",
+                WARN_ALL);
+            string mode = enable_debug ? "debug" : "release";
+            # only the warnings of the code that is resolved (debug mode) differ, such as UNREFERENCED-VARIABLE
+            list<string> errs = warn ? (map $1.err, getErrorChain(warn)) : ();
+            assertEq(False, inlist("INVALID-CATCH", errs), sprintf("no INVALID-CATCH in %s mode: %y", mode, errs));
+            assertEq(1, p.callFunction("f"), "a list of constructor call declarations in " + mode + " mode");
+        }
+        assertSameParseError("%new-style\nsub f() {\n    @debug { our gu(1); }\n}\n", "our gu(1)",
+            "INVALID-CODE-REFERENCE-CALL");
+        assertSameParseError("%new-style\nsub f() {\n    @debug { thread_local tu(1); }\n}\n", "thread_local tu(1)",
+            "INVALID-CODE-REFERENCE-CALL");
+
+        # without the restriction, the same sources are accepted in both modes
+        foreach bool enable_debug in ((False, True)) {
+            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse("int sub f() { @debug { our int gx = 1; thread_local int tl = 1; our gy = 1; "
+                "our (thread_local int ta, int tb); thread_local (thread_local int tc, int td); } return 1; }",
+                "accepted");
+            assertEq(1, p.callFunction("f"), sprintf("accepted in %s mode", enable_debug ? "debug" : "release"));
+        }
+    }
+
+    #! the stored path of a class, as the reflection Class serializer writes it
+    private static string getStoredClassPath(Program p, string name) {
+        hash<auto> d = Serializable::serializeToData(Class::forName(p, name));
+        return d._index."0"._class_data."Qore::Reflection::Class".cls;
+    }
+
+    #! the stored path of class N2::C of a new Program
+    private static string getStoredClassPath() {
+        Program p(PO_NEW_STYLE);
+        p.parse("namespace N2 { class C {} }", "names");
+        return getStoredClassPath(p, "N2::C");
+    }
+
+    parseErrorNamePathTest() {
+        assertEq("::N2::C", getStoredClassPath(), "the path before any failed parse");
+        # sources that fail while the scanner has pushed namespace and class names that only the grammar action of
+        # the completed declaration pops
+        list<string> srcs = (
+            "namespace Leak9184 { int x = ; }",
+            "namespace Leak9184 { class X { int x = ; } ",
+            "namespace Leak9184 { namespace Inner9184 { int x = ; ",
+            "namespace Leak9184 { class X { ",
+            "class X9184 { int x = ; } namespace Leak9184 { ",
+        );
+        foreach string src in (srcs) {
+            Program bad(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", \bad.parse(), (src, "bad"), src);
+            assertEq("::N2::C", getStoredClassPath(), src);
+        }
+
+        # a module loaded in a namespace block is parsed with its own names: its classes are not in the namespace of
+        # the directive, and the parse that loads it keeps its own namespace after it
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("namespace Outer9184 {\n%%requires %s/debug-skip-lexical-parity/NsPathModule9184.qm\n"
+            "class OC {}\nnamespace In { class IC {} }\n}\nclass T {}\n", get_script_dir()), "module-in-namespace");
+        assertEq("::MNs9184::MC", getStoredClassPath(p, "MNs9184::MC"));
+        assertEq("::Outer9184::OC", getStoredClassPath(p, "Outer9184::OC"));
+        assertEq("::Outer9184::In::IC", getStoredClassPath(p, "Outer9184::In::IC"));
+        assertEq("::T", getStoredClassPath(p, "T"));
+    }
+
+    nestedParseArgvRefTest() {
+        # a module that fails to parse in a map leaves its own argv reference state, and the statement that the
+        # directive is in counts its $1 as without the module
+        TmpDir td("qore-9184-nested-");
+        string mod = td.path + "/BadMap9184.qm";
+        File f();
+        f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\nmodule BadMap9184 {\n    version = \"1.0\";\n    desc = \"test\";\n"
+            "    author = \"test\";\n    url = \"https://qore.org\";\n    license = \"MIT\";\n}\n"
+            "public sub bad() { list l = map $1, (1,\n");
+        f.close();
+        foreach bool enable_debug in ((False, True)) {
+            string src = sprintf("%%strict-args\nsub g() {\n    list l = map $1,\n%%try-module %s\n%%endtry\n"
+                "        (1, 2);\n    @debug(map $1, (3, 4));\n    return $1;\n}\n", mod);
+            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse(src, "nested");
+            string mode = enable_debug ? "debug" : "release";
+            assertEq(42, p.callFunction("g", 42), "g() counts its $1 after the module (" + mode + " mode)");
+        }
+    }
+
+    modulePublicThreadLocalTest() {
+        # a module cannot declare a public thread_local variable, also not in a discarded statement; each mode loads
+        # a module of its own, as a module is loaded once in a process
+        TmpDir td("qore-9184-pubtl-");
+        int idx = 0;
+        foreach string decl in ("public thread_local int x = 1;", "public thread_local (int x, Mutex m);",
+                "public thread_local (int x, y);", "public our (thread_local int x, int y);") {
+            hash<string, list<hash<auto>>> errs = {};
+            foreach bool enable_debug in ((False, True)) {
+                string mode = enable_debug ? "debug" : "release";
+                string name = sprintf("M9184Pub%d%s", ++idx, enable_debug ? "D" : "R");
+                string mod = sprintf("%s/%s.qm", td.path, name);
+                File f();
+                f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(sprintf("%%new-style\n%%allow-bare-refs\nmodule %s {\n    version = \"1.0\";\n"
+                    "    desc = \"t\";\n    author = \"t\";\n    url = \"https://qore.org\";\n"
+                    "    license = \"MIT\";\n}\npublic namespace N {\n    public sub f() {\n        @debug { %s }\n"
+                    "    }\n}\n", name, decl));
+                f.close();
+                Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+                try {
+                    p.parse(sprintf("%%requires %s\n", mod), "loader");
+                    fail(sprintf("%s mode: %y: the module was loaded", mode, decl));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the errors with the name and path of the module of the mode removed
+                    errs{mode} = map $1 + {"desc": replace(replace($1.desc, mod, "<mod>"), name, "<name>")},
+                        getErrorChain(ex);
+                    string all = foldl $1 + "\n" + $2, (map $1.err + ": " + $1.desc, errs{mode});
+                    assertNeq(-1, all.find("MODULE-PUBLIC-THREAD-LOCAL"), sprintf("%s mode: %y: %y", mode, decl,
+                        all));
+                }
+            }
+            assertEq(errs.debug, errs.release, "the same errors in both modes: " + decl);
+        }
+    }
+
+    directiveInBlockTest() {
+        # a directive in a @debug block is a directive of the source in both modes: the statement is parsed with the
+        # grammar, and the scanner applies the directives in it before the statement is made or discarded
+        string src = "%modern\nstring sub get() {\n    @debug {\n%define X9184\n    }\n%ifdef X9184\n"
+            "    return \"DEFINED\";\n%else\n    return \"UNDEFINED\";\n%endif\n}\n";
+        foreach bool enable_debug in ((False, True)) {
+            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse(src, "define-in-block");
+            assertEq("DEFINED", p.callFunction("get"), sprintf("%%define in a @debug block (%s mode)",
+                enable_debug ? "debug" : "release"));
+        }
+    }
+
+    strictArgsImplicitArgTest() {
+        # with %strict-args, a function accepts excess arguments if its code refers to them, also in a statement that
+        # is discarded; a function that does not refer to them rejects them; the same in both modes
+        string src = "%modern\nint sub g() {\n    @assert(!exists $1 || $1 == 1);\n    return 1;\n}\n"
+            "int sub h() {\n    @assert(True);\n    return 2;\n}\n";
+        foreach bool enable_debug in ((False, True)) {
+            string mode = enable_debug ? "debug" : "release";
+            Program p(PO_NEW_STYLE | PO_STRICT_ARGS | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse(src, "strict-args");
+            assertEq(1, p.callFunction("g", 1), "g() accepts an excess argument in " + mode + " mode");
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \p.callFunction(), ("h", 1),
+                "h() rejects an excess argument in " + mode + " mode");
+        }
+    }
+
+    discardedRestrictedConstructTest() {
+        # the grammar checks the restrictions of the parse options on these constructs, so a disabled statement is
+        # rejected as an enabled one is
+        foreach hash<auto> c in ((
+                {"po": "%no-external-process", "code": "string s = `echo x`;", "msg": "PO_NO_EXTERNAL_PROCESS"},
+                {"po": "%no-thread-control", "code": "background f();", "msg": "PO_NO_THREAD_CONTROL"},
+                {"po": "%no-new", "code": "auto o = new hash<string, int>();", "msg": "NO_NEW"},
+            )) {
+            foreach string form in ("@debug { %s }", "@assert(True); @debug { if (True) { %s } }") {
+                string stmt = sprintf(form, c.code);
+                assertSameParseError(sprintf("%%new-style\n%s\nsub f() {\n    %s\n}\n", c.po, stmt),
+                    sprintf("%s %s", c.po, stmt), c.msg);
+            }
+        }
+        assertSameParseError("%new-style\n%no-external-process\nsub f() {\n    @debug(`echo x`);\n}\n",
+            "backquote in @debug(...)", "PO_NO_EXTERNAL_PROCESS");
+    }
+
+    discardedNativeParseInfoTest() {
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            testSkip("the check needs the qore interpreter: " + (qore_bin_opt ?? "none"));
+        }
+        # code in %old-style in a @debug block keeps the function from native execution only when the block is code
+        # of the function (debug mode); without debugging, the block is discarded and the function is compiled as
+        # without it
+        TmpDir td("qore-9184-native-");
+        string script = td.path + "/native.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nint sub f() {\n    @debug {\n%old-style\n        my int $x = 1;\n%modern\n    }\n"
+                "    return 1;\n}\nprintf(\"f=%d\\n\", f());\n");
+        }
+        int rc;
+        string out = backquote(sprintf("%s --exec-mode=ir '%s' 2>&1", qore_bin_opt, script), \rc);
+        assertEq({"rc": 0, "out": "f=1\n"}, {"rc": rc, "out": out}, "release mode: the function runs natively");
+        out = backquote(sprintf("%s --exec-mode=ir --enable-debug '%s' 2>&1", qore_bin_opt, script), \rc);
+        assertNeq(0, rc, "debug mode: the function has code in %old-style");
+        assertNeq(-1, out.find("IR-COMPILATION-ERROR"), "debug mode: " + out);
+    }
+
+    topLevelLocationTest() {
+        foreach string stmt in ("@debug(1);", "@assert(True);", "@debug { int x = 1; }") {
+            hash<ExceptionInfo> ex = assertSameParseError("%modern\n%no-top-level\n" + stmt + "\n",
+                "top-level " + stmt, "top-level");
+            assertEq(3, ex.line, "the line of " + stmt);
+        }
+
+        # the error output of a child gives the line and the column, which must be the same in both modes
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            testSkip("the column check needs the qore interpreter: " + (qore_bin_opt ?? "none"));
+        }
+        TmpDir td("qore-9184-col-");
+        string script = td.path + "/toplevel.q";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n%no-top-level\n  @debug(1);\n");
+        }
+        hash<auto> rel = runChildScript(qore_bin_opt, script, False);
+        hash<auto> dbg = runChildScript(qore_bin_opt, script, True);
+        assertNeq(0, rel.rc, "the child fails in release mode");
+        assertNeq(0, dbg.rc, "the child fails in debug mode");
+        assertEq("toplevel.q:3:3:", (rel.out =~ x/(toplevel\.q:[0-9:]+)/)[0], "the location in release mode");
+        assertEq("toplevel.q:3:3:", (dbg.out =~ x/(toplevel\.q:[0-9:]+)/)[0], "the location in debug mode");
+    }
+}

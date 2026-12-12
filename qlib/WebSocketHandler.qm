@@ -3764,8 +3764,9 @@ handler.setCloseTimeout(2s);
                 cid);
         }
         bool is_ws_async = exists ws_poll_op;
-        @debug(bool h2_ws_debug_handler = is_http2 && getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
         @debug {
+            # a local variable cannot be declared in the expression of @debug(...) (qore#9184)
+            bool h2_ws_debug_handler = is_http2 && getenv("QORE_HTTP2_WS_DEBUG_HANDLER");
             if (h2_ws_debug_handler) {
                 log(LoggerLevel::INFO, "HTTP/2 WS handler start: cid=%y stream_id=%d from %s:%d", cx.id, h2_stream_id,
                     cx."peer-info".hostname_desc, cx."peer-info".port);
