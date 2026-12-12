@@ -4571,7 +4571,6 @@ class Client {
     @see
     - callerMayReceiveHostSecrets()
     - getCallerProgramId()
-    - isRestricted()
 
     @since %Qore 3.0
 */

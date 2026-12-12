@@ -91,10 +91,10 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
-    Code with \c PO_NO_EXTERNAL_INFO or any @ref Qore::SandboxManager "SandboxManager" (including a trusting sandbox)
-    now receives \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" when
-    reading credentials, tokens, headers, or OAuth2 options from an unowned @ref RestClient::RestClient "RestClient"
-    or @ref RestClient::RestConnection "RestConnection" (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
+    Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
+    \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on unowned clients
+    or connections, and clients from lent \c get() or \c getAsync() are creator-owned and target-bound
+    (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
 
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows

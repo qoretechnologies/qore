@@ -324,8 +324,9 @@ sub run_cases() {
         {
             File mf();
             mf.open2(mpath, O_CREAT | O_WRONLY | O_TRUNC);
-            mf.write(sprintf("%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"t\"; license = \"MIT\"; }\n"
-                "%%requires SecretAccessLib\npublic class %s { string use(SalHolder h) { return h.getSecret(); } }\n",
+            mf.write(sprintf("%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\";\n"
+                "    url = \"t\"; license = \"MIT\"; }\n%%requires SecretAccessLib\n"
+                "public class %s { string use(SalHolder h) { return h.getSecret(); } }\n",
                 tcfg.mod, tcfg.cls));
         }
         Program tpm(PO_NO_CHILD_PO_RESTRICTIONS);
@@ -335,7 +336,8 @@ sub run_cases() {
     }
     {
         # Grant case (qore#9224): a host closure called by a sandboxed borrower on a holder owned by another host
-        # Program (with and without callWithSystemPolicy())
+        # Program -- plain closure is refused (with checkSecretAccess() text), whereas a host system-policy
+        # capability (createSystemPolicyCall) is allowed by grant-aware qore_caller_may_receive_host_secrets()
         Program other_host(PO_NO_CHILD_PO_RESTRICTIONS);
         other_host.parse("%modern\n%requires SecretAccessLib\nSalHolder sub makeHolder() { return new SalHolder(); }\n",
             "other-host");
@@ -344,18 +346,20 @@ sub run_cases() {
             try {
                 return h.getSecret() == "THE-SECRET" ? "ok" : "wrong";
             } catch (hash<ExceptionInfo> ex) {
-                return ex.err;
+                return ex.err == "PERMISSION-DENIED" && ex.desc =~ /cannot take the secret/
+                    ? ex.err
+                    : ex.err + ": " + ex.desc;
             }
         };
-        code grant_cb = string sub (SalHolder h) {
+        code grant_cb = SandboxManager::createSystemPolicyCall(string sub (SalHolder h) {
             try {
-                return SandboxManager::callWithSystemPolicy(string sub () {
-                    return h.getSecret() == "THE-SECRET" ? "ok" : "wrong";
-                });
+                return h.getSecret() == "THE-SECRET" ? "ok" : "wrong";
             } catch (hash<ExceptionInfo> ex) {
-                return ex.err;
+                return ex.err == "PERMISSION-DENIED" && ex.desc =~ /cannot take the secret/
+                    ? ex.err
+                    : ex.err + ": " + ex.desc;
             }
-        };
+        });
         Program gp = getBorrower("%modern\n%requires SecretAccessLib\n"
             "string sub callCb(code cb, SalHolder h) { return cb(h); }\n");
         report("sandboxed-host-closure-plain", gp.callFunction("callCb", plain_cb, other_holder));
@@ -376,8 +380,9 @@ sub run_cases() {
         {
             File mf();
             mf.open2(po_mpath, O_CREAT | O_WRONLY | O_TRUNC);
-            mf.write("%modern\nmodule SecretAccessPathPO { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"t\"; license = \"MIT\"; }\n"
-                "%requires SecretAccessLib\npublic class SapPoUser { string use(SalHolder h) { return h.getSecret(); } }\n");
+            mf.write("%modern\nmodule SecretAccessPathPO { version = \"1.0\"; desc = \"t\"; author = \"t\";\n"
+                "    url = \"t\"; license = \"MIT\"; }\n%requires SecretAccessLib\n"
+                "public class SapPoUser { string use(SalHolder h) { return h.getSecret(); } }\n");
         }
         Program pm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
         pm.parse(sprintf(PathModuleCode, po_mpath, "SapPoUser"),

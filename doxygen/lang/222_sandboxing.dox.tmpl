@@ -2480,8 +2480,7 @@ authenticate();
       restricted only from other domains; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
 
     All three fail closed: a method of an object that the host lent (see @ref sandbox_lent_objects) lends nothing here,
-    so
-    a restricted borrower gets no ambient data through it, also for the work that a lent client continues on a thread
+    so a restricted borrower gets no ambient data through it, also for the work that a lent client continues on a thread
     of the async I/O controller; the host grants access through a policy barrier
     (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") or a capability
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), inside which
