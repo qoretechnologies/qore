@@ -65,6 +65,14 @@ string sub bind_check(string addr, int port, int mode) {
         return ex.err;
     }
 }
+
+# the check of a module in a Program that the governed code makes with another manager: both managers govern it
+string sub nested_bind_check(SandboxManager inner, string addr, int port, int mode) {
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(inner);
+    p.parse(\"%modern\\n%requires cppapiuser\\nstring sub f(string a, int port, int mode) { try { return cc_bind_check(a, port, mode); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\", \"nested-bind-check\");
+    return p.callFunction(\"f\", addr, port, mode);
+}
 ";
     }
 
@@ -73,6 +81,7 @@ string sub bind_check(string addr, int port, int mode) {
         addTestCase("a sandbox that allows connections does not allow binds", \connectionsTest());
         addTestCase("the bind policy decides for every check, and ranges and ports still apply", \policyTest());
         addTestCase("a sandbox of the code safety level follows the rules of connections", \codeSafetyTest());
+        addTestCase("a composition applies the kind that the module names to every member", \compositionTest());
         addTestCase("trusted code is not restricted", \trustedTest());
         set_return_value(main());
     }
@@ -174,6 +183,34 @@ string sub bind_check(string addr, int port, int mode) {
         foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
             assertEq("NETWORK-ACCESS-DENIED", governed(closed).callFunction("bind_check", "127.0.0.1", 0, Modes{mode}),
                 "code safety, connections denied: " + mode);
+        }
+    }
+
+    compositionTest() {
+        # two managers of the code safety level govern the nested Program: a bind policy that was not set follows the
+        # connections, which both allow, unless the module asks for the tenant kind, which every member applies
+        SandboxManager outer = openManager();
+        outer.setEnforcementLevel(QSEL_CODE_SAFETY);
+        SandboxManager inner = openManager();
+        inner.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program p = governed(outer);
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
+            assertEq("allowed", p.callFunction("nested_bind_check", inner, "127.0.0.1", 0, Modes{mode}),
+                "composition, code safety: " + mode);
+        }
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("nested_bind_check", inner, "127.0.0.1", 0,
+            Modes."BK_LISTENER_TENANT"), "composition, code safety, the tenant kind");
+        # a member of the tenant level denies whichever kind the module names
+        SandboxManager tenant = openManager();
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "BK_LISTENER_TENANT", "checkNetworkBind()") {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("nested_bind_check", tenant, "127.0.0.1", 0, Modes{mode}),
+                "composition with a tenant member: " + mode);
+        }
+        # and allows when the tenant member's bind policy was set
+        tenant.setNetworkBindDefaultPolicy(True);
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
+            assertEq("allowed", p.callFunction("nested_bind_check", tenant, "127.0.0.1", 0, Modes{mode}),
+                "composition with an allowing tenant member: " + mode);
         }
     }
 

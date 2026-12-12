@@ -3673,9 +3673,13 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     that was allowed reserves for itself on macOS (to keep a port free of other address families), which bind an
     address that the checked bind allowed.
 
-    The UDP socket of a QUIC or HTTP/3 client is not bound at all: the library opens it and connects it to the
-    server, which gives it the local address of the route and a port of its own, so such a client works where binds are
-    denied, and the connection is checked as a connection to the server's address.  A socket that is left open after a
+    The UDP socket of an HTTP/3 client of the library (\c Http3ClientPollOperationBase, which the HTTP client modules use)
+    is not bound at all: the library opens it and connects it to the server, which gives it the local address of the
+    route and a port of its own, so such a client works where binds are denied, and the connection is checked as a
+    connection to the server's address.  A QUIC client that governed code makes itself with
+    @ref Qore::Socket::startPollQuicConnect() "Socket::startPollQuicConnect()" is the exception: it works on a UDP
+    socket that the code bound with @ref Qore::Socket::bindINET() "Socket::bindINET()", which the bind policy governs,
+    so it works where binds are denied only on a socket that was bound before the policy applied.  A socket that is left open after a
     failure of that connection is closed, so the governed code never gets an unconnected UDP socket from it.
 
     A UDP client in a sandbox that denies binds (the default of a tenant sandbox) creates its socket with

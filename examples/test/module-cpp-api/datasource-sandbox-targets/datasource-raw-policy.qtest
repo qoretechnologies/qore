@@ -167,6 +167,11 @@ bool sub confined_creation_allowed(string root) {
         assertFalse(sm.getRawDatasourcePolicy(), "denied with uncontrolled APIs and a restricted class");
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        # connections are allowed, binds are not decided: a bind policy that was not set counts as a network
+        # restriction at the tenant level, which refuses the uncontrolled APIs the network class (qore#9158)
+        assertFalse(sm.getRawDatasourcePolicy(), "denied while the bind policy is not set");
+        sm.setNetworkBindDefaultPolicy(False);
+        assertFalse(sm.getRawDatasourcePolicy(), "denied with binds denied");
         sm.setNetworkBindDefaultPolicy(True);
         assertTrue(sm.getRawDatasourcePolicy(), "allowed with uncontrolled APIs");
         assertFalse(sm.getConfiguration().raw_datasource_policy, "the stored setting");

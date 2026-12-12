@@ -9378,7 +9378,9 @@ nothing Socket::cancelHttp2Stream(int stream_id) [flags=NAMED_ARGS] {
     NUL character
     @throw SOCKET-NOT-OPEN if the socket is not open
 
-    @note Requires a UDP socket bound with @ref bindINET() before calling this method
+    @note Requires a UDP socket bound with @ref bindINET() before calling this method; the bind is checked by the
+    @ref sandboxing "sandbox" like any other bind (the HTTP/3 client of the library opens and connects its UDP socket
+    itself, which is not a bind)
 
     @since %Qore 3.0
 */

@@ -2224,7 +2224,9 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
     // the kind of bind is the owner's: a manager of the enforcement level QSEL_TENANT_ISOLATION denies a bind when no
     // bind policy was set, whoever asks (a binary module calls this overload; qore#9158); rules without an owner
     // follow the rules of connections
-    const std::atomic<int>* level = priv->owner_level;
+    // (a composition has no level of its own that decides: each member applies its own level with the kind that is
+    // named here)
+    const std::atomic<int>* level = priv->composition ? nullptr : priv->owner_level;
     return checkBind(addr, len, proto, level && level->load(std::memory_order_acquire) == QSEL_TENANT_ISOLATION
         ? BK_LISTENER_TENANT : BK_LISTENER, xsink);
 }
@@ -2237,7 +2239,9 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
             if (!(checked++ % 100) && qore_check_cancel(xsink, "sandbox policy intersection")) {
                 return false;
             }
-            if (!manager->checkNetworkBind(addr, len, proto, xsink)) {
+            // each member applies its own enforcement level and the kind that the caller named: the stricter of the
+            // two decides, as for a single manager (qore#9158)
+            if (!manager->network().checkBind(addr, len, proto, kind, xsink)) {
                 return false;
             }
         }

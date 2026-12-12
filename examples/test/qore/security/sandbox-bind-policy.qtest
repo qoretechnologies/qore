@@ -151,7 +151,7 @@ hash<auto> sub quic_client(string addr, int port, int family) {
 hash<auto> sub nested_quic_client(SandboxManager sm, string addr, int port, int family) {
     Program p(PO_NEW_STYLE);
     p.setSandboxManager(sm);
-    p.parse(\"%modern\\nhash<auto> sub f(string a, int port, int family) { hash<auto> rv; Socket s(); on_exit { try { s.close(); } catch (hash<ExceptionInfo> ex) {} } try { Http3ClientPollOperationBase op(s, a, port, new AbstractHttpPollConnection(), family); op.continuePoll(); rv.open = s.isOpen(); rv.err = \\\"OK\\\"; } catch (hash<ExceptionInfo> ex) { rv.err = ex.err; } return rv; }\", \"nested-quic\");
+    p.parse(\"%modern\\nhash<auto> sub f(string a, int port, int family) { hash<auto> rv; Socket s(); on_exit { try { s.close(); } catch (hash<ExceptionInfo> ex) {} } try { Http3ClientPollOperationBase op(s, a, port, new AbstractHttpPollConnection(), family); op.continuePoll(); rv.open = s.isOpen(); rv.err = \\\"OK\\\"; rv.op_err = op.getError().err; } catch (hash<ExceptionInfo> ex) { rv.err = ex.err; } return rv; }\", \"nested-quic\");
     return p.callFunction(\"f\", addr, port, family);
 }
 string sub nested_bind(SandboxManager sm, string addr) {
@@ -531,11 +531,13 @@ string sub nested_bind(SandboxManager sm, string addr) {
         hash<auto> nc = po.callFunction("nested_quic_client", inner_closed, "127.0.0.1", port, AF_INET);
         # the operation reports a refusal when it is polled, not from its first step: the socket stays unopened
         assertFalse(nc.open ?? False, "the inner manager refuses the connection: " + sprintf("%y", nc));
+        assertEq("NETWORK-ACCESS-DENIED", nc.op_err, "the inner manager's refusal: " + sprintf("%y", nc));
         SandboxManager outer_closed = connectAll();
         outer_closed.setNetworkDefaultPolicy(False);
         hash<auto> oc = governed(outer_closed).callFunction("nested_quic_client", connectAll(), "127.0.0.1", port,
             AF_INET);
         assertFalse(oc.open ?? False, "the outer manager refuses the connection: " + sprintf("%y", oc));
+        assertEq("NETWORK-ACCESS-DENIED", oc.op_err, "the outer manager's refusal: " + sprintf("%y", oc));
     }
 
     compositionGetter() {

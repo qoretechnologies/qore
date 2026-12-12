@@ -221,6 +221,7 @@ foreach string sb in ((\"trusting\", \"refusing\")) {
         sm.setUncontrolledApiPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
     }
     # the sandboxed caller, restricted from external processes, whose calls of the modules' code create the references
     Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);

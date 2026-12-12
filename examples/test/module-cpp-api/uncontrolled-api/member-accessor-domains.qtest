@@ -221,6 +221,7 @@ auto sub write_typed(UncontrolledProbe::FieldProbe o) { return run(auto sub () {
         sm.setUncontrolledApiPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         return sm;
     }
 
@@ -618,6 +619,7 @@ object sub mkf(bool fs) { return RestrictedBuiltinProbe::makeField(fs); }", "mem
             SandboxManager sm();
             sm.setUncontrolledApiPolicy(True);
             sm.setNetworkDefaultPolicy(True);
+            sm.setNetworkBindDefaultPolicy(True);
             Program p(PO_MODERN);
             p.setExecMode(mode);
             p.setSandboxManager(sm);

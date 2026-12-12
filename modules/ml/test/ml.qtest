@@ -805,6 +805,7 @@ public class MlTest inherits QUnit::Test {
             if (open) {
                 sm.setFilesystemDefaultPolicy(True);
                 sm.setNetworkDefaultPolicy(True);
+                sm.setNetworkBindDefaultPolicy(True);
             }
             Program p(PO_NEW_STYLE);
             p.loadModule("ml");
