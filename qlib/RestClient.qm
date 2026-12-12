@@ -322,9 +322,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @section restclientv2_7 RestClient v2.7
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
       @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
-      "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed and tenant
-      callers that do not own the connection (trusted library code is allowed;
-      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed, tenant, and
+      \c PO_NO_EXTERNAL_INFO callers that do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
     - a URL that a server gives a synchronous client, such as the instance URL of a login response, is another origin
       than the URL of the client unless it is on its origin: the client that the server points at it with the new
       @ref RestClient::RestClient::setServerGivenURL() "setServerGivenURL()" verifies it with its trust options,
@@ -3599,7 +3600,8 @@ hash<auto> h = rest.getDefaultHeaders();
         @param owner the program id of the new owner, or @ref nothing for none (only code that is not restricted, and
         library code, then use the secrets)
 
-        @throw PERMISSION-DENIED the calling code is restricted or a tenant, and does not own the client
+        @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
+        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %RestClient 2.8
     */
@@ -4368,8 +4370,9 @@ hash<auto> ans = rest.del("/orders/1");
 
         @param code the URL format code, see @ref Qore::HTTPClient::getURL()
 
-        @throw PERMISSION-DENIED the URL has credentials and the calling code is restricted or a tenant, and does not own
-        the client
+        @throw PERMISSION-DENIED the URL has credentials and the calling code is sandboxed, a tenant, or
+        \c PO_NO_EXTERNAL_INFO and does not own the client
+        (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
     */
     *string getURL(int code = URL_NORMAL) {
         *string rv = HTTPClient::getURL(code);
@@ -4439,8 +4442,9 @@ hash<auto> ans = rest.del("/orders/1");
     #! Returns the URL of the proxy; a URL with credentials is refused to restricted code that does not own the client
     /** @param code the URL format code, see @ref Qore::HTTPClient::getProxyURL()
 
-        @throw PERMISSION-DENIED the proxy URL has credentials and the calling code is restricted or a tenant, and does
-        not own the client
+        @throw PERMISSION-DENIED the proxy URL has credentials and the calling code is sandboxed, a tenant, or
+        \c PO_NO_EXTERNAL_INFO and does not own the client
+        (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
     */
     *string getProxyURL(int code = URL_NORMAL) {
         *string rv = HTTPClient::getProxyURL(code);
@@ -8556,8 +8560,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %RestClient 2.0
     */
@@ -8567,8 +8571,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Processes the OAuth2 token response
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %RestClient 2.0
     */

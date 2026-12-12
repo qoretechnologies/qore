@@ -2244,12 +2244,13 @@ authenticate();
     (see @ref sandbox_lent_connections), except where a method explicitly enforces connection ownership:
     @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" (and its subclass
     overrides) and @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
-    "AbstractRestConnection::processOAuth2TokenResponse()" refuse sandboxed and tenant callers that do not own the
-    connection (\c PERMISSION-DENIED; trusted library code is allowed;
-    <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>; parse-option-restricted callers
-    without a sandbox are covered by
-    <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>, and direct access to
-    \c real_opts, \c getConnectionOptions(), \c getRealOptions(), and \c get(False) by
+    "AbstractRestConnection::processOAuth2TokenResponse()" refuse non-owner callers that are sandboxed, belong to a
+    tenant, or are restricted from external information (\c PO_NO_EXTERNAL_INFO; \c PERMISSION-DENIED; trusted library
+    code is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>; see
+    @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" and
+    @ref sandbox_ambient_host_data; direct access to \c real_opts,
+    \c getConnectionOptions(), \c getRealOptions(), and \c get(False) is covered by
     <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Code that may not receive the
     host's secrets (sandboxed code, and code restricted
     from external information) gets connection objects from the lookup functions of the \c ConnectionProvider module
@@ -2473,8 +2474,13 @@ authenticate();
       (\c qore_caller_may_receive_host_secrets()) returns @ref False in addition if the calling code is sandboxed
       (a sandboxed %Program on the way, a sandbox that governs the code, or an object or callback that sandboxed code
       created)
+    - @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" applies the same host-secrets
+      rule to non-owner callers (refusing sandboxed callers, tenants, and callers restricted from external information
+      via \c PO_NO_EXTERNAL_INFO, while allowing owners, unrestricted callers, trusted library code, and callers
+      restricted only from other domains; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
 
-    Both fail closed: a method of an object that the host lent (see @ref sandbox_lent_objects) lends nothing here, so
+    All three fail closed: a method of an object that the host lent (see @ref sandbox_lent_objects) lends nothing here,
+    so
     a restricted borrower gets no ambient data through it, also for the work that a lent client continues on a thread
     of the async I/O controller; the host grants access through a policy barrier
     (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") or a capability

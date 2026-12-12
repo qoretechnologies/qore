@@ -148,8 +148,9 @@ printf("%Y\n", ans.body);
 
     @subsection cdsrestclientv2_2 CdsRestClient v2.2
     - @ref CdsRestClient::CdsRestConnection::getOAuth2Options() "CdsRestConnection::getOAuth2Options()" raises
-      \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code is
-      allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      \c PERMISSION-DENIED for sandboxed, tenant, and \c PO_NO_EXTERNAL_INFO callers that do not own the connection
+      (trusted library code is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
     - the environment that the discovery gives is another origin than the URL of the client: its requests are
       verified with the trust options of the client, without its verification opt-out and its pin, the login of a
       client with a client certificate fails with \c REST-ORIGIN-TLS-ERROR, and a connection moved to it gets verification in place
@@ -1220,8 +1221,8 @@ public class CdsRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %CdsRestClient 2.0
     */

@@ -150,9 +150,10 @@ rc.bulkJobClose(h.id);
 
     @subsection salesforcerestclientv2_1 SalesforceRestClient v2.1
     - @ref SalesforceRestClient::SalesforceRestConnection::getOAuth2Options()
-      "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed and tenant callers that
-      do not own the connection (trusted library code is allowed;
-      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      "SalesforceRestConnection::getOAuth2Options()" raises \c PERMISSION-DENIED for sandboxed, tenant, and
+      \c PO_NO_EXTERNAL_INFO callers that do not own the connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
     - the instance URL of the login response is another origin than the login URL of the client unless it is on its
       origin: the requests to the instance, also of the API client of
       @ref SalesforceRestClient::SalesforceRestClientIo::getApiClient() "SalesforceRestClientIo::getApiClient()",
@@ -1650,8 +1651,8 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %SalesforceRestClient 2.0
     */

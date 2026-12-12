@@ -90,8 +90,10 @@ printf("%Y\n", ans.body);
 
     @subsection sap4hanarestclientv1_2 Sap4HanaRestClient v1.2
     - @ref Sap4HanaRestClient::Sap4HanaRestConnection::getOAuth2Options() "Sap4HanaRestConnection::getOAuth2Options()"
-      raises \c PERMISSION-DENIED for sandboxed and tenant callers that do not own the connection (trusted library code
-      is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>)
+      raises \c PERMISSION-DENIED for sandboxed, tenant, and \c PO_NO_EXTERNAL_INFO callers that do not own the
+      connection (trusted library code is allowed;
+      <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
     - added the @ref Sap4HanaRestClient::Sap4HanaRestClientIo "Sap4HanaRestClientIo" class, which makes the
       module's requests with the async I/O of the @ref restclientiointro "RestClientIo" module;
       @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()" of a
@@ -359,8 +361,8 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed or tenant caller does not own the connection (trusted library code is
-        allowed)
+    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
+        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
 
         @since %SapRestClient 2.0
     */
