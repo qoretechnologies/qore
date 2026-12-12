@@ -272,8 +272,9 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         rv += headers;
         if (!(map 1, keys rv, $1.lwr() == "authorization")) {
             hash<UrlInfo> u = parse_url(url);
-            *string username = u.username;
-            *string password = u.password;
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            *string username = decode_url_userinfo(u.username);
+            *string password = decode_url_userinfo(u.password, True);
             if (!username.val() && !password.val()) {
                 username = http_opts.username;
                 password = http_opts.password;

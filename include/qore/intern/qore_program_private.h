@@ -1324,6 +1324,14 @@ public:
         by parseExpression() before parsing_in_progress and cleared after it (qore#6518)
     */
     std::atomic<bool> expression_parse_only{false};
+    //! true while code that a parse added (Program::parsePending()) waits for a commit or a rollback (qore#9230)
+    /** Set by internParsePending() for a standard parse of code and by parse(FILE*), and cleared by
+        internParseCommit() when it commits the pending code and by internParseRollback(); written with the parse lock
+        held, and read without it by the check of a parse of empty code before it takes the lock (parseEmpty()).
+        Unlike parsing_in_progress, which a rollback without PO_ALLOW_REPARSE leaves set, it is set only while code is
+        pending
+    */
+    std::atomic<bool> code_pending{false};
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
     std::atomic<bool> po_locked{false};
@@ -5164,12 +5172,18 @@ public:
     // call must push the current program on the stack and pop it afterwards
     DLLLOCAL int internParsePending(ExceptionSink* xsink, std::string_view code, const char* label,
             const char* orig_src = nullptr, int offset = 0, bool standard_parse = true) {
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         // the scoped options of the parse end with it in any case
         ParseOverlayScope pos(*this);
         // the Program is being parsed: no thread can enter it (incThreadCount()); a parse with beginParse() has set it
         // already
         if (!parsing_in_progress) {
             parsing_in_progress = true;
+        }
+        // the code that this parse adds is pending until it is committed or rolled back; an expression adds no code
+        if (standard_parse) {
+            code_pending = true;
         }
 #ifdef DEBUG
         // a test makes the parse leave with a C++ exception here, after it has started (see ParseStartGuard)
@@ -5567,7 +5581,42 @@ public:
         }
     }
 
-    DLLLOCAL int parseCommit(ExceptionSink* xsink, ExceptionSink* wS, int wm) {
+    //! true if code that parsePending() added waits for parseCommit() or parseRollback() (qore#9230)
+    /** Exact with the parse lock held (see lockParsing()), when no other thread can parse code in the Program
+    */
+    DLLLOCAL bool hasPendingCode() const {
+        return code_pending;
+    }
+
+    //! A parse of empty code: commits the code that parsePending() added and that is pending, as parseCommit() does
+    /** Empty code adds no code, but the parse is complete, as a parse of code that commits the pending code with it
+        (qore#9230).  If no code is pending, nothing is done: it is not a parse action.  Also for a nested call with
+        the parse lock held (an empty file in parseFile()), where the helpers change nothing.  The internal
+        parse(const QoreString*) and parse(std::string_view) return without it: their callers parse code that is
+        not empty
+    */
+    DLLLOCAL void parseEmpty(ExceptionSink* xsink, ExceptionSink* wS, int wm) {
+        assert(xsink);
+        // no parse action without pending code; checked again with the parse lock held
+        if (!hasPendingCode()) {
+            return;
+        }
+        // as QoreProgram::parseCommit()
+        QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
+        if (*xsink) {
+            return;
+        }
+        ProgramRuntimeParseCommitContextHelper pch(xsink, pgm);
+        if (*xsink) {
+            return;
+        }
+        parseCommit(xsink, wS, wm, true);
+    }
+
+    /** @param only_pending if true, nothing is committed if no code is pending when the parse lock is held, as for a
+        parse of empty code (QoreProgram::parse(); qore#9230)
+    */
+    DLLLOCAL int parseCommit(ExceptionSink* xsink, ExceptionSink* wS, int wm, bool only_pending = false) {
         assert(xsink);
         // before the commit switches to the Program: a sandboxed caller stays the caller of the initializers that
         // the commit runs (see QoreCallerSandboxHelper); inactive when QoreProgram::parseCommit() switched already
@@ -5578,6 +5627,10 @@ public:
         ProgramRuntimeParseCommitContextHelper pch(xsink, pgm);
         if (*xsink) {
             return -1;
+        }
+        // the parse lock is held now: no other thread adds, commits or rolls back code meanwhile
+        if (only_pending && !hasPendingCode()) {
+            return 0;
         }
 
         ParseSinkScope sink_scope(*this);
@@ -5632,6 +5685,8 @@ public:
     DLLLOCAL void parse(FILE *fp, const char* name, ExceptionSink* xsink, ExceptionSink* wS, int wm,
             bool nested = false, QoreParseCreatorSandbox* outer_pcs = nullptr) {
         assert(xsink);
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         printd(5, "QoreProgram::parse(fp: %p, name: %s, xsink: %p, wS: %p, wm: %d)\n", fp, name, xsink, wS, wm);
 
         // if already at the end of file, then return
@@ -5639,6 +5694,8 @@ public:
         int c = fgetc(fp);
         if (feof(fp)) {
             printd(5, "QoreProgram::parse(fp: %p, name: %s) EOF\n", fp, name);
+            // the code that is pending is committed, as by a parse of empty code (qore#9230)
+            parseEmpty(xsink, wS, wm);
             return;
         }
         // push back read character
@@ -5698,6 +5755,8 @@ public:
             if (!parsing_in_progress) {
                 parsing_in_progress = true;
             }
+            // the code of the file is pending until it is committed or rolled back below (qore#9230)
+            code_pending = true;
 
             psg.handOver();
             //printd(5, "QoreProgram::parse(): about to call yyparse()\n");
@@ -6133,7 +6192,7 @@ public:
         // file, so that a parse that is refused (threads are active in a PO_ALLOW_REPARSE Program) changes none of
         // them, and no thread runs the Program's code while they are changed (issue #6206); parse() below is the same
         // parse and does not make the check again (nested).  No handOver(): a file with no code is neither committed
-        // nor rolled back, and the guard clears the flag then
+        // nor rolled back, and the guard clears the flag then, unless code is pending: it is committed (qore#9230)
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg)) {
             return;
@@ -8544,6 +8603,15 @@ public:
      */
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
+
+    //! Collects a sorted signature of non-system reexport-marked classes and hashdecls on \a pgm (qore#8988 fu6/fu7 B1)
+    /** Always scans \a pgm's root hashdecl and class indexes under RuntimeNamespaceReadLocker using the exact same
+        filter as inheritParseImports(), so every route by which a reexport-marked declaration can enter a Program
+        (importClass/importHashDecl, inheritParseImports, child-Program inheritance, module export, or AOT restore)
+        is reflected in the module-load failure cache key.
+    */
+    DLLLOCAL static void getReexportImportSignature(const QoreProgram* pgm,
+            std::vector<std::tuple<char, std::string, uint64_t>>& out);
 
     //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
     //! thread

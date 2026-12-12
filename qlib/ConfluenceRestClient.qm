@@ -375,6 +375,12 @@ public class ConfluenceRestClientBase {
         };
     }
 
+    #! Returns the URL of the gateway for the discovery that the clients use, or @ref nothing for @ref GatewayUrl
+    /** An extension point for reaching the gateway another way (ex: a test server)
+    */
+    private *string getDiscoveryUrl() {
+    }
+
     #! Discovers the connection options a newly issued credential implies
     /** An Atlassian OAuth2 credential is issued against the gateway, not against a site: which site it
         can reach is only knowable afterwards, from the credential itself.  It is discovered here, once,
@@ -383,19 +389,27 @@ public class ConfluenceRestClientBase {
 
         @param token the access token just issued
         @param logger an optional logger, used to report the site chosen and the alternatives
+        @param tls_opts the TLS options of the client or connection that discovers the site: the gateway is verified
+        with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA certificates
+        without them), whatever the process-wide TLS verification mode; its verification opt-out, pin and client
+        certificate, which apply only to the origin of its URL, are not used (qore#9124)
+        @param url the URL of the gateway; the default is @ref GatewayUrl
 
         @return \c cloud_id and the connection \c url derived from it, or @ref NOTHING when the
         credential can reach no site
 
         @throw REST-RESPONSE-ERROR the call failed; callers treat that as non-fatal
     */
-    static *hash<auto> discoverSiteOptions(string token, *LoggerInterface logger) {
+    static *hash<auto> discoverSiteOptions(string token, *LoggerInterface logger, *hash<auto> tls_opts,
+            *string url) {
+        # the gateway is another origin than the URL of the client: it is verified with the trust options of the
+        # client only (qore#9124)
         RestClientIo::RestClientIo rest({
-            "url": GatewayUrl,
+            "url": url ?? GatewayUrl,
             "data": DefaultData,
             "token": token,
             "token_type": DefaultTokenType,
-        });
+        } + RestClient::rest_service_tls_options({}, tls_opts, True));
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", AccessibleResourcesPath,
@@ -426,6 +440,7 @@ public class ConfluenceRestClient inherits RestClient::RestClient, ConfluenceRes
                 new_opts += site;
                 # so that this client reaches the site immediately, not only the next one made from the
                 # options this returns
+                # login-url: configured origin - the site URL is a path of the gateway, the client's own URL
                 setURL(ConfluenceRestClientBase::getUrlForSite(site.cloud_id));
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -439,7 +454,9 @@ public class ConfluenceRestClient inherits RestClient::RestClient, ConfluenceRes
     /** The one call the discovery makes; an extension point for reaching Atlassian another way.
     */
     private *hash<auto> discoverSite(string token) {
-        return ConfluenceRestClientBase::discoverSiteOptions(token, getInternalLogger());
+        # the gateway is verified with the trust options of the client (qore#9124)
+        return ConfluenceRestClientBase::discoverSiteOptions(token, getInternalLogger(), saved_opts,
+            getDiscoveryUrl());
     }
 }
 
@@ -479,7 +496,8 @@ public class ConfluenceRestClientIo inherits RestClientIo::RestClientIo, Conflue
     /** The one call the discovery makes; an extension point for reaching Atlassian another way.
     */
     private *hash<auto> discoverSite(string token) {
-        return ConfluenceRestClientBase::discoverSiteOptions(token, logger);
+        # the gateway is verified with the trust options of the client (qore#9124)
+        return ConfluenceRestClientBase::discoverSiteOptions(token, logger, saved_opts, getDiscoveryUrl());
     }
 }
 
@@ -673,7 +691,14 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
     /** The one call the discovery makes; an extension point for reaching Atlassian another way.
     */
     private *hash<auto> discoverSite(string token) {
-        return ConfluenceRestClientBase::discoverSiteOptions(token, getLogger());
+        # the gateway is verified with the trust options of the connection (qore#9124)
+        return ConfluenceRestClientBase::discoverSiteOptions(token, getLogger(), real_opts, getDiscoveryUrl());
+    }
+
+    #! Returns the URL of the gateway for the discovery, or @ref nothing for @ref ConfluenceRestClientBase::GatewayUrl
+    /** An extension point for reaching the gateway another way (ex: a test server)
+    */
+    private *string getDiscoveryUrl() {
     }
 
     #! Returns the connection options with the URL withheld

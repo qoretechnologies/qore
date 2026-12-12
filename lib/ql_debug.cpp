@@ -7695,8 +7695,8 @@ static void ut_uncontrolled_api_relief_uses_decided_code(UnitTestCounters& c) {
                 "library's own code is relieved in its Program");
 
             auto denied = [&](const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code) -> bool {
-                return qore_get_variant_denied_domains_intern(v, vflags, fs, &fs, user_dom_code, caller_code, lib)
-                    & QDOM_FILESYSTEM;
+                return qore_get_variant_denied_domains_intern(v, vflags, fs, &fs, user_dom_code, caller_code, lib,
+                    nullptr) & QDOM_FILESYSTEM;
             };
             QoreCallerCode own;
             own.pgm = lib;
@@ -7739,22 +7739,26 @@ static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
 static std::atomic<const QoreProgram*> dbg_decided_domains_counted{nullptr};
 //! the number of decisions made in dbg_decided_domains_counted while the hook is set
 static std::atomic<int> dbg_decided_domains_captures{0};
+//! the domains that the hook of ut_module_trust_relief_uses_decided_domains() applies
+static std::atomic<int64> dbg_decided_domains_dom{QDOM_FILESYSTEM};
 
-//! applies the filesystem domain to the module of dbg_decided_domains_target once its decision has read the domains
+//! applies dbg_decided_domains_dom to the module of dbg_decided_domains_target once its decision has read the domains
 static void dbg_apply_domains_after_decision(const QoreProgram* pgm) {
     if (pgm && pgm == dbg_decided_domains_counted.load(std::memory_order_acquire)) {
         dbg_decided_domains_captures.fetch_add(1, std::memory_order_acq_rel);
     }
     QoreProgram* target = dbg_decided_domains_target.load(std::memory_order_acquire);
     if (target && target == pgm && dbg_decided_domains_target.compare_exchange_strong(target, nullptr)) {
-        qore_program_private::setModuleOwnDomains(*target, QDOM_FILESYSTEM, true);
+        qore_program_private::setModuleOwnDomains(*target, dbg_decided_domains_dom.load(std::memory_order_acquire),
+            true);
     }
 }
 
 //! sets the hook of the capture for one decision and clears it again
 class DbgDecidedDomainsHook {
 public:
-    DLLLOCAL DbgDecidedDomainsHook(QoreProgram* target) {
+    DLLLOCAL DbgDecidedDomainsHook(QoreProgram* target, int64 dom = QDOM_FILESYSTEM) {
+        dbg_decided_domains_dom.store(dom, std::memory_order_release);
         dbg_decided_domains_captures.store(0, std::memory_order_release);
         dbg_decided_domains_counted.store(target, std::memory_order_release);
         dbg_decided_domains_target.store(target, std::memory_order_release);
@@ -7786,11 +7790,15 @@ public:
 // (qore_dbg_after_caller_code_decision) applies them right after the decision has read them, for each of the
 // captures: the take of a call (runtime_take_call_caller_parse_options()), the read of an operation decided as a
 // call (runtime_get_call_caller_parse_options()) and the decision from the current Program
-// (runtime_caller_code_program(), here in qore_check_fixed_call_variant_domains() and in
-// AbstractIteratorHelper::getCheckVariant()), and the checks that relieve with them: a call of the function
-// (CodeEvaluationHelper) and the builtin code serving a member access (qore_check_builtin_member_code_domain());
-// each check makes exactly one decision in the container, so the domains are applied after the decision of the
-// check under test (qore#8778)
+// (runtime_caller_code_program(), here in qore_check_fixed_call_variant_domains(),
+// AbstractIteratorHelper::getCheckVariant(), the variant found by argument types (QoreFunction::checkVariantDomain())
+// and the variants listed for a call (QoreFunction::runtimeGetCallVariants())), the decision of a callback made for
+// the container (QoreCallbackCallerHelper), and the checks that relieve with them: a call of the function
+// (CodeEvaluationHelper), the builtin code serving a member access (qore_check_builtin_member_code_domain()), the
+// domain declared on a user variant, a builtin method of a Qore class of another Program (the call enters that
+// Program), the call of a builtin call reference that runs in the container and a builtin constructor; each check
+// makes exactly one decision in the container, so the domains are applied after the decision of the check under test
+// (qore#8778)
 static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
     ExceptionSink xsink;
     const QoreParseOptions fs(PO_NO_FILESYSTEM);
@@ -7821,6 +7829,41 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
     UT_ASSERT(c, fli_next, "decided domains: FileLineIterator::next() is found");
     UT_ASSERT(c, fli && (fli->getDomain() & QDOM_FILESYSTEM), "decided domains: FileLineIterator has the filesystem "
         "domain");
+    // Dir, a builtin class of the filesystem domain, whose constructor is called
+    const QoreClass* dir_cls = nullptr;
+    {
+        ExceptionSink cxsink;
+        dir_cls = host->findClass("Qore::Dir", &cxsink);
+        UT_ASSERT(c, dir_cls && !cxsink, "decided domains: Dir is found");
+        cxsink.clear();
+    }
+    // code of the host: a user function that declares the filesystem domain, and a Qore class that inherits the
+    // builtin methods of FileLineIterator, whose object the host creates
+    const QoreFunction* user_dom_func = nullptr;
+    ReferenceHolder<QoreObject> host_fli(&xsink);
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        host->parse("bool sub ut8778_user_dom() [dom=FILESYSTEM] { return True; }\n"
+            "class Ut8778Fli inherits Qore::FileLineIterator {\n"
+            "    constructor() : Qore::FileLineIterator(\"/dev/null\") {}\n"
+            "}\n"
+            "Ut8778Fli sub ut8778_make_fli() { return new Ut8778Fli(); }\n", "ut8778", &xsink);
+        UT_ASSERT(c, !xsink, "decided domains: the host's code is parsed");
+        xsink.clear();
+        user_dom_func = reinterpret_cast<const QoreFunction*>(host->findFunction("ut8778_user_dom"));
+        UT_ASSERT(c, user_dom_func, "decided domains: the host's function that declares the domain is found");
+        const QoreFunction* make_fli = reinterpret_cast<const QoreFunction*>(host->findFunction("ut8778_make_fli"));
+        UT_ASSERT(c, make_fli, "decided domains: the host's function that creates the object is found");
+        if (make_fli) {
+            ValueHolder obj(make_fli->evalFunction(nullptr, nullptr, host, rc_get_tls_ref(), &xsink), &xsink);
+            UT_ASSERT(c, !xsink && obj->getType() == NT_OBJECT, "decided domains: the host creates the object of "
+                "its class that inherits FileLineIterator");
+            if (!xsink && obj->getType() == NT_OBJECT) {
+                host_fli = obj.release().get<QoreObject>();
+            }
+        }
+        xsink.clear();
+    }
     enum Capture {
         Take,
         Get,
@@ -7828,11 +7871,33 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
         Call,
         Iterator,
         Member,
+        ArgTypes,
+        CallVariants,
+        Callback,
+        UserDomain,
+        EnteredMethod,
+        CallRef,
+        Constructor,
     };
-    for (Capture capture : {Take, Get, FixedVariant, Call, Iterator, Member}) {
-        const char* what = capture == Take ? "the take of a call" : (capture == Get ? "the read of an operation"
-            : (capture == FixedVariant ? "a variant fixed by the caller" : (capture == Call ? "a call of the function"
-            : (capture == Iterator ? "an iterator method" : "builtin code serving a member access"))));
+    for (Capture capture : {Take, Get, FixedVariant, Call, Iterator, Member, ArgTypes, CallVariants, Callback,
+            UserDomain, EnteredMethod, CallRef, Constructor}) {
+        const char* what = nullptr;
+        switch (capture) {
+            case Take: what = "the take of a call"; break;
+            case Get: what = "the read of an operation"; break;
+            case FixedVariant: what = "a variant fixed by the caller"; break;
+            case Call: what = "a call of the function"; break;
+            case Iterator: what = "an iterator method"; break;
+            case Member: what = "builtin code serving a member access"; break;
+            case ArgTypes: what = "the variant found by argument types"; break;
+            case CallVariants: what = "the variants listed for a call"; break;
+            case Callback: what = "a callback made for the container"; break;
+            case UserDomain: what = "the domain declared on a user variant"; break;
+            case EnteredMethod: what = "a builtin method of a Qore class of another Program"; break;
+            case CallRef: what = "a builtin call reference that runs in the container"; break;
+            case Constructor: what = "a builtin constructor"; break;
+        }
+        assert(what);
         // a Program container that a library module is loaded into, restricted from the filesystem, whose module's
         // domains are not applied yet
         QoreProgram* cont = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE)
@@ -7858,10 +7923,25 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                 o.code_pgm = restricted;
                 RuntimeParseOptionsOverrideHelper foreign_po(o);
 
+                // a builtin call reference that runs in the container, created before the hook is set: the decision
+                // that relieves its call is the one of the call (the calling code runs in the container)
+                ReferenceHolder<ResolvedCallReferenceNode> call_ref(capture == CallRef && is_file
+                    ? new FunctionCallReferenceNode(&loc_builtin, is_file, cont) : nullptr, &xsink);
+
                 DbgDecidedDomainsHook hook(cont);
                 QoreCallerCode code;
                 bool relieved = false;
                 int rc = 0;
+                // checks that \a cxsink holds the refusal of the domain, whose description has \a name
+                auto check_refused = [&c, what](ExceptionSink& cxsink, const char* name) {
+                    // a short string can be held inline (#7038): read with QoreStringDataHelper
+                    QoreStringDataHelper err(cxsink ? cxsink.getExceptionErr() : QoreValue());
+                    QoreStringDataHelper desc(cxsink ? cxsink.getExceptionDesc() : QoreValue());
+                    UT_ASSERT(c, err == "INVALID-FUNCTION-ACCESS" && desc && strstr(desc.c_str(), name),
+                        (std::string("decided domains: the call is refused by the check of the domain of ") + name
+                        + ": " + what).c_str());
+                    cxsink.clear();
+                };
                 if (capture == FixedVariant) {
                     if (is_file_v) {
                         ExceptionSink vxsink;
@@ -7915,6 +7995,68 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
                             (std::string("decided domains: the access is refused: ") + what).c_str());
                         mxsink.clear();
                     }
+                } else if (capture == ArgTypes) {
+                    // the variant of is_file() found by argument types (QoreFunction::checkVariantDomain())
+                    if (is_file) {
+                        ExceptionSink vxsink;
+                        const AbstractQoreFunctionVariant* v = is_file->runtimeFindVariant(&vxsink,
+                            type_vec_t{stringTypeInfo}, nullptr);
+                        UT_ASSERT(c, !v, (std::string("decided domains: no variant is found: ") + what).c_str());
+                        check_refused(vxsink, "is_file");
+                    }
+                } else if (capture == CallVariants) {
+                    // the variants of is_file() listed for a call: none is allowed
+                    if (is_file) {
+                        ExceptionSink lxsink;
+                        ReferenceHolder<QoreListNode> l(is_file->runtimeGetCallVariants(), &lxsink);
+                        UT_ASSERT(c, !l || l->empty(), (std::string("decided domains: no variant is listed: ")
+                            + what).c_str());
+                    }
+                } else if (capture == Callback) {
+                    // a callback that the runtime makes for the container: its call is taken for the container,
+                    // with the domains that the decision read before they were applied
+                    QoreCallbackCallerHelper cch(cont);
+                    runtime_take_call_caller_parse_options(code);
+                    UT_ASSERT(c, code.pgm == cont && !code.dom, (std::string("decided domains: the decision read no "
+                        "domain and took the call for the container: ") + what).c_str());
+                    relieved = !qore_relieve_module_declared_domains(fs, &code).hasAny(fs);
+                    UT_ASSERT(c, !relieved, (std::string("decided domains: the call is not relieved by the domains "
+                        "applied after its decision: ") + what).c_str());
+                } else if (capture == UserDomain) {
+                    // a call of the host's function that declares the filesystem domain, checked against the
+                    // restrictions of the calling code with the relief of the decision that the call took
+                    if (user_dom_func) {
+                        ExceptionSink uxsink;
+                        ValueHolder rv(user_dom_func->evalFunction(nullptr, nullptr, host, rc_get_tls_ref(),
+                            &uxsink), &uxsink);
+                        check_refused(uxsink, "ut8778_user_dom");
+                    }
+                } else if (capture == EnteredMethod) {
+                    // a builtin method that the host's Qore class inherits from FileLineIterator: the call enters
+                    // the host's Program
+                    if (host_fli) {
+                        ExceptionSink exsink;
+                        ValueHolder rv(host_fli->evalMethod("next", nullptr, &exsink), &exsink);
+                        check_refused(exsink, "next");
+                    }
+                } else if (capture == CallRef) {
+                    // the call of the builtin call reference that runs in the container, made by the code running
+                    // in the container: relieved with the decision that the call took
+                    if (call_ref) {
+                        ExceptionSink rxsink;
+                        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &rxsink);
+                        args->push(new QoreStringNode("/"), &rxsink);
+                        ValueHolder rv(call_ref->execValue(*args, &rxsink), &rxsink);
+                        check_refused(rxsink, "is_file");
+                    }
+                } else if (capture == Constructor) {
+                    // the constructor of Dir, a builtin class of the filesystem domain
+                    if (dir_cls) {
+                        ExceptionSink dxsink;
+                        ReferenceHolder<QoreObject> obj(dir_cls->execConstructor(nullptr, &dxsink), &dxsink);
+                        UT_ASSERT(c, !obj, (std::string("decided domains: no object is created: ") + what).c_str());
+                        check_refused(dxsink, "Dir");
+                    }
                 } else {
                     if (capture == Take) {
                         runtime_take_call_caller_parse_options(code);
@@ -7966,11 +8108,381 @@ static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
         UT_ASSERT(c, !xsink, "decided domains: the container's teardown raises no exception");
         xsink.clear();
     }
+    {
+        // the host's object is released in the host's Program, before the Programs are deleted
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        host_fli = nullptr;
+        UT_ASSERT(c, !xsink, "decided domains: the host's object is released with no exception");
+        xsink.clear();
+    }
     for (QoreProgram* p : {restricted, host}) {
         p->waitForTerminationAndDeref(&xsink);
         UT_ASSERT(c, !xsink, "decided domains: a Program's teardown raises no exception");
         xsink.clear();
     }
+}
+
+//! returns a Program container that a library module is loaded into, with the restriction of the functional domain
+//! \a dom; with \a apply, the module's domain \a dom is applied to it
+static QoreProgram* ut_decided_relief_container(int64 dom, bool apply) {
+    QoreProgram* cont = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE)
+        | QoreParseOptions(dom));
+    qore_program_private::get(*cont)->module_program.store(true, std::memory_order_release);
+    qore_program_private::get(*cont)->library_module = true;
+    if (apply) {
+        qore_program_private::setModuleOwnDomains(*cont, dom, true);
+    }
+    return cont;
+}
+
+// the call of a builtin call reference that runs in the Program of a library module that declares functional domains
+// is relieved by them only if the code that created the reference is the module's own code, as decided when it was
+// created, and only by the domains that this decision read (qore#8553, qore#9013): a reference to getuid() that runs
+// in a Program container is created by code of another Program running in the container (whose code is not the
+// container's own, qore#7202), or by the container's own code before the module's domains are applied to it
+// (Program::loadApplyToUserModule()); a call of the reference by the code of a sandboxed caller in another Program,
+// whose external-information restriction the call runs with, is refused; the call of a reference that the
+// container's own code created once its domains were applied is relieved
+static void ut_builtin_call_ref_relief_uses_creator_decision(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    // the external-information domain: unlike the filesystem and the network, module code takes its restriction from
+    // its caller (get_module_own_access_parse_options())
+    const QoreParseOptions ext(PO_NO_EXTERNAL_INFO);
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    // the Program that compiled the code that runs in the container
+    QoreProgram* restricted = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS) | ext);
+    // getuid(), a builtin function of the external-information domain
+    const QoreFunction* getuid_f = reinterpret_cast<const QoreFunction*>(host->findFunction("getuid"));
+    UT_ASSERT(c, getuid_f, "creator decision: getuid() is found");
+    enum Case {
+        // code of another Program running in the container, which has the domains, creates the reference
+        Foreign,
+        // the container's own code creates the reference; the domains are applied to the container afterwards
+        AppliedAfter,
+        // as AppliedAfter, with the domains applied right after the decision on the creating code has read them
+        AppliedAfterDecision,
+        // the container's own code creates the reference once the container has the domains: relieved
+        Own,
+        // the own code of another module Program with the same domains creates the reference to the container's
+        // function: its decision relieves only a call that runs in its own Program
+        OtherModule,
+    };
+    for (Case cs : {Foreign, AppliedAfter, AppliedAfterDecision, Own, OtherModule}) {
+        if (!getuid_f) {
+            break;
+        }
+        const char* what = cs == OtherModule ? "created by the own code of another module Program with the domains"
+            : cs == Foreign ? "created by code of another Program running in the container"
+            : (cs == AppliedAfter ? "created by the container's own code before the domains were applied"
+            : (cs == AppliedAfterDecision ? "created by the container's own code, the domains applied after the "
+                "decision" : "created by the container's own code with the domains"));
+        QoreProgram* cont = ut_decided_relief_container(QDOM_EXTERNAL_INFO, cs == Foreign || cs == Own
+            || cs == OtherModule);
+        // the module Program whose own code creates the reference in the OtherModule case
+        QoreProgram* other_mod = cs == OtherModule ? ut_decided_relief_container(QDOM_EXTERNAL_INFO, true) : nullptr;
+        ReferenceHolder<ResolvedCallReferenceNode> ref(&xsink);
+        {
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            UT_ASSERT(c, !xsink, "creator decision: the host Program is entered");
+            ProgramThreadCountContextHelper cont_ctx(&xsink, cont, true);
+            UT_ASSERT(c, !xsink, "creator decision: the container is entered");
+            if (cs == OtherModule) {
+                ProgramThreadCountContextHelper other_ctx(&xsink, other_mod, true);
+                UT_ASSERT(c, !xsink, "creator decision: the other module Program is entered");
+                FunctionCallReferenceNode* fref = new FunctionCallReferenceNode(&loc_builtin, getuid_f, cont);
+                ref = fref;
+                const QoreCallRefCreatorOptions* creator = fref->getCreatorParseOptions();
+                UT_ASSERT(c, creator && creator->code.pgm == other_mod && creator->code.dom,
+                    "creator decision: the other module Program's own code is decided with its domains");
+            } else if (cs == Foreign) {
+                // the code of the restricted Program runs in the container
+                ProgramThreadCountContextHelper foreign_ctx(&xsink, cont, true);
+                const int held = foreign_ctx.holdForeignCodeProgram(restricted, &xsink);
+                UT_ASSERT(c, !held && !xsink, "creator decision: the restricted Program is held as the Program of "
+                    "the foreign code");
+                if (!held && !xsink) {
+                    QoreCallParseOptionsOverride o;
+                    o.mask = ext;
+                    o.value = ext;
+                    o.code_pgm = restricted;
+                    RuntimeParseOptionsOverrideHelper foreign_po(o);
+                    ref = new FunctionCallReferenceNode(&loc_builtin, getuid_f, cont);
+                }
+            } else if (cs == AppliedAfterDecision) {
+                DbgDecidedDomainsHook hook(cont, QDOM_EXTERNAL_INFO);
+                ref = new FunctionCallReferenceNode(&loc_builtin, getuid_f, cont);
+                UT_ASSERT(c, hook.applied(), (std::string("creator decision: the hook applied the domains after the "
+                    "decision: ") + what).c_str());
+                UT_ASSERT(c, hook.captures() == 1, (std::string("creator decision: the creation made one decision in "
+                    "the container: ") + what).c_str());
+            } else {
+                ref = new FunctionCallReferenceNode(&loc_builtin, getuid_f, cont);
+            }
+        }
+        if (cs == AppliedAfter) {
+            qore_program_private::setModuleOwnDomains(*cont, QDOM_EXTERNAL_INFO, true);
+        }
+        UT_ASSERT(c, qore_program_private::getModuleTrustedDomains(*cont) & QDOM_EXTERNAL_INFO,
+            (std::string("creator decision: the container has the domains when the reference is called: ")
+            + what).c_str());
+        if (ref) {
+            // the code of another Program, sandboxed and restricted from external information, calls the reference: the
+            // call, which enters the container, runs with the caller's restriction (the module call override of a
+            // sandboxed caller), which only the relief can lift
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            UT_ASSERT(c, !xsink, "creator decision: the host Program is entered for the call");
+            QoreCallParseOptionsOverride so;
+            so.mask = ext;
+            so.value = ext;
+            so.sandboxed = true;
+            RuntimeParseOptionsOverrideHelper restrict_po(so);
+            ExceptionSink cxsink;
+            ValueHolder rv(ref->execValue(nullptr, &cxsink), &cxsink);
+            // a short string can be held inline (#7038): read with QoreStringDataHelper
+            QoreStringDataHelper err(cxsink ? cxsink.getExceptionErr() : QoreValue());
+            QoreStringDataHelper desc(cxsink ? cxsink.getExceptionDesc() : QoreValue());
+            if (cs == Own) {
+                UT_ASSERT(c, !cxsink && rv->getType() == NT_INT, (std::string("creator decision: the call is "
+                    "relieved: ") + what + (cxsink ? std::string(": ") + err.c_str() : std::string())).c_str());
+            } else {
+                UT_ASSERT(c, err == "INVALID-FUNCTION-ACCESS" && desc && strstr(desc.c_str(), "getuid"),
+                    (std::string("creator decision: the call is refused: ") + what).c_str());
+            }
+            cxsink.clear();
+        }
+        {
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            ref = nullptr;
+        }
+        UT_ASSERT(c, !xsink, (std::string("creator decision: no exception: ") + what).c_str());
+        xsink.clear();
+        cont->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "creator decision: the container's teardown raises no exception");
+        xsink.clear();
+        if (other_mod) {
+            other_mod->waitForTerminationAndDeref(&xsink);
+            UT_ASSERT(c, !xsink, "creator decision: the other module Program's teardown raises no exception");
+            xsink.clear();
+        }
+    }
+    for (QoreProgram* p : {restricted, host}) {
+        p->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "creator decision: a Program's teardown raises no exception");
+        xsink.clear();
+    }
+}
+
+// the call paths that apply nothing of a call reference's creator (creatorContextIsCurrent(), qore#5578) are taken
+// only if the decision on the code running is the creator's (qore#9013): a builtin call reference that the own code
+// of a Program container with functional domains creates is relieved by its creator's decision when it runs in the
+// container; code of another module Program with the same effective options does not have this decision, so a call
+// that it makes must take the generic path, which applies it.  A decision that read no domains relieves nothing, and
+// a reference whose creator was decided so may take the fast path from code of another Program with its options, but
+// not from code with other options.  The references are created as the code of a library module creates them, in a
+// frame of Qore code (qore_creating_code_is_library_code(), qore#9172), so that only the decision on the code
+// separates a creator context that is current from one that is not: a twin reference that the other Program's code
+// creates has the same options, kind of Program and library flag, and differs only in the decision
+static void ut_call_ref_fast_path_requires_creator_decision(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    const QoreFunction* getuid_f = reinterpret_cast<const QoreFunction*>(host->findFunction("getuid"));
+    UT_ASSERT(c, getuid_f, "fast path creator decision: getuid() is found");
+    // the container whose own code creates the reference, with the module's domain
+    QoreProgram* cont = ut_decided_relief_container(QDOM_EXTERNAL_INFO, true);
+    // another module Program, with the options that the reference records as its creator's (the container's effective
+    // options: no module call override is active, so the decision does not relieve them), and no domains of its own;
+    // created once the reference is
+    QoreProgram* other = nullptr;
+    // the reference that the container's own code creates: its decision read the container's domains
+    ReferenceHolder<ResolvedCallReferenceNodeIntern> ref(&xsink);
+    // a reference that the other Program's code creates: its decision read no domains
+    ReferenceHolder<ResolvedCallReferenceNodeIntern> ref2(&xsink);
+    // creates a reference to getuid() that runs in \a pgm, as the Qore code of the current Program does
+    auto create = [&] (QoreProgram* pgm) -> ResolvedCallReferenceNodeIntern* {
+        QoreInternalCallStackLocationHelper frame(loc_builtin, "ut9013_fast_path_create", CT_USER);
+        return new FunctionCallReferenceNode(&loc_builtin, getuid_f, pgm);
+    };
+    if (getuid_f) {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        ProgramThreadCountContextHelper cont_ctx(&xsink, cont, true);
+        UT_ASSERT(c, !xsink, "fast path creator decision: the container is entered");
+        ref = create(cont);
+        const QoreCallRefCreatorOptions* creator = ref->getCreatorParseOptions();
+        UT_ASSERT(c, creator && creator->code.pgm == cont && creator->code.dom == QDOM_EXTERNAL_INFO,
+            "fast path creator decision: the reference is created by the container's own code, decided with its "
+            "domains");
+        UT_ASSERT(c, ref->creatorIsLibraryCode(), "fast path creator decision: the reference is created by the code "
+            "of a library module");
+        // the creator's own context: the decision read domains, so the predicate is true only as the decision on the
+        // code running is the creator's
+        UT_ASSERT(c, ref->creatorContextIsCurrent(qore_get_thread_data(), cont), "fast path creator decision: the "
+            "creator's context is current for the container's own code");
+        if (creator) {
+            other = new QoreProgram(creator->po);
+            qore_program_private::get(*other)->module_program.store(true, std::memory_order_release);
+            qore_program_private::get(*other)->library_module = true;
+        }
+    }
+    if (ref && other) {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        ProgramThreadCountContextHelper other_ctx(&xsink, other, true);
+        UT_ASSERT(c, !xsink, "fast path creator decision: the other module Program is entered");
+        ThreadData* td = qore_get_thread_data();
+        // the creator context but for the decision on the code: the same effective options and kind of Program
+        const QoreCallRefCreatorOptions* creator = ref->getCreatorParseOptions();
+        UT_ASSERT(c, creator && creator->po == runtime_get_effective_parse_options_for(td, other),
+            "fast path creator decision: the other Program's code has the creator's options");
+        UT_ASSERT(c, runtime_caller_code_program(td, other).pgm == other, "fast path creator decision: the other "
+            "Program's code is decided as its own");
+        // the twin: created by the other Program's code, whose decision read no domains
+        ref2 = create(other);
+        const QoreCallRefCreatorOptions* creator2 = ref2->getCreatorParseOptions();
+        UT_ASSERT(c, creator2 && creator2->code.pgm == other && !creator2->code.dom, "fast path creator decision: "
+            "the other Program's code creates a reference with a decision that read no domains");
+        // the two creators differ only in the decision on the code
+        UT_ASSERT(c, creator && creator2 && *creator2 == *creator && creator2->po == creator->po
+            && creator2->class_po == creator->class_po && ref2->creatorIsLibraryCode() == ref->creatorIsLibraryCode()
+            && !ref2->getNonModuleCreatorParseOptions() && !ref->getNonModuleCreatorParseOptions(),
+            "fast path creator decision: the twin's creator has the same options, kind of Program and library flag");
+        UT_ASSERT(c, ref2->creatorContextIsCurrent(td, other), "fast path creator decision: the twin's creator "
+            "context is current for the other Program's code, so the options, the kind of Program and the library "
+            "flag pass the predicate");
+        UT_ASSERT(c, !ref->creatorContextIsCurrent(td, other), "fast path creator decision: the creator's context is "
+            "not current for code of another Program, which does not have the creator's decision");
+    }
+    if (ref2) {
+        // code of another Program with the same options and decided differently calls it: as the creator's decision
+        // relieves nothing, the generic path applies nothing that the fast path does not, which may be taken
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        ProgramThreadCountContextHelper cont_ctx(&xsink, cont, true);
+        ThreadData* td = qore_get_thread_data();
+        UT_ASSERT(c, runtime_caller_code_program(td, cont).dom, "fast path creator decision: the container's own "
+            "code is decided with its domains");
+        UT_ASSERT(c, ref2->creatorContextIsCurrent(td, cont), "fast path creator decision: the context of a creator "
+            "whose decision relieves nothing is current for code of another Program with the same options");
+    }
+    if (ref2 && other) {
+        // code of a module Program with other options: the creator's decision relieves nothing, so only the options
+        // decide, and they differ
+        QoreProgram* other_po = new QoreProgram(qore_program_private::getParseOptions(*other)
+            | QoreParseOptions(PO_NO_FILESYSTEM));
+        qore_program_private::get(*other_po)->module_program.store(true, std::memory_order_release);
+        qore_program_private::get(*other_po)->library_module = true;
+        {
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            ProgramThreadCountContextHelper po_ctx(&xsink, other_po, true);
+            ThreadData* td = qore_get_thread_data();
+            UT_ASSERT(c, ref2->getCreatorParseOptions()->po != runtime_get_effective_parse_options_for(td, other_po),
+                "fast path creator decision: the third Program's code has other options than the creator's");
+            UT_ASSERT(c, !ref2->creatorContextIsCurrent(td, other_po), "fast path creator decision: the context of a "
+                "creator whose decision relieves nothing is not current for code with other options");
+        }
+        other_po->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "fast path creator decision: the third Program's teardown raises no exception");
+        xsink.clear();
+    }
+    {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        ref = nullptr;
+        ref2 = nullptr;
+    }
+    UT_ASSERT(c, !xsink, "fast path creator decision: no exception");
+    xsink.clear();
+    for (QoreProgram* p : {other, cont, host}) {
+        if (!p) {
+            continue;
+        }
+        p->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "fast path creator decision: a Program's teardown raises no exception");
+        xsink.clear();
+    }
+}
+
+// the relief of the code of a library module that runs with the module's own override
+// (qore_relieve_running_module_code_declared_domains(): the creator's options of a call reference, reflection,
+// create_object(), constants) decides the code running, and lifts only the domains that this decision read
+// (qore#9013): domains applied to a Program container right after the decision relieve nothing for the check, and
+// the next decision of the module's code sees them; the creator's options of a call reference are relieved with the
+// one decision that its creation makes
+static void ut_running_module_relief_uses_decided_domains(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const QoreParseOptions fs(PO_NO_FILESYSTEM);
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    const QoreFunction* is_file = reinterpret_cast<const QoreFunction*>(host->findFunction("is_file"));
+    UT_ASSERT(c, is_file, "running module relief: is_file() is found");
+    enum Case {
+        // the relief itself
+        Relief,
+        // the creator's options of a call reference that the module's code creates
+        CreatorOptions,
+    };
+    for (Case cs : {Relief, CreatorOptions}) {
+        const char* what = cs == Relief ? "the relief" : "the creator's options of a call reference";
+        QoreProgram* cont = ut_decided_relief_container(QDOM_FILESYSTEM, false);
+        {
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            UT_ASSERT(c, !xsink, "running module relief: the host Program is entered");
+            ProgramThreadCountContextHelper cont_ctx(&xsink, cont, true);
+            UT_ASSERT(c, !xsink, "running module relief: the container is entered");
+            // the module's code runs with the restriction of a sandboxed caller, with its own override
+            QoreCallParseOptionsOverride o;
+            o.mask = fs;
+            o.value = fs;
+            o.caller_restrictions = fs;
+            o.module_pgm = cont;
+            o.override_pgm = cont;
+            o.sandboxed = true;
+            RuntimeParseOptionsOverrideHelper module_po(o);
+            ThreadData* td = qore_get_thread_data();
+            UT_ASSERT(c, runtime_get_module_call_program(td) == cont, "running module relief: the module's code "
+                "runs with its own override");
+            {
+                DbgDecidedDomainsHook hook(cont);
+                if (cs == Relief) {
+                    const QoreParseOptions po = qore_relieve_running_module_code_declared_domains(fs, td, cont);
+                    UT_ASSERT(c, po.hasAny(fs), (std::string("running module relief: not relieved by the domains "
+                        "applied after the decision: ") + what).c_str());
+                } else if (is_file) {
+                    ReferenceHolder<FunctionCallReferenceNode> ref(new FunctionCallReferenceNode(&loc_builtin,
+                        is_file, cont), &xsink);
+                    const QoreCallRefCreatorOptions* cpo = ref->getCreatorParseOptions();
+                    UT_ASSERT(c, cpo && cpo->po.hasAny(fs), (std::string("running module relief: not relieved by the "
+                        "domains applied after the decision: ") + what).c_str());
+                }
+                UT_ASSERT(c, hook.applied(), (std::string("running module relief: the hook applied the domains after "
+                    "the decision: ") + what).c_str());
+                UT_ASSERT(c, hook.captures() == 1, (std::string("running module relief: the check made one decision "
+                    "in the container: ") + what).c_str());
+            }
+            UT_ASSERT(c, qore_program_private::getModuleTrustedDomains(*cont) & QDOM_FILESYSTEM,
+                (std::string("running module relief: the container has the domains once the hook ran: ")
+                + what).c_str());
+            // the next decision of the module's code sees the domains
+            if (cs == Relief) {
+                const QoreParseOptions po = qore_relieve_running_module_code_declared_domains(fs, td, cont);
+                UT_ASSERT(c, !po.hasAny(fs), (std::string("running module relief: relieved from the next decision "
+                    "on: ") + what).c_str());
+            } else if (is_file) {
+                ReferenceHolder<FunctionCallReferenceNode> ref(new FunctionCallReferenceNode(&loc_builtin, is_file,
+                    cont), &xsink);
+                const QoreCallRefCreatorOptions* cpo = ref->getCreatorParseOptions();
+                UT_ASSERT(c, cpo && !cpo->po.hasAny(fs), (std::string("running module relief: relieved from the next "
+                    "decision on: ") + what).c_str());
+            }
+            // without the module's override, nothing is relieved
+            RuntimeParseOptionsOverrideHelper other_po(fs, fs);
+            UT_ASSERT(c, qore_relieve_running_module_code_declared_domains(fs, td, cont).hasAny(fs),
+                (std::string("running module relief: not relieved without the module's override: ") + what).c_str());
+        }
+        UT_ASSERT(c, !xsink, (std::string("running module relief: no exception: ") + what).c_str());
+        xsink.clear();
+        cont->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "running module relief: the container's teardown raises no exception");
+        xsink.clear();
+    }
+    host->waitForTerminationAndDeref(&xsink);
+    UT_ASSERT(c, !xsink, "running module relief: the host's teardown raises no exception");
+    xsink.clear();
 }
 
 static void ut_tld_save_existing_key(UnitTestCounters& c) {
@@ -43474,6 +43986,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_module_trust_fixed_call_entered_uses_decided_code(c);
     ut_uncontrolled_api_relief_uses_decided_code(c);
     ut_module_trust_relief_uses_decided_domains(c);
+    ut_builtin_call_ref_relief_uses_creator_decision(c);
+    ut_call_ref_fast_path_requires_creator_decision(c);
+    ut_running_module_relief_uses_decided_domains(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
     ut_qorefile_timed_read_contract(c);
@@ -53183,6 +53698,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h3-response-buffered": an HTTP/3 client poll operation received the response of a request that is not
     registered yet and kept it for the registration (with a release Counter of 0, it only reports it; with another, it
     holds the I/O thread with no lock held, as described below; qore#8819);
+    \c "h3-session-ended": a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it
+    records the error and marks the connection closed (the I/O thread, with no lock held; qore#9137);
     \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
     error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
     it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819);
@@ -53253,7 +53770,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
-    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll" and \c "h3-end-unclaimed" points, the
+    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h3-end-unclaimed" and
+    \c "h3-session-ended" points, the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
@@ -53357,6 +53875,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall);
+    } else if (!strcmp(name->c_str(), "h3-session-ended")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3SessionEnded);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -54364,9 +54884,9 @@ bool dbg_tls_handshake_step_ok(SSL* ssl, int rc) {
 
 //! Adds the value or the error of qore_tls_export_keying_material() to \a h under \a key
 void dbg_tls_add_export(QoreHashNode* h, const char* key, SSL* ssl, const QoreTlsExporterArgs& args,
-        ExceptionSink* xsink) {
+        const char* mname, ExceptionSink* xsink) {
     ExceptionSink xs;
-    BinaryNode* b = qore_tls_export_keying_material(ssl, args, "dbg_tls_exporter_handshake_window", &xs);
+    BinaryNode* b = qore_tls_export_keying_material(ssl, args, mname, &xs);
     if (b) {
         h->setKeyValue(key, b, xsink);
         return;
@@ -54478,15 +54998,209 @@ static QoreValue f_dbg_tls_exporter_handshake_window(const QoreListNode* params,
             h->setKeyValue("window_openssl", new QoreStringNode(buf), xsink);
         }
     }
-    dbg_tls_add_export(*h, "window", server.get(), args, xsink);
+    dbg_tls_add_export(*h, "window", server.get(), args, "dbg_tls_exporter_handshake_window", xsink);
 
     // the client reads the server's flight and sends its Finished, which the server reads
     if (SSL_do_handshake(client.get()) != 1 || SSL_do_handshake(server.get()) != 1) {
         xsink->raiseException("DBG-TLS-EXPORTER-WINDOW-ERROR", "the handshake was not completed");
         return QoreValue();
     }
-    dbg_tls_add_export(*h, "server", server.get(), args, xsink);
-    dbg_tls_add_export(*h, "client", client.get(), args, xsink);
+    dbg_tls_add_export(*h, "server", server.get(), args, "dbg_tls_exporter_handshake_window", xsink);
+    dbg_tls_add_export(*h, "client", client.get(), args, "dbg_tls_exporter_handshake_window", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return h.release();
+}
+
+namespace {
+//! Exchanges the records of two TLS connections over memory BIOs until neither has anything to do
+/** Each round reads with both ends, which also drives a handshake or renegotiation in progress; returns the error of
+    an end whose connection failed, if any, in \a cerr and \a serr
+*/
+void dbg_tls_pump(SSL* client, SSL* server, std::string& cerr, std::string& serr) {
+    char buf[1];
+    // a renegotiation takes fewer than ten rounds; more rounds change nothing once both ends wait for the other
+    for (int i = 0; i < 16; ++i) {
+        for (SSL* ssl : {server, client}) {
+            std::string& err = ssl == client ? cerr : serr;
+            if (!err.empty()) {
+                continue;
+            }
+            int rc = SSL_read(ssl, buf, sizeof(buf));
+            if (rc > 0) {
+                continue;
+            }
+            int e = SSL_get_error(ssl, rc);
+            if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) {
+                continue;
+            }
+            char ebuf[256];
+            unsigned long oe = ERR_get_error();
+            if (oe) {
+                ERR_error_string_n(oe, ebuf, sizeof(ebuf));
+            } else {
+                snprintf(ebuf, sizeof(ebuf), "SSL_read() error %d", e);
+            }
+            ERR_clear_error();
+            err = ebuf;
+        }
+    }
+}
+
+//! Adds the value that OpenSSL derives for an end, without the checks of qore_tls_export_keying_material()
+void dbg_tls_add_openssl_export(QoreHashNode* h, const char* key, SSL* ssl, const QoreTlsExporterArgs& args,
+        ExceptionSink* xsink) {
+    std::string value(args.length, '\0');
+    if (SSL_export_keying_material(ssl, reinterpret_cast<unsigned char*>(&value[0]), args.length,
+            args.label.c_str(), args.label.size(), reinterpret_cast<const unsigned char*>(args.context.data()),
+            args.context.size(), args.has_context ? 1 : 0) == 1) {
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(value.data(), value.size());
+        h->setKeyValue(key, b.release(), xsink);
+    }
+    ERR_clear_error();
+}
+}
+
+//! Debug-only: the exporter of a TLS 1.2 connection that is or would be renegotiated (qore#9152)
+/** Makes a TLS 1.2 handshake with the extended master secret between a server and a client made with OpenSSL
+    directly over a pair of memory BIOs, and then a renegotiation: RFC 9266 does not define the tls-exporter channel
+    binding for a connection that can be renegotiated, so qore_tls_export_keying_material(), the exporter of
+    Socket::getTlsExporter(), must refuse a connection that was renegotiated, and must disable renegotiation on a
+    connection once it has given a value.
+
+    @param mode \c "server": the server requests a renegotiation; \c "after-export": the client derives a value with
+    qore_tls_export_keying_material() first, then the server requests a renegotiation; \c "client": the client starts
+    a renegotiation, which the server refuses; \c "client-allowed": the server accepts renegotiations that the client
+    starts (\c SSL_OP_ALLOW_CLIENT_RENEGOTIATION, as the OpenSSL configuration can set), and the client starts one;
+    \c "client-allowed-disabled": the same, but the server also disables renegotiation
+    (\c SSL_OP_NO_RENEGOTIATION), so it refuses the renegotiation.  The contexts have neither option otherwise,
+    whatever the OpenSSL configuration sets
+    @param label the label of the value
+    @param length the length of the value
+    @param context the context of the value, if any
+
+    @return a hash: \c "before": the value that qore_tls_export_keying_material() gives for the client before the
+    renegotiation (\c "after-export" only), or its error (a hash with \c "err" and \c "desc"); \c "server_before":
+    the same for the server (\c "client-allowed" and \c "client-allowed-disabled" only); \c "server" and
+    \c "client": the values that it gives for both ends after it, or their errors; \c "openssl_client_before",
+    \c "openssl_server_before", \c "openssl" and \c "openssl_server": the values that OpenSSL derives for the client and
+    the server before and after it; \c "client_renegotiations" and \c "server_renegotiations": the renegotiations of
+    each end (SSL_total_renegotiations()); \c "client_error" and \c "server_error": the error of an end whose connection
+    failed in the renegotiation, if any
+
+    @throw TLS-EXPORTER-ARG-ERROR invalid arguments
+    @throw DBG-TLS-EXPORTER-RENEGOTIATION-ERROR invalid mode, or the handshake could not be made
+*/
+static QoreValue f_dbg_tls_exporter_renegotiation(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    static constexpr const char* mname = "dbg_tls_exporter_renegotiation";
+    // the strings can be inline short strings (#7038)
+    QoreStringValueHelper mode(get_param_value(params, 0));
+    QoreStringNodeValueHelper label(get_param_value(params, 1));
+    int64 length = HARD_QORE_VALUE_INT(params, 2);
+    const BinaryNode* context = get_param_value(params, 3).get<const BinaryNode>();
+    bool server_requests = !strcmp(mode->c_str(), "server");
+    bool after_export = !strcmp(mode->c_str(), "after-export");
+    bool client_allowed = !strcmp(mode->c_str(), "client-allowed");
+    bool client_allowed_disabled = !strcmp(mode->c_str(), "client-allowed-disabled");
+    if (!server_requests && !after_export && !client_allowed && !client_allowed_disabled
+            && strcmp(mode->c_str(), "client")) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "invalid mode '%s'", mode->c_str());
+        return QoreValue();
+    }
+    QoreTlsExporterArgs args;
+    if (args.set(mname, *label, length, context, xsink)) {
+        return QoreValue();
+    }
+
+    QoreOpenSSLErrorClearer clear_errors;
+    std::unique_ptr<EVP_PKEY, DbgEvpPkeyFree> key(ut_tls_make_key());
+    std::unique_ptr<X509, DbgX509Free> cert(key ? ut_tls_make_cert(key.get()) : nullptr);
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> sctx(SSL_CTX_new(TLS_server_method()));
+    std::unique_ptr<SSL_CTX, DbgSslCtxFree> cctx(SSL_CTX_new(TLS_client_method()));
+    if (!cert || !sctx || !cctx || SSL_CTX_use_certificate(sctx.get(), cert.get()) != 1
+            || SSL_CTX_use_PrivateKey(sctx.get(), key.get()) != 1
+            || SSL_CTX_set_max_proto_version(sctx.get(), TLS1_2_VERSION) != 1
+            || SSL_CTX_set_max_proto_version(cctx.get(), TLS1_2_VERSION) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "the TLS contexts could not be made");
+        return QoreValue();
+    }
+    SSL_CTX_set_verify(cctx.get(), SSL_VERIFY_NONE, nullptr);
+    // the renegotiation options of the OpenSSL configuration (system_default) do not apply
+    for (SSL_CTX* ctx : {sctx.get(), cctx.get()}) {
+        SSL_CTX_clear_options(ctx, SSL_OP_ALLOW_CLIENT_RENEGOTIATION | SSL_OP_NO_RENEGOTIATION);
+    }
+    if (client_allowed || client_allowed_disabled) {
+        SSL_CTX_set_options(sctx.get(), SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
+    }
+    if (client_allowed_disabled) {
+        SSL_CTX_set_options(sctx.get(), SSL_OP_NO_RENEGOTIATION);
+    }
+
+    std::unique_ptr<SSL, DbgSslFree> server(SSL_new(sctx.get()));
+    std::unique_ptr<SSL, DbgSslFree> client(SSL_new(cctx.get()));
+    BIO* sbio = nullptr;
+    BIO* cbio = nullptr;
+    if (!server || !client || BIO_new_bio_pair(&sbio, 0, &cbio, 0) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "the TLS connections could not be made");
+        return QoreValue();
+    }
+    // each SSL object owns its end of the pair from here on
+    SSL_set_bio(server.get(), sbio, sbio);
+    SSL_set_bio(client.get(), cbio, cbio);
+    SSL_set_accept_state(server.get());
+    SSL_set_connect_state(client.get());
+
+    // the handshake takes two round trips with TLS 1.2
+    for (int i = 0; i < 4 && (!SSL_is_init_finished(client.get()) || !SSL_is_init_finished(server.get())); ++i) {
+        int crc = SSL_do_handshake(client.get());
+        int src = SSL_do_handshake(server.get());
+        if (!dbg_tls_handshake_step_ok(client.get(), crc) || !dbg_tls_handshake_step_ok(server.get(), src)) {
+            break;
+        }
+    }
+    if (!SSL_is_init_finished(client.get()) || !SSL_is_init_finished(server.get())
+            || SSL_version(client.get()) != TLS1_2_VERSION || SSL_get_extms_support(client.get()) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "no TLS 1.2 handshake with the extended "
+            "master secret was made");
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    dbg_tls_add_openssl_export(*h, "openssl_client_before", client.get(), args, xsink);
+    dbg_tls_add_openssl_export(*h, "openssl_server_before", server.get(), args, xsink);
+    if (after_export) {
+        dbg_tls_add_export(*h, "before", client.get(), args, mname, xsink);
+    }
+    if (client_allowed || client_allowed_disabled) {
+        // refused with client_allowed: OpenSSL does not count a renegotiation that the client starts
+        dbg_tls_add_export(*h, "server_before", server.get(), args, mname, xsink);
+    }
+    SSL* initiator = server_requests || after_export ? server.get() : client.get();
+    // the errors of each end are taken from the error queue of the thread, which then has theirs only
+    ERR_clear_error();
+    if (SSL_renegotiate(initiator) != 1) {
+        xsink->raiseException("DBG-TLS-EXPORTER-RENEGOTIATION-ERROR", "SSL_renegotiate() failed");
+        return QoreValue();
+    }
+    std::string cerr;
+    std::string serr;
+    dbg_tls_pump(client.get(), server.get(), cerr, serr);
+
+    h->setKeyValue("client_renegotiations", static_cast<int64>(SSL_total_renegotiations(client.get())), xsink);
+    h->setKeyValue("server_renegotiations", static_cast<int64>(SSL_total_renegotiations(server.get())), xsink);
+    if (!cerr.empty()) {
+        h->setKeyValue("client_error", new QoreStringNode(cerr), xsink);
+    }
+    if (!serr.empty()) {
+        h->setKeyValue("server_error", new QoreStringNode(serr), xsink);
+    }
+    dbg_tls_add_openssl_export(*h, "openssl", client.get(), args, xsink);
+    dbg_tls_add_openssl_export(*h, "openssl_server", server.get(), args, xsink);
+    dbg_tls_add_export(*h, "server", server.get(), args, mname, xsink);
+    dbg_tls_add_export(*h, "client", client.get(), args, mname, xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -57421,6 +58135,18 @@ static QoreValue f_dbg_static_var_init_wait_phase2(const QoreListNode* params, R
     }
     return static_var_init_phase2_wait.reached;
 }
+
+//! Debug-only: resets per-module load attempt counters (qore#8988)
+static QoreValue f_dbg_reset_module_load_attempts(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    qore_dbg_reset_module_load_attempts();
+    return QoreValue();
+}
+
+//! Debug-only: returns the number of loadModuleInternBody() attempts for \a name since the last reset (qore#8988)
+static QoreValue f_dbg_get_module_load_attempts(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    QoreStringValueHelper name(get_param_value(params, 0));
+    return QoreValue(qore_dbg_get_module_load_attempts(name->c_str()));
+}
 #endif
 
 void init_debug_functions(QoreNamespace& qns) {
@@ -59152,6 +59878,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_tls_exporter_handshake_window", f_dbg_tls_exporter_handshake_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoHashTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "label", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "length", binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "ctx");
+    qns.addBuiltinVariant("dbg_tls_exporter_renegotiation", f_dbg_tls_exporter_renegotiation, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "mode", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "label", bigIntTypeInfo, QORE_PARAM_NO_ARG, "length", binaryOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "ctx");
     qns.addBuiltinVariant("dbg_http1_send_failure_result", f_dbg_http1_send_failure_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_release_http1_connection_on_close", f_dbg_release_http1_connection_on_close,
@@ -59454,6 +60184,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_static_var_init_wait_phase2", f_dbg_static_var_init_wait_phase2, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_reset_module_load_attempts", f_dbg_reset_module_load_attempts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_get_module_load_attempts", f_dbg_get_module_load_attempts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
 #endif
 }
 

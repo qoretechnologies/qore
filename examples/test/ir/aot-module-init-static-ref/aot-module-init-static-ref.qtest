@@ -19,7 +19,8 @@
 /** The init and del of each module are call references to static methods of a class; in one of them (in both for
     InheritedRef, whose methods are inherited from a generic class and from a class in another namespace) the method
     takes a call reference to a private or a private:internal static method of its class and calls it: a call
-    reference to such a method can only be taken in the context of the class.  The output of the script of each module
+    reference to such a method can only be taken in the context of the class.  The init of InitOverloaded is an
+    overloaded static method, of which the variant without parameters must run.  The output of the script of each module
     must be the same with the module loaded from source and as a module compiled by qcc at -O0 and -O3, in the ast,
     ir, jit and tiered modes.
 */
@@ -42,6 +43,8 @@ class AotModuleInitStaticRefTest inherits QUnit::Test {
             "DelPrivate": "init\nend\ndel: private\n",
             "DelInternal": "init\nend\ndel: private:internal\n",
             "InheritedRef": "init: list<float>\ninit ref: list<float>\nend\ndel: private:internal\n",
+            # the variant without parameters of an overloaded init runs, from source and compiled
+            "InitOverloaded": "init(): private\nend\ndel\n",
         };
     }
 

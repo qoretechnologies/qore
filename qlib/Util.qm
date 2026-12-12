@@ -115,6 +115,11 @@ module Util {
 
 
     @section util_3_1 Util 3.1
+    - added @ref Util::decode_url_userinfo() "decode_url_userinfo()", which percent-decodes the user name or the
+      password of a URL with the rules of @ref Qore::HTTPClient "HTTPClient"; it is used by
+      @ref Util::get_file_from_http() "get_file_from_http()", which now refuses a user name with a \c ":" after
+      decoding and credentials with a control character
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - added @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of query strings that
       @ref Util::parse_uri_query() "parse_uri_query()" and the request filter of the HTTP server use; a query string
       is now split on both \c "&" and \c ";", also when it has both: before, only on \c ";" if it had one, else
@@ -3162,6 +3167,84 @@ public string sub format_url_host(*string host) {
     return (host.find(":") >= 0 && host =~ /^[0-9a-fA-F:.]+(%.+)?$/) ? "[" + host + "]" : host;
 }
 
+#! Returns the user name or the password of the user information of a URL, percent-decoded
+/** The user information of a URL is percent-encoded (RFC 3986 section 3.2.1); it is decoded with the rules of
+    @ref Qore::HTTPClient "HTTPClient" for the credentials of its URL (see @ref httpclient_url_userinfo): a value
+    without a \c "%" is returned as it is (in UTF-8 when it is given by @ref Qore::parse_url() "parse_url()", which
+    gives the parts of a URL in UTF-8; a value in an encoding whose ASCII characters are not ASCII bytes, such as
+    UTF-16, is converted to UTF-8); otherwise each \c "%" followed by two hexadecimal digits gives the byte
+    that they give, once (\c "%25" gives \c "%"), a \c "%" that is not followed by two hexadecimal digits is kept,
+    and the result must be valid UTF-8.  A value with a control character other than a horizontal tab, DEL or NEL,
+    as given or decoded, which would add header lines to a request or cut the credentials, and a user name with a
+    \c ":" after decoding, which ends the user-id of HTTP basic authentication (RFC 7617), are refused.  No error
+    gives the text of the credentials.
+
+    @par Example:
+    @code{.py}
+hash<UrlInfo> info = parse_url("https://user:p%40ss@example.com/");
+*string user = decode_url_userinfo(info.username);
+*string pass = decode_url_userinfo(info.password, True);
+# pass = "p@ss"
+    @endcode
+
+    @param str the user name or the password as returned by @ref Qore::parse_url() "parse_url()", if any
+    @param password @ref True if \a str is the password, @ref False if it is the user name
+    @param err the error code of the exception raised for a value that is refused
+
+    @return the decoded value, or @ref nothing if \a str is not given
+
+    @throw HTTP-CLIENT-URL-ERROR (or \a err) the value cannot be decoded to valid UTF-8, is not valid text in its
+    encoding, has a control character, or is a user name with a \c ":" after decoding
+
+    @since Util 3.1
+*/
+public *string sub decode_url_userinfo(*string str, bool password = False, string err = "HTTP-CLIENT-URL-ERROR") {
+    if (!exists str) {
+        return;
+    }
+    string what = password ? "URL password" : "URL user name";
+    # text in an encoding whose ASCII characters are not ASCII bytes (ex: UTF-16) is converted to UTF-8 first, so
+    # that a '%' is found and decoded
+    try {
+        if (str.encoding() != "UTF-8" && binary(convert_encoding("%", str.encoding())) != <25>) {
+            str = convert_encoding(str, "UTF-8");
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        throw err, sprintf("invalid %s: it is not valid text in its encoding", what);
+    }
+    string rv;
+    # the byte index is taken: it does not read the text, which may not be valid in its encoding
+    if (bindex(str, "%") < 0) {
+        rv = str;
+    } else {
+        try {
+            rv = decode_url(str);
+        } catch (hash<ExceptionInfo> ex) {
+            # the message of the decoder is not given: it can say where an invalid byte is in the credentials
+            throw err, sprintf("invalid %s: percent-decoding it does not give valid UTF-8 text (RFC 3986 section "
+                "3.2.1)", what);
+        }
+    }
+    # the characters that the HTTP client refuses in credentials, checked in the text converted to UTF-8, where NEL
+    # is a character of its own; text that is not valid in its encoding is refused without the error of the
+    # conversion or of the regular expression, which can say where an invalid byte is in the credentials
+    bool control;
+    try {
+        string utf8 = rv.encoding() == "UTF-8" ? rv : convert_encoding(rv, "UTF-8");
+        control = utf8 =~ /[\x00-\x08\x0a-\x1f\x7f]/ || utf8.find(binary_to_string(<c285>, "UTF-8")) >= 0;
+    } catch (hash<ExceptionInfo> ex) {
+        throw err, sprintf("invalid %s: it is not valid text in its encoding", what);
+    }
+    if (control) {
+        throw err, sprintf("invalid %s: it has a control character, which cannot be sent in a request header", what);
+    }
+    if (!password && rv.find(":") >= 0) {
+        throw err, "invalid URL user name: it has a ':' character after percent-decoding, which HTTP basic "
+            "authentication cannot send (RFC 7617)";
+    }
+    return rv;
+}
+
 #! Returns the HTTP request target (the path and query) of a URL
 /** @par Example:
     @code{.py}
@@ -3273,8 +3356,9 @@ public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalO
 
     hash<auto> hdr = {"Accept": "*"} + options.http_headers;
     if (url_info.username.val() && !(select keys hdr, $1.lwr() == "authorization")) {
-        hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
-            url_info.password ?? ""));
+        # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+        hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", decode_url_userinfo(url_info.username),
+            decode_url_userinfo(url_info.password, True) ?? ""));
     }
 
     # HttpClientIo depends on Util, so it is loaded at runtime rather than required by this module

@@ -157,6 +157,11 @@ class RedirectObserver inherits DataProvider::Observer {
     in that call as well.
 */
 class InlineResponseRestClientIo inherits RestClientIo {
+    public {
+        #! the number of the redirects submitted with submitRedirectAttemptWithNotifier()
+        Counter redirects();
+    }
+
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
     }
 
@@ -168,6 +173,7 @@ class InlineResponseRestClientIo inherits RestClientIo {
 
     hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path, *hash<auto> hdr,
             *data body, EventNotifier notifier) {
+        redirects.inc();
         return waitForResponse(RestClientIo::submitRedirectAttemptWithNotifier(origin, method, path, hdr, body,
             notifier));
     }
@@ -380,10 +386,13 @@ public class RestClientIoRedirectTest inherits QUnit::Test {
                 c[0]);
         }
         # a redirect followed in the call that starts the request resolves the Future
+        int redirects = rest.redirects.getCount();
         hash<RestResponseInfo> resp = rest.restGetAsync("/inline-redirect").get();
         assertEq(200, resp.status_code);
         assertEq("/inline-landed", resp.body.target);
         assertEq(1, resp.redirects.size());
+        # the redirect is submitted with the override of the subclass (qore#9124)
+        assertEq(redirects + 1, rest.redirects.getCount());
     }
 
     testPassthru() {

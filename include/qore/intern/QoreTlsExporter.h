@@ -84,7 +84,15 @@ struct QoreTlsExporterArgs {
 //! Returns the exporter value of a TLS connection
 /** The connection must have completed its handshake and use TLS 1.3, or an earlier version of TLS with the extended
     master secret (RFC 7627), without which an exporter value does not identify the connection: another connection
-    can be made to have the same master secret (RFC 7627 section 1)
+    can be made to have the same master secret (RFC 7627 section 1).
+
+    With TLS 1.2 and earlier, RFC 9266 does not define the tls-exporter channel binding for a connection that can be
+    renegotiated, and a renegotiation would change the values: a connection that was renegotiated is refused, as is
+    a server connection that accepts renegotiations that the client starts (SSL_OP_ALLOW_CLIENT_RENEGOTIATION, which
+    the OpenSSL configuration can set, without SSL_OP_NO_RENEGOTIATION), as OpenSSL does not count those; once a value
+    is given, this function sets SSL_OP_NO_RENEGOTIATION on the connection, so that its values cannot change.  It
+    must therefore run where the I/O of the connection runs (the I/O thread of the socket, or the thread that holds
+    the socket for a synchronous operation).
 
     @param ssl the TLS connection, if any
     @param args the arguments, checked with QoreTlsExporterArgs::set()

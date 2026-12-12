@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
+    Code with \c PO_NO_EXTERNAL_INFO or any @ref Qore::SandboxManager "SandboxManager" (including a trusting sandbox)
+    now receives \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" when
+    reading credentials, tokens, headers, or OAuth2 options from an unowned @ref RestClient::RestClient "RestClient"
+    or @ref RestClient::RestConnection "RestConnection" (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
+
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
     uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,
@@ -102,6 +108,12 @@
     %Qore 2 sent both as given directly and through a \c CONNECT tunnel; see @ref http_client_migration_qore2_targets
     (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
 
+    @par HTTP Client Redirects to Another Origin Verify Its Server
+    A redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer applies the original origin's
+    verification opt-out or client certificate, so it fails if the other server cannot be verified, also under
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" (a client with no such settings follows the process-wide mode;
+    see @ref httpclient_redirects) (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>).
+
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
     Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
     \c HTTP2-REQUEST-ERROR), and HTTP/2 and HTTP/3 refuse a \c CONNECT that is not an extended \c CONNECT; see
@@ -113,6 +125,12 @@
     builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
     constructor-less base are parse errors — drop the duplicate entry or the arguments (see
     @ref base_class_constructor_args "constructor argument lists"; <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
+
+    @par Module Load Failures Memoized Within a Parse or Load
+    System module-load and parse failures are memoized for the outermost parse or load on the thread (stored chains are
+    capped, and hits after the first replay emit the first error marked as failed earlier); files fixed after a failed
+    @ref requires "%requires", @ref try-module "%try-module", or @ref Qore::Program::loadModule() are unseen until the
+    session ends or a module, path, or module parse-option mask changes (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>, <a href="https://github.com/qoretechnologies/qore/issues/9179">issue 9179</a>).
 
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
@@ -1965,6 +1983,12 @@
     DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
+    @par HTTPClient Decodes URL Credentials
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode the user name and password of a URL before
+    sending them, so a password with \c '%' and two hexadecimal digits sends other credentials; undecodable ones and a
+    user name with \c ':' after decoding are refused (see @ref httpclient_url_userinfo;
+    <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
@@ -2972,8 +2996,9 @@
 
     @par Private Certificate Authorities for TLS Clients
     @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" and the \c ssl_ca_file and \c ssl_ca_path
-    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" set the CA certificates that server
-    certificates are verified against.
+    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" and of
+    @ref ConnectionProvider::HttpConnection "HTTP connections" set the CA certificates that server certificates are
+    verified against (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
 
     @par Complete Certificate Serial Numbers
     The new @ref Qore::SSLCertificate::getSerialNumberHex() "SSLCertificate::getSerialNumberHex()" returns serial
@@ -4144,10 +4169,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - a \c qcc module whose \c init or \c del is a call reference to a static method ran the method outside the
-      context of its class, so a call reference that it took to a \c private or \c private:internal static method of
-      its class raised an exception; the method is now called as in the module from source
-      (<a href="https://github.com/qoretechnologies/qore/issues/9237">issue 9237</a>)
+    - @ref Qore::Program::parse() "Program::parse()" with empty code commits the code that
+      @ref Qore::Program::parsePending() "Program::parsePending()" added, as @ref Qore::Program::parseCommit()
+      "Program::parseCommit()" does, where it stayed pending; so does an empty file or stream that the C++ API parses
+      (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>)
 
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
@@ -4183,6 +4208,15 @@
     - the login request of @ref zeyosrestclientintro "ZeyosRestClient" and the token revocation request of
       @ref salesforcerestclientintro "SalesforceRestClient" do not follow HTTP redirects, which repeated the request
       with its credentials to the target (see @ref restclient_token_redirects)
+
+    - a redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer uses the original origin's TLS
+      verification settings or client certificate (see @ref httpclient_redirects)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>)
+
+    - @ref Qore::HTTPClient "HTTPClient" and the HTTP modules (connections, file locations, data providers, SSE and
+      REST clients) send the percent-decoded user name and password of a URL or proxy URL with Basic and Digest
+      authentication, not the encoded text (see @ref httpclient_url_userinfo)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
@@ -4348,10 +4382,6 @@
       without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
       the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
-    - a closure created in the code of a class no longer reads the class after it is freed when the closure outlives
-      the @ref Qore::Program "Program" that defines the class (ex: a callback that Java keeps until the JVM is
-      destroyed): releasing or calling such a closure that sandboxed code created crashed the process; the closure now
-      references the class (<a href="https://github.com/qoretechnologies/qore/issues/8894">issue 8894</a>)
     - a class copied with its namespace into another @ref Qore::Program "Program" no longer uses that Program's
       namespace once it is destroyed, the static methods of a class of a destroyed Program are no longer found, and its
       code is restricted for @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram()"

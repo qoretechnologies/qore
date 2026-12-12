@@ -294,15 +294,17 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     #! Returns a connection manager created from data provider constructor options
     /** @param options data provider constructor options; see @ref HttpClientDataProvider::ConstructorOptions;
         the transport options are used: \c connect_timeout, \c timeout, \c http_version, \c max_redirects,
-        \c redirect_passthru, \c proxy, \c ssl_verify_cert, \c ssl_pinned_cert, and the client certificate and key
-        options
+        \c redirect_passthru, \c proxy, the TLS client options of @ref HttpClientIo::HttpClientTlsOptions
+        "HttpClientTlsOptions" (\c ssl_verify_cert, \c ssl_pinned_cert, and \c ssl_ca_file, \c ssl_ca_path and
+        \c ssl_trust_store, which a data provider created from a synchronous client takes from it), and the client
+        certificate and key options
 
         @return a new connection manager
 
         @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option (the names that a synchronous client
         declared, see @ref httpclientdataprovider_client) is not a non-empty string or contains a control character
-        @throw CONSTRUCTOR-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (see
-        @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        @throw CONSTRUCTOR-ERROR invalid \c http_version value; a TLS client option is invalid (see
+        @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()")
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when this
         function is called, so the code that calls this function must be allowed to create one: code restricted from
         the \c NETWORK functional domain is refused.  The client is caller-scoped: it has no @ref
@@ -325,16 +327,13 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             "protocol": protocol,
             "redirect_passthru": options.redirect_passthru.toBool(),
         });
-        # without ssl_verify_cert, the process-wide TLS verification mode applies, as with HTTPClient (qore#8721)
-        # the value must be a boolean value (qore#8875)
-        if (exists options.ssl_verify_cert) {
-            mgr_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert",
-                options.ssl_verify_cert, "CONSTRUCTOR-ERROR") ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
-        }
-        # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
-        if (exists options.ssl_pinned_cert) {
-            mgr_opts.ssl_pinned_cert = options.ssl_pinned_cert;
-        }
+        # the TLS client options: without ssl_verify_cert, the process-wide TLS verification mode applies, as with
+        # HTTPClient (qore#8721); the pinned certificate takes precedence over ssl_verify_cert (qore#8723); the CA
+        # locations and the trust store (of a synchronous client that the data provider was created from) are kept
+        # (qore#9124); the client certificate and key are loaded below, from their locations
+        mgr_opts += HttpClientIo::http_client_tls_manager_options(HttpClientIo::http_client_tls_client_options(
+            options - ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+            "ssl_key_der", "ssl_key_password"), True, "CONSTRUCTOR-ERROR"));
         if (options.connect_timeout) {
             mgr_opts.connect_timeout = options.connect_timeout;
         }
@@ -398,6 +397,12 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         # the certificate pinned for the server, which takes precedence over ssl_verify_cert (qore#8723)
         if (exists config.ssl_pinned_cert) {
             rv.ssl_pinned_cert = config.ssl_pinned_cert;
+        }
+        # the CA certificates that the server is verified against (qore#9124)
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path", "ssl_trust_store")) {
+            if (exists config{opt}) {
+                rv{opt} = config{opt};
+            }
         }
         if (config.username.val()) {
             rv.username = config.username;
@@ -503,8 +508,9 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             } else if (parts[1].val()) {
                 # user information in the URL is sent with HTTP basic authentication
                 hash<UrlInfo> url_info = parse_url(url);
-                username = url_info.username;
-                password = url_info.password;
+                # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+                username = decode_url_userinfo(url_info.username);
+                password = decode_url_userinfo(url_info.password, True);
             }
             if (exists username) {
                 dh.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", username,

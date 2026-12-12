@@ -48,8 +48,8 @@
           "message": "직렬화 코덱"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "모든 서버 TLS 인증서를 검증 없이 수락합니다 (테스트 전용; 기본값: True)"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "모든 서버 TLS 인증서를 검증 없이 수락합니다 (테스트 전용; 기본적으로 서버를 검증합니다)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
           "source": "Accept all certs",

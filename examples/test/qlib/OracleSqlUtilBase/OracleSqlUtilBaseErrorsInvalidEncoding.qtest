@@ -1,0 +1,329 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires OracleSqlUtilBase
+
+%exec-class OracleSqlUtilBaseErrorsInvalidEncodingTest
+
+#! a datasource of an Oracle server of the given version that is never connected
+class OracleErrorsDatasource inherits Qore::SQL::AbstractDatasource {
+    private {
+        string version;
+    }
+
+    constructor(string version = "Oracle Database 19c Release 19.0.0.0.0") {
+        self.version = version;
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return version; }
+    *string getHostName() {}
+    string getDriverName() { return "oracle"; }
+    auto select(string sql, ...) {
+        # the system views that OracleTable looks for: none
+        if (sql =~ /from all_objects/) {
+            return {"object_name": ()};
+        }
+    }
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! an Oracle table with the column "id" and the given partitions, whose private methods the test calls
+class OracleErrorsTable inherits OracleSqlUtilBase::OracleTable {
+    public {
+        #! the partitions of the table
+        hash<string, PartitionInfo> test_partitions;
+    }
+
+    constructor() : OracleTable(new OracleErrorsDatasource(), "t") {
+        columns = new Columns({"id": 1});
+    }
+
+    validatePartition(hash<PartitionSpec> spec) {
+        validatePartitionCreationImpl(spec, "PARTITION-ERROR");
+    }
+
+    string addPartitionSql(hash<PartitionSpec> spec) {
+        return getAddPartitionSqlImpl(spec);
+    }
+
+    resolvePartition(string partition_name) {
+        resolveOraclePartitionInfoUnlocked(partition_name);
+    }
+
+    constraintIndex(string iname) {
+        getConstraintIndex("c", {"id": 1}, iname);
+    }
+
+    # an index that is not used: the lookup of a UTF-16 name in an empty container raises no error
+    Indexes getIndexes() {
+        return new Indexes({"i1": NOTHING});
+    }
+
+    private hash<string, PartitionInfo> getPartitionsUnlocked() {
+        return test_partitions;
+    }
+
+    private *hash<PartitionInfo> getPartitionByNameUnlocked(string partition_name) {
+    }
+}
+
+#! The errors of OracleSqlUtilBase for a string that is not valid in its encoding (qore#9006)
+/** The strings were written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class OracleSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("OracleSqlUtilBaseErrorsInvalidEncoding", "1.0") {
+        addTestCase("sequence names", \sequences());
+        addTestCase("package and materialized view names", \codeObjects());
+        addTestCase("temporary table names", \tempTables());
+        addTestCase("date truncation formats", \truncDate());
+        addTestCase("constraint indexes", \constraintIndex());
+        addTestCase("partition names and bounds", \partitions());
+        set_return_value(main());
+    }
+
+    setUp() {
+        # an OracleTable reads the version of the oracle module
+        if (!get_module_hash().oracle) {
+            testSkip("the oracle module is not loaded");
+        }
+    }
+
+    sequences() {
+        foreach string str in (invalidStrings()) {
+            checkException("SEQUENCE-ERROR", "sequence cache " + str.encoding(), getError(sub () {
+                new OracleSequence(str, 1, 1, NOTHING, NOTHING, False, 1);
+            }), "^sequence " + Name + ": Oracle caches at least 2 sequence values, or none with a cache of 0; got a "
+                "cache of 1$");
+        }
+        checkException("SEQUENCE-ERROR", "sequence cache valid", getError(sub () {
+            new OracleSequence("zz", 1, 1, NOTHING, NOTHING, False, 1);
+        }), "^sequence \"zz\": Oracle caches at least 2 sequence values, or none with a cache of 0; got a cache of "
+            "1$");
+    }
+
+    #! the description of a package or a materialized view without a source, given to getDropSchemaSql()
+    codeObjects() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        OracleDatabase db(new OracleErrorsDatasource());
+        checkException("PACKAGE-DESCRIPTION-ERROR", "package", getError(sub () {
+            db.getDropSchemaSql({"packages": {key: {}}});
+        }), "^package " + Name + ": description hash has no 'src' key \\(keys: \\[\\]\\)$");
+        checkException("MATERIALIZEDVIEW-DESCRIPTION-ERROR", "materialized view", getError(sub () {
+            db.getDropSchemaSql({"materialized_views": {key: {}}});
+        }), "^materialized view " + Name + ": description hash has no 'src' key \\(keys: \\[\\]\\)$");
+        checkException("PACKAGE-DESCRIPTION-ERROR", "package valid", getError(sub () {
+            db.getDropSchemaSql({"packages": {"zz": {}}});
+        }), "^package \"zz\": description hash has no 'src' key \\(keys: \\[\\]\\)$");
+        checkException("MATERIALIZEDVIEW-DESCRIPTION-ERROR", "materialized view valid", getError(sub () {
+            db.getDropSchemaSql({"materialized_views": {"zz": {}}});
+        }), "^materialized view \"zz\": description hash has no 'src' key \\(keys: \\[\\]\\)$");
+    }
+
+    #! a runtime temporary table on a server before 18c
+    tempTables() {
+        OracleDatabase db(new OracleErrorsDatasource("Oracle Database 12c Release 12.2.0.1.0"));
+        foreach string str in (invalidStrings()) {
+            checkException("TEMP-TABLE-ERROR", "temporary table " + str.encoding(), getError(sub () {
+                db.createTempTable(str, {"id": {"qore_type": "integer"}});
+            }), "^cannot create temporary table " + Name + " at runtime: the Oracle server \\(major version 12\\) "
+                "does not support private temporary tables");
+        }
+        checkException("TEMP-TABLE-ERROR", "temporary table valid", getError(sub () {
+            db.createTempTable("zz", {"id": {"qore_type": "integer"}});
+        }), "^cannot create temporary table \"zz\" at runtime: the Oracle server \\(major version 12\\) does not "
+            "support private temporary tables");
+    }
+
+    #! a date truncation format: a UTF-16 string that is not valid raised ENCODING-CONVERSION-ERROR in the lookup
+    truncDate() {
+        OracleErrorsTable t();
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("TRUNC-DATE-ERROR", "trunc_date expression " + e, getError(sub () {
+                t.getSelectSql({"columns": (truncDateExp(str),)});
+            }), "unknown date truncation format argument " + Value + "; supported date format arguments: \\[");
+            checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator " + e, getError(sub () {
+                t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": str},)});
+            }), "Not allowed format argument: " + Value + ": allowed: \\[");
+        }
+        # a valid format is given as before
+        checkException("TRUNC-DATE-ERROR", "trunc_date expression valid", getError(sub () {
+            t.getSelectSql({"columns": (truncDateExp("zz"),)});
+        }), "unknown date truncation format argument \"zz\"; supported date format arguments: \\[");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": "zz"},)});
+        }), "Not allowed format argument: \"zz\": allowed: \\[");
+    }
+
+    #! the index option of a constraint: a UTF-16 string that is not valid raised ENCODING-CONVERSION-ERROR in the
+    #! lookup
+    constraintIndex() {
+        OracleErrorsTable t();
+        foreach string str in (invalidStrings()) {
+            checkException("CONSTRAINT-OPTION-ERROR", "constraint index " + str.encoding(), getError(sub () {
+                t.constraintIndex(str);
+            }), "^Oracle constraint \"c\" references unknown index " + Name + "$");
+        }
+        checkException("CONSTRAINT-OPTION-ERROR", "constraint index valid", getError(sub () {
+            t.constraintIndex("zz");
+        }), "^Oracle constraint \"c\" references unknown index \"zz\"$");
+    }
+
+    partitions() {
+        OracleErrorsTable t();
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            t.test_partitions = {};
+            checkException("PARTITION-ERROR", "first partition lower bound " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range", "bound_from": str});
+            }), ": first Oracle range partition " + Name + " cannot declare finite lower bound " + Value + "; use a "
+                "native \"bound_sql\" expression");
+            checkException("PARTITION-ERROR", "first partition SQL lower bound " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range", "bound_from_sql": "5"});
+            }), ": first Oracle range partition " + Name + " must start at MINVALUE, got \"5\"$");
+            # an existing partition without bounds
+            t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0}};
+            checkException("PARTITION-ERROR", "lower bound not compared " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range", "bound_from": 5});
+            }), ": cannot compare lower bound for Oracle partition " + Name + " with existing partition metadata$");
+            checkException("PARTITION-ERROR", "SQL lower bound not resolved " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range", "bound_from_sql": "5"});
+            }), ": cannot resolve the preceding Oracle partition upper SQL bound for " + Name + "$");
+            # an existing partition with bounds
+            t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0, "bound_to": 10,
+                "bound_to_sql": "10"}};
+            checkException("PARTITION-ERROR", "lower bound " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range", "bound_from": str});
+            }), ": Oracle partition " + Name + " must start at the preceding upper bound 10; got " + Value + "$");
+            checkException("PARTITION-ERROR", "SQL lower bound " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range", "bound_from_sql": "5"});
+            }), ": Oracle partition " + Name + " must start at preceding upper SQL bound \"10\"; got \"5\"$");
+            checkException("PARTITION-ERROR", "no lower bound " + e, getError(sub () {
+                t.validatePartition(<PartitionSpec>{"name": str, "method": "range"});
+            }), ": cannot add Oracle partition " + Name + " with \"bound_sql\" after existing partitions because the "
+                "logical lower bound cannot be verified$");
+            # a catch-all partition
+            t.test_partitions = {"pd": <PartitionInfo>{"name": "pd", "ordinal": 0, "is_default": True}};
+            checkException("PARTITION-ERROR", "after the catch-all partition " + e, getError(sub () {
+                t.addPartitionSql(<PartitionSpec>{"name": str, "method": "range", "bound_to": 5});
+            }), ": cannot add partition " + Name + " after catch-all partition \"pd\"; split the catch-all partition "
+                "explicitly$");
+            checkException("PARTITION-ERROR", "partition " + e, getError(sub () {
+                t.resolvePartition(str);
+            }), ": partition " + Name + " does not exist$");
+        }
+        # valid specifications are given as before
+        t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0, "bound_to": 10,
+            "bound_to_sql": "10"}};
+        checkException("PARTITION-ERROR", "lower bound valid", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"name": "zz", "method": "range", "bound_from": "x"});
+        }), ": Oracle partition \"zz\" must start at the preceding upper bound 10; got \"x\"$");
+        # the name of a catch-all partition: it can come from a table description
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            t.test_partitions = {"pd": <PartitionInfo>{"name": str, "ordinal": 0, "is_default": True}};
+            checkException("PARTITION-ERROR", "catch-all partition name " + e, getError(sub () {
+                t.addPartitionSql(<PartitionSpec>{"name": "zz", "method": "range", "bound_to": 5});
+            }), ": cannot add partition \"zz\" after catch-all partition " + Name + "; split the catch-all "
+                "partition explicitly$");
+        }
+        {
+            # the catch-all partition of a table description
+            string str = invalidStrings()[0];
+            OracleTable dt(new OracleErrorsDatasource(), "t");
+            dt.setupTable({"columns": {"id": {"qore_type": "integer"}},
+                "partition_strategy": {"method": "range", "columns": ("id",)},
+                "partitions": {"p1": {"bound_from_sql": "minvalue", "bound_to_sql": "10"},
+                    str: {"is_default": True}}});
+            checkException("PARTITION-ERROR", "catch-all partition of a description", getError(sub () {
+                dt.getAddPartitionSql({"name": "p2", "bound_from_sql": "10", "bound_to_sql": "20"});
+            }), ": cannot add partition \"p2\" after catch-all partition " + Name + "; split the catch-all "
+                "partition explicitly$");
+        }
+        t.test_partitions = {"pd": <PartitionInfo>{"name": "pd", "ordinal": 0, "is_default": True}};
+        checkException("PARTITION-ERROR", "after the catch-all partition valid", getError(sub () {
+            t.addPartitionSql(<PartitionSpec>{"name": "zz", "method": "range", "bound_to": 5});
+        }), ": cannot add partition \"zz\" after catch-all partition \"pd\"; split the catch-all partition "
+            "explicitly$");
+        checkException("PARTITION-ERROR", "partition valid", getError(sub () {
+            t.resolvePartition("zz");
+        }), ": partition \"zz\" does not exist$");
+    }
+
+    #! returns a trunc_date expression of a date with the given format
+    private hash<DataProviderExpression> truncDateExp(string format) {
+        return <DataProviderExpression>{
+            "exp": COP_AS,
+            "args": (<DataProviderExpression>{"exp": COP_TRUNC_DATE, "args": (now(), format)}, "d"),
+        };
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

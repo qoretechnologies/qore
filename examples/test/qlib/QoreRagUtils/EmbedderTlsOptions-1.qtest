@@ -1,0 +1,37 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# part 1 of EmbedderTlsOptions.qc: the cached clients of the embedders (qore#9124)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires QoreRagTypes
+%requires BgeM3RestClient
+%requires CohereRestClient
+%requires FireworksRestClient
+%requires GeminiRestClient
+%requires JinaRestClient
+%requires MistralRestClient
+%requires OllamaRestClient
+%requires OpenAiRestClient
+%requires SGLangRestClient
+%requires TogetherRestClient
+%requires VoyageRestClient
+%requires ../../TlsClientOptionsFixture.qm
+
+%include EmbedderTlsOptions.qc
+%exec-class EmbedderTlsOptionsPart1
+
+class EmbedderTlsOptionsPart1 inherits EmbedderTlsOptionsBase {
+    constructor() : EmbedderTlsOptionsBase("EmbedderTlsOptionsPart1", 1) {
+    }
+}

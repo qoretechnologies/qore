@@ -298,7 +298,10 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
     }
 
     #! returns an ServerSentEventClientDataProvider object for this connection
-    /** @param constructor_options any additional constructor options for the data provider
+    /** The provider's client is created with every option of the connection, also its TLS options (the CA
+        certificates, the trust store, the pinned certificate, the client certificate and the verification options)
+
+        @param constructor_options any additional constructor options for the data provider
 
         @return an ServerSentEventClientDataProvider object for this connection
 
@@ -308,10 +311,9 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);
-        return new ServerSentEventClientDataProvider({
-            "url": src.url,
-        } + src.opts{"token", "token_type", "username", "password", "method", "body", "asyncapi",
-            "asyncapi_channel"});
+        # the provider's client is the connection's asynchronous client, with every option of the connection, also
+        # its TLS client options, which a selection of its options dropped (qore#9124)
+        return new ServerSentEventClientDataProvider(cast<ServerSentEventConnection>(src).getAsyncImpl(False));
     }
 
     #! returns @ref True, as the connection returns a data provider with the \c getDataProvider() method

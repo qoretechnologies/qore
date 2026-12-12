@@ -16,6 +16,7 @@ entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDir
 entry data-only lib/ModuleManager.cpp QoreModuleManager::addModuleDirList
 gate - lib/ModuleManager.cpp QoreModuleManager::checkShadowingLoad
 gate - lib/ModuleManager.cpp QoreModuleManager::issueRuntimeCmd
+gate - lib/ModuleManager.cpp QoreModuleManager::loadModuleIntern
 gate - lib/ModuleManager.cpp QoreModuleManager::loadSeparatedModule
 gate - lib/ModuleManager.cpp QoreModuleManager::loadUserModuleFromPath
 entry data-only lib/ModuleManager.cpp QoreModuleManager::mayChangeModulePath
@@ -470,6 +471,7 @@ getter handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::load
 entry handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::registerSchema
 gate - qlib/HttpClientIo/Http1ClientPollOperationImpl.qc Http1ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/Http2ClientPollOperationImpl.qc Http2ClientPollOperation::getSocket
+entry never-handed-out+code qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook
 gate - qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwnsConnection
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
@@ -481,6 +483,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
+entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection
 gate - qlib/HttpServer.qm Http1HandlerSocket::applyChunkedLimit
@@ -644,6 +647,7 @@ entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::reg
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
+gate - qlib/RestClient.qm AbstractRestConnection::checkCaFile
 gate - qlib/RestClientDataProvider/RestClientDataProvider.qm module::init
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec

@@ -1,0 +1,307 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires MssqlSqlUtilBase
+
+%exec-class MssqlSqlUtilBaseErrorsInvalidEncodingTest
+
+#! a datasource of SQL Server 2019 that is never connected
+class MssqlErrorsDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return "Microsoft SQL Server 2019"; }
+    *string getHostName() {}
+    string getDriverName() { return ""; }
+    auto select(string sql, ...) {}
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {
+        if (sql =~ /schema_name/) {
+            return {"schema": "dbo"};
+        }
+    }
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! a SQL Server table with the column "id" and the given partitions, whose private methods the test calls
+class MssqlErrorsTable inherits MssqlSqlUtilBase::MssqlTable {
+    public {
+        #! the partitions of the table
+        hash<string, PartitionInfo> test_partitions;
+    }
+
+    constructor() : MssqlTable(new MssqlErrorsDatasource(), "t") {
+        columns = new Columns({"id": new MssqlColumn("id", "int", "integer", 4, False)});
+    }
+
+    list<auto> boundaries(list<hash<PartitionInfo>> plist) {
+        return getMssqlPartitionBoundariesUnlocked(plist);
+    }
+
+    auto splitValue(hash<PartitionSpec> spec) {
+        return getMssqlPartitionSplitValueUnlocked(spec);
+    }
+
+    resolvePartition(string partition_name) {
+        resolveMssqlPartitionInfoUnlocked(partition_name);
+    }
+
+    private hash<string, PartitionInfo> getPartitionsUnlocked() {
+        return test_partitions;
+    }
+
+    private *hash<PartitionInfo> getPartitionByNameUnlocked(string partition_name) {
+    }
+}
+
+#! The errors of MssqlSqlUtilBase for a string that is not valid in its encoding (qore#9006)
+/** The strings were written with "%y" or "%n", which put the invalid bytes of a UTF-8 string in the message and
+    raised ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class MssqlSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+
+        #! the options of a partitioned index
+        const PartitionOpts = {"mssql_partition_scheme": "ps", "mssql_partition_column": "c"};
+    }
+
+    constructor() : QUnit::Test("MssqlSqlUtilBaseErrorsInvalidEncoding", "1.0") {
+        addTestCase("the partition key of an index", \indexPartitionKey());
+        addTestCase("sequence names", \sequences());
+        addTestCase("index names", \rebuildIndex());
+        addTestCase("operators", \operators());
+        addTestCase("partition names and bounds", \partitions());
+        addTestCase("partition bounds of another encoding", \partitionBoundEncodings());
+        addTestCase("trigger names", \triggers());
+        set_return_value(main());
+    }
+
+    #! the partition key of a unique clustered index on a partitioned table: a UTF-16 string that is not valid raised
+    #! ENCODING-CONVERSION-ERROR in the lookup of the column
+    indexPartitionKey() {
+        MssqlIndex ix("ix", True, {"id": 1}, NOTHING, "clustered");
+        foreach string str in (invalidStrings()) {
+            checkException("OPTION-ERROR", "partition key " + str.encoding(), getError(sub () {
+                ix.getCreateSql("t", PartitionOpts + {"mssql_partition_key": str});
+            }), "^unique clustered index \"ix\" on partitioned table \"t\" must include partition column " + Value
+                + "$");
+        }
+        checkException("OPTION-ERROR", "partition key valid", getError(sub () {
+            ix.getCreateSql("t", PartitionOpts + {"mssql_partition_key": "zz"});
+        }), "^unique clustered index \"ix\" on partitioned table \"t\" must include partition column \"zz\"$");
+        # the table name, which a caller gives; an index name that is not valid in its encoding raises the error of
+        # its SQL identifier first, and a UTF-16 table name ENCODING-CONVERSION-ERROR where it is put in the SQL
+        checkException("OPTION-ERROR", "table name", getError(sub () {
+            ix.getCreateSql(invalidStrings()[0], PartitionOpts + {"mssql_partition_key": "zz"});
+        }), "^unique clustered index \"ix\" on partitioned table " + Name + " must include partition column "
+            "\"zz\"$");
+    }
+
+    sequences() {
+        foreach string str in (invalidStrings()) {
+            checkException("SEQUENCE-ERROR", "sequence cache " + str.encoding(), getError(sub () {
+                new MssqlSequence(str, 1, 1, NOTHING, NOTHING, False, -1);
+            }), "^sequence " + Name + ": the cache value -1 is negative; give 0 for no cache, or the number of "
+                "values cached$");
+        }
+        checkException("SEQUENCE-ERROR", "sequence cache valid", getError(sub () {
+            new MssqlSequence("zz", 1, 1, NOTHING, NOTHING, False, -1);
+        }), "^sequence \"zz\": the cache value -1 is negative; give 0 for no cache, or the number of values "
+            "cached$");
+    }
+
+    #! an index rebuilt without the "table_name" option
+    rebuildIndex() {
+        MssqlDatabase db(new MssqlErrorsDatasource());
+        foreach string str in (invalidStrings()) {
+            checkException("REBUILD-INDEX-ERROR", "rebuild index " + str.encoding(), getError(sub () {
+                db.rebuildIndex(str);
+            }), "^cannot rebuild index " + Name + ": SQL Server names an index by its table, which the "
+                "\"table_name\" option gives$");
+        }
+        checkException("REBUILD-INDEX-ERROR", "rebuild index valid", getError(sub () {
+            db.rebuildIndex("zz");
+        }), "^cannot rebuild index \"zz\": SQL Server names an index by its table, which the \"table_name\" option "
+            "gives$");
+    }
+
+    #! the current value of a sequence, which SQL Server does not give, and a date truncation format: a UTF-16
+    #! string that is not valid raised ENCODING-CONVERSION-ERROR in the lookup of the format
+    operators() {
+        MssqlErrorsTable t();
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("SEQUENCE-ERROR", "column operator " + e, getError(sub () {
+                t.getSelectSql({"columns": (cop_seq_currval(str),)});
+            }), "cannot select the current value of sequence " + Name + " because this database does not "
+                "support this operation$");
+            checkException("SEQUENCE-ERROR", "update operator " + e, getError(sub () {
+                t.getUpdateSql({"id": uop_seq_currval(str)});
+            }), "cannot select the current value of sequence " + Name + " because this database does not "
+                "support this operation$");
+            checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator " + e, getError(sub () {
+                t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": str},)});
+            }), "Not allowed format argument: " + Value + ": allowed: list: \\(");
+        }
+        # valid names and formats are given as before
+        checkException("SEQUENCE-ERROR", "column operator valid", getError(sub () {
+            t.getSelectSql({"columns": (cop_seq_currval("zz"),)});
+        }), "cannot select the current value of sequence \"zz\" because this database does not support this "
+            "operation$");
+        checkException("SEQUENCE-ERROR", "update operator valid", getError(sub () {
+            t.getUpdateSql({"id": uop_seq_currval("zz")});
+        }), "cannot select the current value of sequence \"zz\" because this database does not support this "
+            "operation$");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": "zz"},)});
+        }), "Not allowed format argument: \"zz\": allowed: list: \\(");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid number", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 99},)});
+        }), "Not allowed format argument: 99: allowed: list: \\(");
+    }
+
+    partitions() {
+        MssqlErrorsTable t();
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("PARTITION-ERROR", "not contiguous: name " + e, getError(sub () {
+                t.boundaries((<PartitionInfo>{"name": "p1", "ordinal": 0, "bound_from": 1, "bound_to": 5},
+                    <PartitionInfo>{"name": str, "ordinal": 1, "bound_from": 6, "bound_to": 9}));
+            }), ": SQL Server partition " + Name + " is not contiguous with the previous partition; expected lower "
+                "bound 5, got 6$");
+            checkException("PARTITION-ERROR", "not contiguous: bounds " + e, getError(sub () {
+                t.boundaries((<PartitionInfo>{"name": "p1", "ordinal": 0, "bound_from": "a", "bound_to": str},
+                    <PartitionInfo>{"name": "p2", "ordinal": 1, "bound_from": str + convert_encoding("b", e),
+                        "bound_to": "c"}));
+            }), ": SQL Server partition \"p2\" is not contiguous with the previous partition; expected lower bound "
+                + Value + ", got " + Value + "$");
+            t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0, "bound_from": 1, "bound_to": 5}};
+            checkException("PARTITION-ERROR", "split: name " + e, getError(sub () {
+                t.splitValue(<PartitionSpec>{"name": str, "method": "range", "bound_from": 7, "bound_to": 9});
+            }), ": SQL Server partition " + Name + " must be contiguous with the existing partition boundaries; got 7 "
+                "to 9$");
+            checkException("PARTITION-ERROR", "split: bounds " + e, getError(sub () {
+                t.splitValue(<PartitionSpec>{"name": "p2", "method": "range", "bound_from": str, "bound_to": str});
+            }), ": SQL Server partition \"p2\" must be contiguous with the existing partition boundaries; got "
+                + Value + " to " + Value + "$");
+            checkException("PARTITION-ERROR", "partition " + e, getError(sub () {
+                t.resolvePartition(str);
+            }), ": partition " + Name + " does not exist$");
+        }
+        # valid descriptions are given as before
+        checkException("PARTITION-ERROR", "not contiguous valid", getError(sub () {
+            t.boundaries((<PartitionInfo>{"name": "p1", "ordinal": 0, "bound_from": "a", "bound_to": "b"},
+                <PartitionInfo>{"name": "p2", "ordinal": 1, "bound_from": "c", "bound_to": "d"}));
+        }), ": SQL Server partition \"p2\" is not contiguous with the previous partition; expected lower bound \"b\", "
+            "got \"c\"$");
+        checkException("PARTITION-ERROR", "split valid", getError(sub () {
+            t.splitValue(<PartitionSpec>{"name": "p2", "method": "range", "bound_from": "x", "bound_to": "y"});
+        }), ": SQL Server partition \"p2\" must be contiguous with the existing partition boundaries; got \"x\" to "
+            "\"y\"$");
+        checkException("PARTITION-ERROR", "split without a name", getError(sub () {
+            t.splitValue(<PartitionSpec>{"method": "range", "bound_from": 7, "bound_to": 9});
+        }), ": SQL Server partition null must be contiguous with the existing partition boundaries; got 7 to 9$");
+        checkException("PARTITION-ERROR", "partition valid", getError(sub () {
+            t.resolvePartition("zz");
+        }), ": partition \"zz\" does not exist$");
+    }
+
+    #! a valid partition bound that cannot be converted to the encoding of an existing bound
+    /** the comparison raised ENCODING-CONVERSION-ERROR; the bound is now not one of the existing boundaries, so the
+        split is not contiguous (qore#9006)
+    */
+    partitionBoundEncodings() {
+        MssqlErrorsTable t();
+        string iso = convert_encoding("é", "ISO-8859-1");
+        t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0, "bound_from": iso, "bound_to": "zz"}};
+        # the euro sign cannot be converted to ISO-8859-1
+        checkException("PARTITION-ERROR", "UTF-8 bound against an ISO-8859-1 bound", getError(sub () {
+            t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": "€x", "bound_to": "q"});
+        }), ": SQL Server partition \"p3\" must be contiguous with the existing partition boundaries; got "
+            "\"€x\" to \"q\"$");
+        # bounds that can be converted are compared as before
+        assertEq("q", t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": iso,
+            "bound_to": "q"}), "ISO-8859-1 bound");
+        assertEq("q", t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": "é",
+            "bound_to": "q"}), "UTF-8 bound against an ISO-8859-1 bound that can be converted");
+    }
+
+    #! the names of a trigger whose definition cannot be read, which a caller gives
+    triggers() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("TRIGGER-ERROR", "trigger name " + e, getError(sub () {
+                new MssqlTrigger(str, "x", True).getCreateSql("t");
+            }), "^the definition of trigger " + Name + " of table \"t\" cannot be read \\(an encrypted trigger\\), "
+                "so it cannot be created$");
+            checkException("TRIGGER-ERROR", "table name " + e, getError(sub () {
+                new MssqlTrigger("tr", "x", True).getCreateSql(str);
+            }), "^the definition of trigger \"tr\" of table " + Name + " cannot be read \\(an encrypted trigger\\), "
+                "so it cannot be created$");
+        }
+        checkException("TRIGGER-ERROR", "trigger valid", getError(sub () {
+            new MssqlTrigger("tr", "x", True).getCreateSql("t");
+        }), "^the definition of trigger \"tr\" of table \"t\" cannot be read \\(an encrypted trigger\\), so it "
+            "cannot be created$");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

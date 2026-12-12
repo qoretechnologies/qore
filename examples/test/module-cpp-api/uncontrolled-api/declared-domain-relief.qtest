@@ -208,9 +208,18 @@ own_cf: INVALID-FUNCTION-ACCESS
 
         #! the output of the case of the code of a restricted tenant's class that the host imported into the
         #! container of a library module that declares the domain (qore#8634): the module's own code uses the domain;
-        #! the tenant's code that the module's code calls is not relieved by the module's declaration
+        #! the tenant's code that the module's code calls is not relieved by the module's declaration.  A sandboxed
+        #! caller restricted from the domain calls builtin call references: the one that the module's own code created
+        #! runs in the container and is relieved, and the one that the container created before the module's domains
+        #! were applied to it is refused, as the decision on the code that created it gave no relief (qore#9013); the
+        #! one that the restricted tenant's class method created runs in the tenant's own Program (qore#7202) and stays
+        #! refused by the tenant's own restriction (a guard: a reference created by code of another Program that runs
+        #! in the container is checked by run_unit_tests())
         const ExpectedInjectedOutput = "module own: int
 tenant code called by the module: INVALID-FUNCTION-ACCESS
+module ref: int
+tenant ref: INVALID-FUNCTION-ACCESS
+container ref before the domains: INVALID-FUNCTION-ACCESS
 ";
 
         #! the output of the case of module code that uses the builtin code of the domain of a class that another
@@ -1053,6 +1062,18 @@ public auto sub runTenant() {
     return t.runOwn();
 }
 
+# returns a builtin call reference that the method of the restricted tenant's class creates; the method runs in the
+# tenant's own Program, so the reference keeps the tenant's restriction
+public code sub tenant_ref() {
+    TenantClass t();
+    return t.makeRef();
+}
+
+# returns a builtin call reference that the module's own code creates
+public code sub own_ref() {
+    return \\getuid();
+}
+
 # the module's own call of a builtin function of the declared domain resolved at run time (qore#8523)
 public auto sub own() {
     try {
@@ -1084,11 +1105,32 @@ public class TenantClass {
             return ex.err;
         }
     }
+
+    # a builtin call reference that the tenant's code creates in the tenant's own Program, in which the method runs
+    # (resolved at run time, as the tenant's restriction refuses a direct reference when it is parsed)
+    code makeRef() {
+        return get_call_reference(\\\"Qore::getuid\\\");
+    }
 }
 
 sub export_to(Program target) {
     target.importClass(\\\"TenantClass\\\");
 }
+\";
+
+# the sandboxed caller restricted from the domain, which calls the references that run in the container
+const CallerCode = \"%modern
+%requires InfoInject
+string sub outcome(code c) {
+    try {
+        return c().typeCode() == NT_INT ? \\\"int\\\" : \\\"not int\\\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub module_ref() { return outcome(InfoInject::own_ref()); }
+string sub tenant_ref() { return outcome(InfoInject::tenant_ref()); }
+string sub given_ref(code c) { return outcome(c); }
 \";
 
 Program tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
@@ -1102,10 +1144,22 @@ if (mode && modes{mode}) {
     container.setExecMode(modes{mode});
 }
 tenant.callFunction(\"export_to\", container);
+# a builtin call reference that the container creates before the module's domains are applied to it
+code container_ref = container.callFunction(\"get_call_reference\", \"Qore::getuid\");
 container.loadApplyToUserModule(\"InfoInject\");
 load_module(\"InfoInject\");
 printf(\"module own: %s\\n\", call_function(\"InfoInject::own\"));
 printf(\"tenant code called by the module: %s\\n\", call_function(\"InfoInject::runTenant\"));
+Program caller(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+SandboxManager mgr();
+caller.setSandboxManager(mgr);
+if (mode && modes{mode}) {
+    caller.setExecMode(modes{mode});
+}
+caller.parse(CallerCode, \"caller\");
+printf(\"module ref: %s\\n\", caller.callFunction(\"module_ref\"));
+printf(\"tenant ref: %s\\n\", caller.callFunction(\"tenant_ref\"));
+printf(\"container ref before the domains: %s\\n\", caller.callFunction(\"given_ref\", container_ref));
 ";
     }
 

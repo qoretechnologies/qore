@@ -2851,19 +2851,42 @@ private:
 */
 class RuntimeConfig;
 
-//! The effective parse options of the context that created a call reference value
-/** See ResolvedCallReferenceNodeIntern::captureCreatorParseOptions().  A reference that module code creates while it
+//! The context that created a call reference value: its effective parse options and the decision on its code
+/** See ResolvedCallReferenceNodeIntern::captureCreatorParseOptions(), which takes one decision on the code creating the
+    reference (runtime_caller_code_program()) and derives \c po from it.  A reference that module code creates while it
     runs with the restrictions of a sandboxed caller runs with the domains that its module declares
     (qore_relieve_module_declared_domains(), qore#8523): \c po has that relief, \c class_po does not.  The restriction
     classes of an uncontrolled API are checked against \c class_po: a class that the module declares does not lift
     the class that the caller imposes (qore#7832), also through a reference that the module hands out.
+
+    The run-time variant search of a call through the reference gets the creator explicitly
+    (qore_get_variant_denied_domains_intern()); any other check passes none, and gets no relief for a creator.
 */
 struct QoreCallRefCreatorOptions {
     //! the options that the functional domains of a call through the reference are checked against
     QoreParseOptions po;
     //! the options before the relief of \c po; the same as \c po if no relief applied
     QoreParseOptions class_po;
+    //! the code that created the reference, decided when it was created (runtime_caller_code_program())
+    /** A call of a builtin call reference that runs in the Program of a library module that declares functional
+        domains lifts only the domains that this decision read, and only if it decided the creator to be the module's
+        own code (qore#8553, qore#9013).  Its Program is only compared by address, never used: the relief compares it
+        with the Program that the call runs in; where that is the reference's Program, or its object's, the reference
+        keeps it from before its creation was decided (QoreProgram::depRef()), so no other Program can have that
+        address then; where the call runs in the caller's Program (a pseudo-method or builtin-method reference), the
+        calling code's Program is the Program of the call or null, and the creator's relief, which applies only when
+        the calling code has a Program other than the Program of the call, cannot apply;
+        the fast-path predicate (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()) also compares it with the
+        Program of the code running, together with the domains, where a match with a Program that took the address of
+        a deleted one takes the fast path, which relieves the call only by the decision on the code running, as the
+        generic path then does
+    */
+    QoreCallerCode code;
 
+    //! compares the options only, not \c code
+    /** The fast-path predicate compares \c code itself, and only when the decision read domains
+        (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()): a decision that read none relieves nothing
+    */
     DLLLOCAL bool operator==(const QoreCallRefCreatorOptions& o) const {
         return po == o.po && class_po == o.class_po;
     }
@@ -3000,6 +3023,8 @@ DLLLOCAL const QoreProgram* runtime_get_foreign_code_program(ThreadData* td);
     qore_relieve_module_declared_domains()); no Program gives no relief (fails closed)
 */
 DLLLOCAL QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm);
+//! as runtime_caller_code_program(const QoreProgram*), with the data of the current thread (\a td)
+DLLLOCAL QoreCallerCode runtime_caller_code_program(const ThreadData* td, const QoreProgram* pgm);
 
 //! Returns true if the code running now is the own code of the library module Program \a lib_pgm (qore#8634)
 /** Decided as the library relief of uncontrolled APIs decides it (qore#7832), failing closed: the options in effect

@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/lib"
 %prepend-module-path "${SCRIPT_DIR}"
+%requires FsUtil
 %requires SecretAccessLib
 
 #! The checks of SandboxManager::checkSecretAccess() (qore#7863): prints one line for each case, "<case> <result>",
@@ -177,6 +178,37 @@ string sub viaPathModule(SalHolder h) {
 }
 ";
 
+#! the code of a parse-option-restricted borrower without a sandbox: uses no network, filesystem, or thread helpers
+#! so every single-domain parse option can parse and exercise checkSecretAccess() directly (qore#9224)
+const PoBorrowerCode = "%modern
+%requires SecretAccessLib
+string sub run(code c) {
+    try {
+        return c() == \"THE-SECRET\" ? \"ok\" : \"wrong\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err == \"PERMISSION-DENIED\" && ex.desc =~ /cannot take the/ ? ex.err : ex.err + \": \" + ex.desc;
+    }
+}
+string sub direct(SalHolder h) {
+    return run(string sub () { return h.getSecret(); });
+}
+string sub callObject(SalHolder h) {
+    return run(string sub () { return call_object_method(h, \"getSecret\"); });
+}
+string sub provider(SalProvider p, SalHolder h) {
+    return run(string sub () { return p.use(h); });
+}
+string sub ownHolder() {
+    return run(string sub () { SalHolder h(); return h.getSecret(); });
+}
+";
+
+Program sub getPoBorrower(int po) {
+    Program p(PO_NO_CHILD_PO_RESTRICTIONS | po);
+    p.parse(PoBorrowerCode, "po-borrower");
+    return p;
+}
+
 #! a Program that a sandbox restricts; tenant: it has an isolation domain and may use uncontrolled APIs
 #! po: more parse options (PO_BROKEN_RANGE: its call_function() calls are forwarded as the calls of legacy code)
 Program sub getBorrower(string code, bool tenant = False, string domain = "tenant-a", int po = 0) {
@@ -262,6 +294,106 @@ sub run_cases() {
         Program pm = getBorrower(sprintf(PathModuleCode, get_script_dir() + "/" + mod + ".qm",
             tenant ? "SaptUser" : "SapUser"), tenant);
         report(pfx + "path-module", pm.callFunction("viaPathModule", holder));
+    }
+
+    # parse-option-restricted non-sandboxed callers (qore#9224):
+    # - PO_NO_EXTERNAL_INFO non-owner is refused across direct, call_object_method, path-module, async, thread-pool,
+    #   and timer routes (owner and library code still allowed)
+    # - trusted sandboxes (setUncontrolledApiPolicy(True), no isolation domain, with and without QSEL_CODE_SAFETY)
+    #   are refused as non-owners (qore#9224)
+    # - other single-domain restrictions without PO_NO_EXTERNAL_INFO are NOT refused
+    TmpDir ptmp("qore-secret-access-path-");
+    foreach hash<auto> tcfg in ((
+        {"pfx": "trusted-sbx-", "code_safety": False, "mod": "SecretAccessPathTS", "cls": "SapTsUser"},
+        {"pfx": "trusted-sbx-code-safety-", "code_safety": True, "mod": "SecretAccessPathTSCS", "cls": "SapTscsUser"},
+    )) {
+        Program tp(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager tsm();
+        tsm.setUncontrolledApiPolicy(True);
+        if (tcfg.code_safety) {
+            tsm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        }
+        tsm.addFilesystemAllowedPath(path: ptmp.path, access_modes: QSEC_READ);
+        tp.setSandboxManager(tsm);
+        tp.parse(BorrowerCode, tcfg.pfx + "borrower");
+        report(tcfg.pfx + "direct", tp.callFunction("direct", holder));
+        report(tcfg.pfx + "call-object-method", tp.callFunction("callObject", holder));
+        report(tcfg.pfx + "provider", tp.callFunction("provider", provider, holder));
+        report(tcfg.pfx + "own-holder", tp.callFunction("ownHolder"));
+        string mpath = ptmp.path + DirSep + tcfg.mod + ".qm";
+        {
+            File mf();
+            mf.open2(mpath, O_CREAT | O_WRONLY | O_TRUNC);
+            mf.write(sprintf("%%modern\nmodule %s { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"t\"; license = \"MIT\"; }\n"
+                "%%requires SecretAccessLib\npublic class %s { string use(SalHolder h) { return h.getSecret(); } }\n",
+                tcfg.mod, tcfg.cls));
+        }
+        Program tpm(PO_NO_CHILD_PO_RESTRICTIONS);
+        tpm.setSandboxManager(tsm);
+        tpm.parse(sprintf(PathModuleCode, mpath, tcfg.cls), tcfg.pfx + "path");
+        report(tcfg.pfx + "path-module", tpm.callFunction("viaPathModule", holder));
+    }
+    {
+        # Grant case (qore#9224): a host closure called by a sandboxed borrower on a holder owned by another host
+        # Program (with and without callWithSystemPolicy())
+        Program other_host(PO_NO_CHILD_PO_RESTRICTIONS);
+        other_host.parse("%modern\n%requires SecretAccessLib\nSalHolder sub makeHolder() { return new SalHolder(); }\n",
+            "other-host");
+        SalHolder other_holder = other_host.callFunction("makeHolder");
+        code plain_cb = string sub (SalHolder h) {
+            try {
+                return h.getSecret() == "THE-SECRET" ? "ok" : "wrong";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        code grant_cb = string sub (SalHolder h) {
+            try {
+                return SandboxManager::callWithSystemPolicy(string sub () {
+                    return h.getSecret() == "THE-SECRET" ? "ok" : "wrong";
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        Program gp = getBorrower("%modern\n%requires SecretAccessLib\n"
+            "string sub callCb(code cb, SalHolder h) { return cb(h); }\n");
+        report("sandboxed-host-closure-plain", gp.callFunction("callCb", plain_cb, other_holder));
+        report("sandboxed-host-closure-grant", gp.callFunction("callCb", grant_cb, other_holder));
+    }
+    {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        p.parse(BorrowerCode, "po-no-external-info");
+        report("po-no-external-info-direct", p.callFunction("direct", holder));
+        report("po-no-external-info-call-object-method", p.callFunction("callObject", holder));
+        report("po-no-external-info-provider", p.callFunction("provider", provider, holder));
+        report("po-no-external-info-provider-twice", p.callFunction("providerTwice", provider, holder));
+        report("po-no-external-info-call-async", p.callFunction("callAsync", holder));
+        report("po-no-external-info-thread-pool", p.callFunction("threadPool", holder));
+        report("po-no-external-info-timer", p.callFunction("timer", holder));
+        report("po-no-external-info-own-holder", p.callFunction("ownHolder"));
+        string po_mpath = ptmp.path + DirSep + "SecretAccessPathPO.qm";
+        {
+            File mf();
+            mf.open2(po_mpath, O_CREAT | O_WRONLY | O_TRUNC);
+            mf.write("%modern\nmodule SecretAccessPathPO { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"t\"; license = \"MIT\"; }\n"
+                "%requires SecretAccessLib\npublic class SapPoUser { string use(SalHolder h) { return h.getSecret(); } }\n");
+        }
+        Program pm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO);
+        pm.parse(sprintf(PathModuleCode, po_mpath, "SapPoUser"),
+            "po-no-external-info-path");
+        report("po-no-external-info-path-module", pm.callFunction("viaPathModule", holder));
+    }
+    foreach hash<auto> cfg in ((
+        {"name": "po-no-network-direct", "po": PO_NO_NETWORK},
+        {"name": "po-no-filesystem-direct", "po": PO_NO_FILESYSTEM},
+        {"name": "po-no-database-direct", "po": PO_NO_DATABASE},
+        {"name": "po-no-thread-control-direct", "po": PO_NO_THREAD_CONTROL},
+        {"name": "po-no-process-control-direct", "po": PO_NO_PROCESS_CONTROL},
+        {"name": "po-no-global-vars-direct", "po": PO_NO_GLOBAL_VARS},
+    )) {
+        Program p = getPoBorrower(cfg.po);
+        report(cfg.name, p.callFunction("direct", holder));
     }
 }
 

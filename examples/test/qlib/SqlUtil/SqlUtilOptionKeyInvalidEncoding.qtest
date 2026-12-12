@@ -38,6 +38,8 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
         addTestCase("option names and values of the options hashes", \optionHashes());
         addTestCase("column types", \columnTypes());
         addTestCase("key, constraint and index names and columns", \keyNames());
+        addTestCase("bulk upsert list lengths", \bulkUpsertListLengths());
+        addTestCase("the column names of a table description", \setupTableColumnNames());
         set_return_value(main());
     }
 
@@ -258,6 +260,66 @@ class SqlUtilOptionKeyInvalidEncodingTest inherits QUnit::Test {
         # valid types are accepted as before
         assertEq(Type::List, t.getAddColumnSql("v1", {"qore_type": "*string", "size": 10}).type());
         assertEq(Type::List, t.getAddColumnSql("v2", {"native_type": "integer"}).type());
+    }
+
+    #! setupTable() gives the documented code for a column name that is not valid in its encoding
+    /** a UTF-16 column name with a lone surrogate cannot be a key of the "columns" hash: creating that key raises
+        ENCODING-CONVERSION-ERROR before setupTable() is called
+    */
+    setupTableColumnNames() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        string key = binary_to_string(<61ff>, "UTF-8");
+        string NameError = "column a name that is not valid in its encoding: the column name is not valid in its "
+            "encoding$";
+        checkException("COLUMN-ERROR", "setupTable column", getError(sub () {
+            new SqlUtil::Table(ds, "oki_new").setupTable({"columns": {key: {"qore_type": "integer"}}});
+        }), NameError);
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("PRIMARY-KEY-ERROR", "setupTable primary key column " + e, getError(sub () {
+                new SqlUtil::Table(ds, "oki_new").setupTable({"columns": {"id": {"qore_type": "integer"}},
+                    "primary_key": {"name": "oki_pk", "columns": (str,)}});
+            }), NameError);
+            checkException("INDEX-ERROR", "setupTable index column " + e, getError(sub () {
+                new SqlUtil::Table(ds, "oki_new").setupTable({"columns": {"id": {"qore_type": "integer"}},
+                    "indexes": {"oki_ix": {"columns": (str,), "unique": False}}});
+            }), NameError);
+        }
+        checkException("ENCODING-CONVERSION-ERROR", "UTF-16 key", getError(sub () {
+            hash<auto> columns = {invalidStrings()[1]: {"qore_type": "integer"}};
+            new SqlUtil::Table(ds, "oki_new").setupTable({"columns": columns});
+        }), "UTF-16LE");
+        # a valid description is accepted as before
+        SqlUtil::Table t(ds, "oki_new");
+        t.setupTable({"columns": {"id": {"qore_type": "integer"}}});
+        assertRegex("create table oki_new", t.getCreateTableSql());
+    }
+
+    #! a row of list values (bulk DML) whose lists have different lengths: the column name and the row
+    bulkUpsertListLengths() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        code c = table.getUpsertClosure({"id": (1, 2), "name": ("a", "b")}, AbstractTable::UpsertInsertFirst);
+        string key = binary_to_string(<61ff>, "UTF-8");
+        string msg = "the lists of a row of list values \\(bulk DML\\) must have the same length; column ";
+        checkException("UPSERT-ERROR", "list length column", getError(sub () {
+            c({"id": (1, 2), "name": ("a", "b"), key: (1,)});
+        }), msg + Name + " has 1 element, the first value 2: a hash that holds a string that is not valid in its "
+            "encoding$");
+        foreach string str in (invalidStrings()) {
+            checkException("UPSERT-ERROR", "list length row " + str.encoding(), getError(sub () {
+                c({"id": (1, 2), "name": (str,)});
+            }), msg + "\"name\" has 1 element, the first value 2: a hash that holds a string that is not valid in "
+                "its encoding$");
+        }
+        # a valid row is given as before
+        checkException("UPSERT-ERROR", "list length valid", getError(sub () {
+            c({"id": (1, 2), "name": ("a", "b"), "zz": (1,)});
+        }), msg + "\"zz\" has 1 element, the first value 2: \\{id: \\[1, 2\\], name: \\[\"a\", \"b\"\\], "
+            "zz: \\[1\\]\\}$");
     }
 
     keyNames() {

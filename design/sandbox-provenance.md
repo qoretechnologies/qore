@@ -358,10 +358,12 @@ was created from, while restricted code that created the provider gets it: the p
 (`SandboxManager::getCallerProgramId()` in a transient member initializer, which also runs at deserialization: the
 code that deserializes it owns it; a copy keeps it; a GCS or SendCloud child gets it, a Mailgun child, whose key comes
 from a client that can be lent, has none), and each getter calls
-`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners that
-only parse options restrict, which `checkSecretAccess()` lets through) and, if it returns True,
-`SandboxManager::checkSecretAccess()` itself (code that a sandbox restricts; a helper in between would make the check
-see library code as the caller).  User-facing text: `sandbox_lent_ownership`.
+`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners
+where `isRestricted()` is false — code restricted by parse options including `PO_NO_EXTERNAL_INFO`, `NETWORK`,
+`FILESYSTEM`, or `DATABASE`, and code governed by a trusting sandbox — itself before `checkSecretAccess()` is
+reached) and, if it returns True, `SandboxManager::checkSecretAccess()` itself (refuses non-owners when
+`qore_caller_may_receive_host_secrets()` is false — sandboxed callers, tenants, or `PO_NO_EXTERNAL_INFO`; a helper in
+between would make the check see library code as the caller).  User-facing text: `sandbox_lent_ownership`.
 
 The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
 one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes

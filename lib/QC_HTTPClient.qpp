@@ -229,6 +229,33 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     HTTP proxies and basic proxy authentication are supported by setting the proxy constructor hash key to the proxy
     URL (with a proxy username and password if required) or by calling the HTTPClient::setProxyURL() method.
 
+    @anchor httpclient_url_userinfo
+    The user name and the password of a URL or a proxy URL are percent-encoded (RFC 3986 section 3.2.1), and are
+    decoded before they are used: the URL \c "http://user:p%40ss@host/" sends the password \c "p@ss" with basic
+    authentication (RFC 7617), and HTTPClient::getUsername(), HTTPClient::getPassword(), HTTPClient::getProxyUsername()
+    and HTTPClient::getProxyPassword() return the decoded values.  Each \c '%' followed by two hexadecimal digits gives
+    the byte that they give (\c "%25" gives \c '%'), once; a \c '%' that is not followed by two hexadecimal digits is
+    kept as it is, and user information without a \c '%' is used as it is given.  User information whose decoded bytes
+    are not valid UTF-8 (ex: \c "%FF"), that gives a control character (ex: \c "%0D%0A"), or whose decoded user name
+    has a \c ':', which ends the user-id of basic authentication, is refused with \c HTTP-CLIENT-URL-ERROR, whose
+    message gives no text of the credentials (neither the user name nor the password).  A user name or a password with a
+    \c '%' is converted to UTF-8 before it is decoded, so in a URL in another encoding (ex: ISO-8859-1), its raw
+    characters that are not ASCII are sent in UTF-8 if it has a \c '%', and in the encoding of the URL if it has none;
+    percent-encode them as UTF-8 to send the same bytes in either case.  The URLs that the client returns
+    (HTTPClient::getURL(), HTTPClient::getProxyURL()) give the credentials percent-encoded where needed, so that they
+    give the same credentials when they are set again.  The \c username and \c password options and
+    HTTPClient::setUserPassword() and HTTPClient::setProxyUserPassword() are not decoded.  They are kept in UTF-8, and
+    the URLs of the client give them in UTF-8, so that a URL of the client gives the same credentials in any
+    case.  Before %Qore 3.0, the user information was used as it was given, so a password with a \c '%' followed by two
+    hexadecimal digits sent other credentials (issue #9200).  The HTTP modules that take credentials from a URL
+    themselves (such as the @ref connectionproviderintro "ConnectionProvider",
+    @ref filelocationhandlerintro "FileLocationHandler", @ref restclientiointro "RestClientIo",
+    @ref httpclientdataproviderintro "HttpClientDataProvider", @ref serversenteventclientintro "ServerSentEventClient"
+    and @ref websocketclientintro "WebSocketClient" modules and @ref Util::get_file_from_http() "get_file_from_http()")
+    decode them with the same rules with @ref Util::decode_url_userinfo() "decode_url_userinfo()", but in UTF-8:
+    @ref Qore::parse_url() "parse_url()" gives the parts of a URL in UTF-8, so they send the raw characters that are
+    not ASCII of user information without a \c '%' in UTF-8, where HTTPClient sends them in the encoding of the URL.
+
     @anchor httpclient_url_port
     The port of a URL or proxy URL is from \c 1 to \c 65535.  A URL whose host is only a decimal number, such as
     \c "8080", gives that port on \c localhost.  A URL with an explicit port \c 0 (ex: \c "http://host:0"), or
@@ -463,6 +490,7 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
     |Method|a 303 response is followed with \c GET (a \c HEAD request stays \c HEAD); a \c POST request redirected with 301 or 302 is changed to \c GET; 307 and 308 repeat the request with its method and body
     |Body|a request changed to \c GET is sent without its body and without its \c Content-* and \c Transfer-Encoding headers; a request body that was streamed cannot be sent again, so a redirect that would repeat it raises \c HTTP-CLIENT-REDIRECT-ERROR
     |Credentials|the \c Host request header and every request header that carries credentials (see @ref Qore::HTTPClient::isCredentialHeader() "HTTPClient::isCredentialHeader()"): \c Authorization, including an \c Authorization header built from the client URL, \c Cookie, the headers in @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders", the headers whose names contain \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth, and the headers declared with the \c sensitive_headers option or @ref Qore::HTTPClient::addSensitiveHeaders() "addSensitiveHeaders()", are sent only to the origin (scheme, host, and port) of the original request, and again if the redirect chain returns there; \c Proxy-Authorization belongs to the proxy and is kept; authentication challenges from other origins are not answered; user information in a redirect location is never used
+    |TLS|a redirect to another origin than that of the original request is not made with the settings of the client that bind its TLS connections to that origin: a verification opt-out (\c ssl_verify_cert @ref False "False", @ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates()", or a verification mode without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER") and the certificate pinned with \c ssl_pinned_cert do not apply there, so the server is verified with the default CA certificates or the CA settings of the client (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) and the request fails if it cannot be, and the client certificate and key are not presented there, unless they were supplied as objects with the origins that they may be presented at (a redirect to an origin that is not in that list is refused for them); the connections that the client made with these settings are never used for such a redirect, and a redirect back to the original origin uses them again; the TLS connection to an HTTPS proxy for such a redirect is made with the same settings, so the proxy must be verifiable with them too; with any of these settings, the other origin is verified also under the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", while a client with none of them follows the process-wide mode at every origin, as for its direct requests (since %Qore 3.0, issue #9201)
     |Target host|a redirect to a host that contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-REDIRECT-ERROR
     |UNIX domain sockets|a request can only be redirected to a UNIX domain socket (\c http://socket=...) if it is itself on a UNIX domain socket; a redirect from a network server to a socket raises \c HTTP-CLIENT-REDIRECT-ERROR
     |Sandbox|the connection for a redirected request is subject to the @ref Qore::SandboxManager "sandbox" that governed the start of the request, also when a poll operation is driven by the async I/O controller
@@ -524,7 +552,7 @@ foreach hash<HttpRedirectInfo> hop in (info.redirects) {
     |Target host|a URL whose host contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-URL-ERROR
     |UNIX domain sockets|a request can only select a UNIX domain socket target (\c http://socket=...) if the client is itself on a UNIX domain socket
     |Transport|the target decides its own transport: a plaintext target never uses HTTP/3 or ALPN, so a client configured for TLS sends to it with HTTP/1; see @ref httpclient_http3
-    |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; see @ref httpclient_redirects
+    |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; it is also the original origin for the TLS settings of redirects, so a redirect from it to another origin, also to the origin of the client's URL, is made without the client's TLS settings that are bound to an origin; see @ref httpclient_redirects
     |Client|the client's URL and configuration are never changed
     |Error messages|the URL is given in error messages with its password and its query and fragment values masked, as for redirects (see @ref httpclient_redirects)
 
@@ -772,9 +800,11 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       for its CA and the host name, with a \c SOCKET-SSL-ERROR exception that says that the certificate does not
       match the pinned certificate; the pin takes precedence over \c ssl_verify_cert, the trust options and the
       process-wide TLS verification mode, applies to HTTP/1.1, HTTP/2 and HTTP/3 connections, also to the TLS
-      connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; redirects are
-      followed with the pin, so a redirect to a server whose certificate is not the pinned certificate fails with the
-      pinned certificate mismatch, also a redirect to another origin; the configuration (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
+      connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; the pin
+      applies to the origin of a request and to a redirect to the same origin, where a server whose certificate is
+      not the pinned certificate fails with the pinned certificate mismatch, and not to another origin that a redirect
+      leads to, whose server is verified instead (see @ref httpclient_redirects); the configuration
+      (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
       the serialization of the client give it in PEM format (in DER format as a binary value if the PEM encoding
       fails) (since %Qore 3.0; see
       @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()")
@@ -787,7 +817,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       (the certificate chain and the host name); if @ref False "False", the server is not verified; if not given,
       the process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server
       by default (since %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
-      verify the server); the value must be a \c bool, an \c int or a boolean string as described in
+      verify the server); @ref False "False" applies only to the origin of a request, not to another origin that a
+      redirect leads to (see @ref httpclient_redirects); the value must be a \c bool, an \c int or a boolean string as described in
       @ref httpclient_bool_strings
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)

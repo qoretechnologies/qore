@@ -180,6 +180,10 @@ public class HttpClientStreamHandle {
         #! The test hook that a read of a streamed response calls before it takes the next item from its channel (see
         #! dbgSetReadWaitHook(); qore#8145): not readable by subclasses
         static *code<nothing()> dbg_read_wait_hook;
+
+        #! The test hook that a request calls right before it submits its request on its ready connection (see
+        #! dbgSetBeforeSubmitHook(); qore#9137): not readable by subclasses
+        static *code<nothing(HttpClientConnection)> dbg_before_submit_hook;
     }
 
     #! Creates a new stream handle
@@ -1133,6 +1137,10 @@ public class HttpClientStreamHandle {
         # Submit request — returns {stream_id, future}
         # The Future is resolved by C++ PromiseAction on the I/O thread
         # (pure C++, no user code on I/O thread)
+        # test hook (a debug build of the library only; see dbgSetBeforeSubmitHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_submit_hook) {
+            callBeforeSubmitHook();
+        }
         hash<auto> submit_result;
         try {
             submit_result = conn.submitRequest(method, path, headers, body);
@@ -2429,6 +2437,24 @@ while (exists (auto item = q.get())) {
         SandboxManager::checkProcessWideRegistrationOf("set the read-wait hook of HTTP client streams", hook);
         dbg_read_wait_hook = hook;
     }
+
+    #! Sets the test hook that a request calls right before it submits its request on its connection
+    /** For tests (qore#9137): the hook is process-wide (it is called by @ref request() of every stream in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, called with the connection of the request in the requesting thread after the connection
+        was found ready and right before the request is submitted on it, or @ref nothing to remove it; an exception
+        that it raises is logged and ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetBeforeSubmitHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the before-submit hook of HTTP client streams", hook);
+        dbg_before_submit_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -2501,6 +2527,17 @@ while (exists (auto item = q.get())) {
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s", get_exception_string(ex));
             }
+        }
+    }
+
+    #! Calls the before-submit test hook, if any (a debug build of the library only; see dbgSetBeforeSubmitHook())
+    /** An exception of the hook is logged and ignored
+    */
+    private callBeforeSubmitHook() {
+        try {
+            dbg_before_submit_hook(conn);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "the before-submit test hook raised an exception: %s", get_exception_string(ex));
         }
     }
 

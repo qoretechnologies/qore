@@ -86,8 +86,8 @@ class HttpClientIoSocketAccess {
         this module's code acquires the connection for the request that such code makes with the manager, and keeps it
     */
     static *EventNotifier acquireConnectionAsync(HttpClientConnectionManager mgr, string url,
-            reference<*HttpClientConnection> conn_out) {
-        return mgr.acquireConnectionAsyncFor(token, url, \conn_out);
+            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
+        return mgr.acquireConnectionAsyncFor(token, url, \conn_out, verify_tls);
     }
 
     #! Processes the proxy challenge of a connection error for the code of this module (qore#7830)
@@ -122,6 +122,15 @@ class HttpClientIoSocketAccess {
     */
     static setRaceOutcome(HttpClientConnection conn, *hash<ExceptionInfo> error) {
         conn.setRaceOutcomeFor(token, error);
+    }
+
+    #! Records the close of a connection that the code of this module closes with its manager (qore#9137)
+    /** @param mgr the connection manager of the connection
+        @param conn the connection that is closed
+        @param reason why it is closed
+    */
+    static recordClose(HttpClientConnectionManager mgr, HttpClientConnection conn, string reason) {
+        mgr.recordCloseFor(token, conn, reason);
     }
 
     #! Creates the status of a pooled connection for the code that waits for it (qore#7813)

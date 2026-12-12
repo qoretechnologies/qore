@@ -15218,7 +15218,9 @@ class Http2HandlerSocket inherits Qore::Socket {
 
         @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
         @throw TLS-EXPORTER-ERROR the connection is not a TLS connection, or has ended, or uses TLS 1.2 or earlier
-        without the extended master secret, or OpenSSL could not derive the value
+        without the extended master secret, or uses TLS 1.2 or earlier and cannot give a value as a renegotiation
+        could change it, or OpenSSL could not derive the value (see
+        @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
 
         @throw HTTP2-HANDLER-SOCKET-ERROR the handler closed the stream of its request
 
@@ -16611,7 +16613,9 @@ class Http1HandlerSocket inherits Qore::Socket {
 
         @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
         @throw TLS-EXPORTER-ERROR the connection is not a TLS connection, or uses TLS 1.2 or earlier without the
-        extended master secret, or OpenSSL could not derive the value
+        extended master secret, or uses TLS 1.2 or earlier and cannot give a value as a renegotiation could change
+        it, or OpenSSL could not derive the value (see
+        @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()")
 
         @throw HTTP-HANDLER-SOCKET-ERROR the handler's request has ended: a persistent connection's later requests
         can be those of other handlers
