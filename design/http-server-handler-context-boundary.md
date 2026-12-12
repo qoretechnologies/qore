@@ -117,8 +117,11 @@ compare by identity, so a changed id, peer, user or callback fails it); that res
 `setConnection()` (counted only from server-module code, and only for a handle that a server module created), to the
 stream processor (a class that the module does not export, kept in a `private:internal` member of the connection) and
 to the end of the connection.  The stream processor reads the frames of HTTP/2 and HTTP/3 from the stream context
-that `startImpl()` created and gave it, kept in a `private:internal` member, never from the one that the connection's
-`getStreamContext()` returns, so a connection subclass cannot supply the frames.  A context that other code passes to
+that the connection's `getStreamContext()` returns, as before (`WebSocketConnection::setStreamContext()` is public API,
+and code such as a test can give the connection a context of its own), but the marker of a frame passes only if the
+frame was read from the context that `startImpl()` created for the server's stream and gave the processor, kept in a
+`private:internal` member and compared by identity: a connection subclass or other code can supply frames, which are
+processed as before, but never frames that pass.  A context that other code passes to
 `start()`, `startImpl()` or `startAsyncWebSocketForRequest()`, a handle, stream queue or callback that a handler swaps
 into its own context, or a start that runs inside another start, gives frames and an end that never pass.  The poll
 operation keeps the connection, its handler and the flag in `private:internal` members and enters the frame in a
@@ -199,8 +202,9 @@ and a restricted Program), an override of a server class's method and a server m
 directory in a child process (the same module from a trusted directory passes), nor for a module that is not a server
 module loaded from a trusted directory; a server whose modules a child process loads with `%prepend-module-path`
 serves requests and WebSocket connections, with markers that never pass; a start context that the handler changes in
-its own start, also outside its header information, gives frames and an end that never pass; the stream context that
-a connection subclass returns from `getStreamContext()` is never read; the HTTP/1.1 WebSocket frames of a
+its own start, also outside its header information, gives frames and an end that never pass; the frames read from a
+stream context that a connection subclass returns from `getStreamContext()` are processed but never pass; the
+HTTP/1.1 WebSocket frames of a
 poll operation that test code set up do not pass; `new ServerFrameMarker()` does not parse outside the class.  The
 test needs the repository's `qlib` in `QORE_MODULE_DIR` (as `run_tests.sh` sets it), so that the server modules are
 library code.

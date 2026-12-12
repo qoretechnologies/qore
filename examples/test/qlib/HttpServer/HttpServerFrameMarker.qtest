@@ -1446,13 +1446,15 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
             assertEq((False,), sites.end, what + ": the end does not pass");
         }
 
-        # a connection that returns a stream context of its own: the frames are read from the context that the handler
-        # created, never from the connection's
+        # a connection that returns a stream context of its own: the frames are read from it, as from any context that
+        # the connection returns, but none passes, as it is not the context that the handler created for the server's
+        # stream; the end of the server's connection still passes
         {
             ForgedContextWsHandler h();
             hash<string, list<bool>> sites = runStartContext(h, h, True, "HTTP/2 connection's own stream context");
-            assertEq(0, h.conn.relay.reads.getCount(), "the connection's own stream context is never read");
-            assertEq((True,), sites.message, "the frame of a message read from the handler's context passes");
+            assertGt(0, h.conn.relay.reads.getCount(), "the frames are read from the connection's own stream context");
+            assertEq((False,), sites.message, "the frame of a message read from the connection's own context does not "
+                "pass");
             assertEq((True,), sites.end, "the end of the server's connection passes");
         }
 

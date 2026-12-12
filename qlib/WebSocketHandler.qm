@@ -143,8 +143,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     @section websockethandler_v2_8 Version 2.8
     - the end and, on HTTP/2 and HTTP/3, the frames of a connection get a
       @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for a connection that the HTTP server
-      started; the stream processor reads the frames from the stream context that the handler created, never from the
-      one that the connection returns; see @ref hsu_handler_context_boundary
+      started; a frame passes only if the stream processor read it from the stream context that the handler created
+      for that stream, not from another context that the connection returns; see @ref hsu_handler_context_boundary
       (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
     - the code of a handler of restricted code (a subclass of a restricted %Program) gets no value of the server in
       the context of the upgrade request, of startImpl() or of getConnectionImpl() (the code of the server's I/O and
@@ -699,6 +699,10 @@ public class WebSocketConnection {
 
     #! Sets the stream context for WebSocket over HTTP/2 or HTTP/3
     /** @param ctx the stream context, or @ref nothing to clear
+
+        @note the stream processor reads the frames from the context that @ref getStreamContext() returns; the
+        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" of a frame read from a context other than the one that
+        @ref WebSocketHandler::startImpl() "startImpl()" created for the server's stream never passes (qore#9079)
 
         @since WebSocketHandler 2.4
     */
@@ -2010,8 +2014,9 @@ class WebSocketStreamProcessor {
     }
 
     private:internal {
-        #! the stream context that the handler created for the connection; the frames are read from it, never from
-        #! one that the connection returns (qore#9079)
+        #! the stream context that the handler created for the connection: only a frame read from it can pass the
+        #! marker of its frame; the frames are read from the context that the connection returns, which can be
+        #! another (see @ref WebSocketConnection::setStreamContext(), qore#9079)
         *AsyncSocketIo::AbstractStreamContext stream_ctx;
 
         #! True if the stream is the one whose start the server granted to the handler (qore#9079)
@@ -2095,7 +2100,7 @@ class WebSocketStreamProcessor {
         # the client's close frame before the end of the stream reports the close code (connectionClosed() runs on
         # another thread once the done callback has run); another thread does not take the frames from it
         if (process_mutex.lockOwner()) {
-            recordReceivedClose(stream_ctx);
+            recordReceivedClose(wsc.getStreamContext());
         }
         if (close_timer) {
             try {
@@ -2151,7 +2156,7 @@ class WebSocketStreamProcessor {
             }
             close_sent = True;
         }
-        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
         if (!ctx) {
             markClosedOnce();
             return;
@@ -2238,7 +2243,7 @@ class WebSocketStreamProcessor {
         # no close frame was received from the client, so the close code is 1006, which is never sent
         handler.logDebug("H2/H3 WebSocket client did not answer the close frame within %d ms; ending the stream",
             close_timeout_ms);
-        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
         if (ctx) {
             endStream(ctx);
         }
@@ -2357,7 +2362,7 @@ class WebSocketStreamProcessor {
             return;
         }
 
-        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
         if (!ctx) {
             markClosedOnce();
             return;
@@ -2524,7 +2529,8 @@ class WebSocketStreamProcessor {
                     # H1.1 path.
                     # the handler's code runs in a server frame (qore#9079)
                     *hash<auto> tld_save;
-                    ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save, server_started);
+                    ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save,
+                        server_started && ctx === stream_ctx);
                     on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
                     # the per-message hook runs first; if it throws, the message is not delivered, and the stream
                     # stays open
@@ -2665,7 +2671,7 @@ class WebSocketStreamProcessor {
         # handler has already been signaled above. Any blocking here affects
         # only this worker thread, not the listener's shutdown wait.
         AutoLock al(process_mutex);
-        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
         if (ctx) {
             try {
                 ctx.sendWebSocketClose(ws_encode_message("", WSOP_Close));
@@ -2826,7 +2832,7 @@ class WebSocketStreamProcessor {
         if (isClosed()) {
             return;
         }
-        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
+        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
         if (ctx) {
             try {
                 # a PING is not queued while the stream's send buffer is over its backpressure threshold: the client
@@ -3868,7 +3874,7 @@ handler.setCloseTimeout(2s);
             wsc.forceStop();
         }
         # the stream context that this method creates for HTTP/2 or HTTP/3; the stream processor reads the frames from
-        # it, not from what the connection returns (qore#9079)
+        # the context that the connection returns, and only a frame read from this one can pass its marker (qore#9079)
         *AsyncSocketIo::AbstractStreamContext ws_stream_ctx;
         if (is_http2) {
             @assert(h2_stream_id > 0, "missing HTTP/2 stream id for WebSocket");
