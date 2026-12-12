@@ -910,6 +910,16 @@ class LiveProviderOptInTest inherits QUnit::Test {
         assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(1 /* ( */ ==", "1);", helper)));
         # closing delimiter on a directive-looking line inside @assert(...) still closes <p_skip_assert>
         assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(True", "%define X )", helper)));
+        # multi-line /* */, "...", and '...' continuations in @assert(...) and @debug { ... } must carry across lines
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 /*", ") */ ==", helper, "1);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == \"", ")\" # \"", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == '", ")' # '", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { /*", "} */", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"", "}\"; # \"", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = '", "}'; # '", helper, "}")));
+        # column-0 directive line inside an open @assert(...) or @debug { ... } must not reset block depth
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(True ==", "%define X 1", helper, "True);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", "%define X 1", helper, "}")));
 
         # SF3 (N4): conditional %include of a helper file never loads the helper, but still adds members
         hash<string, list<string>> cond_files = {
