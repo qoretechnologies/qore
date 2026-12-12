@@ -3229,6 +3229,9 @@
       - see @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
+      - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
+        @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
+        number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
       - CSV data is written and read as RFC 4180 by default (see @ref qore_3_0_0_compatibility)
       - the writers can quote fields by type and write a field without a value without quotes, so that it can be told
         apart from an empty string (see @ref csvwriter_quoting)
