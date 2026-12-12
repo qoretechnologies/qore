@@ -782,10 +782,10 @@ conn.checkSandboxAccess(True);
         host's own code that restricted code calls answers for itself: a host that hands restricted code such a
         function or method of its own grants what it returns.
 
-        For restricted code, the method returns @ref True after refusing non-owners that @ref
-        Qore::SandboxManager::isRestricted() "isRestricted()" does not catch — code that parse options restrict (such as
-        \c PO_NO_NETWORK, \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, or \c PO_NO_EXTERNAL_INFO) and code governed by a
-        sandbox that trusts it with uncontrolled APIs — itself, before
+        For restricted code, the method returns @ref True after refusing non-owners that
+        @ref Qore::SandboxManager::isRestricted() "isRestricted()" does not catch (code that parse options restrict,
+        such as \c PO_NO_NETWORK, \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, or \c PO_NO_EXTERNAL_INFO, and code governed
+        by a sandbox that trusts it with uncontrolled APIs) itself, before
         @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" is reached; it fails closed: an object
         whose owner is unknown refuses such code.  The @ref Qore::SandboxManager::checkSecretAccess()
         "checkSecretAccess()" call that follows decides for sandboxed callers and tenants (also for the library code
@@ -2195,11 +2195,11 @@ class MyDataProvider inherits AbstractDataProvider {
         to provide the async variant)
         @throw PERMISSION-DENIED the async client is, or creates, an \c HttpClientIo connection manager (the async
         clients of HTTP and REST connections, for example), and the calling code is a restricted borrower of the
-        connection, that is it is restricted from the \c NETWORK functional domain, or a sandbox that refuses
-        uncontrolled APIs governs it and it is not the program of the connection's creator: the manager is the
-        creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
-        (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
-        be the creator's (qore#7262, qore#7862)
+        connection -- that is, it is restricted from the \c NETWORK functional domain, or it is sandboxed, a tenant, or
+        restricted from external information (\c PO_NO_EXTERNAL_INFO) and is not the program of the connection's
+        creator (see @ref isRestrictedBorrower()): the manager is the creator's, bound to the creator's target, so the
+        borrower never owns what the connection's options give it (the proxy credentials, the cookies, the client's
+        options), and the connection's current target and proxy must be the creator's (qore#7262, qore#7862, qore#9224)
         @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
         @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
@@ -2682,14 +2682,16 @@ class MyDataProvider inherits AbstractDataProvider {
         return hasCreatorBoundClients() && SandboxManager::isLentToRestricted(DOM_FILESYSTEM | DOM_NETWORK);
     }
 
-    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862)
-    /** That is if it is restricted from the \c NETWORK functional domain, or if a sandbox that refuses uncontrolled APIs
-        governs it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") and it is not the
-        program of the connection's creator: restricted code that created the connection uses it as its own.  The client or
-        the connection manager that the connection creates for a restricted borrower is the creator's, bound to the
-        creator's target (see getAsync() and HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the
-        owner of the connection's secrets (the options of its client, the proxy credentials and the cookies of its
-        manager)
+    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862, qore#9224)
+    /** That is if it is restricted from the \c NETWORK functional domain, or if it is sandboxed (including a
+        trusting sandbox), a tenant, or restricted from external information (\c PO_NO_EXTERNAL_INFO) -- i.e.
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" is @ref True or
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" is
+        @ref False -- and it is not the program of the connection's creator: restricted code that created the
+        connection uses it as its own.  The client or the connection manager that the connection creates for a
+        restricted borrower is the creator's, bound to the creator's target (see getAsync() and
+        HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the owner of the connection's secrets
+        (the options of its client, the proxy credentials and the cookies of its manager).
 
         @since %ConnectionProvider 3.1
     */
@@ -3164,9 +3166,13 @@ class MyDataProvider inherits AbstractDataProvider {
         # the origin (TLS or not, canonical host, port; the schemes that are mapped to HTTP, such as ws and rest, as
         # their clients map them) and the proxy are derived as for the proof itself; an invalid URL allows nothing
         if (!creator_proof || !creator_proof.allowsUrl(url, proxy_url)) {
-            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
-                "functional domain and may connect only to the target of a connection that unrestricted code created "
-                "and lent to it", name);
+            if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+                throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
+                    "functional domain and may connect only to the target of a connection that unrestricted code "
+                    "created and lent to it", name);
+            }
+            throw "PERMISSION-DENIED", sprintf("connection %y: a restricted borrower may connect only to the target "
+                "of a connection that its creator created and lent to it", name);
         }
     }
 
