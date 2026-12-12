@@ -32940,6 +32940,21 @@ static QoreValue f_dbg_http_client_idle_timeout(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Debug-only: replaces the connection manager of the next HTTPClient request chain once, before its request with
+//! the given number of redirects followed (-1: disarms); returns the previous setting, -1 if the replacement was made
+//! (qore#9281)
+static QoreValue f_dbg_http_client_replace_manager_before_hop(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t hop = get_param_value(params, 0).getAsBigInt();
+    if (hop < -1 || hop > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_replace_manager_before_hop(): invalid hop %lld",
+            (long long)hop);
+        return QoreValue();
+    }
+    return (int64)QoreHttpClientDrainDebug::get().replace_manager_before_hop.exchange(static_cast<int>(hop),
+        std::memory_order_acq_rel);
+}
+
 //! Debug-only: arms (or disarms) the hold of the next request of an HTTPClient after the reservation of its
 //! connection's stream and before its submission (#6165)
 static QoreValue f_dbg_http_client_hold_after_reserve(const QoreListNode* params, RuntimeConfig& rc,
@@ -58925,6 +58940,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_client_idle_timeout", f_dbg_http_client_idle_timeout,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "idle_timeout_ms");
+    qns.addBuiltinVariant("dbg_http_client_replace_manager_before_hop", f_dbg_http_client_replace_manager_before_hop,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "hop");
     qns.addBuiltinVariant("dbg_http_client_hold_after_reserve", f_dbg_http_client_hold_after_reserve,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
