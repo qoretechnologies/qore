@@ -54,15 +54,21 @@ that release:
 - An entry does not describe development history ("no longer", "previously") of unreleased functionality.
 - A change to a released module also goes into that module's own release notes (the `@page` of its release history
   in its `.qm` file or `modules/<module>/docs/release-notes.dox.tmpl`).
-- Every security behaviour change (new sandboxing/parse-option enforcement, tightened access control, or fail-closed
-  default) bumps the owning module's **minor** version (for example `ConnectionProvider` `3.1` -> `3.2`) once per
-  unreleased cycle — a module already bumped in the current unreleased cycle is not bumped again — and adds a module
-  release-note entry under the new version so downstream callers can floor on it with
-  `%requires <Module> >= <version>`.  For bundled binary modules (`modules/*`), the module version tracks Qore's
-  top-level `VERSION` rather than being bumped independently; add the entry to `modules/<module>/docs/release-notes.dox.tmpl`
-  (or `.doxygen.tmpl`) instead.  Add a language release-notes (`_updated_modules`) entry **only** when released
-  behaviour changes (unreleased functionality gets no language release-notes entry).  No automated checker enforces
-  this rule (it is enforced in review); see `doxygen/lang/120_modules.dox.tmpl`, `@section module_security_versioning`.
+- Security behaviour changes (for example, new sandboxing/parse-option enforcement, tightened access control, or a
+  fail-closed default) follow these versioning and release-note rules (see `doxygen/lang/120_modules.dox.tmpl`,
+  `@section module_security_versioning`):
+  - **Component:** bump the owning module's **minor** version so callers can floor on `%requires <Module> >= <version>`.
+  - **Relative to `origin/develop`:** a version already on `develop` counts as published, so a further security
+    behaviour change bumps the minor version again (for example, `ConnectionProvider` `3.2` is on `develop`, so the
+    next security change bumps it to `3.3`).  Only a version bumped in a batch that has not yet merged to `develop`
+    absorbs further changes.
+  - **Bundled binary modules (`modules/*`):** their version tracks Qore's top-level `VERSION` rather than being bumped
+    independently; add the entry under the current Qore version section in `modules/<module>/docs/release-notes.dox.tmpl`
+    (or `.doxygen.tmpl` where used).
+  - **Release notes:** always add a module release-note entry under the new version; add a language release-notes
+    (`_updated_modules`) entry **only** when released behaviour changes (unreleased functionality gets no language
+    release-notes entry).
+  - **Enforcement:** no automated checker enforces this rule; it is enforced in code review.
 
 ## Checker
 

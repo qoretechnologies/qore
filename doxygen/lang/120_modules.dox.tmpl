@@ -68,7 +68,7 @@ ModuleName/
 
     @anchor separated_module_paths
     A separated module can also be required by the path of its directory or of its <tt>.qm</tt> file
-    (<tt>%requires ../lib/ModuleName</tt> or <tt>%requires ../lib/ModuleName/ModuleName.qm</tt>); either path loads the
+    (<tt>%%requires ../lib/ModuleName</tt> or <tt>%%requires ../lib/ModuleName/ModuleName.qm</tt>); either path loads the
     whole module.
 
     The <tt>.qm</tt> file is parsed first, then the other files in the bytewise order of their names.  Parse directives
@@ -2295,30 +2295,36 @@ public namespace Bar {
     @section module_security_versioning Security Behaviour Changes and Module Versioning
 
     When a security behaviour change is made in a module — such as enforcing a new sandboxing or parse-option check,
-    tightening access control, or changing a default to fail closed — bump the owning module's **minor** version
-    component (for example, <tt>ConnectionProvider</tt> <tt>3.1</tt> to <tt>3.2</tt>) so downstream applications and
-    libraries can declare a minimum version floor with @ref requires "%requires" and cannot silently run against an
-    unhardened copy of the module.  A module whose version has already been bumped in the current unreleased cycle
-    does not need to be bumped again for another change in the same cycle.  No automated checker enforces this rule;
-    it is enforced during code review.
+    tightening access control, or changing a default to fail closed — bump the owning module's <b>minor</b> version
+    component so downstream applications and libraries can declare a minimum version floor with
+    @ref requires "%requires" and cannot silently run against an unhardened copy of the module.  Version bumps are
+    evaluated relative to <tt>origin/develop</tt>: a module version already on <tt>develop</tt> counts as published,
+    so a further security behaviour change bumps the minor version again (for example, <tt>ConnectionProvider</tt>
+    <tt>3.2</tt> is on <tt>develop</tt>, so the next security change bumps it to <tt>3.3</tt>; otherwise
+    <tt>%%requires ConnectionProvider &gt;= 3.2</tt> would accept a <tt>develop</tt> build without the fix).  Only a
+    version bumped in a batch that has not yet merged to <tt>develop</tt> absorbs further changes.  No automated
+    checker enforces this rule; it is enforced during code review.
 
-    - **User modules (<tt>qlib/</tt>):** increment the minor component of the \c version attribute in the module's
-      \c module declaration block (e.g. <tt>version = "3.2";</tt>) and add a release-note entry under the new version
+    - <b>User modules (<tt>qlib/</tt>):</b> increment the minor component of the \c version attribute in the module's
+      \c module declaration block (e.g. <tt>version = "3.3";</tt>) and add a release-note entry under the new version
       in the module's release-notes <tt>\@page</tt>.
-    - **External binary modules (separate repositories):** a binary module reports its version via
+    - <b>External binary modules (separate repositories):</b> a binary module reports its version via
       <tt>mod_info.version = PACKAGE_VERSION;</tt> in its <tt>&lt;mod&gt;_qore_module_desc(QoreModuleInfo&amp; mod_info)</tt>
-      descriptor function (see <tt>qore/ModuleManager.h</tt>).  Increment the minor component of the module's own
-      <tt>PACKAGE_VERSION</tt> / CMake <tt>project(... VERSION ...)</tt> version and add a release-note entry under
-      the new version in the module's release notes.
-    - **Bundled binary modules (<tt>modules/</tt> in the %Qore repository):** bundled modules also set
+      descriptor function (see <tt>qore/ModuleManager.h</tt>).  External binary modules get <tt>PACKAGE_VERSION</tt>
+      from the version argument of <tt>qore_external_binary_module()</tt> (<tt>cmake/QoreMacros.cmake</tt>), usually
+      built from <tt>VERSION_MAJOR</tt>/<tt>VERSION_MINOR</tt>/<tt>VERSION_PATCH</tt> or
+      <tt>project(... VERSION ...)</tt>; increment the minor component of that version and add a release-note entry
+      under the new version in the module's release notes.
+    - <b>Bundled binary modules (<tt>modules/</tt> in the %Qore repository):</b> bundled modules also set
       <tt>mod_info.version = PACKAGE_VERSION;</tt> in <tt>&lt;mod&gt;_qore_module_desc()</tt> (see for example
       <tt>modules/json/src/json-module.cpp</tt>), but their version comes from %Qore's top-level <tt>VERSION</tt> via
       <tt>qore_binary_module_qore(&lt;name&gt; "${VERSION}" ...)</tt> and is not bumped independently per change.
-      Document the security change in <tt>modules/&lt;module&gt;/docs/release-notes.dox.tmpl</tt> (or
-      <tt>release-notes.doxygen.tmpl</tt> where used); downstream code floors on the %Qore release version
-      (<tt>%requires &lt;Module&gt; &gt;= &lt;Qore version&gt;</tt>).
-    - **Language release notes:** always add an entry to the module's own release notes under the new version; add a
-      bullet to @ref release_notes (\c _updated_modules) **only** when released %Qore behaviour changes (unreleased
+      Document the security change under the section for the current %Qore version in
+      <tt>modules/&lt;module&gt;/docs/release-notes.dox.tmpl</tt> (or <tt>release-notes.doxygen.tmpl</tt> where used);
+      downstream code floors on the %Qore release version
+      (<tt>%%requires &lt;Module&gt; &gt;= &lt;Qore version&gt;</tt>).
+    - <b>Release notes:</b> always add an entry to the module's own release notes under the new version; add a
+      bullet to @ref release_notes (\c _updated_modules) <b>only</b> when released %Qore behaviour changes (unreleased
       functionality gets no language release-notes entry).
 
     @par Example: User Module Security Version Bump and Downstream Floor
