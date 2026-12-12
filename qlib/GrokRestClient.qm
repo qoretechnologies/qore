@@ -431,8 +431,11 @@ public class GrokRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != GrokRestClientBase::DefaultUrl && url != DefaultUrl) {
-                update.url = DefaultUrl;
+            # a URL that names a host of its own (a gateway) is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (GrokRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                update.url = endpoint_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);

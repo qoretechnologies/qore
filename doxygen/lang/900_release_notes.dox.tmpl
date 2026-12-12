@@ -96,6 +96,11 @@
     \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
     <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
+    @par A Connection URL Scheme Is Not Case Sensitive
+    A connection URL whose scheme is in upper case (\c "RESTS://", \c "HTTPS://") keeps its TLS: it was sent over plain
+    HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
+    @ref connectionprovider_3_2 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);

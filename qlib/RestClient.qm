@@ -265,7 +265,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @section restclientv2_7 RestClient v2.7
     - added @ref RestClient::RestConnection::endpointConfig() "RestConnection::endpointConfig()", which the connections
       to a hosted service (the AI providers with a public API, such as DeepSeek, Mistral, Groq, Fireworks, Together,
-      Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl and Bedrock) use: the host, port and scheme of the
+      Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl, Grok and Bedrock) use: the host, port and scheme of the
       URL of a configuration are used (a gateway or a local server), and only a platform's placeholder URL selects the
       service's own endpoint, in place of the URL being ignored in silence; the update callbacks of those connections
       apply the same rule (@ref RestClient::RestConnection::selectEndpointUrl() "selectEndpointUrl()"), and the
@@ -8810,7 +8810,7 @@ public class RestConnection inherits AbstractRestConnection {
     }
 
     #! returns the port that a URL has when it names none
-    private static int getUrlDefaultPort(*string protocol, hash<auto> endpoint) {
+    private:internal static int getUrlDefaultPort(*string protocol, hash<auto> endpoint) {
         # a scheme of a connection type (ex: "deepseek") stands for the transport of the endpoint
         if (protocol == "http") {
             return 80;

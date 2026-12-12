@@ -314,6 +314,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       with \c INVALID-FUNCTION-ACCESS unless the host had asked for it first (<a href="https://github.com/qoretechnologies/qore/issues/9178">issue 9178</a>); code that a sandbox governs
       can therefore make the process load these modules, whose names are constants of the module code (see
       @ref sandbox_lent_connections)
+    - @ref ConnectionProvider::AbstractConnection::getRealUrl() "AbstractConnection::getRealUrl()" does not look at the
+      case of a URL's scheme: \c "RESTS://", \c "HTTPS://" and \c "<TYPE>S://" keep their TLS, where they were sent
+      over plain http by the 2.x modules (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
       is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
       \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;

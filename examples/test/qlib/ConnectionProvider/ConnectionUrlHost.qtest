@@ -52,6 +52,14 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             "groq", "jina", "mistral", "together",
         );
 
+        #! the schemes whose update hook replaces a placeholder by the endpoint: those and Grok, whose hook the fixed
+        #! list missed (the update hooks of the other AI schemes must keep every URL that names a host)
+        const PlaceholderHookSchemes = FixedEndpointSchemes + ("grok",);
+
+        #! the schemes whose hook replaces the public URL of the base client by the endpoint of the connection
+        const NormalisingHookSchemes = ("cohere", "deepgram", "deepseek", "fireworks", "grok", "groq", "jina",
+            "mistral", "together");
+
         #! the schemes of other services that still ignore the host of their URL, each with its endpoint: not AI
         /** The list may only shrink: a scheme that honours its URL or refuses it fails the test until it is
             removed here.  A new connection of a fixed endpoint must not be added.
@@ -451,19 +459,34 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
 
     #! a connection's update callback (which a platform runs when it loads or commits the connection) keeps the URL
     updateHookTest() {
+        # the hook of every AI scheme (not a fixed list, so that a scheme that is added or missed fails here): a URL
+        # that names a host is kept, and only a placeholder is replaced by the endpoint
         int hooks = 0;
-        foreach string scheme in (FixedEndpointSchemes) {
+        int with_endpoint = 0;
+        foreach string scheme in (ai_schemes) {
             hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
-            string endpoint = getEndpoint(info, scheme);
-            hash<auto> eh = parse_url(endpoint);
-            foreach hash<auto> c in (
+            *string endpoint;
+            if (inlist(scheme, PlaceholderHookSchemes)) {
+                endpoint = getEndpoint(info, scheme);
+            }
+            # a scheme whose hook has no placeholder: a gateway is still kept
+            list<hash<auto>> cases = (
                 {"url": scheme + "://gw.internal.example:8443", "keep": True},
                 {"url": scheme + "://localhost:9", "keep": True},
                 {"url": "http://gw.internal.example/v1", "keep": True},
-                {"url": eh.host + ".example.org", "keep": True, "scheme": scheme + "://"},
-                {"url": endpoint, "keep": False},
-                {"url": scheme + "://x", "keep": False},
-            ) {
+            );
+            if (endpoint) {
+                ++with_endpoint;
+                hash<auto> eh = parse_url(endpoint);
+                cases += (
+                    {"url": eh.host + ".example.org", "keep": True, "scheme": scheme + "://"},
+                    {"url": endpoint, "keep": False},
+                    {"url": scheme + "://x", "keep": False},
+                    # the public URL of the vendor that the base client uses is a placeholder too: it is normalised
+                    {"url": "https://" + eh.host + (eh.path ?? ""), "keep": False, "normalised": True},
+                );
+            }
+            foreach hash<auto> c in (cases) {
                 string url = (c.scheme ?? "") + c.url;
                 foreach hash<auto> extra in ({}, {"custom_token_auth": True}) {
                     object conn;
@@ -472,6 +495,11 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                     } catch (hash<ExceptionInfo> ex) {
                         # an option that the connection refuses with this one: the hook is not reached
                         continue;
+                    }
+                    if (c.normalised) {
+                        # the constructor normalised the URL: a stored URL of the base client's public endpoint is
+                        # what the hook has to normalise
+                        conn.url = url;
                     }
                     hash<auto> updates;
                     conn.setUpdateOptionsCode(sub (hash<auto> opts) {
@@ -487,13 +515,20 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                         uh = parse_url(AbstractConnection::getRealUrl(updates.url, info, scheme));
                     }
                     if (c.keep) {
-                        assertNeq(eh.host, uh.host, w);
+                        assertNeq(parse_url(endpoint ?? "x://none").host, uh.host, w);
                     } else {
-                        assertEq(eh.host, uh.host, w);
+                        assertEq(parse_url(endpoint).host, uh.host, w);
+                    }
+                    # (the hooks of AssemblyAI, Bedrock and ElevenLabs keep the real https endpoint of their region,
+                    # and Firecrawl has no hook)
+                    if (c.normalised && extra == {} && inlist(scheme, NormalisingHookSchemes)) {
+                        # a hook that does not know the placeholder of the base client leaves the stored URL
+                        assertEq(endpoint, updates.url ?? conn.url, w + ": the placeholder is not normalised");
                     }
                 }
             }
         }
+        assertEq(PlaceholderHookSchemes.size(), with_endpoint);
         # the hooks of all the schemes ran, for the URLs and the options
         assertGt(60, hooks);
         # a region selects the endpoint of a placeholder, not of a URL that names a host
@@ -638,7 +673,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             }, region);
             assertThrows("LLM-CONFIG-ERROR", sub (string r) {
                 new BedrockLlmProvider(<LlmBackendConfig>{"mode": "bedrock", "model": "m",
-                    "provider_options": {"aws_region": r, "aws_keyid": "k", "aws_secret": "s"}}).getModels();
+                    "provider_options": {"aws_region": r, "aws_keyid": "k", "aws_secret": "s"}});
             }, region);
             assertThrows("EMBEDDER-CONFIG-ERROR", sub (string r) {
                 new BedrockEmbedder(cast<hash<QoreRagUtils::EmbedderConfig>>(<QoreRagUtils::EmbedderConfig>{
