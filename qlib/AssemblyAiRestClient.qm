@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreAsyncJobUtils
@@ -36,7 +36,7 @@
 %requires json
 
 module AssemblyAiRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling AssemblyAI speech-to-text REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -128,6 +128,13 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     origin (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()").
 
     @section AssemblyAiRestClientRelnotes Release Notes
+
+    @subsection AssemblyAiRestClientv1_1 AssemblyAiRestClient v1.1
+    - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
+      URL of its scheme selects the service's own endpoint, so a credential is not sent to the public endpoint
+      when the URL names another host, and the update callbacks of the connection keep that URL (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>); the companion services are
+      not reached through a gateway
 
     @subsection AssemblyAiRestClientv1_0 AssemblyAiRestClient v1.0
     - initial release

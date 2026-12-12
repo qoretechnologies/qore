@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires HttpClientStreamingIo
@@ -43,7 +43,7 @@
 %requires QoreLlmTypes
 
 module GrokRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling xAI Grok REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -140,6 +140,13 @@ stream.close();
     variables.
 
     @section GrokRestClientRelnotes Release Notes
+
+    @subsection GrokRestClientv1_1 GrokRestClient v1.1
+    - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
+      URL of its scheme selects the service's own endpoint, so a credential is not sent to the public endpoint
+      when the URL names another host, and the update callbacks of the connection keep that URL (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>); its update callback
+      normalizes only a vendor URL and maps the \c grok://x placeholder, in the constructors as well
 
     @subsection GrokRestClientv1_0 GrokRestClient v1.0
     - initial release
@@ -347,7 +354,8 @@ public class GrokRestConnection inherits RestClient::RestConnection {
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (GrokRestClientBase::DefaultUrl,), name), attributes, options) {
     }
 
     #! creates the GrokRestConnection object
@@ -369,7 +377,14 @@ public class GrokRestConnection inherits RestClient::RestConnection {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr)
-            : RestConnection(config + (exists config.url ? {} : {"url": DefaultUrl}), attr) {
+            : RestConnection(GrokRestConnection::getConfig(config), attr) {
+    }
+
+    #! returns the configuration with the URL of the public endpoint for a missing URL or a placeholder
+    /** a URL that names a host of its own (a gateway or a local server) is kept, as for the other hosted services */
+    private static hash<auto> getConfig(hash<auto> config) {
+        return RestConnection::endpointConfig(config + (exists config.url ? {} : {"url": DefaultUrl}), DefaultUrl,
+            (GrokRestClientBase::DefaultUrl,));
     }
 
     #! returns \c "grok"
