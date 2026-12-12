@@ -989,8 +989,10 @@ class MongoDbErrorMaskTest inherits QUnit::Test {
         sm.setNetworkDefaultPolicy(False);
         pgm.setSandboxManager(sm);
         # a Unix domain socket, alone and with a TCP host, is never allowed under a sandbox
+        # the host of an SRV URI is checked as a host name
         foreach string uri in ("mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/",
-                "mongodb://u:e@%2Ftmp%2Fm.sock/", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/") {
+                "mongodb://u:e@%2Ftmp%2Fm.sock/", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/",
+                "mongodb+srv://u:e@db.example.invalid/") {
             *hash<ExceptionInfo> ex = pgm.callFunction("make_client", uri);
             assertEq("NETWORK-ACCESS-DENIED", ex.err, uri + ": a client of a denied host is created");
             assertEq(DeniedHostDesc, ex.desc, uri + ": the refusal is not the fixed text");

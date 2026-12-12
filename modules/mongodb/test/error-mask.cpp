@@ -792,7 +792,9 @@ void sandboxedHosts() {
     allow->network().setDefaultPolicy(true);
     for (const char* str : {"mongodb://u:e@127.0.0.1:1/", "mongodb://u:e@db.example.invalid:1/",
             "mongodb://u:e@[::1]:1/", "mongodb://u:e@127.0.0.1:1,db.example.invalid:2/",
-            "mongodb://u:e@%2Ftmp%2Fm.sock/", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/"}) {
+            "mongodb://u:e@%2Ftmp%2Fm.sock/", "mongodb://u:e@%2Ftmp%2Fm.sock,127.0.0.1:1/",
+            // the host of an SRV URI is checked as a host name (its records are looked up by the driver)
+            "mongodb+srv://u:e@db.example.invalid/"}) {
         size_t before = qore_mongo_registered_mask_count();
         ExceptionSink xsink;
         qore_mongo_error_mask_t mask;
