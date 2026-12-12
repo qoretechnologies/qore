@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,16 @@ try {
     @endcode
 
     @section urldownloader_relnotes Release Notes
+
+    @subsection urldownloader_v1_1 UrlDownloader v1.1
+    - @ref UrlDownloader::UrlDownloadOptions "UrlDownloadOptions" accepts the standard TLS client options of
+      @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" (see @ref urldownloadertls;
+      <a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
+    - security behaviour change: code restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain
+      that creates a @ref UrlDownloader::UrlDownloader "UrlDownloader" with a CA certificate location option
+      (\c ca_file, \c ca_path, \c ssl_ca_file, or \c ssl_ca_path) is refused at creation with \c PERMISSION-DENIED
+      before any download starts (see @ref urldownloadertls;
+      <a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
 
     @subsection urldownloader_v1_0 UrlDownloader v1.0
     - initial release
