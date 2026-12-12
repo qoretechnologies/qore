@@ -26,10 +26,10 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
-%requires(reexport) AwsRestClient >= 1.4
+%requires(reexport) AwsRestClient >= 1.5
 %requires AwsEventStream >= 1.1
 %requires QoreLlmTypes
 %requires QoreRagTypes
@@ -193,8 +193,6 @@ hash<ChatResponse> r = p.chat((
       \c tool_result block, Bedrock Converse requires all \c toolResult blocks to lead the user turn so a mark on an
       earlier tool result moves to after the last \c toolResult of the turn
       (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
-
-    @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
     - a connection uses the host that its URL names (a gateway or a local server); the runtime endpoint of
       \c aws_region is used for a placeholder URL only (no host, \c "x" or the Bedrock endpoint of any region), and an
       \c aws_region that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR; a URL of the runtime
@@ -204,6 +202,8 @@ hash<ChatResponse> r = p.chat((
       as it is, and no other host is derived from it (@ref BedrockRestClient::BedrockRestConnection::getControlPlaneUrl()
       "getControlPlaneUrl()"); the region of the LLM provider, the embedder and the data provider is checked as the
       connection's is
+
+    @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
     - a structured-output schema (an OpenAI \c response_format json_schema,
       @ref QoreLlmUtils::LlmRequestOptions::output_schema "LlmRequestOptions::output_schema" or the schema of
       \c complete()) is enforced: natively with Converse \c outputConfig.textFormat for the models in
@@ -754,7 +754,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
     #! Returns the region of a valid Bedrock runtime endpoint URL of an AWS region (the standard port, https or bedrock)
     /** @return the region, or @ref nothing for any other URL (a gateway, a placeholder, one that cannot be parsed) */
-    private static *string getUrlRegion(*string url) {
+    private:internal static *string getUrlRegion(*string url) {
         if (!url.val()) {
             return;
         }
@@ -764,7 +764,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         } catch (hash<ExceptionInfo> ex) {
             # endpointConfig() raises the error, without the URL
         }
-        *list<*string> m = uh.host.val() ? (uh.host =~ x/^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/) : NOTHING;
+        # the host of a URL is not case sensitive: the region is that of the host in lower case
+        *list<*string> m = uh.host.val() ? (uh.host.lwr() =~ x/^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/) : NOTHING;
         if (m[0].val() && (!exists uh.port || uh.port == 443)
             && (!uh.protocol.val() || uh.protocol == "bedrock" || uh.protocol == "https")
             && AwsRestClient::AwsRestClientBase::isRegionName(m[0])) {

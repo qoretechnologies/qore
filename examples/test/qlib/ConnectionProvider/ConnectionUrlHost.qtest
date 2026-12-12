@@ -111,6 +111,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         addTestCase("a URL that cannot be parsed raises the connection's error", \unparsableUrlTest());
         addTestCase("no other connection starts to ignore the host", \otherServicesTest());
         addTestCase("the helper's rules", \helperTest());
+        addTestCase("Grok maps the placeholder of its scheme in the constructors", \grokPlaceholderTest());
         addTestCase("the update hooks keep a URL that names a host and replace only a placeholder", \updateHookTest());
         addTestCase("the positional constructors map a placeholder as the configuration constructors do",
             \positionalTest());
@@ -325,6 +326,18 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
             assertEq("bedrock-runtime.eu-west-1.amazonaws.com", parse_url(getEffectiveUrl(other, info, "bedrock")).host,
                 url + " with another region");
         }
+        # the host of a URL is not case sensitive: an upper-case runtime host selects its region as the lower-case one
+        # does, and signs for it
+        foreach string url in ("bedrock://BEDROCK-RUNTIME.EU-CENTRAL-1.AMAZONAWS.COM",
+                "https://Bedrock-Runtime.Eu-Central-1.AmazonAWS.com:443") {
+            object uc = info.cls.newObject({"name": "url-host-test", "desc": "test", "url": url,
+                "opts": ExtraOptions.bedrock}, {"monitor": False});
+            assertEq("eu-central-1", uc.getConnectionOptions().aws_region, url + ": the region of the URL");
+            assertEq("bedrock-runtime.eu-central-1.amazonaws.com", parse_url(getEffectiveUrl(uc, info, "bedrock")).host.lwr(),
+                url);
+            BedrockRestConnection upc("b", "", url, {"monitor": False});
+            assertEq("eu-central-1", upc.getConnectionOptions().aws_region, url + ": the region (positional)");
+        }
         # the class's default URL (us-east-1) without a region is the default region
         object dc = info.cls.newObject({"name": "url-host-test", "desc": "test", "url": BedrockRestConnection::DefaultUrl,
             "opts": ExtraOptions.bedrock}, {"monitor": False});
@@ -447,7 +460,8 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         assertEq("c", rv.name);
         # placeholders: no URL, no host, the host "x", the host of the endpoint or of a placeholder
         foreach string url in (
-            "", "svc://x", "svc://api.example.org", "https://API.EXAMPLE.ORG", "svc://api.example.org:443",
+            "", "svc://x", "svc://X", "https://X", "svc://api.example.org", "https://API.EXAMPLE.ORG",
+            "svc://api.example.org:443",
             "https://api.example.org:443/v1?a=b", "https://user:pw@api.example.org", "svc:///path",
         ) {
             assertEq(endpoint, RestConnection::endpointConfig({"name": "c", "url": url}, endpoint).url, url);
@@ -491,6 +505,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         int with_endpoint = 0;
         foreach string scheme in (ai_schemes) {
             hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+            int scheme_hooks = 0;
             *string endpoint;
             if (inlist(scheme, PlaceholderHookSchemes)) {
                 endpoint = getEndpoint(info, scheme);
@@ -532,6 +547,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                         updates += opts;
                     });
                     ++hooks;
+                    ++scheme_hooks;
                     string w = sprintf("%s %y %y", scheme, url, extra);
                     if (c.keep) {
                         assertEq(NOTHING, updates.url, w + ": the hook replaced the URL");
@@ -553,6 +569,8 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                     }
                 }
             }
+            # a scheme whose connection cannot be created for any case does not skip the check in silence
+            assertGt(0, scheme_hooks, scheme + ": the update hook of no case ran");
         }
         assertEq(PlaceholderHookSchemes.size(), with_endpoint);
         # the hooks of all the schemes ran, for the URLs and the options
@@ -594,6 +612,35 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                 assertEq(c.host, uh.host, scheme + " " + c.url);
                 assertEq(c.port, uh.port, scheme + " " + c.url);
             }
+        }
+    }
+
+    #! Grok maps the placeholder of its scheme in the constructors, as the other hosted services do, and keeps a host
+    grokPlaceholderTest() {
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx("grok");
+        string endpoint = getEndpoint(info, "grok");
+        string host = parse_url(endpoint).host;
+        hash<auto> opts = getRequiredOptions(info) + ExtraOptions{info.schemes.firstKey()};
+        foreach hash<auto> c in (
+            {"url": "grok://x", "host": host},
+            {"url": "grok://X", "host": host},
+            {"url": "GROK://x", "host": host},
+            {"url": "GROK://X", "host": host},
+            {"url": "grok://api.x.ai", "host": host},
+            {"url": "https://api.x.ai", "host": host},
+            {"url": "grok://gw.internal.example:8443", "host": "gw.internal.example", "port": 8443},
+            {"url": "grok://localhost:9", "host": "localhost", "port": 9},
+        ) {
+            # the configuration constructor
+            object conn = createConnection(info, c.url);
+            hash<auto> uh = parse_url(getEffectiveUrl(conn, info, "grok"));
+            assertEq(c.host, uh.host, "config " + c.url);
+            assertEq(c.port, uh.port, "config " + c.url);
+            # the positional constructor
+            object pc = info.cls.newObject("pos-test", "", c.url, {"monitor": False}, opts);
+            uh = parse_url(getEffectiveUrl(pc, info, "grok"));
+            assertEq(c.host, uh.host, "positional " + c.url);
+            assertEq(c.port, uh.port, "positional " + c.url);
         }
     }
 
