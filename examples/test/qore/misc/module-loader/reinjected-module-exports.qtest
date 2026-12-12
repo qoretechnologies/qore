@@ -42,6 +42,29 @@ public namespace ReinjectedNoOriginTypedefNs {
     public typedef Names = list<string>;
 }
 
+public namespace ReinjectedNoOriginEnumTypedefNs {
+    public enum E : int {
+        A = 1,
+        B = 2,
+    }
+    public typedef EnumT = E;
+    public typedef MaybeEnum = *E;
+    public typedef EnumList = list<E>;
+    public typedef EnumCode = code<E(E)>;
+    public typedef EnumAlias = EnumT;
+    public enum F : int {
+        C = 3,
+    }
+}
+
+#! another enum with the name of ReinjectedNoOriginEnumTypedefNs::E, its members and their values
+public namespace RvOtherNs {
+    public enum E : int {
+        A = 1,
+        B = 2,
+    }
+}
+
 public namespace ReinjectedNoOriginFunctionNs {
     public int sub three() {
         return 3;
@@ -60,7 +83,8 @@ public namespace ReinjectedNoOriginFunctionNs {
     it inherited, also when a module loaded into it declares their namespace public (qore#8994, qore#9051).  A class,
     constant or enum of another module, or a module's class, constant or enum that code outside a module makes
     again, is kept as well, and the redeclaration adds no export (qore#9136), a constant or an enum only with the same
-    value (qore#9159); such a typedef is a duplicate, and the parse fails.
+    value (qore#9159); such a typedef is a duplicate, and the parse fails; so is a typedef declared again without
+    \c public or with another type.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -197,6 +221,32 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             \nonModuleRedeclaration());
         addTestCase("a typedef that the Program's own source declared in an inherited namespace is a duplicate",
             \ownTypedefDuplicate());
+        addTestCase("a reinjected module that declares its inherited public typedef without 'public' is refused",
+            \nonPublicTypedefRedeclaration());
+        addTestCase("a module that declares the parent's public typedef without 'public' is refused", sub () {
+            noOriginTypedefRefused("NonPublic", "typedef Names = list<string>;\n",
+                "typedef 'Names' has already been defined in '::ReinjectedNoOriginTypedefNs'");
+        });
+        addTestCase("a reinjected module that declares its inherited typedef with another type is refused",
+            \otherTypeTypedefRedeclaration());
+        addTestCase("a module that declares the parent's typedef with another type is refused", sub () {
+            noOriginTypedefRefused("OtherType", "public typedef Names = list<int>;\n",
+                "typedef 'Names' has already been defined in '::ReinjectedNoOriginTypedefNs' as 'list<string>' and "
+                "cannot be declared again as 'list<int>'");
+        });
+        addTestCase("a reinjected module's typedefs that name its class, hashdecl and typedef are kept and exported",
+            \declarationTypedefsReinjected());
+        addTestCase("a reinjected module's typedefs that name its enum are kept and exported",
+            \enumTypedefsReinjected());
+        addTestCase("a module that declares the parent's enum and the typedefs that name it again is loaded",
+            \noOriginEnumTypedefsKept());
+        addTestCase("a reinjected module whose typedef names another enum is refused", \otherEnumTypedefRefused());
+        addTestCase("a module that declares the parent's enum typedef naming another enum is refused", sub () {
+            noOriginEnumTypedefRefused("OtherNsEnum", "    public typedef EnumT = RvOtherNs::E;\n", "EnumT");
+            noOriginEnumTypedefRefused("OtherNsEnumList", "    public typedef EnumList = list<RvOtherNs::E>;\n",
+                "EnumList");
+            noOriginEnumTypedefRefused("OtherEnum", "    public typedef EnumT = F;\n", "EnumT");
+        });
         set_return_value(main());
     }
 
@@ -498,6 +548,255 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         pgm.parsePending(decl, "first");
         assertThrows("PARSE-EXCEPTION", "typedef 'Own' has already been defined in '::ReinjectedNoOriginTypedefNs'",
             \pgm.parsePending(), (decl, "second"));
+    }
+
+    #! Writes the source of a module in a directory of its own under the temporary directory and returns its path
+    /** For a source of a module with the name of a module that is loaded already, which a reinjection loads from
+        another file
+    */
+    private string writeVariant(string dir, string name, string source) {
+        string path = tmp.path + DirSep + dir + DirSep + name + ".qm";
+        mkdir(dirname(path));
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+        return path;
+    }
+
+    #! A reinjected module whose source declares its inherited public typedef again, but without \c public
+    /** Only a public redeclaration of a public typedef is kept in place of the inherited one (qore#8975); the
+        reinjection fails, and the module can be reinjected with its source afterwards
+    */
+    nonPublicTypedefRedeclaration() {
+        string api = "ReinjectedNonPublicTypedefApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        string decl = "    public typedef Names = list<string>;\n";
+        string source = apiSource(api);
+        assertGt(-1, source.find(decl));
+        source = replace(source, decl, "    typedef Names = list<string>;\n");
+        string non_public_path = writeVariant("non-public", api, source);
+        assertThrows("PARSE-EXCEPTION", sprintf("typedef 'Names' has already been defined in '::%s'", api),
+            \inheritingProgram().loadApplyToUserModule(), (non_public_path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+
+        # the module's source is reinjected afterwards, and the module exports its declarations
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+        string user = "ReinjectedNonPublicTypedefUser";
+        load_module(writeModule(user, userSource(user, api_path, api)));
+        assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+
+    #! A reinjected module whose source declares its inherited typedef again with another type
+    /** The inherited typedef is kept in place of the redeclaration; the module's code would use a type that it does
+        not declare, so the redeclaration is an error (qore#8975); the reinjection fails, and the module can be
+        reinjected with its source afterwards
+    */
+    otherTypeTypedefRedeclaration() {
+        string api = "ReinjectedOtherTypeTypedefApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        string decl = "    public typedef Names = list<string>;\n";
+        string source = apiSource(api);
+        assertGt(-1, source.find(decl));
+        source = replace(source, decl, "    public typedef Names = list<int>;\n");
+        string other_type_path = writeVariant("other-type", api, source);
+        assertThrows("PARSE-EXCEPTION", sprintf("typedef 'Names' has already been defined in '::%s' as "
+            "'list<string>' and cannot be declared again as 'list<int>'", api),
+            \inheritingProgram().loadApplyToUserModule(), (other_type_path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
+
+        # the module's source is reinjected afterwards, and the module exports its declarations
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+        string user = "ReinjectedOtherTypeTypedefUser";
+        load_module(writeModule(user, userSource(user, api_path, api)));
+        assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+
+    #! A module declares the typedef that this Program's own code made in a way that is not kept in its place
+    /** A Program created here inherits the public typedef; a module whose source declares it without \c public or
+        with another type is refused (qore#8975)
+
+        @param kind distinguishes the modules of the case
+        @param decl the declaration of the module
+        @param error the expected parse error
+    */
+    private noOriginTypedefRefused(string kind, string decl, string error) {
+        string ns = "ReinjectedNoOriginTypedefNs";
+        string mod = "ReinjectedNoOriginTypedef" + kind + "Module";
+        string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
+        assertThrows("PARSE-EXCEPTION", error, \inheritingProgram().loadApplyToUserModule(), (mod_path, True));
+        assertNothing(get_module_hash(){mod});
+    }
+
+    #! A reinjected module's typedefs whose types name the module's class, hashdecl and typedef
+    /** The types of the redeclarations are resolved in the Program, where the names refer to the inherited
+        declarations, which are kept in place of the module's; they have the types of the inherited typedefs, and the
+        module exports them (qore#8975)
+    */
+    declarationTypedefsReinjected() {
+        string api = "ReinjectedDeclarationTypedefApi";
+        string api_path = writeModule(api, moduleHeader(api) + sprintf("public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 1;\n"
+            "        }\n"
+            "    }\n"
+            "    public typedef Names = list<string>;\n"
+            "    public typedef Apis = list<Api>;\n"
+            "    public typedef MaybeNames = *Names;\n"
+            "    public typedef ApiMap = hash<string, Api>;\n"
+            "    public hashdecl Info {\n"
+            "        int value = 7;\n"
+            "    }\n"
+            "    public typedef Infos = list<hash<Info>>;\n"
+            "}\n", api));
+        load_module(api_path);
+        checkInherited(api);
+
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+
+        string user = "ReinjectedDeclarationTypedefUser";
+        load_module(writeModule(user, valueUserSource(user, api_path, sprintf("{"
+            "\"apis\": (cast<%s::Apis>((new %s::Api(),))).size(), "
+            # an or-nothing type is not a cast<> target: the typedef types a closure parameter
+            "\"maybe\": call_function(int sub (%s::MaybeNames n) { return n.size(); }, (\"a\", \"b\")), "
+            "\"map\": (cast<%s::ApiMap>({\"a\": new %s::Api()})).size(), "
+            "\"infos\": (cast<%s::Infos>((new hash<%s::Info>(),)))[0].value, "
+            "}", api, api, api, api, api, api, api))));
+        assertEq({"apis": 1, "maybe": 2, "map": 1, "infos": 7}, call_function(user + "::value"));
+    }
+
+    #! The declarations of a namespace with an enum and the typedefs that name it: the enum itself, an or-nothing
+    #! enum, a list of the enum, a callable taking and returning it, and a typedef of such a typedef
+    private static string enumTypedefDecls() {
+        return "    public enum E : int {\n"
+            "        A = 1,\n"
+            "        B = 2,\n"
+            "    }\n"
+            "    public typedef EnumT = E;\n"
+            "    public typedef MaybeEnum = *E;\n"
+            "    public typedef EnumList = list<E>;\n"
+            "    public typedef EnumCode = code<E(E)>;\n"
+            "    public typedef EnumAlias = EnumT;\n";
+    }
+
+    #! A reinjected module's typedefs whose types name the module's enum
+    /** The inherited enum is a copy of the module's (each Program has its own declaration of an inherited enum), so
+        the redeclarations name another declaration of the same enum; they have the types of the inherited typedefs,
+        and the module exports them (qore#8975)
+    */
+    enumTypedefsReinjected() {
+        string api = "ReinjectedEnumTypedefApi";
+        string api_path = writeModule(api, moduleHeader(api) + sprintf("public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 1;\n"
+            "        }\n"
+            "    }\n"
+            "%s"
+            "}\n", api, enumTypedefDecls()));
+        load_module(api_path);
+        checkInherited(api);
+
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+
+        string user = "ReinjectedEnumTypedefUser";
+        string expr = "{"
+            "\"enum\": call_function(int sub (API::EnumT e) { return e == API::E::B ? 2 : 1; }, API::E::B), "
+            "\"maybe\": call_function(int sub (API::MaybeEnum e) { return exists e ? 1 : 0; }, API::E::A), "
+            "\"list\": call_function(int sub (API::EnumList l) { return l.size(); }, (API::E::A, API::E::B)), "
+            "\"code\": call_function(int sub (API::EnumCode c) { return c(API::E::B) == API::E::B ? 1 : 0; }, "
+            "API::E sub (API::E e) { return e; }), "
+            "\"alias\": call_function(int sub (API::EnumAlias e) { return e == API::E::A ? 1 : 0; }, API::E::A), "
+            "}";
+        load_module(writeModule(user, valueUserSource(user, api_path, replace(expr, "API", api))));
+        assertEq({"enum": 2, "maybe": 1, "list": 2, "code": 1, "alias": 1}, call_function(user + "::value"));
+    }
+
+    #! A reinjected module whose source declares a typedef of its enum again to name another enum
+    /** The other enum is an enum of another module with the same name, members and values, a list of it, or another
+        enum of the module: not the same enum as the inherited copy of the module's, so the redeclaration is refused
+        (qore#8975); the module's source is reinjected afterwards
+    */
+    otherEnumTypedefRefused() {
+        string other = "ReinjectedOtherEnumModule";
+        load_module(writeModule(other, moduleHeader(other) + "public namespace RvBNs {\n"
+            "    public enum E : int {\n"
+            "        A = 1,\n"
+            "        B = 2,\n"
+            "    }\n"
+            "}\n"));
+        string api = "ReinjectedOtherEnumTypedefApi";
+        string source = moduleHeader(api) + sprintf("public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 1;\n"
+            "        }\n"
+            "    }\n"
+            "%s"
+            "    public enum F : int {\n"
+            "        C = 3,\n"
+            "    }\n"
+            "}\n", api, enumTypedefDecls());
+        string api_path = writeModule(api, source);
+        load_module(api_path);
+        checkInherited(api);
+
+        hash<string, list<string>> variants = {
+            "other-module-enum": ("    public typedef EnumT = E;\n", "    public typedef EnumT = RvBNs::E;\n", "EnumT"),
+            "other-module-enum-list": ("    public typedef EnumList = list<E>;\n",
+                "    public typedef EnumList = list<RvBNs::E>;\n", "EnumList"),
+            "other-enum": ("    public typedef EnumT = E;\n", "    public typedef EnumT = F;\n", "EnumT"),
+        };
+        foreach hash<auto> i in (variants.pairIterator()) {
+            assertGt(-1, source.find(i.value[0]), i.key);
+            string path = writeVariant(i.key, api, replace(source, i.value[0], i.value[1]));
+            assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("typedef '%s' has already been defined in '::%s' as ",
+                i.value[2], api)), \inheritingProgram().loadApplyToUserModule(), (path, True), i.key);
+            assertFalse(get_module_hash(){api}.reinjected, i.key);
+        }
+
+        # the module's source is reinjected afterwards
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+    }
+
+    #! A module declares a typedef of the enum that this Program's own code made again to name another enum
+    /** @param kind distinguishes the modules of the case
+        @param decl the declaration of the module
+        @param name the name of the typedef
+    */
+    private noOriginEnumTypedefRefused(string kind, string decl, string name) {
+        string ns = "ReinjectedNoOriginEnumTypedefNs";
+        string mod = "ReinjectedNoOriginEnumTypedef" + kind + "Module";
+        string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
+        assertThrows("PARSE-EXCEPTION", regex_escape(sprintf("typedef '%s' has already been defined in '::%s' as ",
+            name, ns)), \inheritingProgram().loadApplyToUserModule(), (mod_path, True), kind);
+        assertNothing(get_module_hash(){mod}, kind);
+    }
+
+    #! A module declares the enum that this Program's own code made and the typedefs that name it again
+    /** A Program created here inherits them; the module's declarations are the same, so the inherited ones are kept
+        in their place and the module loads (qore#8975)
+    */
+    noOriginEnumTypedefsKept() {
+        string ns = "ReinjectedNoOriginEnumTypedefNs";
+        string mod = "ReinjectedNoOriginEnumTypedefModule";
+        string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns,
+            enumTypedefDecls()));
+        # the Program becomes the module's Program
+        inheritingProgram().loadApplyToUserModule(mod_path, True);
+        assertEq(mod, get_module_hash(){mod}.name);
     }
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
