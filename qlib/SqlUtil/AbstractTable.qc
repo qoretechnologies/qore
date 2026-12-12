@@ -8699,8 +8699,9 @@ string sql = table.getSelectSql(sh, \args);
 
         @return the table for the given name
 
-        @throw PERMISSION-DENIED the \c "tablecode" option was given by code that is restricted or a tenant, that does
-        not own this table and that did not create its connection
+        @throw PERMISSION-DENIED the \c "tablecode" option was given by code that is restricted, restricted from
+        external information (since %SqlUtil 3.12.0) or a tenant, that does not own this table and that did not create its
+        connection
 
         @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, code that is
         restricted from database access or code of a tenant, the name is not this table's own name, and the table's
@@ -8737,10 +8738,10 @@ string sql = table.getSelectSql(sh, \args);
         # is refused, as restricted code is above
         if (opt.tablecode) {
             if (!callerMayUseConnection()) {
-                throw "PERMISSION-DENIED", sprintf("%s: the calling code is restricted or a tenant and does not own "
-                    "this table, so the \"tablecode\" option, which would get its connection, cannot resolve the table "
-                    "name %y; give a table object instead (see AbstractTable::getSubtableFromObject())", getDesc(),
-                    table);
+                throw "PERMISSION-DENIED", sprintf("%s: the calling code is restricted, restricted from external "
+                    "information or a tenant and does not own this table, so the \"tablecode\" option, which would get "
+                    "its connection, cannot resolve the table name %y; give a table object instead (see "
+                    "AbstractTable::getSubtableFromObject())", getDesc(), table);
             }
             return opt.tablecode(ds, table);
         }
@@ -13204,6 +13205,11 @@ Indexes ix = table.getIndexes();
         @ref sqlutil_sandbox_table_names), it did not create this object with a datasource that it gave, a target
         table is not in the cache, and the code could not get it from its name (see getSubtableFromString()): such
         code gets no table object of another table of a connection that it does not own, also not in its cache
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information or a tenant,
+        owns neither this table nor its connection (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+        "getCallerConnectionOwner()") and is not library code: the foreign constraints give their target tables, and
+        so the connection, as getDatasource() does (since %SqlUtil 3.11.0, qore#8977; code restricted from external information since %SqlUtil 3.12.0,
+        qore#9322)
     */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),

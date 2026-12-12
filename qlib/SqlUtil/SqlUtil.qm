@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.11.0";
+    version = "3.12.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -363,6 +363,22 @@ module SqlUtil {
     - code that mixes the code of several tenants (an object of one tenant calls a closure of another) uses the
       connections of the code that runs, as its own tenant would, and a table of another connection that it was lent
       gives it no other table by name
+
+    @anchor sqlutil_sandbox_connection_host_secrets
+    @par Code Without a Sandbox That May Not Receive the Host's Secrets
+    Code that no sandbox governs owns every connection, as the host's own code does, only if it may receive the host's
+    secrets and is not the code of a tenant: the rule of @ref Qore::SandboxManager::checkSecretAccess()
+    "SandboxManager::checkSecretAccess()" for code that does not own an object (see
+    @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()").  Code
+    restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or
+    @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN") without a sandbox therefore gets nothing from an object on a datasource of
+    the host that it was lent, as a tenant does: no datasource, whose credentials are the host's secrets (with
+    @ref Qore::SQL::Datasource::getPassword() "Datasource::getPassword()", for example), no description objects of a
+    table, whose foreign constraints give the target tables and so the datasource, no statement, and no
+    \c "tablecode" callback with the connection (\c PERMISSION-DENIED).  The objects that such code creates on a
+    datasource that it is given are its own and give it the connection, as do the host's objects on a datasource that
+    the host lends its %Program with @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()"; it still
+    uses the data of a lent table and resolves table names as before (qore#9322).
 
     @anchor sqlutil_sandbox_connection_sql_text
     @par SQL Text and Description Objects of a Lent Object
@@ -694,6 +710,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_12_0 SqlUtil v3.12.0
+    - code that no sandbox governs owns the connection of an object that it did not create only if it may receive the
+      host's secrets: code restricted from external information (\c PO_NO_EXTERNAL_INFO) gets no datasource, foreign
+      constraints or other description objects, statement or \c "tablecode" connection from an object on the host's
+      datasource that it was lent (\c PERMISSION-DENIED; see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9322">issue 9322</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - added the @ref select_option_forshare "forshare" select option and
@@ -9918,7 +9941,12 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         lent the datasource to the %Program of the calling code with sqlutil_lend_datasource() (the code itself, not
         trusted code that acts for it), or (once qore#9173 provides it) if the host marked the datasource, of any class
         of @ref Qore::SQL::AbstractDatasource "AbstractDatasource", as the tenant's.  Code that no sandbox governs
-        owns every connection.  It is the one test of
+        owns every connection if it may receive the host's secrets and is not the code of a tenant (the rule of
+        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" for code that does not own
+        an object, see @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
+        "SandboxManager::callerMayReceiveHostSecrets()"): code restricted from external information
+        (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") without a sandbox owns only the connections that the
+        host lent it (qore#9322).  It is the one test of
         the library for the owner of a connection, with the owner of the object (see
         sqlutil_caller_owns_object_connection()): the methods that give the connection of an object or run SQL that
         the caller gives on it (see sqlutil_connection_owner()),
@@ -9930,18 +9958,38 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @param ds the datasource, if known
 
         @return @ref True if \a ds is given, the calling code is not restricted from database access, and its sandbox
-        created \a ds or the host lent \a ds to its %Program
+        created \a ds (or no sandbox governs it, and it may receive the host's secrets and is not the code of a
+        tenant) or the host lent \a ds to its %Program
 
         @see @ref sqlutil_sandbox_connection_owner
 
         @since %SqlUtil 3.11.0
     */
     public bool sub sqlutil_caller_owns_connection(*Qore::SQL::AbstractDatasource ds) {
-        # code that is restricted from database access uses no connection that it was lent; code that no sandbox
-        # governs owns every object, and SandboxManager::checkSecretAccess() gives it any connection anyway
+        # code that is restricted from database access uses no connection that it was lent
         return ds && !SandboxManager::isCallerRestricted(DOM_DATABASE)
-            && (SandboxManager::isObjectOwnedByCaller(ds) || sqlutil_datasource_lent_to_caller(ds)
+            && (sqlutil_caller_sandbox_owns_datasource(ds) || sqlutil_datasource_lent_to_caller(ds)
                 || sqlutil_datasource_marked_for_caller(ds));
+    }
+
+    # returns True if the calling code's sandbox created the datasource; SandboxManager::isObjectOwnedByCaller() gives
+    # code that no sandbox governs every object, so such code owns the datasource only if it may take the secrets of
+    # an object that it does not own as SandboxManager::checkSecretAccess() decides (qore#9224): if it may receive the
+    # host's secrets and is not the code of a tenant; code restricted from external information is refused the
+    # connection of an object that the host lent it, as sandboxed code is (qore#9322)
+    bool sub sqlutil_caller_sandbox_owns_datasource(Qore::SQL::AbstractDatasource ds) {
+        if (!SandboxManager::isObjectOwnedByCaller(ds)) {
+            return False;
+        }
+        return SandboxManager::isSandboxed() || sqlutil_caller_may_take_unowned_connection();
+    }
+
+    # returns True if the calling code may take the connection of an object that it does not own, by the rule of
+    # SandboxManager::checkSecretAccess() for the secrets of an object that the code does not own (qore#9224): it may
+    # receive the host's secrets (it is neither sandboxed nor restricted from external information) and it is not the
+    # code of a tenant (also code that mixes the code of several tenants, which fails closed)
+    bool sub sqlutil_caller_may_take_unowned_connection() {
+        return SandboxManager::callerMayReceiveHostSecrets() && !sqlutil_caller_is_tenant();
     }
 
     #! Returns @ref True if the calling code may give SQL text through the library to run on a connection
@@ -10961,7 +11009,8 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
 
         @return the ID of the Program of the calling code (see
         @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()") if its sandbox created
-        \a ds (or no sandbox governs it) and it is not restricted from database access, otherwise \a owner
+        \a ds (or no sandbox governs it and it may receive the host's secrets and is not the code of a tenant) or the
+        host lent \a ds to its %Program (see sqlutil_caller_owns_connection()), otherwise \a owner
 
         @since %SqlUtil 3.11.0
     */
