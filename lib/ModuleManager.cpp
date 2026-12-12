@@ -7077,7 +7077,7 @@ void QoreModuleManager::getModuleCandidatePaths(const char* name, QoreProgram* p
 }
 
 int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
-        QoreProgram* pgm, bool reexport, const QoreProgramLocation* loc) {
+        QoreProgram* pgm, bool reexport, const QoreProgramLocation* loc, bool requires_directive) {
     //printd(5, "ModuleManager::parseLoadModule(name: %s, pgm: %p, reexport: %d)\n", name, pgm, reexport);
 
     assert(!xsink);
@@ -7150,11 +7150,20 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
                 rel_path = path.c_str();
             }
             pp->addParseModuleImport(spec, mod->getName(), std::move(rel_path), reexport);
+            // the dependencies of an AOT module compiled from the Program are its %requires directives that the
+            // parse read (qore#9303)
+            if (requires_directive) {
+                pp->addParseRequiresDirective(spec, loc->getFile(), reexport);
+            }
         }
     } else if (loc && !xsink && strcmp(str.c_str(), "qore")
             && qoreFeatureList.find(str.c_str()) != qoreFeatureList.end()) {
         // a builtin feature that the Program has (ex: "debug"), which a compiled program requires as well (qore#8195)
-        qore_program_private::get(*pgm)->addParseModuleImport(str.c_str(), str.c_str(), std::string(), reexport);
+        qore_program_private* pp = qore_program_private::get(*pgm);
+        pp->addParseModuleImport(str.c_str(), str.c_str(), std::string(), reexport);
+        if (requires_directive) {
+            pp->addParseRequiresDirective(str.c_str(), loc->getFile(), reexport);
+        }
     }
 
     if (loc && xsink && qore_has_thread_stack_error(xsink)) {
