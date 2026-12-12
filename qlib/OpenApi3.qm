@@ -207,7 +207,9 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     @par Error response content
     Use \c \@error_content after or before an \c \@error declaration to specify the schema of a
     response body. Give its status, media type and a one-line JSON OpenAPI Schema Object. Repeat for
-    each representation. Errors without an explicit representation keep the default JSON error body.
+    each representation. Write media types and their parameters without spaces (for example,
+    \c text/plain;charset=utf-8). The tokenizer checks that the schema parses as a JSON object.
+    Errors without an explicit representation keep the default JSON error body.
     @verbatim
     @error (409): Resource conflict
     @error_content (409 text/html): {"type":"string"}
@@ -8665,6 +8667,7 @@ public hashdecl SchemaBlockInfo {
     #! Error responses: HTTP code -> description
     *hash<string, string> errors;
     #! Explicit error content by status, then media type
+    #! @since OpenApi3 1.2
     *hash<string, hash<auto>> error_content;
     #! Required permissions
     *list<string> perms;
