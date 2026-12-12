@@ -1783,6 +1783,23 @@ public class Types {
 }
 public class MyRegistry inherits PluginRegistry {
 }
+public class InternalRegistry inherits private:internal PluginRegistry {
+    static auto c3(Program p) { return InternalRegistry::get(p); }
+}
+public class HierarchyRegistry inherits private:hierarchy Reflection::PluginRegistry, Types {
+}
+public class PrivateRegistry inherits private PluginRegistry {
+}
+public class PublicRegistry inherits Types, public Reflection::PluginRegistry {
+}
+public class InternalTypes inherits private:internal Types {
+}
+public class HierarchyTypes inherits private:hierarchy Types {
+}
+public class PrivateTypes inherits private Types {
+}
+public class PublicTypes inherits public Types {
+}
 public auto sub own(auto v) {
     return Types::get(v);
 }
@@ -1798,6 +1815,27 @@ public auto sub subclass(Program p) {
 public auto sub in_namespace(Program p) {
     return Reflection::get(p);
 }
+public auto sub hierarchy(Program p) {
+    return HierarchyRegistry::get(p);
+}
+public auto sub private_base(Program p) {
+    return PrivateRegistry::get(p);
+}
+public auto sub public_base(Program p) {
+    return PublicRegistry::get(p);
+}
+public auto sub internal_types(auto v) {
+    return InternalTypes::get(v);
+}
+public auto sub hierarchy_types(auto v) {
+    return HierarchyTypes::get(v);
+}
+public auto sub private_types(auto v) {
+    return PrivateTypes::get(v);
+}
+public auto sub public_types(auto v) {
+    return PublicTypes::get(v);
+}
 public auto sub unqualified(auto v) {
     return get(v);
 }
@@ -1807,8 +1845,24 @@ public auto sub unqualified(auto v) {
         tagged = {"Program": set(), "args": {"get"}, "arg_classes": {"get": {"PluginRegistry"}},
                   "qpp_classes": {"PluginRegistry", "Queue"}}
         sites = [(s[2], s[3], s[4]) for s in proxy_sites(code, "qlib/Probe.qm", tagged, bases, {}, set(), {})]
-        self.assertEqual([("registry", "p", "arg:get"), ("namespaced", "p", "arg:get"), ("subclass", "p", "arg:get"),
-                          ("in_namespace", "p", "arg:get"), ("unqualified", "v", "arg:get")], sites)
+        # the access modifier of a base class (private:internal, private:hierarchy, private, public) is not the base
+        # class: a call qualified with a class that inherits the API class with one counts, and one qualified with a
+        # class that inherits another class with one does not
+        self.assertEqual({"PluginRegistry"}, bases["InternalRegistry"])
+        self.assertEqual({"PluginRegistry", "Types"}, bases["HierarchyRegistry"])
+        self.assertEqual({"PluginRegistry"}, bases["PrivateRegistry"])
+        self.assertEqual({"Types", "PluginRegistry"}, bases["PublicRegistry"])
+        for cls in ("InternalTypes", "HierarchyTypes", "PrivateTypes", "PublicTypes"):
+            self.assertEqual({"Types"}, bases[cls], cls)
+        self.assertEqual([("InternalRegistry::c3", "p", "arg:get"), ("registry", "p", "arg:get"),
+                          ("namespaced", "p", "arg:get"), ("subclass", "p", "arg:get"),
+                          ("in_namespace", "p", "arg:get"), ("hierarchy", "p", "arg:get"),
+                          ("private_base", "p", "arg:get"), ("public_base", "p", "arg:get"),
+                          ("unqualified", "v", "arg:get")], sites)
+        for cls in ("InternalRegistry", "HierarchyRegistry", "PrivateRegistry", "PublicRegistry"):
+            self.assertFalse(qualified_elsewhere(cls, "get", tagged, bases), cls)
+        for cls in ("InternalTypes", "HierarchyTypes", "PrivateTypes", "PublicTypes"):
+            self.assertTrue(qualified_elsewhere(cls, "get", tagged, bases), cls)
         # a builtin class without the API is known too
         self.assertTrue(qualified_elsewhere("Queue", "get", tagged, bases))
         self.assertFalse(qualified_elsewhere("PluginRegistry", "get", tagged, bases))
