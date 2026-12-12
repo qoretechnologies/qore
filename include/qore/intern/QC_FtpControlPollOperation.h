@@ -33,9 +33,11 @@
 
 #define _QORE_CLASS_FTPCONTROLPOLLOPERATION_H
 
+#include <qore/Qore.h>
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 
+#include <cassert>
 #include <string>
 
 //! FTP control channel I/O states

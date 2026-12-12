@@ -265,11 +265,13 @@ qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budget
 # The Mach-O loader checks exercise the qore and qcc just built (#7029).
 # The stack diagnostics exercise Darwin's sample/lldb and attach restrictions.
 # The export check reads the Mach-O export list with Darwin's nm -gU (qore#8546).
+# The visibility check compiles a Mach-O dylib with an internal header before Qore.h (qore#9149).
 qore_ci_suite "runner checks (examples/test/runner)" env QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
     PYTHONPATH="${QORE_SRC_DIR}/examples/test/runner${PYTHONPATH:+:${PYTHONPATH}}" \
     python3 -B -W error -m unittest -v \
         test_loaded_libqore.LoadedLibqoreTest \
         test_libqore_exports \
+        test_libqore_visibility \
         test_descendant_stacks.DescendantStacksTest.test_the_stacks_of_a_child_stuck_on_a_latch_are_printed \
         test_descendant_stacks.DescendantStacksTest.test_an_attach_that_the_system_refuses_is_reported_once_and_not_tried_again
 

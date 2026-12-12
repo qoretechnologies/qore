@@ -29,10 +29,14 @@
   information.
 */
 
-#ifdef HAVE_SIGNAL_HANDLING
 #ifndef _QORE_QORESIGNAL_H
-
 #define _QORE_QORESIGNAL_H
+
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
+#ifdef HAVE_SIGNAL_HANDLING
 
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreCondition.h>
@@ -338,5 +342,5 @@ public:
 
 DLLLOCAL extern QoreSignalManager& QSM;
 
-#endif // _QORE_QORESIGNAL_H
 #endif // HAVE_SIGNAL_HANDLING
+#endif // _QORE_QORESIGNAL_H

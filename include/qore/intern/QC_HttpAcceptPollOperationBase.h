@@ -33,6 +33,7 @@
 
 #define _QORE_CLASS_HTTPACCEPTPOLLOPERATIONBASE_H
 
+#include <qore/Qore.h>
 #include "qore/SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 #include "qore/QoreSSLCertificate.h"
