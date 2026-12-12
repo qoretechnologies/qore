@@ -3988,45 +3988,277 @@ public class LoggerUtil {
         const int MaxSummaryElements = 20;
     }
 
+    private:internal {
+        #! Maximum nesting depth for a summary value (qore#9316)
+        const int MaxSummaryDepth = 8;
+
+        #! Maximum total container elements across the entire summary (qore#9316)
+        const int MaxSummaryTotalElements = 100;
+    }
+
     #! Returns a summary value for debug logging purposes to avoid logging very large amounts of data
+    /** Nested containers are bounded in depth and total element count so that deeply nested or shared
+        containers cannot grow the summary exponentially.
+    */
     static auto getArgSummary(auto v) {
         switch (v.typeCode()) {
-            case NT_HASH:
-                if (v.size() > MaxSummaryElements) {
-                    list<string> kl = keys v;
-                    return (map {
-                        getArgSummary($1.key): getArgSummary($1.value)
-                    }, (v{kl[0..MaxSummaryElements]}).pairIterator()) + {
-                        "_info_": sprintf("hash keys omitted: %y", kl[MaxSummaryElements..]),
-                    };
-                }
-                return map {getArgSummary($1.key): getArgSummary($1.value)}, v.pairIterator();
-
-            case NT_LIST:
-                if (v.size() > MaxSummaryElements) {
-                    return (map getArgSummary($1), v[0..MaxSummaryElements]) + sprintf("remaining %d elements "
-                        "omitted", v.size() - MaxSummaryElements);
-                }
-                return map getArgSummary($1), v;
-
+            case NT_HASH: {
+                int budget = MaxSummaryTotalElements;
+                return getHashSummary(v, 0, \budget);
+            }
+            case NT_LIST: {
+                int budget = MaxSummaryTotalElements;
+                return getListSummary(v, 0, \budget);
+            }
             case NT_OBJECT:
                 return sprintf("%s object", v.className());
-
             case NT_BINARY:
-                if (v.size() > MaxSummaryLogStringSize) {
-                    return sprintf("binary data (%d bytes)", v.size());
-                }
-                return v;
-
+                return v.size() > MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", v.size()) : v;
             case NT_STRING:
-                if (v.size() > MaxSummaryLogStringSize) {
-                    return v[0..MaxSummaryLogStringSize] + "...";
-                }
-                return v;
-
+                return v.size() > MaxSummaryLogStringSize ? v[0..MaxSummaryLogStringSize] + "..." : v;
             default:
                 return v;
         }
+    }
+
+    private:internal static auto getHashSummary(hash<auto> v, int depth, reference<int> budget) {
+        int sz = v.size();
+        if (depth >= MaxSummaryDepth) {
+            return sprintf("<hash of %d elements: max depth exceeded>", sz);
+        }
+        int rem = budget;
+        if (rem <= 0) {
+            return sprintf("<hash of %d elements: summary budget exceeded>", sz);
+        }
+        bool over = sz > MaxSummaryElements;
+        int limit = over ? MaxSummaryElements + 1 : sz;
+        hash<auto> rv = {};
+        int count = 0;
+        bool truncated_by_budget = False;
+        if (sz > MaxSummaryElements * 2) {
+            foreach hash<auto> i in (v.pairIterator()) {
+                if (count == limit) {
+                    break;
+                }
+                if (rem <= 0) {
+                    truncated_by_budget = True;
+                    break;
+                }
+                --rem;
+                ++count;
+                string sk = i.key.size() > MaxSummaryLogStringSize
+                    ? i.key[0..MaxSummaryLogStringSize] + "..." : i.key;
+                auto val = i.value;
+                switch (val.typeCode()) {
+                    case NT_HASH:
+                        budget = rem;
+                        rv{sk} = getHashSummary(val, depth + 1, \budget);
+                        rem = budget;
+                        break;
+                    case NT_LIST:
+                        budget = rem;
+                        rv{sk} = getListSummary(val, depth + 1, \budget);
+                        rem = budget;
+                        break;
+                    case NT_STRING:
+                        rv{sk} = val.size() > MaxSummaryLogStringSize
+                            ? val[0..MaxSummaryLogStringSize] + "..." : val;
+                        break;
+                    case NT_BINARY:
+                        rv{sk} = val.size() > MaxSummaryLogStringSize
+                            ? sprintf("binary data (%d bytes)", val.size()) : val;
+                        break;
+                    case NT_OBJECT:
+                        rv{sk} = sprintf("%s object", val.className());
+                        break;
+                    default:
+                        rv{sk} = val;
+                        break;
+                }
+            }
+            budget = rem;
+            rv."_info_" = truncated_by_budget
+                ? sprintf("%d hash keys omitted (summary budget exceeded)", sz - count)
+                : sprintf("%d hash keys omitted", sz - MaxSummaryElements);
+            return rv;
+        }
+        list<string> kl = keys v;
+        if (!over && rem >= sz) {
+            rem -= sz;
+            foreach string k in (kl) {
+                string sk = k.size() > MaxSummaryLogStringSize ? k[0..MaxSummaryLogStringSize] + "..." : k;
+                auto val = v{k};
+                switch (val.typeCode()) {
+                    case NT_HASH:
+                        budget = rem;
+                        rv{sk} = getHashSummary(val, depth + 1, \budget);
+                        rem = budget;
+                        break;
+                    case NT_LIST:
+                        budget = rem;
+                        rv{sk} = getListSummary(val, depth + 1, \budget);
+                        rem = budget;
+                        break;
+                    case NT_STRING:
+                        rv{sk} = val.size() > MaxSummaryLogStringSize
+                            ? val[0..MaxSummaryLogStringSize] + "..." : val;
+                        break;
+                    case NT_BINARY:
+                        rv{sk} = val.size() > MaxSummaryLogStringSize
+                            ? sprintf("binary data (%d bytes)", val.size()) : val;
+                        break;
+                    case NT_OBJECT:
+                        rv{sk} = sprintf("%s object", val.className());
+                        break;
+                    default:
+                        rv{sk} = val;
+                        break;
+                }
+            }
+            budget = rem;
+            return rv;
+        }
+        foreach string k in (kl) {
+            if (count == limit) {
+                break;
+            }
+            if (rem <= 0) {
+                truncated_by_budget = True;
+                break;
+            }
+            --rem;
+            ++count;
+            string sk = k.size() > MaxSummaryLogStringSize ? k[0..MaxSummaryLogStringSize] + "..." : k;
+            auto val = v{k};
+            switch (val.typeCode()) {
+                case NT_HASH:
+                    budget = rem;
+                    rv{sk} = getHashSummary(val, depth + 1, \budget);
+                    rem = budget;
+                    break;
+                case NT_LIST:
+                    budget = rem;
+                    rv{sk} = getListSummary(val, depth + 1, \budget);
+                    rem = budget;
+                    break;
+                case NT_STRING:
+                    rv{sk} = val.size() > MaxSummaryLogStringSize
+                        ? val[0..MaxSummaryLogStringSize] + "..." : val;
+                    break;
+                case NT_BINARY:
+                    rv{sk} = val.size() > MaxSummaryLogStringSize
+                        ? sprintf("binary data (%d bytes)", val.size()) : val;
+                    break;
+                case NT_OBJECT:
+                    rv{sk} = sprintf("%s object", val.className());
+                    break;
+                default:
+                    rv{sk} = val;
+                    break;
+            }
+        }
+        budget = rem;
+        if (truncated_by_budget) {
+            rv."_info_" = sprintf("%d hash keys omitted (summary budget exceeded)", sz - count);
+        } else if (over) {
+            list<string> omitted = map ($1.size() > MaxSummaryLogStringSize
+                ? $1[0..MaxSummaryLogStringSize] + "..." : $1), kl[MaxSummaryElements..];
+            rv."_info_" = sprintf("hash keys omitted: %y", omitted);
+        }
+        return rv;
+    }
+
+    private:internal static auto getListSummary(list<auto> v, int depth, reference<int> budget) {
+        int sz = v.size();
+        if (depth >= MaxSummaryDepth) {
+            return sprintf("<list of %d elements: max depth exceeded>", sz);
+        }
+        int rem = budget;
+        if (rem <= 0) {
+            return sprintf("<list of %d elements: summary budget exceeded>", sz);
+        }
+        bool over = sz > MaxSummaryElements;
+        int limit = over ? MaxSummaryElements + 1 : sz;
+        list<auto> rv = ();
+        if (!over && rem >= sz) {
+            rem -= sz;
+            foreach auto e in (v) {
+                switch (e.typeCode()) {
+                    case NT_HASH:
+                        budget = rem;
+                        push rv, getHashSummary(e, depth + 1, \budget);
+                        rem = budget;
+                        break;
+                    case NT_LIST:
+                        budget = rem;
+                        push rv, getListSummary(e, depth + 1, \budget);
+                        rem = budget;
+                        break;
+                    case NT_STRING:
+                        push rv, e.size() > MaxSummaryLogStringSize
+                            ? e[0..MaxSummaryLogStringSize] + "..." : e;
+                        break;
+                    case NT_BINARY:
+                        push rv, e.size() > MaxSummaryLogStringSize
+                            ? sprintf("binary data (%d bytes)", e.size()) : e;
+                        break;
+                    case NT_OBJECT:
+                        push rv, sprintf("%s object", e.className());
+                        break;
+                    default:
+                        push rv, e;
+                        break;
+                }
+            }
+            budget = rem;
+            return rv;
+        }
+        int count = 0;
+        bool truncated_by_budget = False;
+        foreach auto e in (v) {
+            if (count == limit) {
+                break;
+            }
+            if (rem <= 0) {
+                truncated_by_budget = True;
+                break;
+            }
+            --rem;
+            ++count;
+            switch (e.typeCode()) {
+                case NT_HASH:
+                    budget = rem;
+                    push rv, getHashSummary(e, depth + 1, \budget);
+                    rem = budget;
+                    break;
+                case NT_LIST:
+                    budget = rem;
+                    push rv, getListSummary(e, depth + 1, \budget);
+                    rem = budget;
+                    break;
+                case NT_STRING:
+                    push rv, e.size() > MaxSummaryLogStringSize
+                        ? e[0..MaxSummaryLogStringSize] + "..." : e;
+                    break;
+                case NT_BINARY:
+                    push rv, e.size() > MaxSummaryLogStringSize
+                        ? sprintf("binary data (%d bytes)", e.size()) : e;
+                    break;
+                case NT_OBJECT:
+                    push rv, sprintf("%s object", e.className());
+                    break;
+                default:
+                    push rv, e;
+                    break;
+            }
+        }
+        budget = rem;
+        if (truncated_by_budget) {
+            push rv, sprintf("remaining %d elements omitted (summary budget exceeded)", sz - count);
+        } else if (over) {
+            push rv, sprintf("remaining %d elements omitted", sz - MaxSummaryElements);
+        }
+        return rv;
     }
 }
 }

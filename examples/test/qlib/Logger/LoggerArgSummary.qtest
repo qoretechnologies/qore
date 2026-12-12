@@ -1,0 +1,221 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  LoggerArgSummary.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerArgSummaryTest
+
+#! Tests LoggerUtil::getArgSummary() depth and global element budget bounds (qore#9316)
+class LoggerArgSummaryTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerArgSummary", "1.0", \ARGV) {
+        addTestCase("values within limits keep existing output", \withinLimitsTest());
+        addTestCase("deep nesting is bounded by max depth", \maxDepthTest());
+        addTestCase("shared nested containers are bounded by global element budget", \sharedContainersBudgetTest());
+        addTestCase("exponential 2^n shared DAG stays bounded in depth and size", \exponentialDagTest());
+        addTestCase("large flat hash omits keys without listing every omitted key", \largeFlatHashTest());
+        set_return_value(main());
+    }
+
+    #! Counts total container elements in a summary value (with a hard traversal cap)
+    private static int countNodes(auto v, int cap = 5000) {
+        int total = 0;
+        list<auto> stack = ();
+        push stack, v;
+        while (stack && total < cap) {
+            auto cur = pop stack;
+            ++total;
+            switch (cur.typeCode()) {
+                case NT_HASH:
+                    foreach auto val in (cur.iterator()) {
+                        push stack, val;
+                    }
+                    break;
+                case NT_LIST:
+                    foreach auto elem in (cur) {
+                        push stack, elem;
+                    }
+                    break;
+            }
+        }
+        return total;
+    }
+
+    #! Computes maximum container nesting depth in a summary value
+    private static int maxDepth(auto v, int d = 0) {
+        int best = d;
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach auto val in (v.iterator()) {
+                    int sub_d = maxDepth(val, d + 1);
+                    if (sub_d > best) {
+                        best = sub_d;
+                    }
+                }
+                break;
+            case NT_LIST:
+                foreach auto elem in (v) {
+                    int sub_d = maxDepth(elem, d + 1);
+                    if (sub_d > best) {
+                        best = sub_d;
+                    }
+                }
+                break;
+        }
+        return best;
+    }
+
+    withinLimitsTest() {
+        # scalars
+        assertEq(42, LoggerUtil::getArgSummary(42));
+        assertEq(True, LoggerUtil::getArgSummary(True));
+        assertEq(NOTHING, LoggerUtil::getArgSummary(NOTHING));
+
+        # strings: <= 100 unchanged, > 100 truncated
+        string short_s = strmul("a", 100);
+        assertEq(short_s, LoggerUtil::getArgSummary(short_s));
+        string long_s = strmul("b", 150);
+        assertEq(long_s[0..100] + "...", LoggerUtil::getArgSummary(long_s));
+
+        # binary: <= 100 unchanged, > 100 summarized
+        binary short_b = binary(strmul("x", 100));
+        assertEq(short_b, LoggerUtil::getArgSummary(short_b));
+        binary long_b = binary(strmul("y", 150));
+        assertEq("binary data (150 bytes)", LoggerUtil::getArgSummary(long_b));
+
+        # object
+        assertEq("Mutex object", LoggerUtil::getArgSummary(new Mutex()));
+
+        # empty containers
+        assertEq({}, LoggerUtil::getArgSummary({}));
+        assertEq((), LoggerUtil::getArgSummary(()));
+
+        # nested structure within limits
+        hash<auto> nested = {
+            "a": 1,
+            "b": ("x", "y", {"c": True}),
+            "d": {"e": {"f": "ok"}},
+        };
+        assertEq(nested, LoggerUtil::getArgSummary(nested));
+
+        # long hash key truncated
+        string long_key = strmul("k", 150);
+        hash<auto> lkh = LoggerUtil::getArgSummary({long_key: 1});
+        assertEq({long_key[0..100] + "...": 1}, lkh);
+
+        # hash with 25 elements (> MaxSummaryElements=20, <= 40): lists omitted keys
+        hash<auto> h25 = {};
+        for (int i = 0; i < 25; ++i) {
+            h25{sprintf("k%02d", i)} = i;
+        }
+        hash<auto> sh25 = LoggerUtil::getArgSummary(h25);
+        assertEq(22, sh25.size(), "21 kept keys + _info_");
+        assertRegex("^hash keys omitted:", sh25._info_);
+        assertRegex("k24", sh25._info_);
+
+        # list with 25 elements (> MaxSummaryElements=20)
+        list<int> l25 = map $1, range(0, 25);
+        list<auto> sl25 = LoggerUtil::getArgSummary(l25);
+        assertEq(22, sl25.size(), "21 kept elements + omitted marker");
+        assertEq("remaining 5 elements omitted", sl25[21]);
+    }
+
+    maxDepthTest() {
+        # single-child nested hash of depth 15 (only 15 elements, well below global element budget)
+        auto deep_h = {"leaf": "end"};
+        for (int i = 0; i < 15; ++i) {
+            deep_h = {"k": deep_h};
+        }
+        auto sh = LoggerUtil::getArgSummary(deep_h);
+        int hd = maxDepth(sh);
+        assertLe(8, hd, sprintf("hash nesting depth bounded at 8 (got %d)", hd));
+        string sh_str = sprintf("%y", sh);
+        assertRegex("max depth exceeded", sh_str);
+        assertEq(-1, sh_str.find("end"), "leaf past max depth is not expanded");
+
+        # single-child nested list of depth 15 (only 15 elements)
+        auto deep_l = ("end",);
+        for (int i = 0; i < 15; ++i) {
+            deep_l = (deep_l,);
+        }
+        auto sl = LoggerUtil::getArgSummary(deep_l);
+        int ld = maxDepth(sl);
+        assertLe(8, ld, sprintf("list nesting depth bounded at 8 (got %d)", ld));
+        string sl_str = sprintf("%y", sl);
+        assertRegex("max depth exceeded", sl_str);
+        assertEq(-1, sl_str.find("end"), "list leaf past max depth is not expanded");
+    }
+
+    sharedContainersBudgetTest() {
+        # depth 4 with 6-way sharing = 6^4 = 1,296 leaf paths, all within MaxSummaryDepth (4 < 8)
+        auto dag_l = ("v",);
+        for (int i = 0; i < 4; ++i) {
+            dag_l = (dag_l, dag_l, dag_l, dag_l, dag_l, dag_l);
+        }
+        auto sl = LoggerUtil::getArgSummary(dag_l);
+        int nl = countNodes(sl);
+        assertLe(150, nl, sprintf("shared list DAG bounded by global budget (got %d nodes)", nl));
+        assertRegex("summary budget exceeded", sprintf("%y", sl));
+
+        # same for shared nested hashes (depth 4, 6-way sharing = 1,296 leaf paths)
+        auto dag_h = {"leaf": "v"};
+        for (int i = 0; i < 4; ++i) {
+            dag_h = {"a": dag_h, "b": dag_h, "c": dag_h, "d": dag_h, "e": dag_h, "f": dag_h};
+        }
+        auto sh = LoggerUtil::getArgSummary(dag_h);
+        int nh = countNodes(sh);
+        assertLe(150, nh, sprintf("shared hash DAG bounded by global budget (got %d nodes)", nh));
+        assertRegex("summary budget exceeded", sprintf("%y", sh));
+    }
+
+    exponentialDagTest() {
+        # 2^14 = 16,384 paths through shared nested hashes (exceeds both depth and budget)
+        auto dag = {"leaf": "payload"};
+        for (int i = 0; i < 14; ++i) {
+            dag = {"l": dag, "r": dag};
+        }
+        auto res = LoggerUtil::getArgSummary(dag);
+        int nodes = countNodes(res);
+        int depth = maxDepth(res);
+        string text = sprintf("%y", res);
+        assertLe(150, nodes, sprintf("2^14 shared DAG node count bounded (got %d)", nodes));
+        assertLe(8, depth, sprintf("2^14 shared DAG depth bounded (got %d)", depth));
+        assertLt(16384, text.size(), sprintf("2^14 shared DAG summary text bounded (got %d bytes)", text.size()));
+    }
+
+    largeFlatHashTest() {
+        # 1000-key flat hash must not format all 980 omitted key names into _info_
+        hash<auto> big = {};
+        for (int i = 0; i < 1000; ++i) {
+            big{sprintf("key_%04d", i)} = i;
+        }
+        hash<auto> res = LoggerUtil::getArgSummary(big);
+        assertEq(22, res.size(), "21 kept keys + _info_");
+        assertEq("980 hash keys omitted", res._info_);
+        assertLt(4096, sprintf("%y", res).size(), "summary text stays small for 1000-key hash");
+    }
+}
