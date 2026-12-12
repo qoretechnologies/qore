@@ -3,7 +3,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -33,7 +33,8 @@
 
 QoreValue QoreIntPlusEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
     // the operand is a statement of its own where the other execution modes evaluate it so
-    QoreMutationOperandHolder rh(left, right, false, xsink);
+    // a borrowed operand is pinned while the path of the lvalue is evaluated (qore#8997)
+    QoreMutationOperandHolder rh(left, right, false, xsink, true);
     if (*xsink)
         return QoreValue();
     LValueHelper v(left, xsink);

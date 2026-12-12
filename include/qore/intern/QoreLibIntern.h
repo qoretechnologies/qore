@@ -1862,6 +1862,38 @@ public:
 
 #include "qore/intern/NamedScope.h"
 #include "qore/intern/QoreTypeInfo.h"
+// the weak-borrow mark is declared here, before the headers below (LocalVar.h, QoreLValue.h, WeakReferenceNode.h,
+// ...), whose inline variable reads mark or clear it
+
+//! Tracks the QoreObject* most recently returned as a weak borrow (from NT_WEAKREF with needs_deref == false)
+//! so operand snapshot holders take a weak tRef() instead of upgrading it to a strong ref() (qore#8997)
+/** Invariants: every producer of a weak-borrowed object marks it (qore_mark_weak_object_borrow()); every producer
+    that returns a borrowed object strongly whose holder a later operand can release (a variable read, a new object
+    declaration, a background lvalue) clears the mark (qore_clear_weak_object_borrow()), so that a value read
+    strongly after a weak read of the same object in the same expression is pinned strongly; the mark is only matched
+    against a value of type NT_OBJECT (qore_take_weak_object_borrow() in QoreStatementTemps.h), so a non-object node
+    that reuses the address of a freed object can never be taken as a weak-borrowed object.
+
+    The producers whose holder no operand can release do not clear it: a constant node (a node that needs no
+    evaluation) is held by the code, an implicit argument by the argument list of the element or call, which no
+    expression of it can change, and the object that remove returns for a static assignment (<tt>remove self</tt>) by
+    the call of the method that runs on it; an object they give that is also the mark is kept alive by its holder
+    until the operator returns, so pinning it weakly instead of strongly cannot be observed (qore#8997).
+*/
+DLLLOCAL extern constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls;
+
+//! Records \a obj as the most recent weak-borrowed object on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_mark_weak_object_borrow(const QoreObject* obj) {
+    qore_last_weak_object_borrow_tls = obj;
+}
+
+//! Clears any recorded weak-borrowed object when a subsequent strong borrow is produced on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_clear_weak_object_borrow() {
+    if (qore_last_weak_object_borrow_tls) [[unlikely]] {
+        qore_last_weak_object_borrow_tls = nullptr;
+    }
+}
+
 #include "qore/intern/ParseNode.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/lvalue_ref.h"
