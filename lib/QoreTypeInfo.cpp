@@ -13249,6 +13249,11 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
     // For union types (return_vec.size() > 1), all components are checked; return QTI_AMBIGUOUS
     // when ok=true (not QTI_IDENT, which incorrectly signals exact identity for unions and
     // changes variant resolution behavior).
+    // a type that matches nothing leaves the flag as the caller had it: a match handler passes its caller's flag to
+    // the match of an element or a member type, and clearing it would forget a value that the caller's type refuses
+    // (ex: softlist<int> for *hash<Foo>: the hash<Foo> it refuses sets the flag, which the match of NOTHING against
+    // the element type int cleared), so parse time committed a call to a variant that run time refuses (qore#8993)
+    const bool may_not_match_in = may_not_match;
     if (typeInfo->return_vec.size() > getAcceptSpecs().size()) {
         may_not_match = true;
     }
@@ -13284,7 +13289,7 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
     if (ok) {
         return QTI_AMBIGUOUS;
     }
-    may_not_match = false;
+    may_not_match = may_not_match_in;
     return QTI_NOT_EQUAL;
 }
 
@@ -13361,6 +13366,27 @@ static int qore_check_nonlist_softlist_ident_match(const QoreTypeInfo* param, co
         }
     }
     return 0;
+}
+
+// true if the first accept spec of \a param that matches the list return spec \a rspec is softlist<T>'s catch-all
+// list spec, which checks each element at run time and refuses a list with an element that T does not take
+static bool qore_softlist_catch_all_takes(const QoreTypeInfo* param, const QoreTypeSpec& rspec) {
+    auto rts = rspec.getTypeSpec();
+    if (rts != QTS_COMPLEXLIST && rts != QTS_COMPLEXSOFTLIST
+            && !(rts == QTS_TYPE && rspec.isRuntimeBaseType(NT_LIST))) {
+        return false;
+    }
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        if (at.spec.match(rspec, mnm, mnf, mr, true) == QTI_NOT_EQUAL) {
+            continue;
+        }
+        return at.spec.getTypeSpec() == QTS_TYPE && at.spec.isRuntimeBaseType(NT_LIST)
+            && qore_is_softlist_fallback_list_spec(param, at);
+    }
+    return false;
 }
 
 // Returns true if QTS_COMPLEXSOFTLIST(elem_ti) wrapping a container rspec returns QTI_NEAR (3) at runtime via
@@ -13630,6 +13656,11 @@ qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, 
         for (const auto& rs : arg->return_vec) {
             if (rs.spec.getTypeSpec() == QTS_TYPE && rs.spec.isRuntimeBaseType(NT_NOTHING)) {
                 continue;
+            }
+            // a list that only softlist<T>'s catch-all list spec takes may be refused at run time, as for an
+            // argument of the list's type below, so the call is not committed to the variant (qore#8993)
+            if (!may_not_match && qore_softlist_catch_all_takes(param, rs.spec)) {
+                may_not_match = true;
             }
             qore_type_result_e rt_max = qore_container_max_runtime_score(param, rs.spec);
             if (rt_max != QTI_NOT_EQUAL && (max_result == QTI_UNASSIGNED || max_result < rt_max)) {
