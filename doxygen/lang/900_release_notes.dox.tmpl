@@ -108,6 +108,11 @@
     \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
     <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
+    @par A Connection URL Scheme Is Not Case Sensitive
+    A connection URL whose scheme is in upper case (\c "RESTS://", \c "HTTPS://") keeps its TLS: it was sent over plain
+    HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
+    @ref connectionprovider_3_2 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -3185,6 +3190,10 @@
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
+      - an \c aws_region or \c aws_sts_region that is not the name of an AWS region raises
+        \c CONNECTION-OPTION-ERROR, where 2.x accepted it and built the host of the signed requests from it
+        (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
       - see @ref awsrestclientv1_4 for all changes
 
     - @ref bulksqlutilintro "BulkSqlUtil" module
@@ -3690,6 +3699,10 @@
         sensitive query parameters masked, and the redirect errors of the HTTP client that it passes on give the
         values of every query parameter masked (@ref RestClient::RestClient::maskDiagnosticPath()
         "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
+      - the connections to a hosted AI service use the host of their URL (a gateway or a local server) in place of
+        ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
+        (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules

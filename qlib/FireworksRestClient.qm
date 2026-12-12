@@ -258,7 +258,7 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
 
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, FireworksRestConnection::fixPingOptions(options)) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (FireworksRestClientBase::DefaultUrl,), name), attributes, FireworksRestConnection::fixPingOptions(options)) {
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
@@ -269,7 +269,7 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config.url = DefaultUrl;
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         config.opts = fixPingOptions(config.opts ?? {});
         return config;
     }
@@ -331,8 +331,11 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != FireworksRestClientBase::DefaultUrl && url != DefaultUrl) {
-                update.url = DefaultUrl;
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (FireworksRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                update.url = endpoint_url;
             }
             if (update) {
                 doUpdateOptions(self, update);

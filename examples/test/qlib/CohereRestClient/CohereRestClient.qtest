@@ -423,7 +423,7 @@ public class CohereRestClientTest inherits QUnit::Test {
     private connectionMigrationTest() {
         foreach string path in ("models", "/models", "/v2/models") {
             CohereRestClient::CohereRestConnection conn({
-                "name": "saved-cohere", "desc": "saved connection", "url": "cohere://localhost",
+                "name": "saved-cohere", "desc": "saved connection", "url": "cohere://x",
                 "opts": {"apikey": "key", "ping_method": "GET", "ping_path": path},
             });
             assertEq("Cohere", conn.getAppName());
