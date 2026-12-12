@@ -43,6 +43,13 @@ class PlainHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Subclass that lets tests set an arbitrary raw URL to exercise getSafeUrl() on unparseable/ambiguous URLs (#8885)
+class RawUrlWebSocketClient inherits WebSocketClient {
+    constructor(string raw_url) : WebSocketClient(sub (*data msg) {}, {"url": "ws://127.0.0.1:1/ws"}) {
+        url = raw_url;
+    }
+}
+
 public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
     public {
         #! the placeholder password given in each URL
@@ -57,6 +64,8 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
     constructor() : Test("WebSocketClient URL masking test", "1.0") {
         addTestCase("not connected", \notConnectedTest());
         addTestCase("handshake refused", \handshakeTest());
+        addTestCase("getSafeUrl masking", \getSafeUrlTest());
+        addTestCase("unknown scheme error masking", \unknownSchemeTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit {
@@ -81,6 +90,73 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
             "http_version": "1.1",
         });
         checkError("WEBSOCKET-ERROR", "returned status code '404'", \wsc.connect());
+    }
+
+    #! getSafeUrl() routes through get_masked_url() and masks @ and @# password forms (#8885)
+    getSafeUrlTest() {
+        # password starting with '@'
+        WebSocketClient wsc2(sub (*data msg) {}, {"url": sprintf("ws://user:@%s@127.0.0.1:%d/ws", Secret, port)});
+        string safe2 = wsc2.getSafeUrl();
+        assertEq(-1, safe2.find(Secret), "password starting with '@' is not leaked: " + safe2);
+        assertEq(sprintf("ws://user:<masked>@127.0.0.1:%d/ws", port), safe2);
+
+        # password containing '@'
+        WebSocketClient wsc3(sub (*data msg) {}, {"url": sprintf("ws://user:a@%s@127.0.0.1:%d/ws", Secret, port)});
+        string safe3 = wsc3.getSafeUrl();
+        assertEq(-1, safe3.find(Secret), "password containing '@' is not leaked: " + safe3);
+        assertEq(sprintf("ws://user:<masked>@127.0.0.1:%d/ws", port), safe3);
+
+        # B1 '@#' password form and digits-'#'-'@' form via subclass setting raw url
+        foreach string raw in ((
+            sprintf("ws://user:@#%s@127.0.0.1:%d/ws", Secret, port),
+            sprintf("ws://user:12#%s@127.0.0.1:%d/ws", Secret, port),
+        )) {
+            RawUrlWebSocketClient rwsc(raw);
+            string safe = rwsc.getSafeUrl();
+            assertEq(-1, safe.find(Secret), "ambiguous URL password is not leaked: " + safe);
+            assertEq("<masked>", safe);
+        }
+
+        # normal password
+        WebSocketClient wsc1(sub (*data msg) {}, {"url": sprintf("ws://user:%s@127.0.0.1:%d/ws", Secret, port)});
+        assertEq(sprintf("ws://user:<masked>@127.0.0.1:%d/ws", port), wsc1.getSafeUrl());
+
+        # invalid UTF-8 byte in host does not leak password
+        string bad_utf8 = sprintf("ws://user:%s@%shost/ws", Secret, binary_to_string(parse_hex_string("ff"), "UTF-8"));
+        RawUrlWebSocketClient rwsc_bad(bad_utf8);
+        string safe_bad = rwsc_bad.getSafeUrl();
+        assertEq(-1, binary(safe_bad).find(binary(Secret)), "password is not leaked on invalid UTF-8");
+        assertEq(True, binary(safe_bad).find(binary("<masked>")) >= 0, "password is masked on invalid UTF-8");
+
+        # plain URL and user-only URL remain unchanged
+        string plain_url = sprintf("ws://127.0.0.1:%d/ws", port);
+        WebSocketClient wsc_plain(sub (*data msg) {}, {"url": plain_url});
+        assertEq(plain_url, wsc_plain.getSafeUrl());
+
+        string user_only = sprintf("ws://user@127.0.0.1:%d/ws", port);
+        WebSocketClient wsc_user(sub (*data msg) {}, {"url": user_only});
+        assertEq(user_only, wsc_user.getSafeUrl());
+    }
+
+    #! unknown-scheme error masks password in URL and ambiguous @# form is refused without leaking password (#8885)
+    unknownSchemeTest() {
+        foreach string u in ((
+            sprintf("badscheme://user:%s@127.0.0.1:%d/ws", Secret, port),
+            sprintf("badscheme://user:@%s@127.0.0.1:%d/ws", Secret, port),
+        )) {
+            checkError("WEBSOCKET-ERROR", "schema \"badscheme\" is unknown",
+                sub (string url) { new WebSocketClient(sub (*data msg) {}, {"url": url}); }, u);
+        }
+
+        # ambiguous '@#' URL is refused by parse_url() without leaking password
+        try {
+            new WebSocketClient(sub (*data msg) {},
+                {"url": sprintf("badscheme://user:@#%s@127.0.0.1:%d/ws", Secret, port)});
+            fail("expected PARSE-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-URL-ERROR", ex.err, ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "password is not leaked in PARSE-URL-ERROR: " + ex.desc);
+        }
     }
 
     private checkError(string err, string desc_re, code c, ...) {
