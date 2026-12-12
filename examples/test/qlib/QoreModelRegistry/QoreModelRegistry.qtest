@@ -1170,6 +1170,7 @@ class ModelRegistryTest inherits QUnit::Test {
             SandboxManager sm();
             sm.setFilesystemDefaultPolicy(True);
             sm.setNetworkDefaultPolicy(True);
+            sm.setNetworkBindDefaultPolicy(True);
             if (allow) {
                 sm.setUncontrolledApiPolicy(True);
             }

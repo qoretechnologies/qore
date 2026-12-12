@@ -28,6 +28,10 @@
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreCallContext.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -379,6 +383,65 @@ bool cc_restricted(int h) {
 */
 hash<auto> cc_probe(*string path) {
     return cc_probe_intern(path, xsink);
+}
+
+//! Checks binding a TCP address with the sandbox policy that governs the calling code, as a binary module that opens a listener does (qore#9158)
+/** @param addr a numeric IPv4 or IPv6 address
+    @param port the port
+    @param mode which check: 0 the overload of QoreNetworkSecurityManager::checkBind() that does not name the kind of bind
+    (what a module calls), 1 the overload with the kind BK_LISTENER, 2 the overload with the kind BK_LISTENER_TENANT,
+    3 QoreSandboxManager::checkNetworkBind() (what the library's own listeners call)
+
+    @return \c "allowed" (also if no sandbox governs the calling code) or the error of the check
+*/
+string cc_bind_check(string addr, int port, int mode = 0) {
+    struct sockaddr_storage ss;
+    memset(&ss, 0, sizeof(ss));
+    socklen_t len;
+    if (inet_pton(AF_INET, addr->c_str(), &reinterpret_cast<struct sockaddr_in*>(&ss)->sin_addr) == 1) {
+        struct sockaddr_in* sin = reinterpret_cast<struct sockaddr_in*>(&ss);
+        sin->sin_family = AF_INET;
+        sin->sin_port = htons(port);
+        len = sizeof(*sin);
+    } else if (inet_pton(AF_INET6, addr->c_str(), &reinterpret_cast<struct sockaddr_in6*>(&ss)->sin6_addr) == 1) {
+        struct sockaddr_in6* sin6 = reinterpret_cast<struct sockaddr_in6*>(&ss);
+        sin6->sin6_family = AF_INET6;
+        sin6->sin6_port = htons(port);
+        len = sizeof(*sin6);
+    } else {
+        xsink->raiseException("CC-TEST-ERROR", "not a numeric address: '%s'", addr->c_str());
+        return QoreValue();
+    }
+    const struct sockaddr* sa = reinterpret_cast<const struct sockaddr*>(&ss);
+    ExceptionSink check_xsink;
+    {
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+        if (smh) {
+            switch (mode) {
+                case 0:
+                    smh->network().checkBind(sa, len, QSEC_NET_TCP, &check_xsink);
+                    break;
+                case 1:
+                    smh->network().checkBind(sa, len, QSEC_NET_TCP, QoreNetworkSecurityManager::BK_LISTENER,
+                        &check_xsink);
+                    break;
+                case 2:
+                    smh->network().checkBind(sa, len, QSEC_NET_TCP, QoreNetworkSecurityManager::BK_LISTENER_TENANT,
+                        &check_xsink);
+                    break;
+                default:
+                    smh->checkNetworkBind(sa, len, QSEC_NET_TCP, &check_xsink);
+                    break;
+            }
+        }
+    }
+    if (check_xsink) {
+        QoreValue err = check_xsink.getExceptionErr();
+        QoreStringNode* rv = err.getType() == NT_STRING ? err.get<const QoreStringNode>()->copy() : new QoreStringNode("?");
+        check_xsink.clear();
+        return rv;
+    }
+    return new QoreStringNode("allowed");
 }
 
 //! Applies a context with QoreCallContextHelper on the current thread and returns the probes before, in and after it

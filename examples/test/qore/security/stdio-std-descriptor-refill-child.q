@@ -169,6 +169,7 @@ SandboxManager sub new_manager() {
     SandboxManager sm();
     sm.setFilesystemDefaultPolicy(True);
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     switch (run_ctx) {
         case "isolation":
             sm.setUncontrolledApiPolicy(True);

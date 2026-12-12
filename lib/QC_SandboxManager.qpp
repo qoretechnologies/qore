@@ -689,6 +689,10 @@ hashdecl FilesystemSecurityConfigInfo {
 hashdecl NetworkSecurityConfigInfo {
     //! Default policy: "allow" or "deny"
     string default_policy;
+    //! The default policy for binding and listening, separate from the default policy: "allow" or "deny", or "unset"
+    //! when it was not set (a manager at the default enforcement level then denies binds, one at
+    //! @ref Qore::QSEL_CODE_SAFETY follows the rules of connections; see SandboxManager::setNetworkBindDefaultPolicy())
+    string bind_policy;
     //! List of allowed hostname patterns
     list<string> allowed_hosts;
     //! Count of allowed IP ranges (ranges not exposed for security)
@@ -1356,9 +1360,10 @@ hash<SandboxConfigInfo> SandboxManager::getConfiguration() {
 }
 
 //! Returns @ref True if the sandbox restricts network access
-/** @return @ref True if the default network policy denies access, or if there are allowed IP ranges, denied IP ranges
-    (blockPrivateNetworks() and blockLocalhost() add denied ranges) or allowed port rules; @ref False otherwise.
-    Allowed host patterns alone do not count
+/** @return @ref True if the default network policy denies access, if the bind policy denies binds (see
+    getNetworkBindDefaultPolicy(); a manager at the default enforcement level that has not set it denies them), or if
+    there are allowed IP ranges, denied IP ranges (blockPrivateNetworks() and blockLocalhost() add denied ranges) or
+    allowed port rules; @ref False otherwise.  Allowed host patterns alone do not count
 
     @see restricts()
 
@@ -1403,6 +1408,8 @@ SandboxManager sm();
 printf("%y\n", sm.restricts());  # True: the default policies deny
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+printf("%y\n", sm.restricts());  # True: binds are still denied (the default level denies them)
+sm.setNetworkBindDefaultPolicy(True);
 printf("%y\n", sm.restricts());  # False
 sm.setMaxThreads(4);
 printf("%y\n", sm.restricts());  # True: a resource limit
@@ -2067,9 +2074,11 @@ nothing SandboxManager::addNetworkAllowedPortRange(int start_port, int end_port,
 
     @note This is essential for SSRF prevention in web applications.
 
-    @note The ranges deny connections and binds to their addresses, except a bind to a loopback address, which can
+    @note The ranges deny connections and binds to their addresses (a wildcard bind is refused beside a denied range
+    unless binds are allowed explicitly, see @ref Qore::SandboxManager::setNetworkBindDefaultPolicy()
+    "setNetworkBindDefaultPolicy()"), except a bind to a loopback address, which can
     only be reached from the local host; a bind to the unspecified address (0.0.0.0 or ::), which binds every
-    interface, is not denied by them; see @ref sandboxing
+    interface, is not denied by the range itself, but see @ref sandbox_net_rules for the wildcard rule
 
     @par Example:
     @code{.py}
@@ -2127,8 +2136,10 @@ nothing SandboxManager::allowHTTPSOnly() {
 //! Sets whether unlisted network destinations are allowed or denied by default
 /** @param allow If @ref Qore::True "True", unlisted destinations are allowed; if @ref Qore::False "False" (default), denied
 
-    The default policy applies to local addresses bound as well as to destinations: with the default deny policy
-    and no allowed IP ranges, no socket can be bound; see @ref sandbox_net_rules
+    The default policy of binding local addresses is separate (see
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"); a manager that has not
+    set it follows this policy only at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; see
+    @ref sandbox_net_rules
 
     @par Example:
     @code{.py}
@@ -2214,6 +2225,52 @@ int SandboxManager::revokeNetworkLeases() {
 */
 bool SandboxManager::getNetworkDefaultPolicy() {
     return sm->network().getDefaultPolicy();
+}
+
+//! Sets the default policy for binding and listening, separate from the network default policy
+/** @param allow If @ref Qore::True "True", a bind is allowed unless a denied IP range or a port rule denies it, and the
+    allowed IP ranges (which describe destinations) do not apply to it; if @ref Qore::False "False", every bind is
+    denied
+
+    Until this is set, binds are denied at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION
+    "QSEL_TENANT_ISOLATION" (the default level of a new manager), and follow the network default policy and the
+    network rules at @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY".  A wildcard bind (\c 0.0.0.0 or <tt>::</tt>) is
+    refused when the manager holds a denied IP range, unless binds are allowed here explicitly.  A manager made by
+    @ref Qore::SandboxManager::createLockdown() "createLockdown()" or
+    @ref Qore::SandboxManager::createWebSafe() "createWebSafe()" denies binds.  See @ref sandbox_net_rules
+
+    @par Example:
+    @code{.py}
+sm.setNetworkBindDefaultPolicy(allow: True);  # the code of the sandbox may listen
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR allowing binds is refused to code that the sandbox governs at the enforcement level
+    @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" (a policy only loosens from the trusted side)
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use")
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setNetworkBindDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
+    // denying only adds restrictions (see qore_sandbox_manager_check_change())
+    if (allow && qore_sandbox_manager_check_change(sm, "SandboxManager::setNetworkBindDefaultPolicy()", xsink)) {
+        return QoreValue();
+    }
+    sm->setNetworkBindDefaultPolicy(allow);
+}
+
+//! Gets the effective default policy for binding and listening
+/** @return @ref Qore::True "True" if binds are allowed by default, @ref Qore::False "False" if denied: the value
+    set with @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"; otherwise
+    @ref Qore::False "False" at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", and
+    the network default policy at @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; for a composition, @ref Qore::True
+    "True" only if every member allows
+
+    @since %Qore 3.0
+*/
+bool SandboxManager::getNetworkBindDefaultPolicy() {
+    return sm->getNetworkBindDefaultPolicy();
 }
 
 //! Returns the network security configuration

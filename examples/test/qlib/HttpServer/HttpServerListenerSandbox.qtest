@@ -150,6 +150,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         # a sandbox that does not trust its code (it refuses uncontrolled APIs), which allows the loopback network
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
 
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.setSandboxManager(sm);
@@ -223,6 +224,7 @@ int sub add_listener(object server, hash<auto> info) {
         # loopback addresses, which can still be bound but not connected to
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.addNetworkDeniedIPRange("0.0.0.0/32");
         sm.blockLocalhost();
 

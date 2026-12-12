@@ -178,6 +178,7 @@ load_module("UncontrolledApiLibProgram");
                 ext_sm.setUncontrolledApiPolicy(True);
                 ext_sm.setFilesystemDefaultPolicy(True);
                 ext_sm.setNetworkDefaultPolicy(True);
+                ext_sm.setNetworkBindDefaultPolicy(True);
             }
             Program ext_sandboxed(PO_NEW_STYLE | i.value);
             ext_sandboxed.setExecMode(mode);
@@ -200,6 +201,7 @@ load_module("UncontrolledApiLibProgram");
             decl_sm.setUncontrolledApiPolicy(True);
             decl_sm.setFilesystemDefaultPolicy(True);
             decl_sm.setNetworkDefaultPolicy(True);
+            decl_sm.setNetworkBindDefaultPolicy(True);
         }
         Program decl_sandboxed(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
         decl_sandboxed.setExecMode(mode);

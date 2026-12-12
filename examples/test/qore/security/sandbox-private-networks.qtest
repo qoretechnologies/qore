@@ -102,6 +102,7 @@ auto sub bind(string addr) {
 
     globalSetUp() {
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.blockPrivateNetworks();
         sandboxed = new Program(PO_NEW_STYLE);
         sandboxed.setSandboxManager(sm);

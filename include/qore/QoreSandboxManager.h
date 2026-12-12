@@ -326,6 +326,7 @@ private:
 */
 class QoreNetworkSecurityManager : public AbstractPrivateData {
     friend class qore_network_security_manager_ops;
+    friend class QoreSandboxManager;
 public:
     //! Creates a new network security manager with default deny policy
     DLLEXPORT QoreNetworkSecurityManager();
@@ -410,11 +411,37 @@ public:
     //! Gets the current default policy
     DLLEXPORT bool getDefaultPolicy() const;
 
+    //! Sets the default policy for binding and listening, separate from the default policy for connections
+    /** @param allow if true, a bind is allowed unless a denied range or a denied port denies it (the allowed IP
+        ranges, which describe destinations, do not apply to it); if false, every bind is denied
+
+        Until it is set, the policy for binds of a manager at the enforcement level @ref QSEL_TENANT_ISOLATION is deny,
+        and that of a manager at @ref QSEL_CODE_SAFETY follows the rules of connections (see checkBind()).  A wildcard
+        bind (\c 0.0.0.0 or <tt>::</tt>) is refused when the rules hold a denied range, unless the bind policy has been
+        set to allow explicitly.
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setBindDefaultPolicy(bool allow);
+
+    //! Returns the bind default policy that was set, or the default policy for connections if none was set
+    /** @note a manager of the enforcement level @ref QSEL_TENANT_ISOLATION denies binds when none was set; see
+        QoreSandboxManager::getNetworkBindDefaultPolicy() for the effective value
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getBindDefaultPolicy() const;
+
+    //! Returns true if the bind default policy was set
+    DLLEXPORT bool isBindDefaultPolicySet() const;
+
     //! Returns @ref true if the manager restricts network access
     /** @return @ref true if the default policy denies access, or if there are allowed IP ranges, denied IP ranges
         (blockPrivateNetworks() and blockLocalhost() add denied ranges), or allowed port rules; @ref false otherwise.
         Allowed host patterns alone do not count: with the default policy "allow" they restrict nothing, and with
-        "deny" the default policy already counts
+        "deny" the default policy already counts.  The bind policy is not part of it (a bind policy of deny is
+        reported by QoreSandboxManager::networkRestricts(), which knows the enforcement level that decides what an
+        unset bind policy means)
 
         @note
         - for the network manager of a composition of sandbox managers, the result is the OR over the members
@@ -487,9 +514,39 @@ public:
         not restricted); an address outside all configured allowed IP ranges denies the bind; otherwise the default
         policy decides.  A wildcard address (\c 0.0.0.0 or <tt>::</tt>) binds all interfaces, so it is allowed by an
         allowed IP range only if the range contains the wildcard address itself (\c 0.0.0.0/0 or <tt>::/0</tt>).
+
+        The rules of a QoreSandboxManager (QoreSandboxManager::network()) apply the enforcement level of that manager:
+        at @ref QSEL_TENANT_ISOLATION a bind policy that was not set denies the bind, as
+        QoreSandboxManager::checkNetworkBind() does, whoever calls this method (a binary module that checks a listener
+        with it gets the answer that the sandbox's own checks give); rules of their own, not owned by a manager, follow
+        the rules of connections (see the overload that names the kind of bind).
     */
     DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len,
                              int proto, ExceptionSink* xsink);
+
+    //! What a bind is for, which decides the bind policy that applies to it (qore#9158)
+    enum BindKind {
+        //! a listener, at an enforcement level where a bind policy that was not set follows the rules of connections
+        BK_LISTENER = 0,
+        //! a listener, at the enforcement level @ref QSEL_TENANT_ISOLATION: a bind policy that was not set denies
+        BK_LISTENER_TENANT = 1,
+    };
+
+    //! Checks if binding a local address is allowed, for a given kind of bind
+    /** @param addr The address to bind
+        @param len Length of the address structure
+        @param proto Protocol (QSEC_NET_TCP, QSEC_NET_UDP, QSEC_NET_UNIX)
+        @param kind what the bind is for; the rules of a QoreSandboxManager at the enforcement level
+        @ref QSEL_TENANT_ISOLATION apply @ref BK_LISTENER_TENANT whatever kind is passed (the stricter of the kind and
+        the level of the owner applies, so a caller cannot skip the default of a tenant manager)
+        @param xsink Exception sink for error reporting
+
+        @return true if the bind is allowed, false if denied (exception raised)
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len, int proto, BindKind kind,
+                             ExceptionSink* xsink);
 
     //! Checks if a host name can be allowed before it is resolved
     /** @param hostname The hostname to check
@@ -1038,9 +1095,30 @@ public:
     DLLEXPORT bool checkNetworkBind(const struct sockaddr* addr, socklen_t len,
                                      int proto, ExceptionSink* xsink);
 
+    //! Sets the default policy for binding and listening, separate from the default policy for connections
+    /** @see QoreNetworkSecurityManager::setBindDefaultPolicy()
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setNetworkBindDefaultPolicy(bool allow);
+
+    //! Returns the effective default policy for binds
+    /** the value that was set; otherwise @ref false at the enforcement level @ref QSEL_TENANT_ISOLATION, and the
+        default policy for connections at @ref QSEL_CODE_SAFETY; for a composition, @ref true only if every member
+        allows
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getNetworkBindDefaultPolicy() const;
+
     //! Returns @ref true if the sandbox restricts network access
-    /** @return the result of QoreNetworkSecurityManager::isRestricting(); the OR over the members for a composition
-        of sandbox managers
+    /** @return the result of QoreNetworkSecurityManager::isRestricting(), or @ref true if the effective bind policy
+        denies binds (see getNetworkBindDefaultPolicy()); the OR over the members for a composition of sandbox
+        managers
+
+        @note this counts the bind policy, so a tenant sandbox that allows every connection but has not set it
+        restricts; a check that is about outgoing connections only (the destinations of a datasource connection, for
+        example) asks <tt>network().isRestricting()</tt> instead, which does not
 
         @since Qore 3.0
     */
@@ -1095,7 +1173,7 @@ public:
 
         Lockdown mode:
         - No filesystem access (empty allow list)
-        - No network access (empty allow list)
+        - No network access (empty allow list), and no binds
         - Wall time limit per call: 5000ms
         - CPU time limit per call: 1000ms
         - Stack size limit per call: 1MB
@@ -1109,7 +1187,7 @@ public:
 
         Web-safe mode:
         - No filesystem access
-        - Network allowed but private networks blocked
+        - Network allowed but private networks blocked, and no binds
         - Wall time limit per call: 30000ms
         - CPU time limit per call: 10000ms
         - Stack size limit per call: 2MB
