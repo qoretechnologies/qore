@@ -10,8 +10,10 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
 import importlib.util
+import os
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 
@@ -144,6 +146,24 @@ class BuildScriptTest(unittest.TestCase):
         self.assertLess(check[0], removal[0])
         # it fails the job at its end, after the artifact info is written
         self.assertEqual("qore_ci_suites_summary", commands[-1])
+
+    def test_the_artifact_info_names_the_build_type(self):
+        # the artifact info names the build type that the build was configured with (the job's CMAKE_BUILD_TYPE, with
+        # the same default), which test-alpine.sh reports when it installs the build (a Release build in
+        # build-alpine-arm64)
+        commands = script_commands(BUILD)
+        configure = [c for c in commands if c.startswith("cmake ..")][0]
+        default = re.search(r"-DCMAKE_BUILD_TYPE=\$\{CMAKE_BUILD_TYPE:-(\w+)\}", configure)
+        self.assertTrue(default, configure)
+        info = [c for c in commands if "cmake_build_type=" in c]
+        self.assertEqual(1, len(info), commands)
+        for env, expected in (({"CMAKE_BUILD_TYPE": "Release"}, "Release"), ({}, default.group(1))):
+            with self.subTest(env=env):
+                r = subprocess.run(["sh", "-c", info[0]], capture_output=True, text=True, timeout=30,
+                    env=dict({"PATH": os.environ.get("PATH", "/usr/bin:/bin")}, **env))
+                self.assertEqual(0, r.returncode, r.stderr)
+                self.assertEqual("cmake_build_type=%s\n" % expected, r.stdout)
+        self.assertIn("s/^cmake_build_type=//p", (DOCKER / "test-alpine.sh").read_text())
 
     def test_targets_select_their_budget_files(self):
         checker = load_checker()
