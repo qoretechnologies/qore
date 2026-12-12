@@ -157,8 +157,10 @@ public namespace Schema {
         }
 
         #! returns the datasource used for the schema
-        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
-            datasource and is not library code: the connection is not given to code that was only lent the object (see
+        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), did not create
+            this object or its datasource and is not library code: the connection is not given to code that was only
+            lent the object (see
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
         */
         Qore::SQL::AbstractDatasource getDatasource() {
