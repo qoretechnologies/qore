@@ -30,6 +30,7 @@ class QoreI18nCliTest inherits QUnit::Test {
         addTestCase("help output and color controls", \cliHelpTest());
         addTestCase("extract, stats, pseudo, and PO round trip", \cliWorkflowTest());
         addTestCase("stderr warnings do not break JSON stdout parsing (qore#9352)", \cliStderrIsolationTest());
+        addTestCase("non-zero tool exit fails runTool assertion (qore#9352)", \cliNonZeroExitFailsTest());
         set_return_value(main());
     }
 
@@ -121,15 +122,15 @@ class QoreI18nCliTest inherits QUnit::Test {
         writeTextFile(source,
             "%modern\n"
             "sub main() { t(\"Hello, {name}\"); tn(count, \"1 file\", \"{count} files\"); }\n");
-        writeTextFile(wrapper, sprintf("#!/bin/sh\nprintf 'warning: stale AOT module\\n' >&2\nexec %s \"$@\"\n",
+        writeTextFile(wrapper, sprintf("printf 'warning: stale AOT module\\n' >&2\nexec %s \"$@\"\n",
             shellQuote(qore_bin)));
-        chmod(wrapper, 0755);
 
-        hash<auto> extract_res = runTool(wrapper, sprintf("extract -o %s %s", shellQuote(catalog), shellQuote(source)));
+        hash<auto> extract_res = runTool(wrapper, sprintf("extract -o %s %s", shellQuote(catalog), shellQuote(source)),
+            0, True);
         assertTrue(extract_res.stderr.find("warning: stale AOT module") >= 0,
             "stderr from extract wrapper is captured separately");
 
-        hash<auto> stats_res = runTool(wrapper, sprintf("stats --format=json %s", shellQuote(catalog)));
+        hash<auto> stats_res = runTool(wrapper, sprintf("stats --format=json %s", shellQuote(catalog)), 0, True);
         assertTrue(stats_res.stderr.find("warning: stale AOT module") >= 0,
             "stderr from stats wrapper is captured separately");
         list<hash<auto>> rows = parse_json(stats_res.stdout);
@@ -138,12 +139,30 @@ class QoreI18nCliTest inherits QUnit::Test {
         assertEq(100, rows[0].coverage);
     }
 
+    cliNonZeroExitFailsTest() {
+        *string qore_bin = getQoreBin();
+        if (!exists qore_bin) {
+            testSkip("built qore executable not available");
+            return;
+        }
+
+        FsUtil::TmpDir dir("qore-i18n-cli-nonzero-");
+        string missing = dir.path + "/does-not-exist.json";
+        # Real qore-i18n invocation exiting non-zero must fail runTool()'s default rc == 0 assertion
+        assertThrows("TEST-EXCEPTION", \runTool(), (qore_bin, sprintf("stats --format=json %s", shellQuote(missing))));
+
+        # Wrapper invoked via sh (noexec-safe) exiting with status 7 must also fail runTool()'s rc == 0 assertion
+        string wrapper = dir.path + "/qore-fail-wrapper.sh";
+        writeTextFile(wrapper, "printf 'simulated tool failure\\n' >&2\nexit 7\n");
+        assertThrows("TEST-EXCEPTION", \runTool(), (wrapper, "stats --format=json", 0, True));
+    }
+
     #! Returns the qore under test if it runs from a build tree, whose binary modules the tool loads
     private *string getQoreBin() {
         return QoreBuildTree::build_dir() ? QoreBuildTree::qore_executable() : NOTHING;
     }
 
-    private hash<auto> runTool(string qore_bin, string args, *int expected_rc = 0) {
+    private hash<auto> runTool(string qore_bin, string args, *int expected_rc = 0, bool via_sh = False) {
         string build = QoreBuildTree::build_dir();
         string module_dir = build + "/modules/astparser:" + build + "/modules/i18n";
         if (exists ENV.QORE_MODULE_DIR) {
@@ -152,9 +171,10 @@ class QoreI18nCliTest inherits QUnit::Test {
         string lib_path = ENV.LD_LIBRARY_PATH ?? build;
         FsUtil::TmpDir err_dir("qore-i18n-cli-err-");
         string stderr_file = err_dir.path + "/stderr.txt";
+        string runner = via_sh ? "sh " + shellQuote(qore_bin) : shellQuote(qore_bin);
         int rc;
         string stdout = backquote(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s 2>%s",
-            shellQuote(module_dir), shellQuote(lib_path), shellQuote(qore_bin), shellQuote(tool), args,
+            shellQuote(module_dir), shellQuote(lib_path), runner, shellQuote(tool), args,
             shellQuote(stderr_file)), \rc);
         string stderr = is_file(stderr_file) ? ReadOnlyFile::readTextFile(stderr_file) : "";
         if (exists expected_rc) {
