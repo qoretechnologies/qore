@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.1";
+    version = "3.2";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -77,6 +77,7 @@ module Util {
     - @ref Util::get_http_request_target()
     - @ref Util::get_marketing_byte_size()
     - @ref Util::get_random_string()
+    - @ref Util::filename_glob_to_regex()
     - @ref Util::glob_to_regex()
     - @ref Util::ip_address_type() "ip_address_type()"
     - @ref Util::ip_address_type_ex() "ip_address_type_ex()"
@@ -113,6 +114,9 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_2 Util 3.2
+    - added @ref Util::filename_glob_to_regex() for whole-filename matching (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
     @section util_3_1 Util 3.1
     - added @ref Util::decode_url_userinfo() "decode_url_userinfo()", which percent-decodes the user name or the
@@ -2747,6 +2751,7 @@ string s = glob_to_regex("*.*"); # returns ".*\\..*"
 public string sub glob_to_regex(string pat) {
     string r = '';
     Scanner s(pat);
+    bool no_closing_bracket;
     while (!s.atEnd()) {
         int cp = s.peek();
         char c = cast<char>(cp);
@@ -2755,7 +2760,8 @@ public string sub glob_to_regex(string pat) {
             r += '.';
         } else if (c == c'*') {
             r += '.*';
-        } else if (c == c'[') {
+        } else if (c == c'[' && !no_closing_bracket) {
+            Scanner after_open = s.copy();
             int class_start = s.getBytePos();
             if (!s.atEnd() && s.peek() == ord("!")) {
                 s.advance();
@@ -2767,7 +2773,10 @@ public string sub glob_to_regex(string pat) {
                 s.advance();
             }
             if (s.atEnd()) {
+                # An unmatched opening bracket is literal. Resume after it to translate the suffix.
                 r += '\[';
+                s = after_open;
+                no_closing_bracket = True;
             } else {
                 string cls = replace(s.extractRange(class_start, s.getBytePos() - class_start), '\', '\\');
                 s.advance();
@@ -2783,6 +2792,15 @@ public string sub glob_to_regex(string pat) {
         }
     }
     return r;
+}
+
+#! Converts a shell glob to a regex matching one entire filename, including any newline characters.
+/** @param pat a shell pattern with <tt>*</tt>, <tt>?</tt> and bracket classes
+    @return a regex suitable for matching a directory entry's name
+    @since Util 3.2
+*/
+public string sub filename_glob_to_regex(string pat) {
+    return '\A(?s:' + glob_to_regex(pat) + ')\z';
 }
 
 #! Flattens a nested list (the nesting can be to any depth).

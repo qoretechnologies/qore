@@ -28,6 +28,7 @@
 # make sure we have the required qore version
 %requires qore >= 2.0
 
+%requires Util >= 3.2
 %requires(reexport) FtpPollerUtil
 %requires ProducerClose
 %requires(reexport) DataProvider
@@ -35,7 +36,7 @@
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.2";
+    version = "2.3";
     desc = "user module providing FTP polling functionality";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -259,6 +260,10 @@ poller.waitStop();
     created, so they keep the contract of the host in which they are created.
 
     @section ftppollerrelnotes FtpPoller Module Release Notes
+
+    @section ftppollerv2_3 Version 2.3
+    - glob masks now treat regex punctuation such as <tt>+</tt> and parentheses literally, and match the
+      entire filename. Explicit regex masks retain their existing semantics (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
     @section ftppollerv2_2 Version 2.2
     - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
@@ -1145,13 +1150,7 @@ public class FtpPoller {
             return;
         }
 
-        # replace . -> \.
-        mask =~ s/\./\\./g;
-        # replace ? -> .
-        mask =~ s/\?/./g;
-        # replace * -> .*
-        mask =~ s/\*/.*/g;
-        mask = sprintf("^%s$", mask); #");
+        mask = Util::filename_glob_to_regex(mask);
     }
 
     #! retrieves a remote file and stores it to a local path

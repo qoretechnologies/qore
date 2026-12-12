@@ -110,6 +110,7 @@ class FtpPollerTest inherits QUnit::Test {
     }
 
     constructor() : Test("FtpPollerTest", "1.0") {
+        addTestCase("FTP file masks match whole names", \filenameMasks());
         addTestCase("main test", \mainTest());
         addTestCase("error delay option test", \errorDelayOptionTest());
         addTestCase("dropping the last reference to a started poller stops its thread", \lastReferenceTest());
@@ -596,6 +597,31 @@ class FtpPollerTest inherits QUnit::Test {
         assertFalse(is_file(remote_path), "the remote file of the accepted event was deleted; poller log:\n"
             + capture.getLog());
         assertRegex("event handler error in .*REFUSED.*the remote file is kept", capture.getLog());
+    }
+
+    private filenameMasks() {
+        FtpServer server(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit server.shutdown();
+        TmpDir dir();
+        server.setPwd(dir.path);
+        server.setDirect();
+        foreach string name in (("x.csv", "x.csv.done", "x.csv.part", "xcsv", "X.CSV", "a+b.csv",
+                "a(1).csv", "a1.csv", "a2.csv")) {
+            File f();
+            f.open2(dir.path + DirSep + name, O_CREAT | O_WRONLY);
+        }
+        foreach auto row in ((
+            ({"mask": "*.csv"}, ("a(1).csv", "a+b.csv", "a1.csv", "a2.csv", "x.csv")),
+            ({"mask": "a+b.csv"}, ("a+b.csv",)),
+            ({"mask": "a(1).csv"}, ("a(1).csv",)),
+            ({"mask": "a?.csv"}, ("a1.csv", "a2.csv")),
+            ({"mask": "a[!2].csv"}, ("a1.csv",)),
+            ({"mask": "*.none", "regex_mask": "^a[12]\\.csv$"}, ("a1.csv", "a2.csv")),
+        )) {
+            FtpClient client("ftp://user:pass@127.0.0.1:" + server.getPort());
+            MyFtpPoller poller(client, row[0]);
+            assertEq(row[1], sort(map $1.name, poller.getFiles(dir.path)), sprintf("%y", row[0]));
+        }
     }
 
     # issue #6457: a relative path is resolved against the login directory, like an absolute path; a single relative
