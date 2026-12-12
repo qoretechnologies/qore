@@ -729,6 +729,13 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! and marks the connection closed (the I/O thread, with no lock held; armed for the operation's object;
     //! qore#9137)
     Http3SessionEnded,
+    //! an HTTP/3 client poll operation's read pass sent its pending packets and is about to read again before it
+    //! waits for its socket (the thread that drives the operation, with the socket's lock held; after the release, it
+    //! waits until the socket is readable; qore#9267)
+    Http3FastRead,
+    //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
+    //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
+    Http3DrainClose,
     //! the number of hold points
     Count,
 };
@@ -737,8 +744,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
 /** @param point the hold point
     @param target the object that reaches the point (the Qore object of a poll operation), if any: a point armed for
     an object holds only the thread that reaches it for that object
+
+    @return true if the thread was held (and released), false if the point was not armed for it
 */
-DLLLOCAL void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target = nullptr);
+DLLLOCAL bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target = nullptr);
 
 //! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::ContinuePoll and no thread has reached it yet
 /** Read before the hold point, which is on a path that runs for each step of a poll operation, so that the path takes
@@ -763,6 +772,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
     neither point is armed (qore#9112)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3FastRead and no thread has reached it yet
+/** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the
+    path takes no lock while the point is not armed (qore#9267)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
 
 //! holds the creation of a child Program after its options were checked and before the Program is created, if
 //! dbg_hold_child_program_create() armed it (one-shot)
