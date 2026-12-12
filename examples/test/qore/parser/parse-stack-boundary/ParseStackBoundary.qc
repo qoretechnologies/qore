@@ -9,8 +9,8 @@
 %requires ../../../ExecModeHarness.qm
 
 #! The cases of the ParseStackBoundary-<n>.qtest tests: each runs one part of them, so that each takes a short time,
-#! and together they run every case (see addPartCase()); parts 1, 3 and 4 parse code in a single Program, parts 2 and 5
-#! load modules
+#! and together they run every case (see addPartCase()); parts 1, 3 and 4 parse code in a single Program, parts 2, 5
+#! and 6 load modules
 #! Parsing that runs short of stack in a foreign thread fails with a parse exception at every stack size (issue #6047)
 /** The fixture parses nested code in foreign threads with stack sizes from 160KB to 640KB in 4KB steps; each level of
     the code is an expression that inspects the expression it contains after parse-initializing it (a list assignment
@@ -36,6 +36,7 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
         addPartCase(2, "nested module loads", \moduleCheck());
         addPartCase(2, "nested optional module loads", \tryModuleCheck());
         addPartCase(5, "nested optional AOT module loads", \aotModuleCheck());
+        addPartCase(6, "a chain of AOT modules that require each other", \aotRequiresModuleCheck());
         addPartCase(5, "AOT module compiled without an optional module that is available now",
             \aotOptionalAvailableCheck());
         addPartCase(2, "module initialization that recurses without end", \runawayInitCheck());
@@ -486,10 +487,23 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
             "int sub run() { return StackAot0::count(); }\n");
         # only the AOT modules are on the module path
         runSource(exe, libdir, source, AotChainLength, mdir);
+    }
 
-        # a long chain of AOT modules that require each other: each AOT module loads the binary module of the next one
-        # when it is loaded, before it is initialized (QoreModuleManager::loadAOTBinaryModuleDependencies()), so the
-        # loads nest in the thread's stack with no parse between them
+    #! A long chain of AOT modules (.qmod) that require each other, loaded with %try-module
+    /** Each AOT module loads the binary module of the next one when it is loaded, before it is initialized
+        (QoreModuleManager::loadAOTBinaryModuleDependencies()), so the loads nest in the thread's stack with no parse
+        between them; as in aotModuleCheck(), a chain that the thread's stack cannot load fails with the stack error,
+        and its fallback code is never parsed
+    */
+    private aotRequiresModuleCheck() {
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("runtime built without native stack protection");
+        }
+        string root = realpath(get_script_dir() + "/../../../../..");
+        string libdir = getLibDir();
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir dir("qore-parse-stack-aot-req-");
+        string exe = build(dir.path, root, libdir);
         string req_src = dir.path + "/req-src";
         string req_mdir = dir.path + "/req-modules";
         mkdir(req_src);
@@ -505,7 +519,7 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
                 i + 1 < AotRequiresChainLength ? sprintf("AotReq%d::count()", i + 1) : "0"));
             compileAotModule(qcc, libdir, req_mdir, path, sprintf("%s/AotReq%d.qmod", req_mdir, i));
         }
-        source = dir.path + "/try-aot-requires.q";
+        string source = dir.path + "/try-aot-requires.q";
         writeFile(source, "%try-module AotReq0\n"
             "public namespace AotReq0 { public int sub count() { return 0; } }\n"
             "%endtry\n"
@@ -514,7 +528,17 @@ public class ParseStackBoundaryBase inherits QUnit::Test {
     }
 
     #! the number of AOT modules in the chain of AOT modules that require each other
-    const AotRequiresChainLength = 100;
+    /** The length is what makes the case test the stack check of each module load (#6047): the "stack error" results of
+        the small stacks do not depend on it, as a chain of 2 modules gets them too, but without the check the nested
+        loads must overflow the smallest stack of the sweep (96KB), which needs a chain of more than 20 and at most 30
+        modules in a debug build on x86_64.  With the check disabled (qore_module_load_check_stack() always returns 0),
+        chains of 30, 50 and 100 modules crash at 96KB and chains of 10 and 20 do not, so 50 keeps a margin of about
+        two; do not shorten the chain because the case still passes.  With 50 modules and the check in place, the stack
+        runs short at about 350KB.  Each module is compiled with the modules after it loaded, so the compile time grows
+        with the square of the length: 100 modules took most of the time limit of a test with ThreadSanitizer (issue
+        #9227)
+    */
+    const AotRequiresChainLength = 50;
 
     #! compiles an AOT module with qcc, with only the modules of the given directory available
     private compileAotModule(string qcc, string libdir, string mdir, string path, string qmod) {
