@@ -785,7 +785,8 @@ public:
           it as done, as the first one may still fail;
         - a walk that fails (and so the change that it was made for is not made) leaves the objects that it marked and
           did not read with it (over-marking): the next walk that reaches one of them reads it.
-        Code that a sandbox governs cannot change an object with the bit.
+        A change by code that a sandbox governs does not read the object's contents; a value that it stores while
+        the bit is set is judged by the data, attach and drop rules only (qore#8153).
     */
     static constexpr uint8_t WG_REGISTERED_PENDING = 16;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
@@ -928,17 +929,18 @@ public:
     */
     DLLLOCAL int registeredCallerDecision() const;
 
-    //! Raises SANDBOX-REGISTRATION-ERROR for a change of code that a sandbox governs of a registered object whose
-    //! contents are still to be read (WG_REGISTERED_PENDING; qore#7882)
-    DLLLOCAL void raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const;
-
-    //! For a governed check of the object \a o (this object): if its contents are still to be read
-    //! (WG_REGISTERED_PENDING), reads them with a walk that the governed caller's sandbox limits stop; returns 0 if
-    //! the object is done then, or raises SANDBOX-REGISTRATION-ERROR (with \a what; nothing raised if it is nullptr)
-    //! and returns -1 if that walk cannot finish (qore#7882)
-    /** Called with no lock held, as the walk waits for the locks of the objects that it reads
+    //! For a governed check of the object \a o (this object) as a value of a change of another registered object
+    //! (\a parent): if its contents are still to be read (WG_REGISTERED_PENDING), reads them with a checked walk that
+    //! the governed caller's sandbox limits stop; returns 0 if the object is done then, or raises
+    //! SANDBOX-REGISTRATION-ERROR for the change \a what of \a parent with the reason (a cancellation or a limit of
+    //! the walk is one) and returns -1 if that walk cannot finish; returns -1 also if the walk raised an exception when
+    //! it released what it kept (qore#7882)
+    /** Only a value is read so: a registered object that governed code changes is not read for the change, whose
+        values and drops the rules of a registered object judge (qore#8153).  Called with no lock held, as the walk
+        waits for the locks of the objects that it reads
     */
-    DLLLOCAL int completePendingForGoverned(const QoreObject* o, const char* what, ExceptionSink* xsink) const;
+    DLLLOCAL int completePendingForGoverned(const QoreObject* o, const qore_object_private* parent, const char* what,
+            ExceptionSink* xsink) const;
 
 
     //! Raises the SANDBOX-REGISTRATION-ERROR of a refused change of the object, which is registered
@@ -960,11 +962,7 @@ public:
     //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, 1 if it can and
     //! is code that no sandbox governs merging into a registered object (whose merge marks what it adds before it
     //! stores it, see mergeImpl()), or raises an exception and returns -1 (qore#6843, qore#7882)
-    /** \a may_walk: no lock of an lvalue is held, so that the contents of an object that are still to be read can be
-        read first (completePendingForGoverned())
-    */
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
-            bool may_walk = false) const;
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const;
 
     //! Checks the values of \a h as a governed merge against the members that they replace, with the object's lock
     //! held (qore#7882)

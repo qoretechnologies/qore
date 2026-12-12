@@ -180,10 +180,8 @@ string sub remove_slice(string key) {
         addTestCase("a debugger event in the marking walk of an object merge", \markWalkObjectMergeTest());
         addTestCase("a debugger event after the marking walk of a merge", \markHookHashMergeTest());
         addTestCase("a debugger event in the wait of the marking walk of an lvalue write", \markWaitLValueTest());
-        addTestCase("a debugger event in the read of a pending object for a governed write",
-            \governedPendingWriteTest());
-        addTestCase("a debugger event in the read of a pending object for a governed merge",
-            \governedPendingMergeTest());
+        addTestCase("a governed write of a watched member of a pending object", \governedPendingWriteTest());
+        addTestCase("a governed merge into a watched member of a pending object", \governedPendingMergeTest());
         set_return_value(main());
     }
 
@@ -528,8 +526,8 @@ string sub remove_slice(string key) {
     }
 
     #! a governed write of an object whose contents are still to be read (marked pending by a host store's walk that
-    #! has not read it yet) reads it first with no lock held, between the note and the store; a debugger event of the
-    #! writing tenant there consumes its note before the value is stored, so the write is noted again after the read
+    #! has not read it yet) is checked by the rules of a registered object only: the object is not read for it, and
+    #! the write is noted once, and stopped at after the store (qore#8153)
     governedPendingWriteTest() {
         governedPendingCase("set_watched_n", "\"changed\"");
     }
@@ -556,17 +554,19 @@ string sub remove_slice(string key) {
         string result;
         int reads;
         bool pending;
+        bool still_pending;
         call_function("dbg_registration_contents_hook", bool sub (object o) {
             if (o != parent) {
                 return False;
             }
             if (!reads++) {
-                # the host's walk marked parent with its contents pending: the tenant writes it now, which reads it
-                # on demand first
+                # the host's walk marked parent with its contents pending: the tenant writes it now, which does not
+                # read it
                 pending = call_function("dbg_registered_pending", parent);
                 result = trusted.callFunction(func, 5);
+                still_pending = call_function("dbg_registered_pending", parent);
             } else {
-                # the read for the tenant's write: code of the tenant with debugger events
+                # a read for the tenant's write: code of the tenant with debugger events
                 trusted.callFunction("tenant_steps");
             }
             return False;
@@ -577,7 +577,8 @@ string sub remove_slice(string key) {
 
         assertTrue(pending, "pending when the tenant writes it");
         assertEq(expected, result, "the governed change is allowed");
-        assertEq(2, reads, "the read for the tenant's write ran the code");
+        assertTrue(still_pending, "not read for the tenant's write");
+        assertEq(1, reads, "the host's walk only");
         assertEq(5, parent.n);
         assertEq(("stop watched_obj.n: 0 -> 5",), events(), "the tenant's stop after the store");
 %else
