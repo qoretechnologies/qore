@@ -908,7 +908,13 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
                 "ping_headers": {"X-Bad": "a\r\nInjected: b"},
             });
             on_exit op.abort();
-            caught = drive(op);
+            # Fail fast if a broken retry widens past HTTPCLIENT-NOT-READY (kills mutant R8 in ms instead of GuardMs)
+            caught = drive(op, sub () {
+                int n = HookedPingOp::total_submit_calls - submits_before;
+                if (n > 1) {
+                    throw "RETRY-SPIN", sprintf("non-NOT-READY submit error retried (%d submits)", n);
+                }
+            });
         } catch (hash<ExceptionInfo> ex) {
             caught = ex;
         }
@@ -917,9 +923,14 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
         assertTrue(exists caught, "non-NOT-READY submit error must be raised");
         assertEq("HTTP-HEADER-ERROR", caught.err,
             sprintf("expected exact HTTP-HEADER-ERROR; got %s: %s", caught.err, caught.desc));
-        assertNeq("TEST-TIMEOUT", caught.err, "non-NOT-READY submit error must not spin until timeout");
         assertEq(1, submits,
             sprintf("non-NOT-READY submit error must fail after ONE submit without retrying (got %d)", submits));
+        # Verify nothing reached the server and the pooled H1 stream was not leaked
+        assertEq(1, server.getPingCount(), "failed submit with invalid header never reached the server");
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "follow-up request succeeds after failed ping submit");
+        assertEq(1, server.getAcceptedConns(), "pooled H1 connection is reused (no leaked stream)");
+        assertEq(2, server.getPingCount(), "only warmup and follow-up pings reached the server");
     }
 
     #! Drives a poll operation until completion or exception
