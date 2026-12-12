@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -410,6 +410,12 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle18 OracleSqlUtilBase v1.8
+    - refused populated zone-aware timestamp alignments to non-temporal types (such as @c VARCHAR2 or @c NUMBER)
+      with @c TIMESTAMP-ZONE-ALIGNMENT-ERROR / @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED while keeping plain
+      <tt>ALTER TABLE MODIFY</tt> for empty columns
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
 
     @section oracle17 OracleSqlUtilBase v1.7
     - @ref OracleSqlUtilBase::OracleDatabase "OracleDatabase" reimplements the private method \c getTableImpl() of
@@ -839,6 +845,9 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
     }
 
     private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+        if (!exists cast<OracleColumn>(target).timestampHasZone()) {
+            return False;
+        }
         OracleTable table = t;
         if (table.inDb() || table.checkExistence()) {
             int rows = countTimestampValues(t);
@@ -932,7 +941,7 @@ list<string> l = col.getModifySql(t, newcol);
         # get new native type declaration string
         string nts = c.getNativeTypeString();
         *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
-        if (exists zone && changesTimestampZone(c)) {
+        if (exists zone && changesTimestampZone(c) && exists c.timestampHasZone()) {
             OracleTable table = t;
             l += table.getTimestampRedefinitionSql(ddl_name, native_type, nts, timestampHasZone(), zone);
         } else if (getNativeTypeString() != nts) {

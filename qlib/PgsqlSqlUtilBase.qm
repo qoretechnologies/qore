@@ -297,6 +297,11 @@ $function$
 
 
     @section pgsqlsqlutilbasev120 PgsqlSqlUtilBase v1.20
+    - guarded populated zone-aware timestamp alignments to non-temporal targets whose formatting depends on the session
+      @c TimeZone (executing @c timestamptz and @c timestamptz[] to built-in character/text targets under
+      <tt>SET LOCAL TIME ZONE</tt> and restoring @c TimeZone, while allowing deterministic @c timetz to character/text
+      conversions and refusing numeric targets)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
     - enforced @c timestamp_source_zones alignment rules for PostgreSQL composite-type attributes backing typed tables
       (including recursive resolution of domains and arrays over temporal types for both typed tables and ordinary
       columns, preflight lock/RLS/count rechecks, and PG < 9.5 dynamic RLS gating)
@@ -1542,7 +1547,7 @@ string sub pgsql_normalize_temporal_type(string type_name) {
 bool sub pgsql_is_array_type(string type_name) {
     string element = trim(type_name);
     element =~ s/^(?:"pg_catalog"|pg_catalog)\s*\.\s*//i;
-    if (element =~ /\[\s*[0-9]*\s*\]$/) {
+    if (element =~ /(?:\s*\[\s*[0-9]*\s*\])+$/) {
         return True;
     }
     string no_prec = element;
@@ -1554,7 +1559,60 @@ bool sub pgsql_is_array_type(string type_name) {
     if (no_prec =~ /^"[a-z_]+"$/) {
         no_prec = no_prec.substr(1, no_prec.length() - 2);
     }
-    return no_prec =~ /^_(?:date|timestamptz|timetz|timestamp|time)$/i;
+    return no_prec =~ /^_(?:date|timestamptz|timetz|timestamp|time|text|varchar|bpchar|name)$/i;
+}
+
+#! True when a PostgreSQL type spelling denotes a built-in character/text type (scalar or array)
+bool sub pgsql_is_text_target_type(string type_name) {
+    string element = trim(type_name);
+    element =~ s/^(?:"pg_catalog"|pg_catalog)\s*\.\s*//i;
+    element =~ s/(?:\s*\[\s*[0-9]*\s*\])+$//;
+    element =~ s/\s*\(\s*[0-9]+\s*\)/ /;
+    element = trim(element);
+    element =~ s/(?:\s+|(?<="))array$//i;
+    element = trim(element);
+    if (element =~ /^"[a-z_]+"$/) {
+        # Only actual pg_catalog text typnames (not 1-byte internal "char") are accepted when quoted
+        return element =~ /^"(?:_)?(?:text|varchar|bpchar|name)"$/;
+    }
+    element =~ s/^_(?=(?:text|varchar|bpchar|name)$)//i;
+    element =~ s/\s+/ /g;
+    return element =~ /^(?:text|varchar|character varying|char varying|char|character|bpchar|name)$/i;
+}
+
+#! True when PostgreSQL's native cast under SET LOCAL TIME ZONE converts old_type to non-temporal new_type
+bool sub pgsql_supports_non_temporal_zone_target(string old_type, string new_type, *bool old_is_array,
+        *bool new_is_array) {
+    string element = pgsql_normalize_temporal_type(old_type);
+    # timetz::text outputs each value's stored offset and ignores TimeZone; only timestamptz formats in TimeZone.
+    if (element =~ /^time(?!stamp)/i || !pgsql_timestamp_has_zone(old_type)) {
+        return False;
+    }
+    if (!pgsql_is_text_target_type(new_type)) {
+        return False;
+    }
+    bool src_arr = exists old_is_array ? old_is_array : pgsql_is_array_type(old_type);
+    bool dst_arr = exists new_is_array ? new_is_array : pgsql_is_array_type(new_type);
+    # PostgreSQL casts timestamptz -> text, timestamptz[] -> text[], and timestamptz[] -> text,
+    # but cannot cast a scalar timestamptz to a text array.
+    return src_arr || !dst_arr;
+}
+
+#! True when converting a PostgreSQL zoned time type to a built-in character/text type preserves each value's
+#! stored offset without depending on the session TimeZone
+bool sub pgsql_non_temporal_target_preserves_zone(string old_type, string new_type, *bool old_is_array,
+        *bool new_is_array) {
+    string element = pgsql_normalize_temporal_type(old_type);
+    # timetz::text outputs each value's stored offset and ignores TimeZone.
+    if (element !~ /^time(?!stamp)/i || !pgsql_timestamp_has_zone(old_type)) {
+        return False;
+    }
+    if (!pgsql_is_text_target_type(new_type)) {
+        return False;
+    }
+    bool src_arr = exists old_is_array ? old_is_array : pgsql_is_array_type(old_type);
+    bool dst_arr = exists new_is_array ? new_is_array : pgsql_is_array_type(new_type);
+    return src_arr || !dst_arr;
 }
 
 #! Classifies a PostgreSQL native type name as wall-clock (False), zoned (True), or non-temporal (NOTHING)
@@ -1569,15 +1627,24 @@ bool sub pgsql_is_array_type(string type_name) {
     return NOTHING;
 }
 
-#! True when altering a PostgreSQL type from old_type to new_type crosses wall-clock / zone-aware temporal semantics
+#! True when altering a PostgreSQL type from old_type to new_type crosses temporal zone semantics or converts a zoned type to a non-temporal type whose representation depends on the session TimeZone
 bool sub pgsql_changes_timestamp_zone(string old_type, string new_type) {
     *bool old_zone = pgsql_timestamp_has_zone(old_type);
     *bool new_zone = pgsql_timestamp_has_zone(new_type);
-    return exists old_zone && exists new_zone && old_zone != new_zone;
+    if (!exists old_zone) {
+        return False;
+    }
+    if (!exists new_zone) {
+        return old_zone && !pgsql_non_temporal_target_preserves_zone(old_type, new_type);
+    }
+    return old_zone != new_zone;
 }
 
 #! True when ALTER TYPE ... ALTER ATTRIBUTE ... CASCADE can safely apply zone to a populated typed-table attribute
-bool sub pgsql_supports_typed_attr_timestamp_zone(string old_type, string zone) {
+bool sub pgsql_supports_typed_attr_timestamp_zone(string old_type, string new_type, string zone) {
+    if (!exists pgsql_timestamp_has_zone(new_type)) {
+        return pgsql_supports_non_temporal_zone_target(old_type, new_type);
+    }
     string element = pgsql_normalize_temporal_type(old_type);
     if (element !~ /^time(?!stamp)/i) {
         return True;
@@ -1802,7 +1869,7 @@ list<string> sub pgsql_get_type_modify_sql(PgsqlType template_type, PgsqlType ol
                 opt.force ? " cascade" : "");
             string old_base = old_base_types{oldh.name} ?? oldh.type;
             string new_base = new_base_types{h.name} ?? h.type;
-            if (opt.force && (attr_plans.hasKey(oldh.name) || pgsql_changes_timestamp_zone(old_base, new_base))) {
+            if (opt.force && (exists attr_plans ? attr_plans.hasKey(oldh.name) : pgsql_changes_timestamp_zone(old_base, new_base))) {
                 *hash<auto> plan = attr_plans{oldh.name};
                 alter = pgsql_build_typed_attr_align_sql(alter, template_type.name, oldh.name,
                     plan ? plan.explicit_zone : NOTHING,
@@ -2334,6 +2401,34 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         return (zone == "UTC" || zone =~ /^[+-]/) && !(timestampHasZone() && is_array);
     }
 
+    private bool nonTemporalTargetPreservesZone(AbstractColumn target) {
+        string src_type = temporal_base_type ?? array_bind_type ?? native_type;
+        bool old_is_array = exists array_bind_type || pgsql_is_array_type(src_type);
+        string dst_type;
+        bool new_is_array;
+        if (target instanceof PgsqlColumn) {
+            PgsqlColumn c = target;
+            dst_type = c.temporal_base_type ?? c.array_bind_type ?? c.native_type;
+            new_is_array = exists c.array_bind_type || pgsql_is_array_type(dst_type);
+        } else {
+            dst_type = target.native_type;
+            new_is_array = pgsql_is_array_type(dst_type);
+        }
+        return pgsql_non_temporal_target_preserves_zone(src_type, dst_type, old_is_array, new_is_array);
+    }
+
+    private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+        PgsqlColumn c = target;
+        if (!exists c.timestampHasZone()) {
+            string src_type = temporal_base_type ?? array_bind_type ?? native_type;
+            string dst_type = c.temporal_base_type ?? c.array_bind_type ?? c.native_type;
+            bool old_is_array = exists array_bind_type || pgsql_is_array_type(src_type);
+            bool new_is_array = exists c.array_bind_type || pgsql_is_array_type(dst_type);
+            return pgsql_supports_non_temporal_zone_target(src_type, dst_type, old_is_array, new_is_array);
+        }
+        return supportsTimestampSourceZone(t, zone);
+    }
+
     private int countTimestampValues(AbstractTable t) {
         if (pgsql_get_server_version_num(t.getDatasource()) >= 90500
                 && t.getDatasource().selectRow("select pg_catalog.row_security_active(%v::regclass) as active",
@@ -2484,7 +2579,7 @@ list l = col.getModifySql(t, newcol);
             string alter = sprintf("alter table %s alter %s type %s", t.getSqlName(), ddl_name, nts);
             if (changesTimestampZone(c)) {
                 *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
-                if (exists zone && supportsTimestampSourceZone(t, zone)) {
+                if (exists zone && supportsTimestampSourceZone(t, c, zone)) {
                     string literal = pgsql_get_string_literal(zone);
                     string zone_sql = (zone =~ /^[+-]/ ? "interval " : "") + literal;
                     string src_type = temporal_base_type ?? array_bind_type ?? native_type;
@@ -2493,13 +2588,15 @@ list l = col.getModifySql(t, newcol);
                     bool src_is_array = exists array_bind_type || pgsql_is_array_type(src_type);
                     bool dst_is_array = exists c.array_bind_type
                         || pgsql_is_array_type(c.temporal_base_type ?? c.native_type);
-                    if (time_only && timestampHasZone() && !src_is_array) {
+                    if (time_only && timestampHasZone() && !src_is_array && exists c.timestampHasZone()) {
                         string timetz_src = exists temporal_base_type ? ddl_name + "::timetz" : ddl_name;
                         alter += sprintf(" using ((%s at time zone %s)::time)", timetz_src, zone_sql);
                     } else if (src_is_array || dst_is_array || time_only || exists temporal_base_type
-                            || exists c.temporal_base_type) {
+                            || exists c.temporal_base_type || !exists c.timestampHasZone()) {
                         # Native casts preserve array dimensions, lower bounds, NULLs, and domain constraints.
                         # A date-less time needs a fixed offset: a DST region cannot supply an offset without a date.
+                        # Non-temporal text targets format timestamptz in the explicit zone with its offset
+                        # rather than stripping the zone via AT TIME ZONE.
                         string body = sprintf("declare prior text := current_setting('TimeZone'); begin execute %s; "
                             + "execute %s; perform pg_catalog.set_config('TimeZone',prior,true); end;",
                             pgsql_get_string_literal("set local time zone " + zone_sql), pgsql_get_string_literal(alter));
@@ -4110,7 +4207,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
                 bool supported = False;
                 if (zinfo.has_zone) {
                     PgsqlTypedAttributeZoneValidator::validate(zinfo.zone, tbl.target_name, h.name);
-                    supported = pgsql_supports_typed_attr_timestamp_zone(old_base, zinfo.zone);
+                    supported = pgsql_supports_typed_attr_timestamp_zone(old_base, new_base, zinfo.zone);
                     if (supported) {
                         valid_zones{zinfo.zone} = True;
                     }

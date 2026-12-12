@@ -1,0 +1,818 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires FreetdsSqlUtil
+%requires XdbcFirebirdSqlUtilBase
+%requires Sqlite3SqlUtil
+%requires ./PgsqlTestIsolation.qm
+%requires ./MysqlTestIsolation.qm
+%requires ./OracleTestIsolation.qm
+%try-module sqlite3
+%define NoSqlite
+%endtry
+%try-module pgsql
+%define NoPg
+%endtry
+%try-module mysql
+%define NoMysql
+%endtry
+%try-module oracle
+%define NoOracle
+%endtry
+%exec-class TimestampZoneNonTemporalAlignment
+
+#! SQLite-backed datasource that reports a chosen MySQL or MariaDB version string
+class VersionedMysqlDatasource inherits Datasource {
+    private {
+        string server_ver;
+    }
+
+    constructor(string connstr, string ver) : Datasource(connstr) {
+        server_ver = ver;
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql == "select version() as server_version") {
+            return {"server_version": server_ver};
+        }
+        return vselectRow(sql, argv);
+    }
+}
+
+#! SQLite-backed datasource that reports PostgreSQL 18 with RLS inactive
+class FakePgsqlDatasource inherits Datasource {
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    auto getServerVersion() {
+        return 180000;
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql.find("row_security_active") >= 0) {
+            return {"active": False};
+        }
+        return vselectRow(sql, argv);
+    }
+}
+
+#! SQLite-backed datasource for OracleTable fixture without an Oracle server
+class FakeOracleDatasource inherits Datasource {
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    auto getServerVersion() {
+        return "23.0.0.0.0";
+    }
+
+    auto select(string sql, ...) {
+        if (sql.find("table(") >= 0 || sql.find("dba_") >= 0 || sql.find("all_") >= 0) {
+            return {};
+        }
+        return vselect(sql, argv);
+    }
+}
+
+#! SQLite-backed OracleTable fixture for driver-level column checks without an Oracle server
+class FakeOracleTable inherits OracleTable {
+    constructor(AbstractDatasource ds, string name) : OracleTable(ds, name) {
+    }
+
+    checkAlignmentRecovery() {
+    }
+
+    # Simulate a privileged Oracle session where DBMS_REDEFINITION would be available, so that
+    # non-temporal targets must be refused by supportsTimestampSourceZone() rather than failing
+    # on a missing DBMS_REDEFINITION privilege.
+    checkTimestampRedefinition(string column, int rows, string target_type) {
+    }
+
+    bool checkExistence() {
+        return True;
+    }
+}
+
+class TimestampZoneNonTemporalAlignment inherits QUnit::Test {
+    constructor() : Test("TimestampZoneNonTemporalAlignment", "1.0", \ARGV) {
+        addTestCase("PgsqlColumn classifies zoned timestamps to non-temporal targets", \pgsqlColumnUnit());
+        addTestCase("MysqlColumn guards populated TIMESTAMP to text/numeric on MySQL and MariaDB", \mysqlColumnUnit());
+        addTestCase("OracleColumn refuses populated zoned timestamp to text/numeric without redefinition", \oracleColumnUnit());
+        addTestCase("Mssql/Freetds and Firebird columns allow deterministic text and refuse numeric targets", \mssqlAndFirebirdUnit());
+        addTestCase("Sqlite3Column positive control: no native zone-aware timestamp type", \sqlitePositiveControl());
+        addTestCase("Live PostgreSQL: ordinary table timestamptz to text/varchar/char/bigint/timetz", \livePgsqlOrdinary());
+        addTestCase("Live PostgreSQL: typed table composite attribute timestamptz to text/bigint/timetz", \livePgsqlTypedTable());
+        addTestCase("Live Oracle: zoned timestamp to VARCHAR2/NUMBER refuses populated and allows empty", \liveOracle());
+        addTestCase("Live MySQL/MariaDB: TIMESTAMP to VARCHAR/BIGINT respects explicit zone", \liveMysql());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+        MysqlRunDatabase::teardown();
+        OracleRunSchema::teardown();
+    }
+
+    private PgsqlColumn pg(string native, int size = 0, *string array_bind, *string temporal_base) {
+        PgsqlColumn c("stamp", native, NOTHING, size, True, NOTHING, NOTHING, NOTHING, NOTHING, temporal_base);
+        if (exists array_bind) {
+            c.array_bind_type = array_bind;
+        }
+        return c;
+    }
+
+    private MysqlColumn mycol(string native, int size = 0) {
+        return new MysqlColumn("stamp", native, NOTHING, size, True);
+    }
+
+    private OracleColumn ora(string native, int size = 0) {
+        return new OracleColumn("stamp", native, NOTHING, size, True);
+    }
+
+    private MssqlColumn ms(string native, int size = 0) {
+        return new MssqlColumn("stamp", native, NOTHING, size, True);
+    }
+
+    private XdbcFirebirdColumn fb(string native, int size = 0) {
+        return new XdbcFirebirdColumn("stamp", native, NOTHING, size, True);
+    }
+
+    private pgsqlColumnUnit() {
+        # Classification checks: timestamptz -> non-temporal is True; timetz -> text is False (preserves stored offset);
+        # timetz -> numeric/non-text/array is True; wall-clock -> non-temporal is False.
+        foreach string src in (("timestamptz", "timestamp with time zone", "timestamptz[]")) {
+            PgsqlColumn sc = pg(src, src =~ /\[/ ? 0 : 6);
+            foreach string dst in (("text", "varchar", "character varying", "char", "bpchar", "name",
+                    "text[]", "bigint", "integer", "numeric", "double precision", "jsonb")) {
+                assertTrue(sc.changesTimestampZone(pg(dst)), sprintf("%s -> %s", src, dst));
+            }
+        }
+        foreach string dst in (("text", "varchar", "character varying", "char", "bpchar", "name")) {
+            assertFalse(pg("timetz", 6).changesTimestampZone(pg(dst)), "timetz -> " + dst);
+            assertFalse(pg("d_timetz", 0, NOTHING, "time with time zone").changesTimestampZone(pg(dst)),
+                "d_timetz -> " + dst);
+        }
+        assertFalse(pg("timetz[]", 0, "time(6) with time zone[]").changesTimestampZone(pg("text[]")),
+            "timetz[] -> text[]");
+        assertFalse(pg("timetz[]", 0, "time(6) with time zone[]").changesTimestampZone(pg("text")),
+            "timetz[] -> text");
+        foreach string dst in (("text[]", "bigint", "integer", "numeric", "double precision", "jsonb", "\"char\"")) {
+            assertTrue(pg("timetz", 6).changesTimestampZone(pg(dst)), "timetz -> " + dst);
+            assertTrue(pg("d_timetz", 0, NOTHING, "time with time zone").changesTimestampZone(pg(dst)),
+                "d_timetz -> " + dst);
+        }
+        assertTrue(pg("d_tstz", 0, NOTHING, "timestamp with time zone").changesTimestampZone(pg("text")),
+            "d_tstz -> text");
+        foreach string wall in (("timestamp", "timestamp without time zone", "date", "time", "timestamp[]")) {
+            PgsqlColumn wc = pg(wall);
+            foreach string dst in (("text", "varchar", "bigint", "numeric")) {
+                assertFalse(wc.changesTimestampZone(pg(dst)), sprintf("%s -> %s", wall, dst));
+            }
+        }
+        assertFalse(pg("text").changesTimestampZone(pg("varchar")));
+        assertFalse(pg("bigint").changesTimestampZone(pg("text")));
+
+%ifdef NoSqlite
+        testSkip("sqlite3 module unavailable for the population-count fixture");
+%endif
+        FakePgsqlDatasource ds("sqlite3:test@:memory:");
+        on_exit ds.rollback();
+        ds.exec("create table tz_pg (stamp text)");
+        ds.exec("insert into tz_pg values ('2026-07-14 12:00:00+00'), (null)");
+        AbstractTable populated = (new Table(ds, "tz_pg")).getTable();
+        populated.describe();
+
+        hash<auto> opt_offset = {"timestamp_source_zones": {"tz_pg": {"stamp": "+05:00"}}};
+        hash<auto> opt_region = {"timestamp_source_zones": {"tz_pg": {"stamp": "America/New_York"}}};
+        hash<auto> opt_invalid = {"timestamp_source_zones": {"tz_pg": {"stamp": "PST8PDT"}}};
+
+        # Deterministic timetz -> text/varchar and timetz[] -> text[]/text emit plain ALTER without refusing
+        foreach list<auto> pair in ((
+            (pg("timetz", 6), pg("text")),
+            (pg("timetz", 6), pg("varchar", 64)),
+            (pg("timetz[]", 0, "time(6) with time zone[]"), pg("text[]")),
+            (pg("d_timetz", 0, NOTHING, "time with time zone"), pg("text")),
+        )) {
+            list<auto> sql = pair[0].getModifySql(populated, pair[1]);
+            assertEq(1, sql.size());
+            assertRegex("^alter table tz_pg alter stamp type ", sql[0]);
+            assertNRegex("set local time zone", sql[0]);
+        }
+
+        # Without zone: session-dependent zoned -> non-temporal targets refuse on populated table
+        foreach list<auto> pair in ((
+            (pg("timestamptz", 6), pg("text")),
+            (pg("timestamptz", 6), pg("varchar", 64)),
+            (pg("timestamptz", 6), pg("bigint")),
+            (pg("timestamptz[]", 0, "timestamp(6) with time zone[]"), pg("text[]")),
+            (pg("d_tstz", 0, NOTHING, "timestamp with time zone"), pg("text")),
+            (pg("timetz", 6), pg("bigint")),
+            (pg("timetz", 6), pg("text[]")),
+            (pg("timetz[]", 0, "time(6) with time zone[]"), pg("bigint")),
+        )) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_pg.*stamp.*1 non-NULL",
+                \pair[0].getModifySql(), (populated, pair[1]));
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "nonempty source zone",
+                \pair[0].getModifySql(), (populated, pair[1], opt_invalid));
+        }
+
+        # Supported text targets (including domain-over-timestamptz source) emit DO block with SET LOCAL TIME ZONE
+        foreach list<auto> pair in ((
+            (pg("timestamptz", 6), pg("text")),
+            (pg("timestamptz", 6), pg("varchar", 64)),
+            (pg("timestamptz", 6), pg("character varying", 64)),
+            (pg("timestamptz", 6), pg("char varying", 64)),
+            (pg("timestamptz", 6), pg("char", 30)),
+            (pg("timestamptz", 6), pg("bpchar", 30)),
+            (pg("timestamptz", 6), pg("name")),
+            (pg("timestamptz[]", 0, "timestamp(6) with time zone[]"), pg("text[]")),
+            (pg("timestamptz[]", 0, "timestamp(6) with time zone[]"), pg("text[] []")),
+            (pg("timestamptz[]", 0, "timestamp(6) with time zone[]"), pg("text")),
+            (pg("d_tstz", 0, NOTHING, "timestamp with time zone"), pg("text")),
+            (pg("d_tstz_arr", 0, NOTHING, "timestamp with time zone[]"), pg("text[]")),
+        )) {
+            list<auto> sql = pair[0].getModifySql(populated, pair[1], opt_offset);
+            assertEq(1, sql.size());
+            assertRegex("set local time zone interval ''''\\+05:00''''", sql[0]);
+            assertRegex("set_config\\(''TimeZone'',prior,true\\)", sql[0]);
+            assertNRegex("at time zone", sql[0]);
+
+            list<auto> sql_reg = pair[0].getModifySql(populated, pair[1], opt_region);
+            assertEq(1, sql_reg.size());
+            assertRegex("set local time zone ''''America/New_York''''", sql_reg[0]);
+            assertNRegex("at time zone", sql_reg[0]);
+        }
+
+        # Unsupported non-temporal targets on populated table refuse with TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+        foreach list<auto> pair in ((
+            (pg("timestamptz", 6), pg("bigint")),
+            (pg("timestamptz", 6), pg("integer")),
+            (pg("timestamptz", 6), pg("numeric")),
+            (pg("timestamptz", 6), pg("jsonb")),
+            (pg("timestamptz", 6), pg("\"char\"")),
+            (pg("timestamptz", 6), pg("text[]")),
+            (pg("timestamptz", 6), pg("_text")),
+            (pg("timestamptz", 6), pg("text", 0, "text[]")),
+            (pg("d_tstz", 0, NOTHING, "timestamp with time zone"), pg("bigint")),
+            (pg("timetz", 6), pg("bigint")),
+            (pg("timetz", 6), pg("text[]")),
+            (pg("timetz[]", 0, "time(6) with time zone[]"), pg("bigint")),
+        )) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_pg.*stamp.*1 non-NULL",
+                \pair[0].getModifySql(), (populated, pair[1], opt_offset));
+        }
+
+        # Empty table with unsupported target + zone emits lock/count recheck DO block, not AT TIME ZONE or SET LOCAL
+        ds.exec("create table tz_pg_empty (stamp text)");
+        AbstractTable empty = (new Table(ds, "tz_pg_empty")).getTable();
+        empty.describe();
+        hash<auto> opt_empty = {"timestamp_source_zones": {"tz_pg_empty": {"stamp": "+05:00"}}};
+        foreach list<auto> pair in ((
+            (pg("timestamptz", 6), pg("bigint")),
+            (pg("timetz", 6), pg("bigint")),
+            (pg("timestamptz", 6), pg("text[]")),
+        )) {
+            list<auto> sql = pair[0].getModifySql(empty, pair[1], opt_empty);
+            assertEq(1, sql.size());
+            assertRegex("lock table .* in access exclusive mode", sql[0]);
+            assertNRegex("set local time zone", sql[0]);
+            assertNRegex("at time zone", sql[0]);
+        }
+    }
+
+    private mysqlColumnUnit() {
+        foreach string dst in (("varchar", "text", "char", "bigint", "int", "decimal", "double", "json")) {
+            assertTrue(mycol("timestamp").changesTimestampZone(mycol(dst)), "timestamp -> " + dst);
+            assertTrue(mycol("timestamp(6)").changesTimestampZone(mycol(dst)), "timestamp(6) -> " + dst);
+            assertFalse(mycol("datetime").changesTimestampZone(mycol(dst)), "datetime -> " + dst);
+            assertFalse(mycol("date").changesTimestampZone(mycol(dst)), "date -> " + dst);
+            assertFalse(mycol("time").changesTimestampZone(mycol(dst)), "time -> " + dst);
+        }
+
+%ifdef NoSqlite
+        testSkip("sqlite3 module unavailable for the population-count fixture");
+%endif
+        # MySQL 8.0: refuses without zone (ERROR) and with zone (NOT-SUPPORTED)
+        {
+            VersionedMysqlDatasource ds("sqlite3:test@:memory:", "8.0.36");
+            on_exit ds.rollback();
+            ds.exec("create table tz_my (stamp text)");
+            ds.exec("insert into tz_my values ('2026-07-14 12:00:00'), (null)");
+            AbstractTable populated = (new Table(ds, "tz_my")).getTable();
+            populated.describe();
+            hash<auto> opt = {"timestamp_source_zones": {"tz_my": {"stamp": "+05:00"}}};
+
+            foreach MysqlColumn dst in ((mycol("varchar", 64), mycol("text"), mycol("bigint"), mycol("decimal", 20))) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_my.*stamp.*1 non-NULL",
+                    \mycol("timestamp").getModifySql(), (populated, dst));
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_my.*stamp.*1 non-NULL",
+                    \mycol("timestamp").getModifySql(), (populated, dst, opt));
+            }
+        }
+
+        # MariaDB 11.4: refuses without zone (ERROR); with zone emits SET STATEMENT time_zone=... FOR ALTER TABLE
+        {
+            VersionedMysqlDatasource ds("sqlite3:test@:memory:", "11.4.2-MariaDB");
+            on_exit ds.rollback();
+            ds.exec("create table tz_maria (stamp text)");
+            ds.exec("insert into tz_maria values ('2026-07-14 12:00:00'), (null)");
+            AbstractTable populated = (new Table(ds, "tz_maria")).getTable();
+            populated.describe();
+
+            foreach list<auto> sample in ((
+                (mycol("varchar", 64), "+05:00", "set statement time_zone='\\+05:00' for alter table tz_maria modify stamp varchar\\(64\\)"),
+                (mycol("bigint"), "UTC", "set statement time_zone='\\+00:00' for alter table tz_maria modify stamp bigint"),
+            )) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_maria.*stamp.*1 non-NULL",
+                    \mycol("timestamp").getModifySql(), (populated, sample[0]));
+                list<auto> sql = mycol("timestamp").getModifySql(populated, sample[0],
+                    {"timestamp_source_zones": {"tz_maria": {"stamp": sample[1]}}});
+                assertEq(1, sql.size());
+                assertRegex(sample[2], sql[0]);
+            }
+        }
+    }
+
+    private oracleColumnUnit() {
+        foreach string src in (("timestamp(6) with time zone", "timestamp(6) with local time zone")) {
+            OracleColumn sc = ora(src, 6);
+            foreach string dst in (("varchar2", "nvarchar2", "char", "clob", "number", "binary_double")) {
+                assertTrue(sc.changesTimestampZone(ora(dst)), sprintf("%s -> %s", src, dst));
+            }
+        }
+        foreach string wall in (("date", "timestamp(6)")) {
+            OracleColumn wc = ora(wall);
+            foreach string dst in (("varchar2", "clob", "number")) {
+                assertFalse(wc.changesTimestampZone(ora(dst)), sprintf("%s -> %s", wall, dst));
+            }
+        }
+
+%ifdef NoSqlite
+        testSkip("sqlite3 module unavailable for the population-count fixture");
+%endif
+        FakeOracleDatasource ds("sqlite3:main@:memory:");
+        on_exit ds.rollback();
+        ds.exec("create table tz_ora (stamp text)");
+        ds.exec("insert into tz_ora values ('2026-07-14 12:00:00'), (null)");
+        FakeOracleTable populated(ds, "tz_ora");
+        hash<auto> opt = {"timestamp_source_zones": {"tz_ora": {"stamp": "+05:00"}}};
+        hash<auto> opt_invalid = {"timestamp_source_zones": {"tz_ora": {"stamp": ""}}};
+
+        foreach OracleColumn src in ((ora("timestamp(6) with time zone", 6), ora("timestamp(6) with local time zone", 6))) {
+            foreach OracleColumn dst in ((ora("varchar2", 64), ora("clob"), ora("number"))) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_ora.*stamp.*1 non-NULL",
+                    \src.getModifySql(), (populated, dst));
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "nonempty source zone",
+                    \src.getModifySql(), (populated, dst, opt_invalid));
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_ora.*stamp.*1 non-NULL.*explicit column migration",
+                    \src.getModifySql(), (populated, dst, opt));
+            }
+        }
+
+        # Empty table with zone emits plain ALTER TABLE MODIFY (never DBMS_REDEFINITION)
+        ds.exec("create table tz_ora_empty (stamp text)");
+        FakeOracleTable empty(ds, "tz_ora_empty");
+        hash<auto> opt_empty = {"timestamp_source_zones": {"tz_ora_empty": {"stamp": "UTC"}}};
+        list<auto> sql = ora("timestamp(6) with time zone", 6).getModifySql(empty, ora("varchar2", 64), opt_empty);
+        assertEq(1, sql.size());
+        assertRegex("^alter table main\\.tz_ora_empty modify \\(stamp varchar2\\(64\\)\\)$", sql[0]);
+        assertNRegex("dbms_redefinition", sql[0]);
+    }
+
+    private mssqlAndFirebirdUnit() {
+        # MSSQL / FreeTDS (FreetdsSqlUtil uses MssqlSqlUtilBase::MssqlColumn):
+        # character/text targets preserve the stored offset deterministically (no session time zone in SQL Server);
+        # numeric/binary targets stay refused.
+        foreach string dst in (("varchar", "varchar(64)", "varchar(max)", "nvarchar", "nvarchar(max)",
+                "char", "nchar", "text", "ntext")) {
+            assertFalse(ms("datetimeoffset(7)").changesTimestampZone(ms(dst)), "datetimeoffset -> " + dst);
+        }
+        foreach string dst in (("bigint", "int", "numeric", "decimal", "float", "varbinary")) {
+            assertTrue(ms("datetimeoffset(7)").changesTimestampZone(ms(dst)), "datetimeoffset -> " + dst);
+            assertFalse(ms("datetime2(7)").changesTimestampZone(ms(dst)), "datetime2 -> " + dst);
+            assertFalse(ms("datetime").changesTimestampZone(ms(dst)), "datetime -> " + dst);
+            assertFalse(ms("date").changesTimestampZone(ms(dst)), "date -> " + dst);
+            assertFalse(ms("timestamp").changesTimestampZone(ms(dst)), "rowversion timestamp -> " + dst);
+        }
+
+        # Firebird (JdbcFirebirdSqlUtil & OdbcFirebirdSqlUtil share XdbcFirebirdColumn):
+        # character/text targets preserve the stored offset/region deterministically; numeric targets stay refused.
+        foreach string dst in (("varchar", "VARCHAR(64)", "char", "CHARACTER VARYING(64)", "CHARACTER(40)",
+                "blob sub_type text")) {
+            assertFalse(fb("TIMESTAMP WITH TIME ZONE").changesTimestampZone(fb(dst)), "fb tstz -> " + dst);
+            assertFalse(fb("TIME WITH TIME ZONE").changesTimestampZone(fb(dst)), "fb timetz -> " + dst);
+        }
+        foreach string dst in (("bigint", "integer", "numeric", "decimal", "double precision")) {
+            assertTrue(fb("TIMESTAMP WITH TIME ZONE").changesTimestampZone(fb(dst)), "fb tstz -> " + dst);
+            assertTrue(fb("TIME WITH TIME ZONE").changesTimestampZone(fb(dst)), "fb timetz -> " + dst);
+            assertFalse(fb("TIMESTAMP").changesTimestampZone(fb(dst)), "fb ts -> " + dst);
+            assertFalse(fb("TIMESTAMP WITHOUT TIME ZONE").changesTimestampZone(fb(dst)), "fb ts w/o tz -> " + dst);
+            assertFalse(fb("TIME").changesTimestampZone(fb(dst)), "fb time -> " + dst);
+            assertFalse(fb("DATE").changesTimestampZone(fb(dst)), "fb date -> " + dst);
+        }
+
+%ifdef NoSqlite
+        testSkip("sqlite3 module unavailable for the population-count fixture");
+%endif
+        FakeOracleDatasource ds("sqlite3:main@:memory:");
+        on_exit ds.rollback();
+        ds.exec("create table tz_drv (stamp text)");
+        ds.exec("insert into tz_drv values ('2026-07-14 12:00:00+00:00'), (null)");
+        AbstractTable populated = (new Table(ds, "tz_drv")).getTable();
+        populated.describe();
+        hash<auto> opt = {"timestamp_source_zones": {"tz_drv": {"stamp": "UTC"}}};
+
+        # Deterministic character/text conversions emit plain ALTER without refusing
+        foreach list<auto> pair in ((
+            (ms("datetimeoffset(7)"), ms("varchar", 64)),
+            (ms("datetimeoffset(7)"), ms("nvarchar", 64)),
+            (ms("datetimeoffset(7)"), ms("varchar(max)")),
+            (fb("TIMESTAMP WITH TIME ZONE"), fb("VARCHAR", 64)),
+            (fb("TIME WITH TIME ZONE"), fb("VARCHAR", 64)),
+            (fb("TIMESTAMP WITH TIME ZONE"), fb("CHAR", 40)),
+        )) {
+            list<auto> sql = pair[0].getModifySql(populated, pair[1]);
+            assertEq(1, sql.size());
+            assertRegex("^alter table ", sql[0]);
+        }
+
+        # Numeric targets remain refused with ERROR without zone and NOT-SUPPORTED with zone
+        foreach list<auto> pair in ((
+            (ms("datetimeoffset(7)"), ms("bigint")),
+            (ms("datetimeoffset(7)"), ms("numeric")),
+            (fb("TIMESTAMP WITH TIME ZONE"), fb("BIGINT")),
+            (fb("TIME WITH TIME ZONE"), fb("NUMERIC")),
+        )) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_drv.*stamp.*1 non-NULL",
+                \pair[0].getModifySql(), (populated, pair[1]));
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_drv.*stamp.*1 non-NULL",
+                \pair[0].getModifySql(), (populated, pair[1], opt));
+        }
+
+        # Verify FreetdsSqlUtil exposes the same MssqlColumn hierarchy
+        assertTrue(FreetdsTable::MssqlTypeMap.datetimeoffset.qore == Type::Date);
+    }
+
+    private sqlitePositiveControl() {
+        # SQLite has no native zone-aware timestamp type; timestamp -> text/integer is never blocked by #8739
+        foreach string src in (("timestamp", "datetime", "timestamptz", "date")) {
+            Sqlite3Column sc("stamp", src, NOTHING, True);
+            foreach string dst in (("text", "integer", "real")) {
+                Sqlite3Column dc("stamp", dst, NOTHING, True);
+                assertFalse(sc.changesTimestampZone(dc), sprintf("sqlite %s -> %s", src, dst));
+            }
+        }
+    }
+
+    private livePgsqlOrdinary() {
+%ifdef NoPg
+        testSkip("pgsql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is unset");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "TimestampZoneNonTemporalAlignment");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.rollback();
+        ds.exec("set time zone 'Pacific/Auckland'");
+        ds.exec("create domain d_nt_tstz as timestamp with time zone");
+        ds.exec("create domain d_nt_ttz as time with time zone");
+        ds.exec("create table tz_nt_ord (id int, ts timestamptz, tsv timestamptz, tsa timestamptz[], "
+            "tsas timestamptz[], ttz timetz, dtstz d_nt_tstz, dttz d_nt_ttz, wall timestamp)");
+        ds.exec("insert into tz_nt_ord values "
+            "(1, timestamptz '2026-01-15 17:00:00+00', timestamptz '2026-07-14 12:00:00+00', "
+            "array[timestamptz '2026-07-14 12:00:00+00', null], "
+            "array[timestamptz '2026-07-14 12:00:00+00', null], "
+            "timetz '07:00:00+00', timestamptz '2026-07-14 12:00:00+00', timetz '07:00:00+00', "
+            "timestamp '2026-07-14 12:00:00'), "
+            "(2, timestamptz '2026-06-15 16:00:00+00', null, null, null, null, null, null, null), "
+            "(3, null, null, null, null, null, null, null, null)");
+        ds.commit();
+
+        PgsqlTable live(ds, "tz_nt_ord");
+
+        # 1. Without zone: session-dependent zoned -> text/numeric refuse (including domain over timestamptz)
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ord.*ts.*2 non-NULL",
+            \live.getModifyColumnSql(), ("ts", {"native_type": "text"}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ord.*tsv.*1 non-NULL",
+            \live.getModifyColumnSql(), ("tsv", {"native_type": "varchar", "size": 64}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ord.*ts.*2 non-NULL",
+            \live.getModifyColumnSql(), ("ts", {"native_type": "bigint"}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ord.*tsa.*1 non-NULL",
+            \live.getModifyColumnSql(), ("tsa", {"native_type": "text[]"}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ord.*dtstz.*1 non-NULL",
+            \live.getModifyColumnSql(), ("dtstz", {"native_type": "text"}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ord.*ttz.*1 non-NULL",
+            \live.getModifyColumnSql(), ("ttz", {"native_type": "bigint"}));
+
+        # 2. Unsupported non-temporal targets with explicit zone refuse with NOT-SUPPORTED
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_nt_ord.*ts.*2 non-NULL",
+            \live.getModifyColumnSql(), ("ts", {"native_type": "bigint"}, True,
+                {"timestamp_source_zones": {"tz_nt_ord": {"ts": "UTC"}}}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_nt_ord.*ttz.*1 non-NULL",
+            \live.getModifyColumnSql(), ("ttz", {"native_type": "bigint"}, True,
+                {"timestamp_source_zones": {"tz_nt_ord": {"ttz": "+05:00"}}}));
+
+        # 3. Supported text conversions use explicit zone (ignoring session Pacific/Auckland) and restore TimeZone
+        list<auto> sql_ny = live.getModifyColumnSql("ts", {"native_type": "text"}, True,
+            {"timestamp_source_zones": {"tz_nt_ord": {"ts": "America/New_York"}}});
+        map ds.execRaw($1), sql_ny;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq("2026-01-15 12:00:00-05", ds.selectRow("select ts from tz_nt_ord where id = 1").ts);
+        assertEq("2026-06-15 12:00:00-04", ds.selectRow("select ts from tz_nt_ord where id = 2").ts);
+        assertEq(NULL, ds.selectRow("select ts from tz_nt_ord where id = 3").ts);
+
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        list<auto> sql_v = live.getModifyColumnSql("tsv", {"native_type": "varchar", "size": 64}, True,
+            {"timestamp_source_zones": {"tz_nt_ord": {"tsv": "+05:00"}}});
+        map ds.execRaw($1), sql_v;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq("2026-07-14 17:00:00+05", ds.selectRow("select tsv from tz_nt_ord where id = 1").tsv);
+        assertEq(NULL, ds.selectRow("select tsv from tz_nt_ord where id = 2").tsv);
+
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        list<auto> sql_arr = live.getModifyColumnSql("tsa", {"native_type": "text[]"}, True,
+            {"timestamp_source_zones": {"tz_nt_ord": {"tsa": "+05:00"}}});
+        map ds.execRaw($1), sql_arr;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq(("2026-07-14 17:00:00+05", NULL), ds.selectRow("select tsa from tz_nt_ord where id = 1").tsa);
+
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        list<auto> sql_arr_scalar = live.getModifyColumnSql("tsas", {"native_type": "text"}, True,
+            {"timestamp_source_zones": {"tz_nt_ord": {"tsas": "+05:00"}}});
+        map ds.execRaw($1), sql_arr_scalar;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq('{"2026-07-14 17:00:00+05",NULL}', ds.selectRow("select tsas from tz_nt_ord where id = 1").tsas);
+
+        # Domain over timestamptz -> text executes via DO block in explicit zone and restores TimeZone
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        list<auto> sql_dom = live.getModifyColumnSql("dtstz", {"native_type": "text"}, True,
+            {"timestamp_source_zones": {"tz_nt_ord": {"dtstz": "+05:00"}}});
+        map ds.execRaw($1), sql_dom;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq("2026-07-14 17:00:00+05", ds.selectRow("select dtstz from tz_nt_ord where id = 1").dtstz);
+
+        # Deterministic timetz (and domain over timetz) -> text aligns without timestamp_source_zones,
+        # preserving each row's stored offset regardless of session TimeZone ('Pacific/Auckland')
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        map ds.execRaw($1), live.getModifyColumnSql("ttz", {"native_type": "text"});
+        assertEq("07:00:00+00", ds.selectRow("select ttz from tz_nt_ord where id = 1").ttz);
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        map ds.execRaw($1), live.getModifyColumnSql("dttz", {"native_type": "text"});
+        assertEq("07:00:00+00", ds.selectRow("select dttz from tz_nt_ord where id = 1").dttz);
+
+        # 4. Wall-clock timestamp -> text aligns without requiring timestamp_source_zones
+        live = new PgsqlTable(ds, "tz_nt_ord");
+        map ds.execRaw($1), live.getModifyColumnSql("wall", {"native_type": "text"});
+        assertEq("2026-07-14 12:00:00", ds.selectRow("select wall from tz_nt_ord where id = 1").wall);
+
+        # 5. Saved empty-table plan for timestamptz -> text refuses intervening insert
+        ds.exec("create table tz_nt_toctou (stamp timestamptz)");
+        ds.commit();
+        PgsqlTable toctou(ds, "tz_nt_toctou");
+        list<auto> saved = toctou.getModifyColumnSql("stamp", {"native_type": "text"});
+        ds.exec("insert into tz_nt_toctou values (timestamptz '2026-07-14 12:00:00+00')");
+        ds.commit();
+        assertThrows("DBI:PGSQL:ERROR", "1 non-NULL timestamp row", \ds.execRaw(), (saved[0],));
+        ds.rollback();
+
+        # 6. RLS on populated table refuses timestamptz -> text
+        ds.exec("alter table tz_nt_toctou enable row level security");
+        ds.exec("alter table tz_nt_toctou force row level security");
+        ds.commit();
+        PgsqlTable rls_tbl(ds, "tz_nt_toctou");
+        if (ds.selectRow("select pg_catalog.row_security_active('tz_nt_toctou'::regclass) as active").active) {
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "row security prevents a complete timestamp count",
+                \rls_tbl.getModifyColumnSql(), ("stamp", {"native_type": "text"}));
+        }
+
+        # 7. Schema alignment with table + column rename looks up destination names in timestamp_source_zones
+        ds.exec("create table tz_nt_ren_src (old_ts timestamptz)");
+        ds.exec("insert into tz_nt_ren_src values (timestamptz '2026-07-14 12:00:00+00')");
+        ds.commit();
+        PgsqlDatabase db_ren(ds);
+        hash<auto> ren_schema = {
+            "table_map": {"tz_nt_ren_src": "tz_nt_ren_dst"},
+            "tables": {
+                "tz_nt_ren_dst": {
+                    "rename": {"column_map": {"old_ts": "new_txt"}},
+                    "columns": {"new_txt": {"native_type": "text"}},
+                },
+            },
+        };
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_ren_src.*old_ts.*1 non-NULL",
+            \db_ren.getAlignSql(), (ren_schema,));
+        list<auto> ren_sql = db_ren.getAlignSql(ren_schema,
+            {"timestamp_source_zones": {"tz_nt_ren_dst": {"new_txt": "+05:00"}}});
+        map ds.execRaw($1), ren_sql;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq("2026-07-14 17:00:00+05", ds.selectRow("select new_txt from tz_nt_ren_dst").new_txt);
+%endif
+    }
+
+    private livePgsqlTypedTable() {
+%ifdef NoPg
+        testSkip("pgsql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is unset");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "TimestampZoneNonTemporalAlignment");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.rollback();
+        ds.exec("set time zone 'Pacific/Auckland'");
+        ds.exec("create domain d_nt_comp_tstz as timestamp with time zone");
+        ds.exec("create domain d_nt_comp_ttz as time with time zone");
+        ds.exec("create type tz_nt_comp as (id int, ts timestamptz, dts d_nt_comp_tstz, "
+            "ttz timetz, dttz d_nt_comp_ttz, wall timestamp)");
+        ds.exec("create table tz_nt_typed of tz_nt_comp");
+        ds.exec("insert into tz_nt_typed values "
+            "(1, timestamptz '2026-07-14 12:00:00+00', timestamptz '2026-07-14 12:00:00+00', "
+            "timetz '07:00:00+00', timetz '07:00:00+00', timestamp '2026-07-14 12:00:00'), "
+            "(2, null, null, null, null, null)");
+        ds.commit();
+
+        PgsqlDatabase db(ds);
+        # Without zone: timestamptz -> text and domain-over-timestamptz -> text refuse
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_typed.*ts.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "types": {"tz_nt_comp": "id integer, ts text, dts d_nt_comp_tstz, "
+                    "ttz time with time zone, dttz d_nt_comp_ttz, wall timestamp without time zone"},
+            }, {"force": True}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tz_nt_typed.*dts.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "types": {"tz_nt_comp": "id integer, ts timestamp with time zone, dts text, "
+                    "ttz time with time zone, dttz d_nt_comp_ttz, wall timestamp without time zone"},
+            }, {"force": True}));
+
+        # With zone: unsupported bigint targets (for timestamptz and timetz) refuse with NOT-SUPPORTED
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_nt_typed.*ts.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "types": {"tz_nt_comp": "id integer, ts bigint, dts d_nt_comp_tstz, "
+                    "ttz time with time zone, dttz d_nt_comp_ttz, wall timestamp without time zone"},
+            }, {"force": True, "timestamp_source_zones": {"tz_nt_typed": {"ts": "+05:00"}}}));
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tz_nt_typed.*ttz.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "types": {"tz_nt_comp": "id integer, ts timestamp with time zone, dts d_nt_comp_tstz, "
+                    "ttz bigint, dttz d_nt_comp_ttz, wall timestamp without time zone"},
+            }, {"force": True, "timestamp_source_zones": {"tz_nt_typed": {"ttz": "+05:00"}}}));
+
+        # Built-in zoned -> domain-over-zoned (same zone semantics) must emit plain ALTER TYPE ... CASCADE
+        # without requiring timestamp_source_zones or wrapping in a DO block
+        ds.exec("create type tz_nt_dom_comp as (id int, ts timestamptz, ttz timetz)");
+        ds.exec("create table tz_nt_dom_typed of tz_nt_dom_comp");
+        ds.exec("insert into tz_nt_dom_typed values "
+            "(1, timestamptz '2026-07-14 12:00:00+00', timetz '07:00:00+00')");
+        ds.commit();
+        PgsqlDatabase db_dom(ds);
+        list<auto> dom_sql = db_dom.getAlignSql({
+            "types": {"tz_nt_dom_comp": "id integer, ts d_nt_comp_tstz, ttz d_nt_comp_ttz"},
+        }, {"force": True});
+        assertEq(2, dom_sql.size(), "same-zone built-in -> domain emits two plain ALTER TYPE statements");
+        foreach string stmt in (dom_sql) {
+            assertRegex("^alter type tz_nt_dom_comp alter attribute ", stmt);
+            assertNRegex("require an explicit zone", stmt);
+        }
+        map ds.execRaw($1), dom_sql;
+        assertEq("2026-07-14 12:00:00+00",
+            ds.selectRow("select (ts at time zone 'UTC')::text || '+00' as v from tz_nt_dom_typed where id = 1").v);
+        assertEq("07:00:00+00", ds.selectRow("select ttz::text as v from tz_nt_dom_typed where id = 1").v);
+
+        # With zone on ts & dts, and NO zone on ttz, dttz, or wall:
+        # ts/dts run in +05:00, ttz/dttz preserve stored +00 offset regardless of session Pacific/Auckland,
+        # wall stays wall-clock, and session TimeZone is restored to Pacific/Auckland
+        list<auto> sql = db.getAlignSql({
+            "types": {"tz_nt_comp": "id integer, ts text, dts text, ttz text, dttz text, wall text"},
+        }, {"force": True, "timestamp_source_zones": {"tz_nt_typed": {"ts": "+05:00", "dts": "+05:00"}}});
+        map ds.execRaw($1), sql;
+        assertEq("Pacific/Auckland", ds.selectRow("show TimeZone").TimeZone);
+        assertEq("2026-07-14 17:00:00+05", ds.selectRow("select ts from tz_nt_typed where id = 1").ts);
+        assertEq("2026-07-14 17:00:00+05", ds.selectRow("select dts from tz_nt_typed where id = 1").dts);
+        assertEq("07:00:00+00", ds.selectRow("select ttz from tz_nt_typed where id = 1").ttz);
+        assertEq("07:00:00+00", ds.selectRow("select dttz from tz_nt_typed where id = 1").dttz);
+        assertEq(NULL, ds.selectRow("select ts from tz_nt_typed where id = 2").ts);
+        assertEq("2026-07-14 12:00:00", ds.selectRow("select wall from tz_nt_typed where id = 1").wall);
+%endif
+    }
+
+    private liveOracle() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_ORACLE) {
+            testSkip("QORE_DB_CONNSTR_ORACLE is unset");
+        }
+        Datasource ds(OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE,
+            "TimestampZoneNonTemporalAlignment"));
+        string name = "tz_nt_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        ds.execRaw("create table " + name + " (id number primary key, "
+            "tstz timestamp(6) with time zone, tsltz timestamp(6) with local time zone, "
+            "empty_tz timestamp(6) with time zone, wall timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " (id, tstz, tsltz, wall) values ("
+            "1, timestamp '2026-07-14 12:00:00 +00:00', timestamp '2026-07-14 12:00:00 +00:00', "
+            "timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+
+        OracleTable live(ds, name);
+        # Also test with privileged admin connection (where DBMS_REDEFINITION is available) when configured
+        *Datasource admin_ds;
+        *OracleTable admin_live;
+        if (ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            admin_ds = new Datasource(ENV.QORE_DB_CONNSTR_ORACLE_SYS);
+            admin_live = new OracleTable(admin_ds, ds.getUserName() + "." + name);
+        }
+        on_exit if (admin_ds) {
+            admin_ds.rollback();
+        }
+        foreach string col in (("tstz", "tsltz")) {
+            foreach hash<auto> target in (({"native_type": "varchar2", "size": 64}, {"native_type": "number"})) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*%s.*1 non-NULL", name, col),
+                    \live.getModifyColumnSql(), (col, target));
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED",
+                    sprintf("%s.*%s.*1 non-NULL.*explicit column migration", name, col),
+                    \live.getModifyColumnSql(), (col, target, True,
+                        {"timestamp_source_zones": {name: {col: "+05:00"}}}));
+                if (admin_live) {
+                    assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED",
+                        sprintf("%s.*%s.*1 non-NULL.*explicit column migration", name, col),
+                        \admin_live.getModifyColumnSql(), (col, target, True,
+                            {"timestamp_source_zones": {name: {col: "+05:00"}}}));
+                }
+            }
+        }
+
+        # Empty zoned column -> VARCHAR2(64) emits plain ALTER TABLE MODIFY (no DBMS_REDEFINITION) and succeeds
+        list<auto> empty_sql = live.getModifyColumnSql("empty_tz", {"native_type": "varchar2", "size": 64}, True,
+            {"timestamp_source_zones": {name: {"empty_tz": "+05:00"}}});
+        assertEq(1, empty_sql.size());
+        assertNRegex("dbms_redefinition", empty_sql[0]);
+        map ds.execRaw($1), empty_sql;
+        assertEq("VARCHAR2", ds.selectRow("select data_type from user_tab_columns "
+            "where table_name = upper(%v) and column_name = 'EMPTY_TZ'", name).data_type);
+
+        # Wall-clock timestamp -> VARCHAR2 is not blocked by timestamp-zone alignment
+        assertFalse(live.describe().wall.changesTimestampZone(ora("varchar2", 64)));
+%endif
+    }
+
+    private liveMysql() {
+%ifdef NoMysql
+        testSkip("mysql module unavailable");
+%else
+        if (!ENV.QORE_DB_CONNSTR_MYSQL) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is unset");
+        }
+        Datasource ds(MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL,
+            "TimestampZoneNonTemporalAlignment"));
+        string name = sprintf("tz_nt_%d", getpid());
+        ds.execRaw("set time_zone='-08:00'");
+        ds.execRaw("create table " + name + " (id int, ts_v timestamp null, ts_n timestamp null, wall datetime null)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values "
+            "(1, '2026-07-14 04:00:00', '2026-07-14 04:00:00', '2026-07-14 12:00:00'), "
+            "(2, null, null, null)");
+        ds.commit();
+
+        bool mariadb = ds.selectRow("select version() as v").v =~ /MariaDB/i;
+        foreach hash<auto> sample in ((
+            {"col": "ts_v", "field": {"native_type": "varchar", "size": 64}, "expected": "2026-07-14 17:00:00"},
+            {"col": "ts_n", "field": {"native_type": "bigint"}, "expected": 20260714170000},
+        )) {
+            MysqlTable live(ds, name);
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*%s.*1 non-NULL", name, sample.col),
+                \live.getModifyColumnSql(), (sample.col, sample.field));
+            hash<auto> opt = {"timestamp_source_zones": {name: {sample.col: "+05:00"}}};
+            if (!mariadb) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", \live.getModifyColumnSql(),
+                    (sample.col, sample.field, True, opt));
+                continue;
+            }
+            map ds.execRaw($1), live.getModifyColumnSql(sample.col, sample.field, True, opt);
+            assertEq(sample.expected, ds.selectRow("select " + sample.col + " as v from " + name + " where id = 1").v);
+            assertEq(NULL, ds.selectRow("select " + sample.col + " as v from " + name + " where id = 2").v);
+            assertEq("-08:00", ds.selectRow("select @@session.time_zone as tz").tz);
+        }
+
+        # Wall-clock datetime -> varchar does not require timestamp_source_zones
+        MysqlTable live(ds, name);
+        map ds.execRaw($1), live.getModifyColumnSql("wall", {"native_type": "varchar", "size": 64});
+        assertEq("2026-07-14 12:00:00", ds.selectRow("select wall from " + name + " where id = 1").wall);
+%endif
+    }
+}

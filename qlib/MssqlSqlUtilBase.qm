@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -187,6 +187,11 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev12 MssqlSqlUtilBase v1.2
+    - guarded populated @c datetimeoffset alignments to non-temporal targets such as numeric types while continuing
+      to allow deterministic @c datetimeoffset conversions to character/text types, which preserve the stored offset
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
 
     @subsection MssqlSqlUtilBasev11 MssqlSqlUtilBase v1.1
     - the public static helpers \c MssqlDatabase::tryExecArgs() and \c MssqlDatabase::tryExecRaw() refuse the SQL
@@ -764,6 +769,12 @@ public class MssqlColumn inherits SqlUtil::AbstractColumn {
             return True;
         }
         return NOTHING;
+    }
+
+    private bool nonTemporalTargetPreservesZone(AbstractColumn target) {
+        # SQL Server has no session time zone; formatting datetimeoffset to a character/text type
+        # keeps the stored offset deterministically. Numeric and binary targets stay refused.
+        return target.native_type =~ /^\s*(?:(?:n?(?:var)?char|(?:national\s+)?char(?:acter)?(?:\s+varying)?)(?:\s*\(\s*(?:[0-9]+|max)\s*\))?|n?text|sysname)\s*$/i;
     }
 
     public {
