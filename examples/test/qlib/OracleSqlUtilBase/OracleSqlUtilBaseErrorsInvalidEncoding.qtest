@@ -69,6 +69,9 @@ class OracleErrorsTable inherits OracleSqlUtilBase::OracleTable {
 
     constructor() : OracleTable(new OracleErrorsDatasource(), "t") {
         columns = new Columns({"id": 1});
+        # the index description of the table, which the library reads itself (getIndexesForLibrary(), qore#9135);
+        # an index that is not used: the lookup of a UTF-16 name in an empty container raises no error
+        indexes = new Indexes({"i1": NOTHING});
     }
 
     validatePartition(hash<PartitionSpec> spec) {
@@ -87,9 +90,10 @@ class OracleErrorsTable inherits OracleSqlUtilBase::OracleTable {
         getConstraintIndex("c", {"id": 1}, iname);
     }
 
-    # an index that is not used: the lookup of a UTF-16 name in an empty container raises no error
+    # the library does not read the indexes of the table through a public method that a subclass overrides
+    # (qore#9135): an index that only this method gives is unknown to a constraint
     Indexes getIndexes() {
-        return new Indexes({"i1": NOTHING});
+        return new Indexes({"i2": NOTHING});
     }
 
     private hash<string, PartitionInfo> getPartitionsUnlocked() {
@@ -206,6 +210,9 @@ class OracleSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
         checkException("CONSTRAINT-OPTION-ERROR", "constraint index valid", getError(sub () {
             t.constraintIndex("zz");
         }), "^Oracle constraint \"c\" references unknown index \"zz\"$");
+        checkException("CONSTRAINT-OPTION-ERROR", "constraint index of an overriding getIndexes()", getError(sub () {
+            t.constraintIndex("i2");
+        }), "^Oracle constraint \"c\" references unknown index \"i2\"$");
     }
 
     partitions() {
