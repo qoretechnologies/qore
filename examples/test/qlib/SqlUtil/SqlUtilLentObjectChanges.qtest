@@ -245,6 +245,16 @@ hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref,
         Tables tc = cache(\c);
         c.addForeignConstraint("fk3_x", "id", "t_data", "code", {"table_cache": tc});
     });
+    # a target column that the lent t_data does not have: the error would tell the calling code about the columns of
+    # the lent table (seat 2 S1 of the review of qore#8947 fu13: the check comes before the target is read)
+    rv."getAddForeignConstraintSql unknown target column" = err(sub () {
+        Tables tc = cache(\c);
+        c.getAddForeignConstraintSql("fk2_x", "id", "t_data", "no_such_col", NOTHING, o + {"table_cache": tc});
+    });
+    rv."addForeignConstraint unknown target column" = err(sub () {
+        Tables tc = cache(\c);
+        c.addForeignConstraint("fk3_x", "id", "t_data", "no_such_col", {"table_cache": tc});
+    });
     rv.getForeignConstraints = err(sub () {
         Tables tc = cache(\c);
         c.getForeignConstraints({"table_cache": tc});
@@ -302,10 +312,100 @@ Tables sub own_cache(AbstractTable lent_ref, string connstr, bool create) {
     return tc;
 }
 
+# seat 2 B1 of the review of qore#8947 fu13: a rename of the own t_data of a cache that own_cache() made, through a
+# route: the result, the keys of the cache afterwards and the SQL that the callback of the getAlignSql route ran (a
+# refused rename changes nothing and runs no SQL)
+hash<auto> sub cache_rename_own(Tables tc, string route) {
+    string rv;
+    # the SQL that the callback of the alignment ran
+    list<string> sql_run = ();
+    switch (route) {
+        case "tableRenamed":
+            # tableRenamed() sets the target of the source constraints to the name of the table object, which the
+            # rename of the object itself (without the cache) changed first; otherwise it would set the name that the
+            # target has already
+            tc.t_data.getRenameSql("t_mid", opt());
+            rv = err(sub () { tc.tableRenamed("t_data", "t_evil", "t_data"); });
+            break;
+        case "rename": rv = err(sub () { tc.t_data.rename("t_evil", NOTHING, tc); }); break;
+        case "getRenameTableIfExistsSql": rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_evil", opt()); });
+            break;
+        case "checkCallerMayRename": rv = err(sub () { tc.checkCallerMayRename("t_data"); }); break;
+        case "getAlignSql": {
+            # an alignment with a template of another name renames the table: the callback must run no SQL
+            AbstractDatabase db = AbstractDatabase::getDatabase(tc.t_data.getDatasource());
+            AbstractTable tmpl = db.makeTable("t_evil", {"columns": {
+                "id": {"qore_type": Type::Int, "notnull": True},
+                "parent_id": {"qore_type": Type::Int},
+                "name": {"qore_type": Type::String, "size": 20},
+                "code": {"qore_type": Type::Int},
+            }});
+            rv = err(sub () {
+                tc.t_data.getAlignSql(tmpl, {"sql_callback": sub (string sql) { sql_run += sql; },
+                    "sql_callback_executed": True, "db_table_cache": tc});
+            });
+            break;
+        }
+        default: throw "TEST-ERROR", route;
+    }
+    return {"rv": rv, "keys": sort(tc.keys()), "sql": sql_run};
+}
+
+# a table cache of the calling code with a table of its own connection and a table of its own under the name t_ref
+# (with a foreign constraint of its own on t_data, which the cache does not record), which the host fills with the
+# constraint of the lent t_ref
+Tables sub own_cache_named_source(string connstr, bool create) {
+    Datasource own = open(connstr);
+    if (create) {
+        own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+            "constraint uk_data_code unique (code))");
+        own.exec("create table t_ref (id integer, code integer, constraint fk_ref_code foreign key (code) "
+            "references t_data (code))");
+        own.commit();
+    }
+    Tables tc();
+    tc.add("t_data", (new Table(own, "t_data")).getTable());
+    tc.add("t_ref", (new Table(own, "t_ref")).getTable());
+    return tc;
+}
+
+# the rename of the own t_data of a cache whose own t_ref recorded its constraint itself, with the executed option
+# (no SQL is run): not refused, and the constraint of the own t_ref gets the new name of its target
+hash<auto> sub cache_rename_own_ok(string connstr, bool create) {
+    Tables tc = own_cache_named_source(connstr, create);
+    tc.t_ref.getForeignConstraints({"table_cache": tc});
+    string rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_new", opt()); });
+    return {
+        "rv": rv,
+        "keys": sort(tc.keys()),
+        "targets": (map $1.target.table, tc.t_ref.getForeignConstraints().iterator()),
+    };
+}
+
+# the same with an own t_ref that the cache does not hold: the cache cannot tell whose constraint object it recorded,
+# so the rename is refused (it fails closed) and nothing is changed
+hash<auto> sub cache_rename_uncached_source(string connstr, bool create) {
+    Tables tc = own_cache_named_source(connstr, create);
+    AbstractTable ref = tc.take("t_ref");
+    ref.getForeignConstraints({"table_cache": tc});
+    string rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_new", opt()); });
+    return {
+        "rv": rv,
+        "keys": sort(tc.keys()),
+        "targets": (map $1.target.table, ref.getForeignConstraints().iterator()),
+    };
+}
+
 # the drop of the foreign constraints on t_data of the cache with the executed option, which would remove the source
 # constraint from the lent t_ref: Tables::checkCallerMayChange() refuses it
 string sub cache_drop_all(Tables tc) {
     return err(sub () { tc.getDropAllForeignConstraintsOnTableSql("t_data", opt()); });
+}
+
+# the same with an SQL callback but without the executed option: only SQL is made, nothing is changed, so nothing is
+# refused (seat 1 S2 of the review of qore#8947 fu13)
+string sub cache_drop_all_sql(Tables tc) {
+    return err(sub () { tc.getDropAllForeignConstraintsOnTableSql("t_data", {"sql_callback": sub (string sql) {}}); });
 }
 
 # seat 1 B1 of the review of qore#8947 fu9: the connection, SQL, statements and description objects of lent objects
@@ -376,9 +476,15 @@ hash<string, string> sub subclass_helpers(auto t) {
 
         #! the routes of cacheTargetsTest(): a table cache of the calling code with a table of its own and a lent
         #! table, which the foreign constraints of the tables link
-        const CacheTargetRoutes = ("getAddForeignConstraintSql", "addForeignConstraint", "getForeignConstraints",
+        const CacheTargetRoutes = ("getAddForeignConstraintSql", "addForeignConstraint",
+            "getAddForeignConstraintSql unknown target column", "addForeignConstraint unknown target column",
+            "getForeignConstraints",
             "getRenameTableIfExistsSql", "tableRenamed", "rename with the cache", "getRenameSql with the cache",
             "getDropConstraintIfExistsSql", "getDropAllForeignConstraintsOnTableSql");
+
+        #! the routes of a rename of the own table of a cache that the host filled with a lent table's constraint
+        const CacheRenameRoutes = ("tableRenamed", "rename", "getRenameTableIfExistsSql", "checkCallerMayRename",
+            "getAlignSql");
 
         #! the kinds of code that may not use the host's connection
         const Kinds = ("strict tenant", "tenant", "restricted", "no database");
@@ -650,10 +756,11 @@ hash<string, string> sub subclass_helpers(auto t) {
             # the cache check that the drop makes is the route of cache_drop_all() below
             hash<string, string> expected = map {$1: "PERMISSION-DENIED"}, CacheTargetRoutes;
             if (name == "sqlite") {
-                # SQLite adds no foreign constraint to a table and drops none, and its foreign constraints have no
-                # names, so the constraint to drop does not exist and nothing is changed
-                expected += {"getAddForeignConstraintSql": "UNSUPPORTED", "addForeignConstraint": "UNSUPPORTED",
-                    "getDropConstraintIfExistsSql": "ok"};
+                # SQLite's foreign constraints have no names, so the constraint to drop does not exist and nothing is
+                # changed; the check of the cached target of a foreign constraint that is added comes before the SQL
+                # is built (seat 1 and seat 2 S1 of the review of qore#8947 fu13), so SQLite, which adds no foreign
+                # constraint to an existing table (UNSUPPORTED), refuses it as well
+                expected += {"getDropConstraintIfExistsSql": "ok"};
             }
             assertEq(expected, rv, kind + ": cache targets");
             assertEq(before, hostView(t), kind + ": the host's table");
@@ -681,6 +788,48 @@ hash<string, string> sub subclass_helpers(auto t) {
             # the lent t_ref keeps its constraint
             assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": the host's t_ref keeps its "
                 "constraint");
+            # without the executed option the drop only makes SQL (SQLite drops no foreign constraint of an existing
+            # table), which is not refused, and nothing is changed
+            assertEq(name == "sqlite" ? "UNSUPPORTED" : "ok", p.callFunction("cache_drop_all_sql", tc),
+                kind + ": the cache makes the SQL of the drop without the executed option");
+            assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": the host's t_ref keeps its "
+                "constraint after the SQL without the executed option");
+
+            # seat 2 B1 of the review of qore#8947 fu13: a rename of the own t_data of such a cache would set the
+            # target table of the lent t_ref's constraint, a source constraint of t_data, which the host's t_ref
+            # shares; every rename route checks the source tables before it changes anything
+            foreach string route in (CacheRenameRoutes) {
+                AbstractTable tref3 = (new Table(ds, "t_ref")).getTable();
+                Tables tc3 = p.callFunction("own_cache", tref3, connstr(name), name == "sqlite");
+                tref3.getForeignConstraints({"table_cache": tc3});
+                assertEq(("t_data",), (map $1.target.table, tref3.getForeignConstraints().iterator()),
+                    kind + ": " + route + ": the target of the host's t_ref constraint before");
+                hash<auto> res = p.callFunction("cache_rename_own", tc3, route);
+                assertEq(("t_data",), (map $1.target.table, tref3.getForeignConstraints().iterator()),
+                    kind + ": " + route + ": the host's t_ref constraint keeps its target");
+                assertEq({"rv": "PERMISSION-DENIED", "keys": ("t_data", "t_ref"), "sql": ()}, res,
+                    kind + ": " + route + ": refused");
+                assertEq(ref_before.fks, sort(tref3.getForeignConstraints().keys()),
+                    kind + ": " + route + ": the host's t_ref keeps its constraint");
+            }
+
+            # the same with a table of the calling code's own under the name of the source table t_ref in the cache:
+            # the cache holds the lent t_ref's constraint object, not one of the own t_ref
+            AbstractTable tref4 = (new Table(ds, "t_ref")).getTable();
+            Tables tc4 = p.callFunction("own_cache_named_source", connstr(name), name == "sqlite");
+            tref4.getForeignConstraints({"table_cache": tc4});
+            hash<auto> res4 = p.callFunction("cache_rename_own", tc4, "tableRenamed");
+            assertEq(("t_data",), (map $1.target.table, tref4.getForeignConstraints().iterator()),
+                kind + ": own t_ref: the host's t_ref constraint keeps its target");
+            assertEq({"rv": "PERMISSION-DENIED", "keys": ("t_data", "t_ref"), "sql": ()}, res4,
+                kind + ": own t_ref: refused");
+            # the calling code renames its own table in its own cache, whose own source table holds the constraint
+            assertEq({"rv": "ok", "keys": ("t_new", "t_ref"), "targets": ("t_new",)},
+                p.callFunction("cache_rename_own_ok", connstr(name), name == "sqlite"),
+                kind + ": own t_ref: the rename of the own table");
+            assertEq({"rv": "PERMISSION-DENIED", "keys": ("t_data",), "targets": ("t_data",)},
+                p.callFunction("cache_rename_uncached_source", connstr(name), name == "sqlite"),
+                kind + ": own t_ref not cached: the rename of the own table");
             ds.rollback();
         }
     }

@@ -3679,10 +3679,14 @@ printf("%s;\n", sql);
         l.lock();
         on_exit l.unlock();
 
+        # the option records the constraint, which the database does not have, in the cached target table as well
+        # (qore#8947): checked before the SQL is built from the target's description, and again for the target that
+        # the constraint names
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeCachedTarget(opt.table_cache, table, "getAddForeignConstraintSql", False);
+        }
         string sql;
         AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, fkopt, \sql);
-        # the option records the constraint, which the database does not have, in the cached target table as well
-        # (qore#8947)
         if (opt.sql_callback_executed) {
             checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "getAddForeignConstraintSql", False);
         }
@@ -3801,9 +3805,11 @@ printf("%s;\n", sql);
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlocked(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
-        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql);
-        # the constraint is recorded in the cached target table as well: checked before the database is changed
+        # the constraint is recorded in the cached target table as well: checked before the SQL is built from the
+        # target's description and the database is changed, and again for the target that the constraint names
         # (qore#8947)
+        checkCallerMayChangeCachedTarget(opt.table_cache, table, "addForeignConstraint", True);
+        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql);
         checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "addForeignConstraint", True);
         execSql(sql);
         setForeignConstraintUnlocked(cname, fk, opt);
@@ -14841,7 +14847,9 @@ list<auto> l = table.getAlignSql(table2);
         \c WHEN expression
 
         @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        may not use the table's connection or, when the alignment renames the table, change a table of the
+        \c db_table_cache option that the rename changes (see @ref sqlutil_sandbox_object_changes; since %SqlUtil
+        3.11.0)
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -15005,6 +15013,11 @@ list<auto> l = table.getAlignSql(table2);
             # name has changed (issue #6721)
             if (supportsTableComments()) {
                 getCommentUnlocked();
+            }
+            # a rename with the option changes the table cache as well: it is checked before the callback runs the
+            # SQL, so that a refusal changes nothing (qore#8947)
+            if (opt.sql_callback_executed && opt.db_table_cache) {
+                opt.db_table_cache.checkCallerMayRename(name);
             }
             # the SQL is made under the lock that the caller holds: getRenameSql() takes it (issue #6721)
             l += AbstractDatabase::doCallback(opt, getRenameSqlImpl(t.name), AbstractDatabase::AC_Rename, "table",

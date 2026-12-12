@@ -429,7 +429,15 @@ module SqlUtil {
     - the record of a foreign constraint of another table in a lent table that a \c table_cache option holds as the
       constraint's target (\c getAddForeignConstraintSql() with the option above, \c addForeignConstraint() and
       \c getForeignConstraints()), unless the constraint is in the lent table's database (the other table uses the
-      same datasource and the database has the constraint)
+      same datasource and the database has the constraint); the check comes before the description of the cached
+      target is read, so the error does not tell about its columns
+    - the rename of a table in a @ref SqlUtil::Tables "Tables" cache (@ref SqlUtil::Tables::tableRenamed()
+      "Tables::tableRenamed()", \c getRenameTableIfExistsSql() with the option above, and the \c rename(),
+      \c getRenameSql() and \c getAlignSql() methods of a table with a cache), which changes the target tables of its
+      foreign constraints and the foreign constraints of the source tables that reference it as well: a constraint
+      that the owner of a lent table recorded in the cache is the lent table's own object, so it is changed only if
+      the cache holds the source table and the calling code may change it; all are checked before anything is
+      changed or any SQL callback runs
 
     The decision is about the code that the library acts for, so a wrapper, a table cache or another module of the
     library that forwards such a call for that code does not pass it.  The methods that change the table in the
@@ -11907,6 +11915,10 @@ tables.tableRenamed(old, newv);
             @param old_sql_name the old full SQL name of the table (ie the value returned by @ref SqlUtil::AbstractTable::getSqlName())
 
             @return @ref True "True" if the table was renamed internally, @ref False "False" if not
+
+            @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
+            change one of the cached tables that the rename changes: the table, the target tables of its foreign
+            constraints and the source tables of the foreign constraints that reference it (since %SqlUtil 3.11.0)
         */
         bool tableRenamed(string old_name, string new_name, string old_sql_name) {
             if (!h{old_name} || h{new_name})
@@ -11949,7 +11961,9 @@ tables.tableRenamed(old, newv);
             @param name the name of the cached table to rename; nothing is checked if the cache has no such table
 
             @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-            use the connection of one of the tables that the rename changes
+            use the connection of one of the tables that the rename changes (the table, the target tables of its
+            foreign constraints and the source tables of the foreign constraints that reference it, whose constraint
+            objects the cached tables must hold themselves)
 
             @since %SqlUtil 3.11.0
         */
@@ -11960,9 +11974,9 @@ tables.tableRenamed(old, newv);
         }
 
         # returns the cached target tables of the foreign constraints of the given cached table, which a rename of
-        # the table changes, after it checks that the calling code may change them and the table (qore#8947); the
-        # source tables of the foreign constraints that reference the renamed table get only its name, which they
-        # reference
+        # the table changes, after it checks that the calling code may change them, the table and the source tables of
+        # the foreign constraints that reference the table (qore#8947): a rename changes them all, so all are checked
+        # before any is changed
         private:internal list<AbstractTable> renameTargets(string name, string meth) {
             AbstractTable t = h{name};
             checkCallerMayChange(t, meth);
@@ -11974,7 +11988,43 @@ tables.tableRenamed(old, newv);
                     targets += tt;
                 }
             }
+            checkCallerMayChangeSources(t, meth);
             return targets;
+        }
+
+        # refuses the rename of a cached table unless the calling code may change the source tables of the foreign
+        # constraints that reference it (qore#8947): the rename sets the target table of each such constraint, which
+        # is the object of the source table; a source constraint can come from a table that the calling code was only
+        # lent (the host fills the cache with the constraints of its table), whose object other code shares.  Code
+        # with access of its own to the application's data may change any; other code may change only a constraint
+        # of a cached table that it may change, which holds that constraint object itself, so that a table of its
+        # own under the name of the source table does not pass for it
+        private:internal checkCallerMayChangeSources(AbstractTable t, string meth) {
+            if (!sqlutil_caller_lacks_host_data_access()) {
+                return;
+            }
+            foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
+                foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+                    string tn = sch.table;
+                    tn =~ s/.*\.//;
+                    if (!h{tn} || !h{tn}.callerMayUseConnection() || !Tables::holdsConstraint(h{tn}, sch.fk)) {
+                        throw "PERMISSION-DENIED", sprintf("Tables::%s(): the calling code is restricted, a tenant "
+                            "or may not access a database and may not change the source table %y of the foreign "
+                            "constraint %y that references %s, so it cannot change the cached table objects without "
+                            "the database", meth, sch.table, sch.fk.getName(), t.getDesc());
+                    }
+                }
+            }
+        }
+
+        # returns True if the given table holds the given foreign constraint object itself
+        private:internal static bool holdsConstraint(AbstractTable t, AbstractForeignConstraint fk) {
+            foreach AbstractForeignConstraint f in (t.getForeignConstraints().iterator()) {
+                if (f == fk) {
+                    return True;
+                }
+            }
+            return False;
         }
 
         # refuses the change of a cached table object without the database unless the code that the library acts for
