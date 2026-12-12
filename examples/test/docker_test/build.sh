@@ -70,9 +70,17 @@ if command -v python3 > /dev/null 2>&1; then
     rm -f "${QORE_CI_COMPILE_MEMORY_LOG}"
     export QORE_CI_COMPILE_MEMORY_LOG
 fi
+# the stack check of a job that sets QORE_CI_STACK_CHECK=1 (build-alpine-arm64, a gcc Release build, qore#8725): the
+# frames of libqore's per-call path of interpreted code against the budget file of the build's target
+# (tools/stack-usage-budgets-<target>.txt, which tools/check-stack-usage.py selects), as build-perf checks the x86_64
+# budgets; QORE_STACK_USAGE_REPORT writes the frame sizes (it does not change the code)
+STACK_CHECK_ARG=
+if [ "${QORE_CI_STACK_CHECK}" = "1" ]; then
+    STACK_CHECK_ARG=-DQORE_STACK_USAGE_REPORT=ON
+fi
 # libqore as two units compiled one after the other (SINGLE_COMPILATION_UNIT_SPLIT): the single unit needs about
 # 16 GB to compile in a debug build, the memory limit of a build container (qore#7780)
-cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:-debug} \
+cmake .. -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE:-debug} ${STACK_CHECK_ARG} \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DSINGLE_COMPILATION_UNIT_SPLIT=ON -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \
     ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"} ${COMPILE_MEMORY_ARGS}
 # the compiler output is kept in build.log for check-build-warnings (see ci-build-log.sh)
@@ -85,6 +93,18 @@ if [ -n "${COMPILE_MEMORY_ARGS}" ]; then
 fi
 if [ "${build_rc}" != 0 ]; then
     exit "${build_rc}"
+fi
+# the stack check needs the object files (see check-stack-usage.py), so it runs before they are removed; a frame over
+# its budget, or a build that differs from the one its budgets are calibrated for (MISCALIBRATED: other flags, or not
+# the split single compilation unit of this script), fails the job at its end (the suite summary), after the artifact
+# info is written; test-alpine-arm64, which needs the job, then does not run, while its build log still reaches
+# check-build-warnings (the job keeps its artifacts when it fails, see above).  A build of a compiler major version (an
+# image with another GCC) or target without budgets is SKIPPED with 77, which the job's summary shows as skipped, not
+# as passed (see ci-suites.sh: qore_ci_suite_skippable), as in build-perf.sh
+. "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
+if [ "${QORE_CI_STACK_CHECK}" = "1" ]; then
+    qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budgets-<target>.txt)" \
+        python3 -I ${QORE_SRC_DIR}/tools/check-stack-usage.py --skip-exit-code 77 "${QORE_SRC_DIR}/build"
 fi
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${QORE_SRC_DIR}/build"
 
@@ -114,3 +134,6 @@ find . -name "*.o" -delete 2>/dev/null || true
             "${QORE_SRC_DIR}/build/qore" -V 2>&1 || true
     fi
 } > "${QORE_SRC_DIR}/build/qore-ci-build-artifact-info"
+
+# the result of the stack check, if the job runs it
+qore_ci_suites_summary
