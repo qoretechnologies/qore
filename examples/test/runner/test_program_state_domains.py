@@ -23,7 +23,9 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    class in the module that a subclass can set (any member but a private:internal one) of such a type or untyped, or
    what another such parameter or member of a type that is not scalar leads to: an element p{k} or p[i], a member p.x or
    a method's value p.get(), which a subclass of the value's class can override, directly or through a local of a state
-   type, auto or untyped, or through the functions and methods of the same file that it passes it to; the value of a
+   type, auto or untyped, or through the functions and methods of the same file that it passes it to (a call qualified
+   with a class that the scan knows, Class::name(...), is a call of such an API only if the class declares it or
+   inherits a class that does: the call is resolved to a method of that class); the value of a
    method of the class or of a base class in the module that a subclass can override (any but a private:internal or
    static one) that returns such a type or an untyped value counts as such a member): code restricted
    from the domain can subclass a public class of the module and set such a member or call such a method, and such code
@@ -44,29 +46,33 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    less the domains that the module declares, so the module would fail for a caller restricted from the domain; which
    calls are resolved at run time is not checked, so every use counts.  The declaration relieves only the module's
    own Programs: rule 4 refuses a Program that a caller gives whatever the module declares;
-6. no public function of a module in qlib/, and no public class of one, gives its caller an object of a class of
-   the domain (one that inherits a class of rule 2) that the module creates (new X(...), create_object("X", ...) with
-   the class name as a literal, a member or local declared X m(...), or one assigned such a value): through a member
-   that a subclass can see (any but a private:internal one) that the class assigns it to, through a function or a
-   method that a subclass can call (any but a private:internal one) that returns it in any of its return statements
-   (return new X(...), return m for such a member or local, a value that contains one, such as {"d": m} or (m,), or
-   the value of a call of a function or method of the same file of any visibility that returns one, followed to a
-   fixed point, also through a local assigned that value), through a method that passes it to a method of the class
-   that a subclass can override (any but a private:internal, static or final one), through a definition that passes
-   it to a callable that its caller gives (a call of a parameter, or call_function() or call_function_args() with
-   one), or through one that assigns it to a reference parameter: the class domain is checked when the object is
-   created, and the module's code creates it, so a caller restricted from the domain would get a debugger or a
-   ProgramControl, whose methods are not checked again.  An object that the caller gives is one that it has already,
-   and does not count.  A class of the domain, the normal methods and the members of a class whose constructors
-   declare the domain (but not its static methods), and a function or method that declares the domain do not count
-   (see rule 4), but a definition that gives the value of one of them does, as a caller's missing PO_ALLOW_DEBUGGER
-   is not checked through module code.  Not followed: a value that the code
-   stores in a container or a global and reads back elsewhere, other files, closures, parameters that a definition
-   passes on to another one (a callable or a reference that the caller gives and a helper uses), calls through an
-   object (obj.m()) or a call reference, and create_object() with a class name that is not a literal.  The
-   definitions that no caller can call (a function that is not public, a method of a class that is not public or a
-   private:internal one) count only through the definitions that a caller can call and that give their value.  A
-   site that must stay is listed in DOMAIN_OBJECT_ALLOWED with the reason.
+6. no public function of a module in qlib/, and no public class of one, gives its caller an object of a class of the
+   domain (one that inherits a class of rule 2) that the module creates (new X(...), create_object("X", ...) with the
+   class name as a literal, a member or local declared X m(...), or one assigned such a value): through a member that
+   a subclass can see (any but a private:internal one) that the class assigns it to, through a function or a method
+   that a subclass can call (any but a private:internal one) that returns it in any of its return statements (return
+   new X(...), return m for such a member or local, a value that contains one, such as {"d": m} or (m,), or the value
+   of a call of a function or method of the same file of any visibility that returns one, followed to a fixed point,
+   also through a local assigned that value), through a method that passes it to a method of the class that a subclass
+   can override (any but a private:internal, static or final one), through a definition that passes it to a callable
+   that its caller gives (a call of a parameter, or call_function() or call_function_args() with one), or through one
+   that assigns it to a reference parameter: the class domain is checked when the object is created, and the module's
+   code creates it, so a caller restricted from the domain would get a debugger or a ProgramControl, whose methods are
+   not checked again.  An object that the caller gives is one that it has already, and does not count; neither does the
+   value of a call that is only the receiver of a call, a member access or an index (f().getId()).  A call
+   Class::name() is of the method of that class (with another qualifier, a namespace, of the function), and a bare
+   name() in a method is of the method of the class or of a base class of the same file that defines one, before a
+   function.  A class of the domain (also its static methods), the normal methods and the members of a class whose
+   constructors declare the domain (but not its static methods), and a function or method that declares the domain do
+   not count (see rule 4), but a definition that gives the value of one of them does, as a caller's missing
+   PO_ALLOW_DEBUGGER is not checked through module code and the class domain of an object that the module creates is
+   checked against the module.  Not followed: a value that the code stores in a container or a global and reads back
+   elsewhere, or in a container that it keeps in a local and returns (auto x = (1, f()); return x;), other files,
+   closures, parameters that a definition passes on to another one (a callable or a reference that the caller gives
+   and a helper uses), calls through an object (obj.m()) or a call reference, and create_object() with a class name
+   that is not a literal.  The definitions that no caller can call (a function that is not public, a method of a class
+   that is not public or a private:internal one) count only through the definitions that a caller can call and that
+   give their value.  A site that must stay is listed in DOMAIN_OBJECT_ALLOWED with the reason.
 
 Usage: test_program_state_domains.py [-v]
 """
@@ -367,6 +373,17 @@ def tagged_methods(classes, decls):
     return rv
 
 
+def argument_api_classes(classes, decls):
+    """Returns {name: {class}} for the functions and methods of argument_apis(): the classes that declare a method of
+    that name of the domain that takes a Program, a ProgramControl or an Expression (None for a function)."""
+    rv = {}
+    for d in decls:
+        if d["name"] not in ("constructor", "copy", "destructor") and DOMAIN in effective_domains(d, classes) \
+                and any(STATE_TYPE.search(p.split("=")[0]) for p in d["params"].split(",")):
+            rv.setdefault(d["name"], set()).add(d["cls"])
+    return rv
+
+
 def argument_apis(classes, decls):
     """Returns the names of the functions and methods of the domain that take a Program, a ProgramControl or an
     Expression as an argument (also those of the binary modules, such as the reflection APIs)."""
@@ -472,11 +489,33 @@ def all_params(params):
     return rv
 
 
-#! a call of a function or method in the same file: name(...), Class::name(...), self.name(...), $.name(...)
-CALL = re.compile(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(?:\w+::)*(\w+)\s*\(")
+#! a call of a function or method in the same file: name(...), Class::name(...), self.name(...), $.name(...); the
+#! groups are the last qualifier (the class or namespace before the name, if any) and the name
+CALL = re.compile(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(?:(?:\w+::)*(\w+)::)?(\w+)\s*\(")
 
 
-def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None, member_getters=None):
+def qualified_elsewhere(qualifier, name, tagged, class_bases):
+    """True if a call qualifier::name(...) is not a call of the API of the domain of that name that takes a state type
+    (see argument_api_classes()): the qualifier is a class that the scan knows (a class of the modules or of the
+    library) that neither declares such an API of that name nor inherits a class that does, so the call is resolved
+    to a method of that class (such as AbstractDataProviderType::get(), which is not PluginRegistry::get()).  A call
+    without a qualifier, or with one that is not a known class (a namespace, such as Qore::), counts."""
+    declaring = tagged.get("arg_classes", {}).get(name)
+    if not qualifier or declaring is None:
+        return False
+    known = set(class_bases or ()) | tagged.get("qpp_classes", set())
+    if qualifier not in known or qualifier in declaring:
+        return False
+    saved = inv.BASES
+    inv.BASES = class_bases or {}
+    try:
+        return not inv.inherits(qualifier, declaring)
+    finally:
+        inv.BASES = saved
+
+
+def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None, member_getters=None,
+                    class_bases=None):
     """Returns (params, names, uses, passes) for the definition whose body is code[start:end].
 
     params lists the names of its parameters in order; names maps each variable that can hold a state type that the
@@ -487,7 +526,9 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
     parameter or a local variable of the same name hides a member.  member_getters are the methods of the class that a
     subclass can override and that return a state type or an untyped value ({method: type}, "" for an untyped one;
     see class_visible_getters()): the value of a call of one on the object (name(...), self.name(...)) counts as such a
-    member, as a subclass can override the method to return the Program of its caller.
+    member, as a subclass can override the method to return the Program of its caller.  class_bases ({class: {base}},
+    of all the files that the scan reads) gives the classes of the modules for the qualifier of a call (see
+    qualified_elsewhere()).
     """
     params = all_params(params_of(header))
     names = state_params(params_of(header))
@@ -569,7 +610,8 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             uses.append((m.start(), chain.group(1), "new Expression"))
     passes = []
     for m in CALL.finditer(body):
-        if m.group(1) in inv.KEYWORDS:
+        qualifier, callee = m.group(1), m.group(2)
+        if callee in inv.KEYWORDS:
             continue
         for pos, arg in enumerate(split_top(inv.arguments(body, m.end() - 1))):
             # a parameter, or what one leads to (an element, a member, a method's value)
@@ -577,11 +619,13 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             if root and root.group(1) in (set(names) | carriers):
                 arg = root.group(1)
             if arg in names or arg in carriers:
-                passes.append((m.start(), arg, m.group(1), pos))
+                passes.append((m.start(), arg, callee, pos))
                 # an API of the domain that takes a Program, a ProgramControl or an Expression as an argument (the
-                # other variants of such an API take other types, so only a value that can be a Program counts)
-                if arg in names and m.group(1) in tagged.get("args", ()):
-                    uses.append((m.start(), arg, "arg:" + m.group(1)))
+                # other variants of such an API take other types, so only a value that can be a Program counts); a
+                # call qualified with a class that has no such API calls a method of that class
+                if arg in names and callee in tagged.get("args", ()) \
+                        and not qualified_elsewhere(qualifier, callee, tagged, class_bases):
+                    uses.append((m.start(), arg, "arg:" + callee))
     # the value of a getter is reported as its call
     if getter_values:
         label = {k: k.rstrip("_") + "()" for k in getter_values}
@@ -906,7 +950,7 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
             mnames, mcarriers = class_visible_members(name.split("::")[0], members, all_bases_early)
             mgetters = class_visible_getters(name.split("::")[0], getters, all_bases_early)
         defs.append((start, name, header) + definition_uses(code, start, end, header, tagged, mnames, mcarriers,
-                                                            mgetters))
+                                                            mgetters, all_bases_early))
     members = member_uses(code, spans, tagged)
     ends = {start: end for start, end, _ in spans}
     all_bases = dict(bases)
@@ -1148,14 +1192,20 @@ def domain_object_sites(code, path, bases, ctor_classes):
             return rv
 
         # every definition of the file that can give a domain object: (start, name, header, class or None, body
-        # with "self." and "$." blanked); one that declares the domain does not count itself, but a definition that
-        # calls it does, as a caller's missing PO_ALLOW_DEBUGGER is not checked through module code
+        # with "self." and "$." blanked); one that declares the domain, or a method of a class of the domain, is not
+        # reported itself, but a definition that gives its value is, as a caller's missing PO_ALLOW_DEBUGGER is not
+        # checked through module code, and the class domain of an object that module code creates is checked against
+        # the module
         defs = []
+        # the methods that each class of the file defines: {class: {method}}
+        methods = {}
         for dstart, dend, name in spans:
             header = header_before(code, dstart)
             cls = name.split("::")[0] if "::" in name else None
-            if cls and (name.split("::")[-1] in ("constructor", "destructor", "copy") or domain_class(cls)):
-                continue
+            if cls:
+                methods.setdefault(cls, set()).add(name.split("::")[-1])
+                if name.split("::")[-1] in ("constructor", "destructor", "copy"):
+                    continue
             dbody = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[dstart:dend])
             defs.append((dstart, name, header, cls, dbody))
 
@@ -1165,15 +1215,27 @@ def domain_object_sites(code, path, bases, ctor_classes):
 
         def resolve(callee, cls):
             """the name in producers of the definition that a call of callee in a method of cls (None in a function)
-            calls, or None"""
+            calls, or None: Class::name() is the method of that class (a qualifier that is not a class is a
+            namespace, so the call is of the function), and a bare name() in a method is the method of the class or
+            of a base class that defines it, if any, before a function"""
             parts = callee.split("::")
             if len(parts) > 1:
                 key = "::".join(parts[-2:])
-                return key if key in producers else (parts[-1] if parts[-1] in producers else None)
+                if key in producers:
+                    return key
+                if parts[-2] in bases or parts[-2] in methods:
+                    return None
+                return parts[-1] if parts[-1] in producers else None
             for c in ancestors(cls) if cls else ():
-                if "%s::%s" % (c, callee) in producers:
-                    return "%s::%s" % (c, callee)
+                if callee in methods.get(c, ()):
+                    key = "%s::%s" % (c, callee)
+                    return key if key in producers else None
             return callee if callee in producers else None
+
+        def receiver(text, aend):
+            """True if the value of the call that ends at aend in text is the receiver of a call, member access or
+            index"""
+            return aend > 0 and bool(re.match(r"\s*(?:[.\[{]|::)", text[aend:]))
 
         def produced(expr, cls):
             """(class, callee, whole) for a call in the expression of a definition in producers whose value is not
@@ -1186,7 +1248,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
                 if not key:
                     continue
                 aend = close_paren(expr, c.end())
-                if aend > 0 and re.match(r"\s*(?:[.\[{]|::)", expr[aend:]):
+                if receiver(expr, aend):
                     continue
                 return producers[key], key, not expr[:c.start()].strip() and aend > 0 and not expr[aend:].strip()
             return None, None, False
@@ -1199,7 +1261,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
             for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*((?:\w+::)*\w+)\s*\(",
                                  dbody):
                 key = resolve(m.group(2), cls)
-                if key and m.group(2) != "new":
+                if key and m.group(2) != "new" and not receiver(dbody, close_paren(dbody, m.end())):
                     created.setdefault(m.group(1), producers[key])
             return created
 
@@ -1246,7 +1308,8 @@ def domain_object_sites(code, path, bases, ctor_classes):
                 continue
             if cls:
                 static = re.search(r"\bstatic\b", header)
-                if cls not in public_classes or (not static and inv.inherits(cls, ctor_classes)):
+                if cls not in public_classes or domain_class(cls) \
+                        or (not static and inv.inherits(cls, ctor_classes)):
                     continue
             elif not (re.search(r"\bpublic\b", header) and re.search(r"\bsub\b", header)):
                 continue
@@ -1526,6 +1589,9 @@ class ProgramStateDomainsTest(unittest.TestCase):
     def test_proxies(self):
         tagged = tagged_methods(self.classes, self.decls)
         tagged["args"] = argument_apis(self.classes, self.decls)
+        tagged["arg_classes"] = argument_api_classes(self.classes, self.decls)
+        tagged["qpp_classes"] = {d["cls"] for d in self.decls if d["cls"]}
+        self.assertEqual(set(tagged["args"]), set(tagged["arg_classes"]))
         for name in ("load_user_module_with_program", "forName", "findAllRegex", "addProgram", "assignProgram",
                      "loadUserModuleWithProgram"):
             self.assertIn(name, tagged["args"])
@@ -1874,6 +1940,107 @@ public sub other(Program p) {
 """, True), "qlib/Probe.qm", {"Program": set(), "args": {"load_user_module_with_program", "forName"}}, {})
         self.assertEqual([("load_into", "p", "arg:load_user_module_with_program"), ("var_of", "p", "arg:forName")],
                          [(s[2], s[3], s[4]) for s in sites])
+
+    def test_proxy_argument_api_qualified(self):
+        # a call qualified with a class that the scan knows calls a method of that class: an API of the domain of the
+        # same name counts only if the class declares it or inherits a class that does (qore#9125, qore#8966)
+        code = inv.strip("""
+public class Types {
+    static auto get(auto v) { return v; }
+    static auto restore(auto v) { return Types::get(v); }
+}
+public class MyRegistry inherits PluginRegistry {
+}
+public class InternalRegistry inherits private:internal PluginRegistry {
+    static auto c3(Program p) { return InternalRegistry::get(p); }
+}
+public class HierarchyRegistry inherits private:hierarchy Reflection::PluginRegistry, Types {
+}
+public class PrivateRegistry inherits private PluginRegistry {
+}
+public class PublicRegistry inherits Types, public Reflection::PluginRegistry {
+}
+public class InternalTypes inherits private:internal Types {
+}
+public class HierarchyTypes inherits private:hierarchy Types {
+}
+public class PrivateTypes inherits private Types {
+}
+public class PublicTypes inherits public Types {
+}
+public auto sub own(auto v) {
+    return Types::get(v);
+}
+public auto sub registry(Program p) {
+    return PluginRegistry::get(p);
+}
+public auto sub namespaced(Program p) {
+    return Reflection::PluginRegistry::get(p);
+}
+public auto sub subclass(Program p) {
+    return MyRegistry::get(p);
+}
+public auto sub in_namespace(Program p) {
+    return Reflection::get(p);
+}
+public auto sub hierarchy(Program p) {
+    return HierarchyRegistry::get(p);
+}
+public auto sub private_base(Program p) {
+    return PrivateRegistry::get(p);
+}
+public auto sub public_base(Program p) {
+    return PublicRegistry::get(p);
+}
+public auto sub internal_types(auto v) {
+    return InternalTypes::get(v);
+}
+public auto sub hierarchy_types(auto v) {
+    return HierarchyTypes::get(v);
+}
+public auto sub private_types(auto v) {
+    return PrivateTypes::get(v);
+}
+public auto sub public_types(auto v) {
+    return PublicTypes::get(v);
+}
+public auto sub unqualified(auto v) {
+    return get(v);
+}
+""", True)
+        bases = {}
+        inv.definitions_in(code, bases)
+        tagged = {"Program": set(), "args": {"get"}, "arg_classes": {"get": {"PluginRegistry"}},
+                  "qpp_classes": {"PluginRegistry", "Queue"}}
+        sites = [(s[2], s[3], s[4]) for s in proxy_sites(code, "qlib/Probe.qm", tagged, bases, {}, set(), {})]
+        # the access modifier of a base class (private:internal, private:hierarchy, private, public) is not the base
+        # class: a call qualified with a class that inherits the API class with one counts, and one qualified with a
+        # class that inherits another class with one does not
+        self.assertEqual({"PluginRegistry"}, bases["InternalRegistry"])
+        self.assertEqual({"PluginRegistry", "Types"}, bases["HierarchyRegistry"])
+        self.assertEqual({"PluginRegistry"}, bases["PrivateRegistry"])
+        self.assertEqual({"Types", "PluginRegistry"}, bases["PublicRegistry"])
+        for cls in ("InternalTypes", "HierarchyTypes", "PrivateTypes", "PublicTypes"):
+            self.assertEqual({"Types"}, bases[cls], cls)
+        self.assertEqual([("InternalRegistry::c3", "p", "arg:get"), ("registry", "p", "arg:get"),
+                          ("namespaced", "p", "arg:get"), ("subclass", "p", "arg:get"),
+                          ("in_namespace", "p", "arg:get"), ("hierarchy", "p", "arg:get"),
+                          ("private_base", "p", "arg:get"), ("public_base", "p", "arg:get"),
+                          ("unqualified", "v", "arg:get")], sites)
+        for cls in ("InternalRegistry", "HierarchyRegistry", "PrivateRegistry", "PublicRegistry"):
+            self.assertFalse(qualified_elsewhere(cls, "get", tagged, bases), cls)
+        for cls in ("InternalTypes", "HierarchyTypes", "PrivateTypes", "PublicTypes"):
+            self.assertTrue(qualified_elsewhere(cls, "get", tagged, bases), cls)
+        # a builtin class without the API is known too
+        self.assertTrue(qualified_elsewhere("Queue", "get", tagged, bases))
+        self.assertFalse(qualified_elsewhere("PluginRegistry", "get", tagged, bases))
+        self.assertFalse(qualified_elsewhere(None, "get", tagged, bases))
+        # an API that the table does not give classes for counts by its name
+        self.assertFalse(qualified_elsewhere("Types", "forName", tagged, bases))
+        # without the classes of the APIs, every call of the name counts
+        del tagged["arg_classes"]
+        self.assertIn(("own", "v", "arg:get"),
+                      [(s[2], s[3], s[4]) for s in proxy_sites(code, "qlib/Probe.qm", tagged, bases, {}, set(), {})])
 
     def test_proxy_member(self):
         # a Program that the caller gives in a parameter or in a key of a hash parameter, stored in a member on which
@@ -2584,6 +2751,88 @@ public class PubSub inherits Pub {
                           "returns an object of Dbg that Pub::helper() returns",
                           "returns an object of Dbg that Pub::ihelper() returns",
                           "returns an object of Dbg that Pub::helper() returns"],
+                         [s[4] for s in sites])
+
+    def test_domain_object_call_resolution(self):
+        # rule 6: a static method of a class of the domain is followed but not reported, call_function_args() and
+        # optional reference parameters count, and a comparison with a reference parameter, a local assigned through
+        # the receiver of a call, Class::name() of a class that has no such producer and a bare name() of a method of
+        # the class or a base class do not (qore#9125)
+        # Ext: a class of another file
+        bases = {"Dbg": {"DebugProgram"}, "Other": set(), "Own": set(), "OwnSub": {"Own"}, "NotOwn": set(),
+                 "Ext": set()}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+    static Dbg make() {
+        return new Dbg();
+    }
+}
+class Other {
+    static int priv_make() {
+        return 1;
+    }
+}
+public namespace N {
+    object sub priv_make() {
+        return new Dbg();
+    }
+    public object sub via_domain_static() {
+        return Dbg::make();
+    }
+    public sub with_call_function_args(code cb) {
+        call_function_args(cb, (priv_make(),));
+    }
+    public sub with_opt_ref(*reference<auto> r) {
+        r = new Dbg();
+    }
+    public sub cmp_ref(reference<auto> r) {
+        Dbg d();
+        if (r == d) {
+            r = 1;
+        }
+    }
+    public int sub recv_local() {
+        int id = priv_make().getId();
+        return id;
+    }
+    public auto sub other_static() {
+        return Other::priv_make();
+    }
+    public auto sub ext_static() {
+        return Ext::priv_make();
+    }
+    public auto sub ns_call() {
+        return N::priv_make();
+    }
+}
+public class Own {
+    private int priv_make() {
+        return 1;
+    }
+    auto own() {
+        return priv_make();
+    }
+}
+public class OwnSub inherits Own {
+    auto sub_own() {
+        return priv_make();
+    }
+}
+public class NotOwn {
+    auto fn() {
+        return priv_make();
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        self.assertEqual([("via_domain_static", "return"), ("with_call_function_args", "callback:cb"),
+                          ("with_opt_ref", "ref:r"), ("ns_call", "return"), ("NotOwn::fn", "return")],
+                         [(s[2], s[3]) for s in sites])
+        self.assertEqual(["returns an object of Dbg that Dbg::make() returns",
+                          "passes an object of Dbg to cb, a callable that the caller gives",
+                          "assigns an object of Dbg to the reference parameter r",
+                          "returns an object of Dbg that priv_make() returns",
+                          "returns an object of Dbg that priv_make() returns"],
                          [s[4] for s in sites])
 
     def test_domain_object_allowed_stale(self):

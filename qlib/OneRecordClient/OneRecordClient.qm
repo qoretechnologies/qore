@@ -30,7 +30,8 @@
 %requires Logger
 %requires JsonLd
 %requires HttpClientIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires HttpUtil
+%requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 

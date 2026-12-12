@@ -30,6 +30,7 @@
 %requires HttpServer
 %requires DataProvider
 %requires WebSocketClient
+%requires HttpClientIo
 %requires Logger
 %requires yaml
 %requires json

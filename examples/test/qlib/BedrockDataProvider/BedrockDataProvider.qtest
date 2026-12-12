@@ -110,6 +110,7 @@ public class BedrockDataProviderTest inherits QUnit::Test {
         addTestCase("control and runtime endpoint routing", \routingTest());
         addTestCase("temporary source client remains alive", \clientLifetimeTest());
         addTestCase("child action outlives its root provider", \childLifetimeTest());
+        addTestCase("constructor options of other types than string", \optionTypesTest());
 
         try { setupFakeServer(); }
         catch (hash<ExceptionInfo> ex) {
@@ -333,6 +334,36 @@ public class BedrockDataProviderTest inherits QUnit::Test {
         assertEq("Hello from Bedrock DP", response.output.message.content[0].text);
         assertEq(requests + 1, handler.requests,
             "the routing wrapper retains the source client's shared manager");
+    }
+
+    #! A provider created from options gives its REST client the options of other types than string, also without
+    #! tls_options: a bool aws_imds_disabled and an int aws_imds_timeout (qore#9130)
+    private optionTypesTest() {
+        BedrockDataProviderTest::checkJson(self);
+        if (!http) {
+            testSkip("no fake server");
+        }
+        foreach hash<auto> opts in ({"aws_imds_disabled": True}, {"aws_imds_disabled": False},
+                {"aws_imds_timeout": 500}, {"aws_imds_disabled": True, "aws_imds_timeout": 500}) {
+            string what = sprintf("%y", opts);
+            BedrockDataProvider::BedrockDataProvider root({
+                "aws_region": "us-east-1",
+                "aws_keyid": "AKIA-TEST",
+                "aws_secret": "test-secret",
+                "runtime_url": "http://localhost:" + port,
+            } + opts);
+            hash<auto> client_opts = root.getRestClient().getConstructorOptions();
+            foreach hash<auto> i in (opts.pairIterator()) {
+                assertEq(i.value, client_opts{i.key}, what + ": " + i.key);
+            }
+            int requests = handler.requests;
+            auto response = root.getChildProviderEx("converse").doRequest({
+                "modelId": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+                "messages": ({"role": "user", "content": ({"text": "hi"},)},),
+            });
+            assertEq("Hello from Bedrock DP", response.output.message.content[0].text, what);
+            assertEq(requests + 1, handler.requests, what);
+        }
     }
 
     private AbstractDataProvider providerFromTemporaryClient() {

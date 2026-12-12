@@ -79,6 +79,8 @@ public class TlsClientOptionsServer {
     private {
         HttpServer server;
         TmpDir tmp;
+        #! the URL of the server of another origin, once created
+        *string other_url;
     }
 
     #! Starts the servers with the given handler
@@ -137,6 +139,20 @@ public class TlsClientOptionsServer {
         delete tmp;
     }
 
+    #! Returns the URL of a server of another origin (another port) with the certificate of @ref url
+    /** The server requires no client certificate; it is created at the first call (qore#9130)
+    */
+    string getOtherUrl() {
+        if (!other_url) {
+            int port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki.localhost_cert),
+                "key": new SSLPrivateKey(pki.localhost_key),
+            }).port;
+            other_url = sprintf("https://127.0.0.1:%d", port);
+        }
+        return other_url;
+    }
+
     #! Returns why the servers cannot be created, or @ref nothing if they can
     static *string unavailable() {
         return ServiceTlsPki::unavailable();
@@ -165,6 +181,10 @@ public class TlsClientOptionsMatrix {
         string invalid_err = "OPTION-ERROR";
         #! if the options are given as connection options, whose \c ssl_pinned_cert option is data, not an object
         bool connection = False;
+        #! if run() also runs the cases of \c ssl_verify_mode (verifyMode())
+        bool verify_mode = False;
+        #! if the client always verifies a TLS server: a verification opt-out is overridden (verifyMode())
+        bool always_verifies = False;
     }
 
     #! Creates the matrix
@@ -187,6 +207,22 @@ public class TlsClientOptionsMatrix {
         pin();
         clientCertificate();
         invalid();
+        if (verify_mode) {
+            verifyMode();
+        }
+    }
+
+    #! The verification mode: \c SSL_VERIFY_PEER refused without trust and accepted with it, and \c SSL_VERIFY_NONE
+    #! accepted without trust, or refused by a client that always verifies its server (qore#9130)
+    verifyMode() {
+        refused(s.url, {"ssl_verify_mode": SSL_VERIFY_PEER}, "SSL_VERIFY_PEER without trust");
+        accepted(s.url, {"ssl_verify_mode": SSL_VERIFY_PEER, "ssl_ca_file": s.pki.ca_file},
+            "SSL_VERIFY_PEER with ssl_ca_file");
+        if (always_verifies) {
+            refused(s.url, {"ssl_verify_mode": SSL_VERIFY_NONE}, "SSL_VERIFY_NONE of a client that always verifies");
+        } else {
+            accepted(s.url, {"ssl_verify_mode": SSL_VERIFY_NONE}, "SSL_VERIFY_NONE without trust");
+        }
     }
 
     #! The CA certificates: none (refused), a file, a directory, a trust store

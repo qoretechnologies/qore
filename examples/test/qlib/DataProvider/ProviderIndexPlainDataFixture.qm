@@ -1,0 +1,29 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexPlainDataFixture.qm registers a failing app whose argument contains an object and closure (qore#8871 fu5)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+
+module ProviderIndexPlainDataFixture {
+    version = "1.0";
+    desc = "ProviderIndex normalizeHashKeys plain_data fixture";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProviderActionCatalog::registerPendingApp(ProviderIndexPlainDataFixture::PlainDataApp, sub () {
+            string inv_key = binary_to_string(<ff>, "UTF-8");
+            throw "QORE-TEST-PLAIN-DATA", "plain_data argument fixture", {
+                "obj": new StringOutputStream(),
+                "fn": sub () {},
+                inv_key: new StringOutputStream(),
+            };
+        });
+    };
+}
+
+public namespace ProviderIndexPlainDataFixture {
+public const PlainDataApp = "QoreTestPlainDataApp";
+}

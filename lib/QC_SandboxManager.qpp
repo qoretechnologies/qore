@@ -4301,6 +4301,10 @@ static nothing SandboxManager::transferObjectToCaller(object obj) {
     @ref sandbox_enforcement_level "enforcement level" of tenant isolation owns objects, so \a pgm must be governed by
     one.
 
+    The method is in the \c EMBEDDED_LOGIC functional domain, as it changes what the code of another %Program owns:
+    code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot call it (see
+    @ref sandbox_program_capability).
+
     The transfer is refused if:
     - the calling code is sandboxed or acts for sandboxed code (use transferObjectToCaller() to hand an object to the
       sandboxed code that the calling code serves)
@@ -4331,7 +4335,7 @@ tenant_pgm.callFunction("setup", ds);
 
     @since %Qore 3.0
 */
-static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreProgram] pgm) {
+static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreProgram] pgm) [dom=EMBEDDED_LOGIC] {
     // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
     if (qore_sandbox_check_program_isolation(*pgm, xsink, "transferring an object to a Program")) {
         return QoreValue();

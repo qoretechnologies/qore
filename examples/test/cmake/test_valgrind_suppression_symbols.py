@@ -21,6 +21,64 @@ ICU_FUNCTION = re.compile(r"^_ZN[rVKRO]*(?:3icu(?=[0-9])|[0-9]+icu_[0-9]+(?=[0-9
 FOREIGN_FUNCTION = re.compile(r"^(?:malloc|sasl_client_[a-z_]+|gs2_client_[a-z_]+)$")
 
 
+
+ICU_PLURAL_RULES_ENTRY = "icu-unified-cache-plural-rules"
+EXPECTED_ICU_PLURAL_RULES_BODY = [
+    "Memcheck:Leak",
+    "match-leak-kinds: possible",
+    "fun:malloc",
+    "...",
+    "fun:_ZN?icu*13UnicodeString8allocateEi*",
+    "...",
+    "fun:_ZN?icu*16PluralRuleParser5parseERKNS_13UnicodeStringEPNS_11PluralRulesER10UErrorCode*",
+    "...",
+    "fun:_ZN?icu*11PluralRules17internalForLocaleERKNS_6LocaleE11UPluralTypeR10UErrorCode*",
+    "...",
+    "fun:_ZNK?icu*14LocaleCacheKeyINS_17SharedPluralRulesEE12createObjectEPKvR10UErrorCode*",
+    "...",
+    "fun:_ZNK?icu*12UnifiedCache4_getERKNS_12CacheKeyBaseERPKNS_12SharedObjectEPKvR10UErrorCode*",
+    "...",
+    "fun:_ZN?icu*11PluralRules20createSharedInstanceERKNS_6LocaleE11UPluralTypeR10UErrorCode*",
+]
+
+
+def suppression_entries(source):
+    """Parse valgrind.supp into a dict mapping entry name -> list of non-comment body lines."""
+    entries = {}
+    entry = None
+    body = []
+    for raw_line in source.splitlines():
+        line = raw_line.partition("#")[0].strip()
+        if not line:
+            continue
+        if line == "{":
+            entry = ""
+            body = []
+        elif line == "}":
+            if entry:
+                entries[entry] = body
+            entry = None
+            body = []
+        elif entry == "":
+            entry = line
+        elif entry is not None:
+            body.append(line)
+    return entries
+
+
+def check_icu_plural_rules_entry(source):
+    """Return an error string if the icu-unified-cache-plural-rules entry is missing or loosened, else None."""
+    entries = suppression_entries(source)
+    if ICU_PLURAL_RULES_ENTRY not in entries:
+        return f"missing suppression entry {ICU_PLURAL_RULES_ENTRY!r}"
+    actual = entries[ICU_PLURAL_RULES_ENTRY]
+    if actual != EXPECTED_ICU_PLURAL_RULES_BODY:
+        return (f"{ICU_PLURAL_RULES_ENTRY} body drifted from pinned leak kind / frames:\n"
+                f"expected: {EXPECTED_ICU_PLURAL_RULES_BODY!r}\n"
+                f"actual:   {actual!r}")
+    return None
+
+
 def qore_frames(source):
     entry = None
     for raw_line in source.splitlines():
@@ -171,6 +229,44 @@ class ValgrindSuppressionSymbolsTest(unittest.TestCase):
     def test_checked_in_frames(self):
         stale = stale_frames(SUPPRESSIONS.read_text(), self.library)
         self.assertFalse(stale, "\n" + "\n".join(stale))
+
+
+
+class IcuSuppressionPinTest(unittest.TestCase):
+    def test_checked_in_icu_plural_rules_entry_is_pinned(self):
+        source = SUPPRESSIONS.read_text()
+        self.assertIn(ICU_PLURAL_RULES_ENTRY, source)
+        self.assertIsNone(check_icu_plural_rules_entry(source))
+
+    def test_loosened_icu_plural_rules_entries_are_rejected(self):
+        base = SUPPRESSIONS.read_text()
+        self.assertIsNone(check_icu_plural_rules_entry(base))
+        parse_frame = "fun:_ZN?icu*16PluralRuleParser5parseERKNS_13UnicodeStringEPNS_11PluralRulesER10UErrorCode*"
+        # MS2: wildcard frame, MS3: deleted frame, MS4: definite leak kind added,
+        # MS5: over-broad ICU wildcard, MS7: collapsed frames
+        mutants = {
+            "MS2_wildcard": base.replace(parse_frame, "fun:*", 1),
+            "MS3_deleted_frame": base.replace(f"   {parse_frame}\n", "", 1),
+            "MS4_definite_leak_kind": base.replace("match-leak-kinds: possible", "match-leak-kinds: possible,definite", 1),
+            "MS5_broad_icu_wildcard": base.replace(parse_frame, "fun:_ZN?icu*1*", 1),
+            "MS7_collapsed_frames": base.replace(
+                "   fun:_ZN?icu*13UnicodeString8allocateEi*\n"
+                "   ...\n"
+                f"   {parse_frame}\n"
+                "   ...\n"
+                "   fun:_ZN?icu*11PluralRules17internalForLocaleERKNS_6LocaleE11UPluralTypeR10UErrorCode*\n"
+                "   ...\n"
+                "   fun:_ZNK?icu*14LocaleCacheKeyINS_17SharedPluralRulesEE12createObjectEPKvR10UErrorCode*\n"
+                "   ...\n"
+                "   fun:_ZNK?icu*12UnifiedCache4_getERKNS_12CacheKeyBaseERPKNS_12SharedObjectEPKvR10UErrorCode*",
+                "   ...",
+                1,
+            ),
+        }
+        for name, mutated in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(mutated, base, f"mutant {name} did not change input")
+                self.assertIsNotNone(check_icu_plural_rules_entry(mutated), f"mutant {name} was not rejected")
 
 
 if __name__ == "__main__":

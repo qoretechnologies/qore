@@ -10092,14 +10092,25 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
-    # the key of the thread data (of this module's Program) that marks the copies of description objects that the
-    # library makes for code that gets copies of them (qore#9135)
-    const SqlUtilDescriptionCopyKey = "SqlUtil::description_copy";
+    # marks the copies of description objects that the library makes for code that gets copies of them (qore#9135);
+    # a thread_local variable of the module that code outside the module cannot reach and that needs no functional
+    # domain (thread data would need THREAD_CONTROL, which the module does not declare)
+    thread_local *bool sqlutil_description_copy_active;
 
     # if the library is making a copy of description objects for code that gets copies of them, which shares no
     # description object with the original (qore#9135); other copies keep sharing them
     bool sub sqlutil_description_copy() {
-        return exists get_thread_data(SqlUtilDescriptionCopyKey);
+        return sqlutil_description_copy_active ?? False;
+    }
+
+    # makes a copy of a description object that shares no description object with it (qore#9135): the copy() methods
+    # of the description classes and their containers copy the description objects that they hold while the copy is
+    # marked; the mark is restored when the copy is done, also when it throws an exception
+    object sub sqlutil_copy_description(object v) {
+        *bool old = sqlutil_description_copy_active;
+        sqlutil_description_copy_active = True;
+        on_exit sqlutil_description_copy_active = old;
+        return v.copy();
     }
 
     #! Refuses code whose sandbox refuses SQL text an object of a class that sandboxed code declares (for the library)

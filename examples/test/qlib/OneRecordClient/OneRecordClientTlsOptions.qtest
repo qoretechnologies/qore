@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  OneRecordClient created its connection manager from its timeouts alone, and the ONE Record connection gave it its
+    timeouts alone, so that a private CA, a trust store, a pinned certificate, a verification mode or a client
+    certificate could not be given (qore#9130).  The client now takes the TLS client options of
+    HttpClientIo::HttpClientTlsOptions by their standard names, for the origin of its URL: its requests to another
+    origin (an OAuth 2.0 token endpoint, a notification endpoint) verify their server with the trust options only.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires ConnectionProvider
+%requires HttpClientIo
+%requires OneRecordClient
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class OneRecordClientTlsOptionsTest
+
+#! Answers a token request with a token, and every other request with a JSON object
+class OneRecordHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (cx.url.path =~ /token$/) {
+            return makeResponse(200, make_json({"access_token": "test-token", "expires_in": 3600}),
+                {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The manager of the requests to another origin: it records that it was closed, and can raise an error then
+class OtherOriginManager inherits HttpClientConnectionManager {
+    public {
+        bool closed;
+        bool fail;
+    }
+
+    constructor(bool fail) {
+        self.fail = fail;
+    }
+
+    closeAll() {
+        closed = True;
+        HttpClientConnectionManager::closeAll();
+        if (fail) {
+            fail = False;
+            throw "TEST-SECOND-CLOSE-ERROR", "the manager of the requests to another origin";
+        }
+    }
+
+    #! Answers every request without a connection
+    hash<auto> request(string url, string method, string path, *hash<auto> headers, *data body,
+            *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
+        return {"status_code": 204};
+    }
+}
+
+#! The client's connection manager: its closeAll() raises an error once, and its copy for another origin is an
+#! OtherOriginManager
+class FailingManager inherits HttpClientConnectionManager {
+    public {
+        bool fail = True;
+        bool closed;
+        bool other_fails;
+        *OtherOriginManager other;
+    }
+
+    constructor(bool other_fails)
+            : HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"accept_all_certs": True}) {
+        self.other_fails = other_fails;
+    }
+
+    closeAll() {
+        closed = True;
+        HttpClientConnectionManager::closeAll();
+        if (fail) {
+            fail = False;
+            throw "TEST-CLOSE-ERROR", "the client's manager";
+        }
+    }
+
+    HttpClientConnectionManager copyForOtherOrigin(hash<auto> tls_opts) {
+        return other = new OtherOriginManager(other_fails);
+    }
+}
+
+#! A client with the given connection manager
+class ManagerClient inherits OneRecordClient {
+    constructor(HttpClientConnectionManager m) : OneRecordClient("https://127.0.0.1:1") {
+        mgr = m;
+    }
+}
+
+public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("OneRecordClientTlsOptionsTest", "1.0") {
+        addTestCase("client", \client());
+        addTestCase("connection", \connection());
+        addTestCase("other origins", \otherOrigins());
+        addTestCase("option value types", \valueTypes());
+        addTestCase("close", \closeTest());
+        addTestCase("lent to sandboxed code", \lentToSandbox());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OneRecordHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static info(OneRecordClient c) {
+        hash<auto> body = c.getServerInfo().body;
+        if (body.ok !== True) {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", body);
+        }
+    }
+
+    private matrix(string label, code make, bool connection = False) {
+        TlsClientOptionsMatrix m(self, s, label, sub (string url, hash<auto> opts) {
+            OneRecordClientTlsOptionsTest::info(make(url, opts));
+        });
+        # a connection checks the types of its options itself
+        m.invalid_err = connection ? "OPTION-ERROR" : "HTTPCLIENT-OPTION-ERROR";
+        # a connection has no ssl_verify_mode option
+        m.verify_mode = !connection;
+        m.connection = connection;
+        m.run();
+    }
+
+    client() {
+        checkPki();
+        matrix("OneRecordClient", OneRecordClient sub (string url, hash<auto> opts) {
+            return new OneRecordClient(url, cast<hash<OneRecordClientOptions>>(opts));
+        });
+        # the client of a token endpoint of the client's origin has the client's TLS options
+        matrix("OneRecordClient with a token endpoint", OneRecordClient sub (string url, hash<auto> opts) {
+            return new OneRecordClient(url, cast<hash<OneRecordClientOptions>>({"tokenEndpoint": url + "/token",
+                "clientId": "id", "clientSecret": "secret"} + opts));
+        });
+    }
+
+    connection() {
+        checkPki();
+        matrix("OneRecordConnection", OneRecordClient sub (string url, hash<auto> opts) {
+            OneRecordConnection conn("test", "test", replace(url, "https://", "onerecords://"), {}, opts);
+            return conn.get(False);
+        }, True);
+    }
+
+    #! The verification opt-out, the pin and the client certificate apply to the origin of the client's URL only: a
+    #! token or notification endpoint of another origin is verified with the trust options only
+    otherOrigins() {
+        checkPki();
+        string other = s.getOtherUrl();
+        # the trust options apply to another origin
+        OneRecordClient c(s.url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+            "tokenEndpoint": other + "/token", "clientId": "id", "clientSecret": "secret"});
+        OneRecordClientTlsOptionsTest::info(c);
+        c.sendNotification(other + "/notify", {"n": 1});
+        # a pin of another certificate is not checked at another origin, which is verified with the trust options
+        c = new OneRecordClient(s.url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+            "ssl_pinned_cert": s.pki.other_cert});
+        c.sendNotification(other + "/notify", {"n": 1});
+        refused("the pin of another certificate at the client's origin", sub () {
+            c.sendNotification(s.url + "/notify", {"n": 1});
+        });
+        foreach hash<auto> opts in ({"ssl_verify_cert": False}, {"ssl_verify_mode": SSL_VERIFY_NONE},
+                {"accept_all_certs": True}, {"ssl_pinned_cert": s.pki.localhost_cert}) {
+            string what = opts.firstKey();
+            # the opt-out or the pin works at the client's origin, without trust options
+            c = new OneRecordClient(s.url, cast<hash<OneRecordClientOptions>>(opts));
+            OneRecordClientTlsOptionsTest::info(c);
+            c.sendNotification(s.url + "/notify", {"n": 1});
+            # and not at another origin
+            refused(what + ": notification endpoint of another origin", sub () {
+                c.sendNotification(other + "/notify", {"n": 1});
+            });
+            c = new OneRecordClient(s.url, cast<hash<OneRecordClientOptions>>({"tokenEndpoint": other + "/token",
+                "clientId": "id", "clientSecret": "secret"} + opts));
+            refused(what + ": token endpoint of another origin", sub () {
+                OneRecordClientTlsOptionsTest::info(c);
+            });
+        }
+        # the client certificate is not presented to another origin
+        c = new OneRecordClient(s.mtls_url, <OneRecordClientOptions>{"ssl_ca_file": s.pki.ca_file,
+            "ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file});
+        OneRecordClientTlsOptionsTest::info(c);
+        refused("the client certificate is not presented to another origin",
+            sub () { c.sendNotification(s.mtls_h3_url + "/notify", {"n": 1}); });
+    }
+
+    #! close() closes the manager of the requests to another origin also when closing the client's manager raises an
+    #! error, and raises the first error then (qore#9130)
+    closeTest() {
+        foreach bool other_fails in (False, True) {
+            string what = other_fails ? "both fail" : "the first fails";
+            FailingManager m(other_fails);
+            ManagerClient c(m);
+            # the manager of the requests to another origin is created by the first one
+            c.sendNotification("https://127.0.0.2:1/notify", {"n": 1});
+            assertTrue(exists m.other, what + ": the other manager was created");
+            assertThrows("TEST-CLOSE-ERROR", "the client's manager", \c.close(), (), what);
+            assertTrue(m.other.closed, what + ": the other manager is closed");
+            # the managers raise no error now
+            c.close();
+        }
+        # without an error, both are closed
+        {
+            FailingManager m(False);
+            m.fail = False;
+            ManagerClient c(m);
+            c.sendNotification("https://127.0.0.2:1/notify", {"n": 1});
+            c.close();
+            assertTrue(m.other.closed, "no error: the other manager is closed");
+        }
+        # only the manager of the requests to another origin fails: its error is raised, after the client's manager
+        # was closed
+        {
+            FailingManager m(True);
+            m.fail = False;
+            ManagerClient c(m);
+            c.sendNotification("https://127.0.0.2:1/notify", {"n": 1});
+            assertThrows("TEST-SECOND-CLOSE-ERROR", "the manager of the requests to another origin", \c.close());
+            assertTrue(m.closed, "only the other fails: the client's manager is closed");
+            assertTrue(m.other.closed, "only the other fails: the other manager is closed");
+            # the managers raise no error now
+            c.close();
+        }
+        # without a manager of the requests to another origin, the error of the client's manager is raised
+        {
+            FailingManager m(False);
+            ManagerClient c(m);
+            assertThrows("TEST-CLOSE-ERROR", "the client's manager", \c.close());
+            assertFalse(exists m.other, "no other manager");
+        }
+    }
+
+    #! A client with origin-bound TLS options that trusted code lends to sandboxed code fails closed on a token or
+    #! notification endpoint of another origin: the borrower cannot copy the client's connection manager (qore#9130)
+    lentToSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires OneRecordClient
+# the error of a call, or ok
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub notify(OneRecordClient c, string url) {
+    return run(sub () { c.sendNotification(url, {\"n\": 1}); });
+}
+string sub info(OneRecordClient c) {
+    return run(sub () { c.getServerInfo(); });
+}
+", "borrower");
+        string refusal = "^PERMISSION-DENIED: code that a sandbox restricts cannot copy a connection manager that it "
+            "does not own$";
+        list<hash<auto>> optl = ({"accept_all_certs": True}, {"ssl_verify_cert": False});
+        if (s) {
+            optl += ({"ssl_pinned_cert": s.pki.localhost_cert}, {"ssl_cert_data": s.client_cert,
+                "ssl_key_data": s.client_key});
+        }
+        foreach hash<auto> tls in (optl) {
+            string what = tls.firstKey();
+            # short timeouts, so that a request that is wrongly made fails soon
+            hash<auto!> opts = {"connect_timeout": 1000, "timeout": 1000};
+            opts += tls;
+            # no connection is made: the request is refused before the manager is copied
+            OneRecordClient c("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>(opts));
+            assertRegex(refusal, p.callFunction("notify", c, "https://127.0.0.2:1/notify"), what + ": notification");
+            c = new OneRecordClient("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>({
+                "tokenEndpoint": "https://127.0.0.2:1/token", "clientId": "id", "clientSecret": "secret",
+            } + opts));
+            assertRegex(refusal, p.callFunction("info", c), what + ": token");
+        }
+    }
+
+    private refused(string what, code call) {
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("(?i)certificate|verif|ssl|tls|handshake|alert|pinned", sprintf("%s: %s", ex.err, ex.desc),
+                what + ": refused in the TLS handshake");
+        }
+        assertFalse(reached, what + ": accepted");
+    }
+
+    #! The other options still work, and TLS options of the wrong type are refused with the option's name, without
+    #! the value
+    valueTypes() {
+        foreach auto v in (NOTHING, True, 1) {
+            assertEq("https://127.0.0.1:1", new OneRecordClient("https://127.0.0.1:1", <OneRecordClientOptions>{
+                "connect_timeout": 1000, "timeout": 1000, "ssl_verify_cert": v, "ssl_ca_file": NOTHING}).getUrl());
+        }
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_verify_mode": "1"},
+                {"ssl_key_password": 1}, {"ssl_trust_store": {}}) {
+            string opt = tls.firstKey();
+            bool reached = False;
+            try {
+                new OneRecordClient("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>(tls));
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = sprintf("%s: %s", ex.err, ex.desc);
+                assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                assertRegex(opt, msg, opt + ": named");
+                assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+            }
+            assertFalse(reached, opt + ": accepted");
+        }
+    }
+}

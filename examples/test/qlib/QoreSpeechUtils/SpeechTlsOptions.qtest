@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The Deepgram transcriber and synthesizer and the AssemblyAI transcriber created their REST clients from the API
+    key and the URL of their configuration only, so that a private CA, a trust store, a pinned certificate, a
+    verification mode or a client certificate could not be given (qore#9130).  They now take the TLS client options
+    of TranscriberConfig::tls_options and SynthesizerConfig::tls_options, checked with
+    http_client_tls_client_options().
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires QoreSpeechUtils
+%requires DeepgramRestClient
+%requires AssemblyAiRestClient
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class SpeechTlsOptionsTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+# each backend exposes the REST client that it created
+class TestDeepgramTranscriber inherits DeepgramTranscriber {
+    constructor(hash<TranscriberConfig> c) : DeepgramTranscriber(c) {}
+    RestClientIo::RestClientIo client() { return rest; }
+}
+
+class TestDeepgramSynthesizer inherits DeepgramSynthesizer {
+    constructor(hash<SynthesizerConfig> c) : DeepgramSynthesizer(c) {}
+    RestClientIo::RestClientIo client() { return rest; }
+}
+
+class TestAssemblyAiTranscriber inherits AssemblyAiTranscriber {
+    constructor(hash<TranscriberConfig> c) : AssemblyAiTranscriber(c) {}
+    RestClientIo::RestClientIo client() { return rest; }
+}
+
+public class SpeechTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("SpeechTlsOptionsTest", "1.0") {
+        addTestCase("Deepgram transcriber", \deepgramTranscriber());
+        addTestCase("Deepgram synthesizer", \deepgramSynthesizer());
+        addTestCase("AssemblyAI transcriber", \assemblyAiTranscriber());
+        addTestCase("option value types", \valueTypes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! Runs the matrix with the client that a call creates
+    private matrix(string label, code make) {
+        TlsClientOptionsMatrix m(self, s, label, sub (string url, hash<auto> opts) {
+            RestClientIo::RestClientIo client = make(url, opts);
+            hash<auto> body = client.restGet("/v1/test").body;
+            if (body.ok !== True) {
+                throw "TEST-ERROR", sprintf("unexpected response: %y", body);
+            }
+        });
+        m.invalid_err = "HTTPCLIENT-OPTION-ERROR";
+        m.verify_mode = True;
+        m.run();
+    }
+
+    deepgramTranscriber() {
+        checkPki();
+        matrix("DeepgramTranscriber", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestDeepgramTranscriber(<TranscriberConfig>{"api_key": "test-key", "url": url,
+                "tls_options": opts}).client();
+        });
+    }
+
+    deepgramSynthesizer() {
+        checkPki();
+        matrix("DeepgramSynthesizer", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestDeepgramSynthesizer(<SynthesizerConfig>{"api_key": "test-key", "url": url,
+                "tls_options": opts}).client();
+        });
+    }
+
+    assemblyAiTranscriber() {
+        checkPki();
+        matrix("AssemblyAiTranscriber", RestClientIo::RestClientIo sub (string url, hash<auto> opts) {
+            return new TestAssemblyAiTranscriber(<TranscriberConfig>{"api_key": "test-key", "url": url,
+                "tls_options": opts}).client();
+        });
+    }
+
+    #! A valid configuration without TLS options, also with provider options of every type, still creates the
+    #! backends; TLS options of the wrong type are refused with the option's name, without the value
+    valueTypes() {
+        hash<auto> provider_options = {"i": 1, "b": True, "h": {"a": 1}, "l": (1, 2), "n": NOTHING};
+        foreach auto tls in (NOTHING, {}, {"ssl_ca_file": NOTHING}, {"ssl_verify_cert": True},
+                {"ssl_verify_cert": 1}) {
+            assertEq("deepgram", new DeepgramTranscriber(<TranscriberConfig>{"api_key": "k",
+                "provider_options": provider_options, "tls_options": tls}).getMode());
+            assertEq("deepgram", new DeepgramSynthesizer(<SynthesizerConfig>{"api_key": "k",
+                "provider_options": provider_options, "tls_options": tls}).getMode());
+            assertEq("assemblyai", new AssemblyAiTranscriber(<TranscriberConfig>{"api_key": "k",
+                "provider_options": provider_options, "tls_options": tls}).getMode());
+        }
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_key_password": 1}) {
+            string opt = tls.firstKey();
+            foreach code make in (
+                    sub () { new DeepgramTranscriber(<TranscriberConfig>{"api_key": "k", "tls_options": tls}); },
+                    sub () { new DeepgramSynthesizer(<SynthesizerConfig>{"api_key": "k", "tls_options": tls}); },
+                    sub () { new AssemblyAiTranscriber(<TranscriberConfig>{"api_key": "k", "tls_options": tls}); }) {
+                bool reached = False;
+                try {
+                    make();
+                    reached = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    string msg = sprintf("%s: %s", ex.err, ex.desc);
+                    assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                    assertRegex(opt, msg, opt + ": named");
+                    assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+                }
+                assertFalse(reached, opt + ": accepted");
+            }
+        }
+    }
+}

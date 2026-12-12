@@ -420,6 +420,25 @@ public hashdecl ImageGeneratorConfig {
     *string url;
     #! Free-form backend-specific options forwarded to the underlying call
     *hash<auto> provider_options;
+
+    #! The TLS client options of the clients that the backend creates for its service
+    /** The HTTP backends give the options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" in
+        this hash (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+        \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+        \c ssl_key_path, \c ssl_key_data, \c ssl_key_der and \c ssl_key_password) to every REST client that they
+        create for their service, checked with
+        @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()"; other keys are
+        ignored.  The settings apply to the origin of the backend's URL: a client of the backend for another origin
+        (ex: a redirect) verifies its server with the trust options only, without the verification opt-out, the
+        pinned certificate and the client certificate (qore#9124).  Without a verification setting, the server's
+        TLS certificate and host name are verified as the process-wide TLS verification mode says (see
+        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies them by default
+        (qore#9130)
+
+        @throw HTTPCLIENT-OPTION-ERROR when the backend is created: an option has a value of the wrong type; the
+        exception names the option but not its value
+    */
+    *hash<auto> tls_options;
 }
 
 #! Configuration for a video-generator backend
@@ -440,6 +459,25 @@ public hashdecl VideoGeneratorConfig {
     *string url;
     #! Free-form backend-specific options forwarded to the underlying call
     *hash<auto> provider_options;
+
+    #! The TLS client options of the clients that the backend creates for its service
+    /** The HTTP backends give the options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" in
+        this hash (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+        \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+        \c ssl_key_path, \c ssl_key_data, \c ssl_key_der and \c ssl_key_password) to every REST client that they
+        create for their service, checked with
+        @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()"; other keys are
+        ignored.  The settings apply to the origin of the backend's URL: a client of the backend for another origin
+        (ex: a redirect) verifies its server with the trust options only, without the verification opt-out, the
+        pinned certificate and the client certificate (qore#9124).  Without a verification setting, the server's
+        TLS certificate and host name are verified as the process-wide TLS verification mode says (see
+        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies them by default
+        (qore#9130)
+
+        @throw HTTPCLIENT-OPTION-ERROR when the backend is created: an option has a value of the wrong type; the
+        exception names the option but not its value
+    */
+    *hash<auto> tls_options;
 }
 
 #! Result of an image-generation call

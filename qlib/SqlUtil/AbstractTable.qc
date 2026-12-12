@@ -12988,16 +12988,11 @@ bool has_id = table.hasColumn("id");
 
     #! a copy of a description object that shares no description object with it (qore#9135)
     /** The copy() methods of the description classes and their containers copy the description objects that they
-        hold while the thread data of the module marks the copy (sqlutil_description_copy()); the copies that other
-        code makes keep sharing them, as before
+        hold while the module marks the copy (sqlutil_description_copy()); the copies that other code makes keep
+        sharing them, as before
     */
     private:internal static object copyDescription(object v) {
-        if (sqlutil_description_copy()) {
-            return v.copy();
-        }
-        save_thread_data(SqlUtilDescriptionCopyKey, True);
-        on_exit delete_thread_data(SqlUtilDescriptionCopyKey);
-        return v.copy();
+        return sqlutil_copy_description(v);
     }
 
     #! describe() for the drivers: without the check of the caller only when the immediate caller is library code

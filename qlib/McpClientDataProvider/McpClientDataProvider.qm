@@ -27,6 +27,7 @@
 %requires(reexport) DataProvider
 %requires(reexport) ConnectionProvider
 %requires(reexport) McpClient
+%requires HttpClientIo
 
 %modern
 

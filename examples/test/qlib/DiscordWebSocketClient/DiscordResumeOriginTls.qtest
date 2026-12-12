@@ -51,6 +51,12 @@ class ResumeOriginClient inherits DiscordWebSocketClient {
 }
 
 class DiscordResumeOriginTlsTest inherits QUnit::Test {
+    public {
+        #! the error of an upgrade that a server answered with 404 Not Found; not a bare "404", which a port number in
+        #! the text of another error can have
+        const NotFound = "status code '404'";
+    }
+
     private {
         #! the resume server, with a certificate of a CA of its own
         *TlsClientOptionsServer resume;
@@ -161,7 +167,7 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             int hits = resume_handler.hits.getCount();
             string err = errorText(connectError(c, what));
             assertFalse(err =~ /certificate verify failed/, what + ": the resume server is verified with the CA");
-            assertRegex("404", err, what + ": the resume server was reached");
+            assertRegex(NotFound, err, what + ": the resume server was reached");
             assertTrue(resume_handler.hits.getCount() > hits, what + ": the resume server got the request");
         }
     }
@@ -181,14 +187,16 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
                 on_exit c.disconnect();
                 c.ready(mtls_url);
                 c.preamble();
-                assertRegex("404", errorText(connectError(c, what)), what + ": own origin");
+                assertRegex(NotFound, errorText(connectError(c, what)), what + ": own origin");
             }
             ResumeOriginClient c(opts + cert + {"url": "wss://127.0.0.2:1/"});
             on_exit c.disconnect();
             c.ready(mtls_url);
             c.preamble();
+            int hits = resume_handler.hits.getCount();
             string err = errorText(connectError(c, what));
-            assertFalse(err =~ /404/, what + ": the client certificate was presented to another origin: " + err);
+            assertFalse(regex(err, NotFound), what + ": the client certificate was presented to another origin: " + err);
+            assertEq(hits, resume_handler.hits.getCount(), what + ": the resume server got no request");
             # the resume server refuses the TLS handshake without a client certificate
             # (with TLS 1.3, a slow client can see the refusal as the end of the connection when it writes)
             assertRegex("alert|certificate required|handshake failure|Broken pipe|reset by peer|unexpected eof", err,
@@ -207,7 +215,7 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             on_exit c.disconnect();
             # premise: the opt-out applies to the client's origin: the TLS handshake succeeds, the upgrade fails
             string err = errorText(connectError(c, what));
-            assertRegex("404", err, what + ": the first server was reached with the opt-out");
+            assertRegex(NotFound, err, what + ": the first server was reached with the opt-out");
             c.ready(resume_url);
             c.preamble();
             int hits = resume_handler.hits.getCount();
@@ -228,7 +236,7 @@ class DiscordResumeOriginTlsTest inherits QUnit::Test {
             c.preamble();
             string err = errorText(connectError(c, what));
             assertFalse(err =~ /certificate verify failed/, what + ": the opt-out applies to the client's origin");
-            assertRegex("404", err, what + ": the resume server was reached");
+            assertRegex(NotFound, err, what + ": the resume server was reached");
         }
     }
 }

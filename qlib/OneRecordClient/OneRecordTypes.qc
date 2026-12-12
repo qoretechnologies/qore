@@ -665,6 +665,60 @@ public hashdecl OneRecordClientOptions {
 
     #! Static bearer token (alternative to OAuth)
     *string bearerToken;
+
+    /*  The TLS client options of the client (qore#9130), with the names and the values of
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", checked with
+        @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" when the client is
+        created; an option with a value of the wrong type raises \c HTTPCLIENT-OPTION-ERROR, which names the option
+        but not its value.  They apply to the origin of the client's URL: a request to another origin (an OAuth 2.0
+        token endpoint, a notification endpoint, or a redirect) verifies its server with the trust options only
+        (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), without the verification opt-out, the pinned
+        certificate and the client certificate.  Without a verification setting, the server's TLS certificate and
+        host name are verified as the process-wide TLS verification mode says (see
+        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies them by default.
+    */
+    #! Verifies the server's TLS certificate: a \c bool, an \c int or a boolean string
+    auto ssl_verify_cert;
+
+    #! The TLS verification mode of the server (ex: @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"): an \c int
+    auto ssl_verify_mode;
+
+    #! Accepts any certificate of the server: a \c bool, an \c int or a boolean string
+    auto accept_all_certs;
+
+    #! A file with the CA certificates that the server is verified against (PEM): a \c string
+    auto ssl_ca_file;
+
+    #! A directory with the CA certificates that the server is verified against: a \c string
+    auto ssl_ca_path;
+
+    #! The trusted CA certificates that the server is verified against: an @ref Qore::SSLTrustStore "SSLTrustStore"
+    auto ssl_trust_store;
+
+    #! The certificate pinned for the server: an @ref Qore::SSLCertificate "SSLCertificate", or PEM (\c string) or DER
+    #! (\c binary) data
+    auto ssl_pinned_cert;
+
+    #! The location of the client certificate (read when the client is created): a \c string
+    auto ssl_cert_path;
+
+    #! The client certificate: PEM (\c string) or DER (\c binary) data
+    auto ssl_cert_data;
+
+    #! The client certificate file is in DER format: a \c bool, an \c int or a boolean string
+    auto ssl_cert_der;
+
+    #! The location of the private key of the client certificate (read when the client is created): a \c string
+    auto ssl_key_path;
+
+    #! The private key of the client certificate: PEM (\c string) or DER (\c binary) data
+    auto ssl_key_data;
+
+    #! The private key file is in DER format: a \c bool, an \c int or a boolean string
+    auto ssl_key_der;
+
+    #! The password of an encrypted private key: a \c string
+    auto ssl_key_password;
 }
 
 # ============================================================================

@@ -1,0 +1,60 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file UrlDownloaderLentMaker.qm a class of a module that creates downloaders and ONE Record clients, for the tests
+
+/*  UrlDownloaderLentMaker.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires UrlDownloader
+%requires OneRecordClient
+
+module UrlDownloaderLentMaker {
+    version = "1.0";
+    desc = "a class of a module that creates downloaders and ONE Record clients, for the tests (qore#9130)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** An object of a class of a module that the host creates is lent to the code that the host gives it to (see the
+    sandboxing documentation): its methods run with the file-system access that the host lends, while a connection
+    manager, and a downloader, judge the code that the object was lent to (SandboxManager::isLentToRestricted())
+*/
+public namespace UrlDownloaderLentMaker {
+#! Creates downloaders and ONE Record clients with the options of its caller
+public class UrlDownloaderLentMaker {
+    #! Creates a downloader (\a what \c "dl") or a ONE Record client with the given options
+    /** @return \c "ok", or the error and its description
+    */
+    hash<auto> make(string what, hash<auto> opts) {
+        try {
+            if (what == "dl") {
+                new UrlDownloader(cast<hash<UrlDownloadOptions>>(opts));
+            } else {
+                new OneRecordClient("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>(opts));
+            }
+            return {"err": "ok"};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+}
+}
