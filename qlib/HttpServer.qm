@@ -892,9 +892,10 @@ log("started listener on %s", lh.desc);
       HTTPS listener, also by its own ID or name (@ref HttpServer::HttpServer::reloadListenerCertificate()
       "reloadListenerCertificate()"); added @ref HttpServer::HttpListener::hasCertificateLocation()
       "HttpListener::hasCertificateLocation()" (<a href="https://github.com/qoretechnologies/qore/issues/9046">issue 9046</a>)
-    - a QUIC listener added with @ref HttpServer::HttpServer::addQuicListener() "addQuicListener()" and a certificate
-      location (\c cert_loc) keeps it, so that its certificate can be reloaded; a QUIC listener returns the
-      certificate that it serves after a reload (@ref HttpServer::HttpListener::getSslCertificateObject()
+    - an HTTPS listener given only the locations of its certificate (\c cert_loc) gets its paired QUIC listener
+      (\c enable_h3); a QUIC listener added with @ref HttpServer::HttpServer::addQuicListener() "addQuicListener()"
+      and a certificate location (\c cert_loc) keeps it, so that its certificate can be reloaded; a QUIC listener
+      returns the certificate that it serves after a reload (@ref HttpServer::HttpListener::getSslCertificateObject()
       "getSslCertificateObject()"); a reload reads the files without holding the server's listener lock; added
       @ref HttpServer::HttpListener::loadCertificate() "HttpListener::loadCertificate()" and
       @ref HttpServer::HttpListener::applyCertificate() "applyCertificate()", which the server's reload calls instead
@@ -6412,6 +6413,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("missing both \"node\" and \"service\" from listener option hash: %y", info);
         }
         checkSseMaxBufferSize(info);
+
+        # a listener given only the locations of its certificate reads it here, before it is decided whether the
+        # listener gets a paired QUIC listener, which is given the certificate objects (issue #9134); the locations
+        # are the caller's input, checked before they are read (qore#6980), and are kept, so that the certificate can
+        # be reloaded from them; the files are read without the listener lock
+        if (info.cert_loc && !info.cert) {
+            FileLocationHandler::checkCallerLocation(info.cert_loc);
+            if (info.key_loc) {
+                FileLocationHandler::checkCallerLocation(info.key_loc);
+            }
+            info += http_get_ssl_objects(info.cert_loc, info.key_loc, info.key_password);
+        }
 
         string sock = (exists info.service ? sprintf("%s:%s", info.node ?? "*", info.service) : info.node);
 

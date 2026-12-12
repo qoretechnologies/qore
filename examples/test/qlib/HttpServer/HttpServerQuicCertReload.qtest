@@ -221,6 +221,7 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         addTestCase("the files of a reload are read without the listener lock", \outsideLockTest());
         addTestCase("a listener stopped while its files are read", \stoppedDuringReadTest());
         addTestCase("overlapping reloads", \overlappingReloadTest());
+        addTestCase("a pair started from certificate locations only", \locationsOnlyPairTest());
         addTestCase("a reload whose certificate is refused", \failedApplyTest());
         addTestCase("addQuicListener() locations of code restricted from the file system", \sandboxLocationTest());
         set_return_value(main());
@@ -562,6 +563,24 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         checkObjects(p, cert_a, key_a, "after the held reload");
     }
 
+    #! An HTTPS listener given only the locations of its certificate gets its QUIC listener, which is reloaded with it
+    locationsOnlyPairTest() {
+        # makePair() checks that the server created the QUIC listener
+        ListenerPair p = makePair(True, False, False, False);
+        on_exit p.server.stop();
+        checkCert(p, cert_a, "before the reload");
+        checkObjects(p, cert_a, key_a, "before the reload");
+
+        writeCert(p, cert_b, key_b);
+        p.server.reloadListenerCertificate(p.quic_id);
+        checkCert(p, cert_b, "after the reload by the QUIC listener's ID");
+        checkObjects(p, cert_b, key_b, "after the reload by the QUIC listener's ID");
+
+        writeCert(p, cert_a, key_a);
+        p.server.reloadListenerCertificateName(p.quic_name);
+        checkCert(p, cert_a, "after the reload by the QUIC listener's name");
+    }
+
     #! A reload whose certificate the listener refuses does not make an older reload that is still reading skip its own
     failedApplyTest() {
         ListenerPair p = makePair(True, True, True);
@@ -685,19 +704,22 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
     /** @param from_files the listener has the locations of its certificate files
         @param blocking the locations are BlockingScheme locations, whose reads a test can hold
         @param test_listeners the server creates TestHttpListener objects
+        @param with_objects the listener is given the certificate objects as well; without them, a listener with the
+        locations reads them itself
     */
-    private ListenerPair makePair(bool from_files, bool blocking = False, bool test_listeners = False) {
+    private ListenerPair makePair(bool from_files, bool blocking = False, bool test_listeners = False,
+            bool with_objects = True) {
         ListenerPair p();
         p.server = makeServer(test_listeners);
         on_error p.server.stop();
         hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
-            # the paired QUIC listener is created for a listener given certificate objects
-            "cert": new SSLCertificate(cert_a),
-            "key": new SSLPrivateKey(key_a),
             "enable_h3": True,
         };
+        if (with_objects || !from_files) {
+            opts += {"cert": new SSLCertificate(cert_a), "key": new SSLPrivateKey(key_a)};
+        }
         if (from_files) {
             makeFiles(p);
             writeCert(p, cert_a, key_a);
