@@ -139,6 +139,23 @@ nothing sub parse_into(Program p, string code) {
 }
 ";
 
+#! code restricted from embedded logic that transfers an object with a typed call (refused when it is parsed)
+const RestrictedTypedSource = "%modern
+string sub transfer(object o, Program p) {
+    SandboxManager::transferObjectToProgram(o, p);
+    return \"ok\";
+}
+";
+
+#! code restricted from embedded logic that transfers an object through a call reference (refused when it is called)
+const RestrictedReferenceSource = "%modern
+string sub transfer(object o, auto p) {
+    code c = get_call_reference(\"SandboxManager::transferObjectToProgram\");
+    c(o, p);
+    return \"ok\";
+}
+";
+
 #! code that a tenant parses into a Program of the host: the domains of its code
 const ForeignSource = "%modern
 hash<string, *string> sub foreign_domains() {
@@ -174,6 +191,7 @@ class SandboxTransferObjectToProgramTest inherits QUnit::Test {
             addTestCase("objects of other sandboxes in " + mode, getTest(\otherSandboxTest(), mode));
             addTestCase("the isolation domain of the caller's Program in " + mode, getTest(\domainTest(), mode));
             addTestCase("Programs of several tenants in " + mode, getTest(\mixedTenantsTest(), mode));
+            addTestCase("code restricted from embedded logic in " + mode, getTest(\embeddedLogicTest(), mode));
         }
         set_return_value(main());
     }
@@ -272,6 +290,36 @@ class SandboxTransferObjectToProgramTest inherits QUnit::Test {
             SandboxManager::transferObjectToProgram(aw, ac);
             assertEq(Owned, a.callFunction("access", aw), mode + ": A on the object of its child Program");
             assertEq(NotOwned, b.callFunction("access", aw), mode + ": B on the object of A's child Program");
+        }
+    }
+
+    #! SandboxManager::transferObjectToProgram() is in the EMBEDDED_LOGIC domain: code restricted with
+    #! PO_NO_EMBEDDED_LOGIC, which no sandbox governs, cannot change what the code of a tenant's Program owns
+    #! (qore#9125)
+    embeddedLogicTest(string mode) {
+        Program a = tenant(mode);
+        # a typed call is refused when the code is parsed
+        {
+            Program r(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+            r.setExecMode(ExecModes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: .*EMBEDDED_LOGIC", \r.parse(),
+                (RestrictedTypedSource, "r"), mode + ": a typed call");
+        }
+        # a call resolved at run time is refused when it is made
+        {
+            Program r(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+            r.setExecMode(ExecModes{mode});
+            r.parse(RestrictedReferenceSource, "r");
+            LoggerWrapper w(new Logger("host"));
+            assertThrows("INVALID-FUNCTION-ACCESS", "functional domain: .*EMBEDDED_LOGIC", \r.callFunction(),
+                ("transfer", w, a), mode + ": a call reference");
+            assertEq(NotOwned, a.callFunction("access", w), mode + ": A after the refused transfer");
+            # the same code without the restriction transfers the object
+            Program u(PO_NEW_STYLE);
+            u.setExecMode(ExecModes{mode});
+            u.parse(RestrictedReferenceSource, "u");
+            assertEq("ok", u.callFunction("transfer", w, a), mode + ": the code without the restriction");
+            assertEq(Owned, a.callFunction("access", w), mode + ": A after the transfer");
         }
     }
 

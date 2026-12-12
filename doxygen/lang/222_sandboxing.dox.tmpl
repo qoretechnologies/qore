@@ -755,8 +755,9 @@ authenticate();
       @ref Qore::Program "Program" that reach the code, data or settings of the %Program, the methods of
       @ref Qore::Expression "Expression" except @ref Qore::Expression::eval() "Expression::eval()", the classes
       @ref Qore::ProgramControl "ProgramControl", @ref Qore::DebugProgram "DebugProgram" and
-      @ref Qore::Breakpoint "Breakpoint", and the reflection of another %Program except its declarations are in the
-      \c EMBEDDED_LOGIC functional domain: code restricted with
+      @ref Qore::Breakpoint "Breakpoint", the reflection of another %Program except its declarations, and
+      @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()", which changes
+      what the code of a %Program owns, are in the \c EMBEDDED_LOGIC functional domain: code restricted with
       @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" is refused them on any object, also one that other code
       gave it, and cannot delete an object of these classes (it can release one).  A module whose public function or
       method calls such a method on a %Program that its caller gives it declares the domain on that function or method
