@@ -3485,7 +3485,9 @@ examples/test/qore/debug/aot-reflective-frame/aot-reflective-frame.qtest	3.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir-call-forms/aot-toplevel-debug-ir-call-forms.qtest	4.0	2.0	-	-	-	-	-	-	10.0	2.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir-local-slots/aot-toplevel-debug-ir-local-slots.qtest	2.0	2.0	-	-	-	-	-	-	9.0	1.0	1.0
 examples/test/qore/debug/aot-toplevel-debug-ir/aot-toplevel-debug-ir.qtest	1.0	1.0	-	-	-	-	-	-	8.0	1.0	1.0
-examples/test/qore/debug/data-breakpoints-members/data-breakpoints-members.qtest	18.0	12.0	-	-	-	9.0	-	-	335.0	10.0	10.0
+examples/test/qore/debug/data-breakpoints-members/DataBreakpointMembers-1.qtest	6.0	4.0	-	-	-	3.0	-	-	118.0	4.0	4.0
+examples/test/qore/debug/data-breakpoints-members/DataBreakpointMembers-2.qtest	6.0	4.0	-	-	-	3.0	-	-	107.0	3.0	3.0
+examples/test/qore/debug/data-breakpoints-members/DataBreakpointMembers-3.qtest	6.0	4.0	-	-	-	3.0	-	-	111.0	3.0	3.0
 examples/test/qore/debug/data-breakpoints-thread-local/data-breakpoints-thread-local.qtest	4.0	3.0	-	-	-	3.0	-	-	15.0	2.0	2.0
 examples/test/qore/debug/data-breakpoints/data-breakpoints.qtest	1.0	1.0	-	0.0	1.0	0.0	-	1.0	6.0	0.0	1.0
 examples/test/qore/debug/data-breakpoints/thread-local-data-breakpoints.qtest	0.0	1.0	-	0.0	1.0	1.0	-	1.0	4.0	0.0	0.0
@@ -3502,7 +3504,10 @@ examples/test/qore/debug/debugger-inline-method-calls/debugger-inline-method-cal
 examples/test/qore/debug/debugger-jump/debugger-jump.qtest	11.0	6.0	-	-	-	6.0	-	-	38.0	5.0	6.0
 examples/test/qore/debug/debugger-native-callee-steps/debugger-native-callee-steps.qtest	3.0	3.0	-	-	-	8.0	-	-	17.0	3.0	3.0
 examples/test/qore/debug/debugger-run-exit/debugger-run-exit.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	2.0	0.0	0.0
-examples/test/qore/debug/debugger-step-flow/debugger-step-flow.qtest	154.0	111.0	-	-	-	-	-	-	330.0	60.0	55.0
+examples/test/qore/debug/debugger-step-flow/DebuggerStepFlow-1.qtest	35.0	24.0	-	-	-	-	-	-	73.0	13.0	12.0
+examples/test/qore/debug/debugger-step-flow/DebuggerStepFlow-2.qtest	40.0	28.0	-	-	-	-	-	-	84.0	16.0	14.0
+examples/test/qore/debug/debugger-step-flow/DebuggerStepFlow-3.qtest	51.0	37.0	-	-	-	-	-	-	110.0	20.0	18.0
+examples/test/qore/debug/debugger-step-flow/DebuggerStepFlow-4.qtest	29.0	21.0	-	-	-	-	-	-	64.0	11.0	10.0
 examples/test/qore/debug/debugger-warning/debugger-warning.qtest	10.0	4.0	-	-	-	-	-	-	26.0	4.0	4.0
 examples/test/qore/debug/fork-debug-callback.qtest	1.0	0.0	-	1.0	0.0	0.0	-	0.0	2.0	1.0	0.0
 examples/test/qore/debug/reentered-block-local-reflection/reentered-block-local-reflection.qtest	1.0	1.0	-	-	-	-	-	-	6.0	0.0	0.0
@@ -4314,7 +4319,8 @@ examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-1.qtest	11.0	8
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-2.qtest	48.0	20.0	-	-	-	9.0	-	-	96.0	12.0	12.0
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-3.qtest	5.0	4.0	-	-	-	4.0	-	-	48.0	4.0	5.0
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-4.qtest	5.0	5.0	-	-	-	4.0	-	-	40.0	4.0	3.0
-examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest	115.0	42.0	-	-	-	30.0	-	-	329.0	32.0	33.0
+examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest	15.0	7.0	-	-	-	4.0	-	-	48.0	5.0	5.0
+examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-6.qtest	58.0	21.0	-	-	-	16.0	-	-	166.0	16.0	17.0
 examples/test/qore/parser/qore-namespace-priority.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/parser/qore-namespace-shadow-warning.qtest	0.0	0.0	-	0.0	1.0	-	-	0.0	-	0.0	0.0
 examples/test/qore/parser/qore-namespace-typedef-shadow-warning.qtest	0.0	0.0	-	0.0	0.0	-	-	0.0	-	0.0	1.0
