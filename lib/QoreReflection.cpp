@@ -384,6 +384,19 @@ static int qore_raise_member_default_needs_object(const QoreMemberInfoBase* mi, 
     return -1;
 }
 
+//! keeps the source Program of the class \a cls with \a keep and enters it with \a entry for the evaluation of a
+//! member's default value: the initializer is code of the class's Program, as when an object of the class is created
+//! (qore#9153)
+/** @return 0 for OK, -1 if an exception was raised (the Program has been deleted)
+*/
+static int qore_enter_member_default_program(const qore_class_private& cls, QoreDeclaringProgramHelper& keep,
+        QoreMemberInitProgramHolder& entry, ExceptionSink* xsink) {
+    if (cls.enterSourceProgramForInit(keep, xsink)) {
+        return -1;
+    }
+    return cls.enterProgramForMemberInit(entry, xsink);
+}
+
 //! evaluates the initialization expression of a member for its default value without an object (qore#8987)
 /** The caller's object, such as a reflection object, is not an object of the class: the expression is evaluated with
     no object, in the context of the class that declares the member (nullptr for a hashdecl member).  A caller's
@@ -409,7 +422,14 @@ QoreValue QoreExternalMemberBase::getDefaultValue(ExceptionSink* xsink) const {
         qore_raise_member_default_needs_object(mi, mi->getDeclaringClass(), xsink);
         return QoreValue();
     }
-    return qore_eval_member_default(mi, mi->getDeclaringClass(), xsink);
+    const qore_class_private* decl_cls = mi->getDeclaringClass();
+    // the initializer is code of the Program of the class that declares it (see qore_enter_member_default_program())
+    QoreDeclaringProgramHelper src_pgm_helper;
+    QoreMemberInitProgramHolder entry;
+    if (decl_cls && qore_enter_member_default_program(*decl_cls, src_pgm_helper, entry, xsink)) {
+        return QoreValue();
+    }
+    return qore_eval_member_default(mi, decl_cls, xsink);
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const {
@@ -428,9 +448,10 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, Exceptio
     if (!eval_cls) {
         eval_cls = qc;
     }
-    // the initializer is code of the class's source Program (see QoreDeclaringProgramHelper)
+    // the initializer is code of the class's source Program (see qore_enter_member_default_program())
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (eval_cls->enterSourceProgramForInit(src_pgm_helper, xsink)) {
+    QoreMemberInitProgramHolder entry;
+    if (qore_enter_member_default_program(*eval_cls, src_pgm_helper, entry, xsink)) {
         return QoreValue();
     }
     return qore_eval_member_default(mi, eval_cls, xsink);
@@ -441,9 +462,15 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const TypedHashDecl& hd, Excep
     if (!mi->initIsCode()) {
         return mi->exp.refSelf();
     }
-    // the initializer is code of the Program that declared the hashdecl (see QoreDeclaringProgramHelper)
+    // the initializer is code of the Program that declared the hashdecl, which is kept (QoreDeclaringProgramHelper)
+    // and entered as a call of its code (qore#9153)
+    const typed_hash_decl_private* hdp = typed_hash_decl_private::get(hd);
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (typed_hash_decl_private::get(hd)->enterSourceProgram(src_pgm_helper, xsink)) {
+    if (hdp->enterSourceProgram(src_pgm_helper, xsink)) {
+        return QoreValue();
+    }
+    QoreMemberInitProgramHolder entry;
+    if (QoreProgram* pgm = hdp->getSourceProgram(); pgm && qore_enter_program_for_member_init(entry, pgm, xsink)) {
         return QoreValue();
     }
     // a hashdecl member's initializer has no object and runs in no class context

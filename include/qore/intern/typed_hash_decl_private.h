@@ -918,6 +918,12 @@ public:
         src_pgm_id = pgm ? pgm->getProgramId() : 0;
     }
 
+    //! returns the Program that declared the hashdecl, or nullptr (see setSourceProgram()); valid only while it is kept
+    //! (enterSourceProgram())
+    DLLLOCAL QoreProgram* getSourceProgram() const {
+        return src_pgm;
+    }
+
     //! Enters the Program that declared the hashdecl, so that it is not deleted while its member initializers run
     /** Called before the first member initializer of the hashdecl is evaluated; the initializers of a parent
         hashdecl are those of its own Program.  See QoreDeclaringProgramHelper.
@@ -1443,6 +1449,26 @@ protected:
             ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
 
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const;
+    //! returns true if the thread runs in the Program that declared the hashdecl with its options
+    DLLLOCAL bool inSourceProgram() const;
+    //! returns true if a member initializer that is code is evaluated for a member for which \a has_member returns
+    //! false
+    template <typename HasMember>
+    DLLLOCAL bool codeInitNeeded(HasMember has_member) const;
+    //! runs \a init, which initializes the hashdecl's own members (not those of its parents), in the Program that
+    //! declared the hashdecl
+    /** For a hash that the code of another Program creates: the member initializers that are code are the code of the
+        Program that declared the hashdecl (qore#9153), as those of a class are the class's
+        (qore_class_private::initMembersInDeclaringPrograms())
+    */
+    template <typename Init>
+    DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
+    //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
+    DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+    //! initializes the hashdecl's own members (not those of its parents)
+    template <bool Lexical>
+    DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
+            ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
             ExceptionSink* xsink) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,

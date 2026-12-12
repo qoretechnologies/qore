@@ -153,6 +153,24 @@ struct QoreMemberInitProgramDeleter {
 typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProgramDeleter>
     QoreMemberInitProgramHolder;
 
+//! enters \a pgm with \a h for the code of the member initializers of a declaration of it (a hashdecl, or a member
+//! whose default value the reflection API evaluates), as the member initializers of a class enter the class's Program
+//! (qore_class_private::enterProgramForMemberInit(), qore#9153), unless the thread runs in it with its options
+//! already
+/** The initializers are the code of the Program that declares them, whatever the code that creates the hash or
+    evaluates the default value: the call Program context, the override of a call of module code (for a sandboxed
+    caller, its restrictions) and the Program's runtime parse options are those of a call of the Program's code.
+
+    @param h the holder of the entry, which leaves the Program when it is reset or destroyed
+    @param pgm the Program, which the caller keeps from being deleted while \a h holds it
+    (QoreDeclaringProgramHelper)
+    @param xsink for an exception raised entering the Program; not null
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! the parent class edges that the lookups of the parameterized base types of classes have visited (qore#6449)
 /** Read by the dbg_param_class_check_steps() debug hook, so that a test can require a bound on the steps of the
@@ -2242,6 +2260,9 @@ public:
         variable is destroyed
     */
     QoreException* init_failure = nullptr;
+    //! the class that holds the variable, whose Program runs its initializer (see evalInit()); set when the variable
+    //! is added to the class or copied with it, and null for a builtin variable, which has no initializer
+    const qore_class_private* decl_cls = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -7015,6 +7036,7 @@ public:
 
     DLLLOCAL void parseAddStaticVar(char* dname, ClassAccess access, QoreVarInfo* VarInfo) {
         VarInfo->access = access;
+        VarInfo->decl_cls = this;
         if (!parseCheckSystemCommitted(VarInfo->loc) && !parseCheckVar(dname, VarInfo)) {
             if (!has_new_user_changes) {
                 has_new_user_changes = true;

@@ -108,11 +108,11 @@
     \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
     <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
-    @par Member Initializers Run in the Program of Their Class
-    A @ref member_initialization "member initializer" runs in the Program of the class that declares it also when the
-    code of another Program creates or deserializes the object, so it sees that Program's state (such as
-    @ref Qore::get_thread_data() "get_thread_data()"), and those of a host class imported into a child Program run
-    with the host's options (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>).
+    @par Member Initializers Run in the Program of Their Class or Hashdecl
+    A @ref member_initialization "member initializer" of a class or @ref hashdecl_initializer_program "hashdecl", a
+    member default value that reflection evaluates and a deferred static variable initializer run in the declaring
+    Program also when another Program's code runs them, so they see that Program's state
+    (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>).
 
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target

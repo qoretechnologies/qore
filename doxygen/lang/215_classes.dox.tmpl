@@ -1061,7 +1061,12 @@ while (i.next) {}  # parse exception: the call is i.next()
     that of the creating code's: its thread-local data (@ref Qore::get_thread_data() "get_thread_data()"), its
     options and the functions that tell the running Program; and the initializers of a class of a host Program that
     a child Program imports run with the host's options, as the class's constructors and methods do (since %Qore
-    3.0; %Qore 2 ran them as the code of the Program that created the object).
+    3.0; %Qore 2 ran them as the code of the Program that created the object).  The default value of a member that
+    the @ref reflectionintro "reflection" API evaluates (<tt>AbstractMember::getDefaultValue()</tt>) runs in the same
+    way, as do the initializers of a <tt><b>hashdecl</b></tt> (see @ref hashdecl_initializer_program).  The
+    initializer of a static class variable that its first read runs (one that could not run when the class was
+    committed) runs in the class's Program with the options of its declaration, as when the class is committed,
+    whatever code reads the variable first.
 
     @note The automatic <tt>argv</tt> local variable is instantiated as usual in all class methods where there are more arguments than variables declared in the method declaration.\n\n
 

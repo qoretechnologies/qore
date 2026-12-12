@@ -33,6 +33,7 @@
 #include "qore/intern/QoreStatementTemps.h"
 
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreParseHashNode.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -1366,6 +1367,61 @@ QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initHashInternImpl(QoreHa
         }
     }
 
+    // the member initializers that are code are the code of the Program that declared the hashdecl: they run in it
+    // when the hash is created by the code of another Program (qore#9153); each parent's run in its own Program, which
+    // its own call above enters from the code that creates the hash
+    if (src_pgm && hasCodeInit() && !inSourceProgram()) [[unlikely]] {
+        // only if an initializer that is code is evaluated: a member that the hashes given set is not initialized
+        if (codeInitNeeded([init, overrides] (const char* key) {
+                    return (overrides && qore_hash_private::get(*overrides)->existsKey(key))
+                        || (init && qore_hash_private::get(*init)->existsKey(key));
+                })) {
+            return runInSourceProgram(xsink, [&] () {
+                return initMembersImpl<Lexical>(h, init, overrides, xsink, policy);
+            });
+        }
+    }
+    return initMembersImpl<Lexical>(h, init, overrides, xsink, policy);
+}
+
+bool typed_hash_decl_private::inSourceProgram() const {
+    const QoreProgram* current = runtime_get_program_with_current_options(rc_get_tls_ref());
+    return current == src_pgm && current->getProgramId() == src_pgm_id;
+}
+
+template <typename HasMember>
+QORE_INTERN_ALWAYS_INLINE bool typed_hash_decl_private::codeInitNeeded(HasMember has_member) const {
+    for (auto& i : members.member_list) {
+        if (i.second && i.second->initIsCode() && !has_member(i.first)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <typename Init>
+QORE_INTERN_NOINLINE int typed_hash_decl_private::runInSourceProgram(ExceptionSink* xsink, Init init) const {
+    // the hash is created with no sink when Qore fills it itself (see initHashIntern()): an exception is then reported
+    // as unhandled when the local sink is destroyed, after the Program has been left
+    ExceptionSink local_xsink;
+    ExceptionSink* sink = xsink ? xsink : &local_xsink;
+    // the Program is kept while the initializers run, and entered as a call of its code
+    QoreDeclaringProgramHelper src_pgm_helper;
+    if (enterSourceProgram(src_pgm_helper, sink)) {
+        sink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+        return -1;
+    }
+    QoreMemberInitProgramHolder entry;
+    if (qore_enter_program_for_member_init(entry, src_pgm, sink)) {
+        sink->appendLastDescription(" (while initializing hashdecl '%s')", name.c_str());
+        return -1;
+    }
+    return init();
+}
+
+template <bool Lexical>
+QORE_INTERN_ALWAYS_INLINE int typed_hash_decl_private::initMembersImpl(QoreHashNode* h, const QoreHashNode* init,
+        const QoreHashNode* overrides, ExceptionSink* xsink, LexicalSemanticPolicy policy) const {
     size_t member_count = 0;
     for (auto& i : members.member_list) {
         if (++member_count % 100 == 0
@@ -1483,6 +1539,18 @@ int typed_hash_decl_private::initHashInternInPlace(QoreHashNode* h, ExceptionSin
         return -1;
     }
 
+    // the member initializers that are code run in the Program that declared the hashdecl, as when the hash is
+    // initialized from another (see initHashInternImpl())
+    if (src_pgm && hasCodeInit() && !inSourceProgram()) [[unlikely]] {
+        const qore_hash_private* hp = qore_hash_private::get(*h);
+        if (codeInitNeeded([hp] (const char* key) { return hp->existsKey(key); })) {
+            return runInSourceProgram(xsink, [&] () { return initMembersInPlace(h, xsink, values_prechecked); });
+        }
+    }
+    return initMembersInPlace(h, xsink, values_prechecked);
+}
+
+int typed_hash_decl_private::initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const {
     qore_hash_private* hp = qore_hash_private::get(*h);
     // Match newHash()'s declaration-order iteration without reallocating members.
     auto move_member_to_back = [&](const char* key) {
