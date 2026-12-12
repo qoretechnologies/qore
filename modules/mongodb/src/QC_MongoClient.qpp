@@ -293,3 +293,56 @@ nothing MongoClient::dbgNestedDriverCall() {
         "MongoClient::dbgNestedDriverCall() is only available in debug builds");
 #endif
 }
+
+//! Makes the next allocations of objects of the module that take a handle of the driver fail (debug builds only)
+/** Each of the next \a n allocations of a MongoDatabase, MongoCollection or MongoCursor object, after the driver's
+    handle and the object's private data were made, raises \c std::bad_alloc, as an allocation failure there would;
+    the handle and the reference that the private data holds must be released (qoretechnologies/qore#9278)
+
+    @param n the number of allocations to fail
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgFailObjectAllocations(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_fail_objects.store((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgFailObjectAllocations() is only available in debug builds");
+#endif
+}
+
+//! Returns the number of the driver's handles of each kind that the module's objects hold (debug builds only)
+/** @return a hash with the keys \c "client", \c "database", \c "collection" and \c "cursor"
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static hash<auto> MongoClient::dbgLiveHandles() {
+#ifdef DEBUG
+    return qore_mongo_dbg_live_handles();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR", "MongoClient::dbgLiveHandles() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Returns the kinds of the driver's handles destroyed since the last call, in their order (debug builds only)
+/** @return a list of \c "client", \c "database", \c "collection" and \c "cursor"
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static list<string> MongoClient::dbgTakeDestructions() {
+#ifdef DEBUG
+    return qore_mongo_dbg_take_destructions();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgTakeDestructions() is only available in debug builds");
+    return QoreValue();
+#endif
+}

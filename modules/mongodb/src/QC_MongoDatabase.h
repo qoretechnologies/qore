@@ -49,6 +49,9 @@ public:
     //! Create from an existing mongoc_database_t
     DLLLOCAL QoreMongoDatabase(mongoc_database_t* db, QoreMongoClient* c)
         : database(db), client(c) {
+        if (database) {
+            QORE_MONGO_DBG_HANDLE(QMDH_DATABASE, true);
+        }
     }
 
     //! Destructor
@@ -59,6 +62,7 @@ public:
             if (driver_call) {
                 QoreMongoLogScope log_scope(logMask());
                 mongoc_database_destroy(database);
+                QORE_MONGO_DBG_HANDLE(QMDH_DATABASE, false);
             }
         }
         if (client) {

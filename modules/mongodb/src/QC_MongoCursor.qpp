@@ -30,28 +30,23 @@
 
 QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor,
         QoreMongoCollection* collection, const QoreTypeInfo* docTypeInfo) {
+    // the cursor is destroyed if the objects that take it cannot be made: every allocation below can raise
+    // std::bad_alloc (qoretechnologies/qore#9278)
+    QoreMongoHandleHolder<mongoc_cursor_t, mongoc_cursor_destroy> handle(cursor, collection->driverLock(),
+        collection->getErrorMask().get());
     type_vec_t type_args;
     type_args.push_back(docTypeInfo ? docTypeInfo : autoHashTypeInfo);
+    const QoreTypeInfo* type_info = QC_MONGOCURSOR->getTypeInfo(type_args);
 
-    // the cursor holds a reference to its collection, which holds the driver's client (qoretechnologies/qore#9278)
-    QoreMongoCursor* c;
-    QoreMongoCollection* ref = collection->refSelf();
-    try {
-        c = new QoreMongoCursor(cursor, ref);
-    } catch (...) {
-        {
-            QoreMongoDriverCall driver_call(collection->driverLock(), nullptr);
-            // a nested take of the lock (never made by the module) is refused: the driver's cursor is left then
-            if (driver_call) {
-                QoreMongoLogScope log_scope(collection->getErrorMask().get());
-                mongoc_cursor_destroy(cursor);
-            }
-        }
-        ref->deref(nullptr);
-        throw;
-    }
-    QoreObject* rv = new QoreObject(QC_MONGOCURSOR, pgm, c);
-    rv->setInstantiatedTypeInfo(QC_MONGOCURSOR->getTypeInfo(type_args));
+    // the cursor holds a reference to its collection, which holds the driver's client (qoretechnologies/qore#9278);
+    // the allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
+    // collection is taken if it fails, and the private data destroys the cursor before it releases the collection
+    ReferenceHolder<QoreMongoCursor> priv(new QoreMongoCursor(handle.get(), collection->refSelf()), nullptr);
+    handle.release();
+    qore_mongo_dbg_object_allocation();
+    QoreObject* rv = new QoreObject(QC_MONGOCURSOR, pgm, *priv);
+    priv.release();
+    rv->setInstantiatedTypeInfo(type_info);
     return rv;
 }
 

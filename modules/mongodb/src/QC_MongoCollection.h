@@ -50,6 +50,9 @@ public:
     //! Create from an existing mongoc_collection_t
     DLLLOCAL QoreMongoCollection(mongoc_collection_t* coll, QoreMongoClient* c)
         : collection(coll), client(c) {
+        if (collection) {
+            QORE_MONGO_DBG_HANDLE(QMDH_COLLECTION, true);
+        }
     }
 
     //! Destructor
@@ -60,6 +63,7 @@ public:
             if (driver_call) {
                 QoreMongoLogScope log_scope(logMask());
                 mongoc_collection_destroy(collection);
+                QORE_MONGO_DBG_HANDLE(QMDH_COLLECTION, false);
             }
         }
         if (client) {

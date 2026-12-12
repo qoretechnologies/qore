@@ -46,6 +46,30 @@ DLLLOCAL extern QoreClass* QC_MONGOCLIENT;
 DLLLOCAL void preinitMongoClientClass();
 DLLLOCAL QoreClass* initMongoClientClass(QoreNamespace& ns);
 
+#ifdef DEBUG
+//! (debug builds) the kinds of the driver's handles that the module's objects hold, for the module's tests
+enum qore_mongo_dbg_handle_e {
+    QMDH_CLIENT = 0,
+    QMDH_DATABASE = 1,
+    QMDH_COLLECTION = 2,
+    QMDH_CURSOR = 3,
+};
+
+//! (debug builds) counts a handle that an object of the module takes (\a created) or destroys, and logs the
+//! destruction, so that the tests can check which handles exist and the order of their destruction
+//! (qoretechnologies/qore#9278)
+DLLLOCAL void qore_mongo_dbg_handle(qore_mongo_dbg_handle_e kind, bool created);
+
+//! (debug builds) returns the number of handles of each kind that the module's objects hold
+DLLLOCAL QoreHashNode* qore_mongo_dbg_live_handles();
+
+//! (debug builds) returns the kinds of the handles destroyed since the last call, in the order of their destruction
+DLLLOCAL QoreListNode* qore_mongo_dbg_take_destructions();
+#define QORE_MONGO_DBG_HANDLE(kind, created) qore_mongo_dbg_handle(kind, created)
+#else
+#define QORE_MONGO_DBG_HANDLE(kind, created)
+#endif
+
 //! The lock of the driver calls of a client (qoretechnologies/qore#9298)
 /** libmongoc's \c mongoc_client_t may be used by one thread at a time, and so may the databases, collections and
     cursors taken from it: every call of the driver made through a client, or through an object taken from it, holds
@@ -206,6 +230,77 @@ private:
     bool failed = false;
 };
 
+//! Holds a handle of the driver (a database, collection or cursor) until the module's object that takes it exists
+/** If the handle is not released to its object (an exception such as \c std::bad_alloc while the object is made),
+    it is destroyed under the client's lock (qoretechnologies/qore#9278).  The holder is made after the call that took
+    the handle has released the lock.
+
+    @tparam T the type of the handle
+    @tparam DESTROY the driver's function that destroys it
+*/
+template <typename T, void (*DESTROY)(T*)>
+class QoreMongoHandleHolder {
+public:
+    //! Holds the handle
+    /** @param h the handle
+        @param lock the lock of the handle's client
+        @param mask the mask of the driver's log messages of the client
+    */
+    DLLLOCAL QoreMongoHandleHolder(T* h, QoreMongoClientLock* lock, const QoreMongoErrorMask* mask) : h(h),
+            lock(lock), mask(mask) {
+    }
+
+    //! Destroys the handle if it was not released
+    DLLLOCAL ~QoreMongoHandleHolder() {
+        if (h) {
+            QoreMongoDriverCall driver_call(lock, nullptr);
+            if (driver_call) {
+                QoreMongoLogScope log_scope(mask);
+                DESTROY(h);
+            }
+        }
+    }
+
+    QoreMongoHandleHolder(const QoreMongoHandleHolder&) = delete;
+    QoreMongoHandleHolder& operator=(const QoreMongoHandleHolder&) = delete;
+
+    //! Returns the handle
+    DLLLOCAL T* get() const {
+        return h;
+    }
+
+    //! Releases the handle to the object that takes it
+    DLLLOCAL T* release() {
+        T* rv = h;
+        h = nullptr;
+        return rv;
+    }
+
+private:
+    T* h;
+    QoreMongoClientLock* lock;
+    const QoreMongoErrorMask* mask;
+};
+
+#ifdef DEBUG
+//! (debug builds) the number of the next allocations of the module's objects that take a driver's handle that raise
+//! \c std::bad_alloc (qore_mongo_dbg_object_allocation()), for the module's tests
+DLLLOCAL extern std::atomic<int> qore_mongo_dbg_fail_objects;
+#endif
+
+//! Raises \c std::bad_alloc in a debug build when the module's tests make the allocation of the next object of the
+//! module that takes a driver's handle fail (MongoClient::dbgFailObjectAllocations()); nothing in a release build
+DLLLOCAL inline void qore_mongo_dbg_object_allocation() {
+#ifdef DEBUG
+    int n = qore_mongo_dbg_fail_objects.load();
+    while (n > 0) {
+        if (qore_mongo_dbg_fail_objects.compare_exchange_weak(n, n - 1)) {
+            throw std::bad_alloc();
+        }
+    }
+#endif
+}
+
 //! MongoDB client wrapper class
 class QoreMongoClient : public AbstractPrivateData {
 public:
@@ -233,6 +328,7 @@ public:
         // last reference is released) is refused: the driver's client is left then
         if (client && driver_call) {
             mongoc_client_destroy(client);
+            QORE_MONGO_DBG_HANDLE(QMDH_CLIENT, false);
         }
         if (uri) {
             mongoc_uri_destroy(uri);
@@ -416,6 +512,7 @@ private:
         }
         uri = new_uri.release();
         client = new_client.release();
+        QORE_MONGO_DBG_HANDLE(QMDH_CLIENT, true);
     }
 
     //! the sandbox of the code that created the client, which governs each of its connections as well as the
