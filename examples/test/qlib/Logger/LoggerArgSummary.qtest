@@ -43,6 +43,8 @@ class LoggerArgSummaryTest inherits QUnit::Test {
         addTestCase("exact hash and list element count boundaries (20/21/40/41/1000)", \elementCountBoundariesTest());
         addTestCase("nested leaf truncation (string, binary, object) across all container paths",
             \nestedLeafTruncationTest());
+        addTestCase("budget write-back and pre-call sync at all nested hash/list call sites (O3/O8/O9)",
+            \budgetWriteBackAllSitesTest());
         set_return_value(main());
     }
 
@@ -481,5 +483,88 @@ class LoggerArgSummaryTest inherits QUnit::Test {
         assertEq(exp_s, sl_big[0], "large list truncates nested string");
         assertEq(exp_b, sl_big[1], "large list summarizes nested binary");
         assertEq(exp_o, sl_big[2], "large list describes nested object");
+    }
+
+    budgetWriteBackAllSitesTest() {
+        # Reusable 19x19 nested list (380 elements) and 19x19 nested hash (380 elements)
+        list<auto> inner_l = map $1, range(0, 19);
+        list<auto> grid_l = ();
+        for (int i = 0; i < 19; ++i) {
+            push grid_l, inner_l;
+        }
+        hash<auto> inner_h = {};
+        for (int i = 0; i < 19; ++i) {
+            inner_h{sprintf("c%02d", i)} = i;
+        }
+        hash<auto> grid_h = {};
+        for (int i = 0; i < 19; ++i) {
+            grid_h{sprintf("r%02d", i)} = inner_h;
+        }
+
+        # O3: 21..40-key hash holding nested list values (29 keys x 380 -> must cap near 500, not ~7621)
+        hash<auto> h29_l = {};
+        for (int i = 0; i < 29; ++i) {
+            h29_l{sprintf("k%02d", i)} = grid_l;
+        }
+        auto s_h29_l = LoggerUtil::getArgSummary(h29_l);
+        int n_h29_l = countNodes(s_h29_l, 10000);
+        assertLe(550, n_h29_l, sprintf("O3: 21..40-key hash with nested lists bounded (got %d)", n_h29_l));
+        assertRegex("summary budget exceeded", sprintf("%y", s_h29_l));
+
+        # O3b: pre-call budget = rem before getListSummary in <=40-key hash
+        # Outer list leaves rem = 8; 5 scalar keys + "lst" slot drop rem to 2 before 5-element nested list
+        hash<auto> h25_pre_l = {"s0": 0, "s1": 1, "s2": 2, "s3": 3, "s4": 4, "lst": (10, 20, 30, 40, 50)};
+        for (int i = 0; i < 19; ++i) {
+            h25_pre_l{sprintf("p%02d", i)} = i;
+        }
+        auto s_pre_l = LoggerUtil::getArgSummary((buildExactElements(490), h25_pre_l));
+        assertEq((10, 20, "remaining 3 elements omitted (summary budget exceeded)"), s_pre_l[1].lst,
+            "O3b: <=40-key hash must sync budget = rem before nested list");
+
+        # O8: >40-key hash holding nested hash values (45 keys x 380 -> must cap near 500, not ~7621)
+        hash<auto> h45_h = {};
+        for (int i = 0; i < 45; ++i) {
+            h45_h{sprintf("k%02d", i)} = grid_h;
+        }
+        auto s_h45_h = LoggerUtil::getArgSummary(h45_h);
+        int n_h45_h = countNodes(s_h45_h, 10000);
+        assertLe(550, n_h45_h, sprintf("O8: >40-key hash with nested hashes bounded (got %d)", n_h45_h));
+        assertRegex("summary budget exceeded", sprintf("%y", s_h45_h));
+
+        # O8b: pre-call budget = rem before getHashSummary in >40-key hash
+        # Outer list leaves rem = 8; 5 scalar keys drop rem to 3 before 5-key nested hash (key slot consumes 1 -> 2)
+        hash<auto> h45_pre_h = {
+            "s0": 0, "s1": 1, "s2": 2, "s3": 3, "s4": 4,
+            "sub": {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5},
+        };
+        for (int i = 0; i < 39; ++i) {
+            h45_pre_h{sprintf("p%02d", i)} = i;
+        }
+        auto s_pre_h = LoggerUtil::getArgSummary((buildExactElements(490), h45_pre_h));
+        assertEq("3 hash keys omitted (summary budget exceeded)", s_pre_h[1].sub._info_,
+            "O8b: >40-key hash must sync budget = rem before nested hash");
+
+        # O9: >40-key hash holding nested list values (45 keys x 380 -> must cap near 500, not ~7621)
+        hash<auto> h45_l = {};
+        for (int i = 0; i < 45; ++i) {
+            h45_l{sprintf("k%02d", i)} = grid_l;
+        }
+        auto s_h45_l = LoggerUtil::getArgSummary(h45_l);
+        int n_h45_l = countNodes(s_h45_l, 10000);
+        assertLe(550, n_h45_l, sprintf("O9: >40-key hash with nested lists bounded (got %d)", n_h45_l));
+        assertRegex("summary budget exceeded", sprintf("%y", s_h45_l));
+
+        # O9b: pre-call budget = rem before getListSummary in >40-key hash
+        # Outer list leaves rem = 8; 5 scalar keys + "lst" slot drop rem to 2 before 5-element nested list
+        hash<auto> h45_pre_l = {
+            "s0": 0, "s1": 1, "s2": 2, "s3": 3, "s4": 4,
+            "lst": (10, 20, 30, 40, 50),
+        };
+        for (int i = 0; i < 39; ++i) {
+            h45_pre_l{sprintf("p%02d", i)} = i;
+        }
+        auto s_gt40_pre_l = LoggerUtil::getArgSummary((buildExactElements(490), h45_pre_l));
+        assertEq((10, 20, "remaining 3 elements omitted (summary budget exceeded)"), s_gt40_pre_l[1].lst,
+            "O9b: >40-key hash must sync budget = rem before nested list");
     }
 }
