@@ -1457,9 +1457,10 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
         foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
             if (msg.role == "system") {
                 # push, not +=: a message's text blocks are one prompt, not one per block
-                push system_prompts, msg.content_parts
+                auto sys_blocks = msg.content_parts
                     ? contentPartsToAnthropicSystem(msg.content_parts)
-                    : msg.content;
+                    : NOTHING;
+                push system_prompts, sys_blocks ? sys_blocks : msg.content;
                 continue;
             }
 
@@ -1490,7 +1491,12 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
                 foreach auto reasoning_block in (msg.reasoning_blocks) {
                     push content_blocks, reasoning_block;
                 }
-                if (msg.content.val()) {
+                list<auto> part_blocks = msg.content_parts
+                    ? contentPartsToAnthropicBlocks(msg.content_parts)
+                    : ();
+                if (part_blocks) {
+                    content_blocks += part_blocks;
+                } else if (msg.content.val()) {
                     push content_blocks, {
                         "type": "text", "text": msg.content,
                     };
@@ -1511,10 +1517,13 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             }
 
             if (msg.content_parts) {
+                list<auto> blocks = contentPartsToAnthropicBlocks(
+                    msg.content_parts);
                 push api_messages, {
                     "role": msg.role,
-                    "content": contentPartsToAnthropicBlocks(
-                        msg.content_parts),
+                    "content": blocks
+                        ? blocks
+                        : (msg.content.val() ? msg.content : blocks),
                 };
             } else {
                 push api_messages, {

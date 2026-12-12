@@ -1595,6 +1595,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
         foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
             if (msg.role == "system") {
+                int sys_parts_start = system_blocks.size();
                 if (msg.content_parts) {
                     foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
                         if (part.type == "text" && part.text.val()) {
@@ -1602,7 +1603,8 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                             addCachePoint(\system_blocks, part.cache_control);
                         }
                     }
-                } else if (msg.content.val()) {
+                }
+                if (system_blocks.size() == sys_parts_start && msg.content.val()) {
                     push system_blocks, {"text": msg.content};
                 }
                 continue;
