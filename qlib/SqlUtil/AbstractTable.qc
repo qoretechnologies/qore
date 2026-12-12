@@ -1919,9 +1919,17 @@ table.rename("new_name");
     # that code declared itself (also code without a sandbox that may not access a database) does not call it on an
     # object that it was lent (qore#8947)
     private:internal doRenameIntern(string new_name, *Tables table_cache) {
-        if (table_cache)
-            table_cache.tableRenamed(name, new_name, getSqlName());
+        if (!table_cache) {
+            name = new_name;
+            return;
+        }
+        # the object is renamed before the cache, so that the cache gives the foreign constraints that reference the
+        # table its new name and its new SQL name; the old name is restored if the cache refuses the rename
+        string old_name = name;
+        string old_sql_name = getSqlName();
         name = new_name;
+        on_error name = old_name;
+        table_cache.tableRenamed(old_name, new_name, old_sql_name);
     }
 
     #! returns @ref True "True" if the table has no data rows, @ref False "False" if not
@@ -2264,8 +2272,12 @@ list<auto> changes = source_table.getAlignSql(target);
                     + (ch - ("columns", "table", "target_columns"));
                 # a description constructs metadata only: drivers such as SQLite cannot add a foreign constraint to
                 # an existing table, so do not request ALTER TABLE SQL here
-                setForeignConstraintUnlocked(cn, addForeignConstraintUnlockedIntern(cn, ch.columns, ch.table,
-                    ch.target_columns, fk_opt, NOTHING, False), fk_opt);
+                # the constraint is recorded in the cached target table: checked before the target's description is
+                # read (qore#8947), as in getAddForeignConstraintSql()
+                checkCallerMayChangeCachedTarget(fk_opt.table_cache, ch.table, "setupTable", False);
+                AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cn, ch.columns, ch.table,
+                    ch.target_columns, fk_opt, NOTHING, False);
+                setForeignConstraintIntern(cn, fk, fk_opt.table_cache, "setupTable", False);
             } catch (hash<ExceptionInfo> ex) {
                 rethrow ex.err, sprintf("error setting up %s: %s", getDesc(), ex.desc), ex.arg;
             }
@@ -3691,14 +3703,8 @@ printf("%s;\n", sql);
             checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "getAddForeignConstraintSql", False);
         }
         on_success if (opt.sql_callback_executed) {
-            # update cached tables with foreign constraint source info
-            if (opt.table_cache.hasKey(fk.target.table))
-                opt.table_cache{fk.target.table}.addSourceConstraint(getSqlName(), fk);
-
-            # set as foreign constraint for the table
-            if (!foreignConstraints)
-                foreignConstraints @= new ForeignConstraints();
-            foreignConstraints.add(cname, fk);
+            # update cached tables with foreign constraint source info and set it as foreign constraint for the table
+            setForeignConstraintIntern(cname, fk, opt.table_cache, "getAddForeignConstraintSql", False);
             manual = True;
         }
         return AbstractDatabase::doCallback(opt, sql, AbstractDatabase::AC_Add, "foreign constraint", cname, getSqlName());
@@ -3812,20 +3818,57 @@ printf("%s;\n", sql);
         AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql);
         checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "addForeignConstraint", True);
         execSql(sql);
-        setForeignConstraintUnlocked(cname, fk, opt);
+        setForeignConstraintIntern(cname, fk, opt.table_cache, "addForeignConstraint", True);
         return fk;
     }
 
     #! sets a foreign constraint of the table and records it as a source constraint of the cached target table
+    /** The record in the cached target table is checked as a constraint that the database does not have: the calling
+        code must be able to change the target table unless it is this table (qore#8947)
+    */
     private setForeignConstraintUnlocked(string cname, AbstractForeignConstraint fk, *hash<auto> opt) {
+        setForeignConstraintIntern(cname, fk, opt.table_cache, "setForeignConstraint", False);
+    }
+
+    # sets a foreign constraint of the table and records it as a source constraint of the target table in the given
+    # table cache (see recordSourceConstraint())
+    private:internal setForeignConstraintIntern(string cname, AbstractForeignConstraint fk, *Tables cache,
+            string meth, bool executed) {
         # update cached tables with foreign constraint source info
-        if (opt.table_cache.hasKey(fk.target.table))
-            opt.table_cache{fk.target.table}.addSourceConstraint(getSqlName(), fk);
+        recordSourceConstraint(cache, fk, meth, executed);
 
         # set as foreign constraint for the table
         if (!foreignConstraints)
             foreignConstraints @= new ForeignConstraints();
         foreignConstraints.add(cname, fk);
+    }
+
+    # records a foreign constraint of this table as a source constraint of its target table in a table cache, if the
+    # cache holds the target table: the only place where the library stores a description object of one table in
+    # another table (qore#8947).  The record changes the target table object, so the calling code must be able to
+    # change it (see checkCallerMayChangeCachedTarget(); \a executed: the database has the constraint).  The target
+    # table gets the constraint object itself only if it is this table or a table of this table's connection and
+    # owner, which the same code may change (callerMayUseConnection() decides from the connection and the owner
+    # alone); any other target table gets a description copy, so that no code reaches the constraint object of a
+    # table through another table that it may change: a table that the host lent to code that may not use its
+    # connection keeps its constraints when the host records them in a table of the code's own in the code's cache,
+    # whatever the code then does with that table's description objects (it sets their members, puts them in another
+    # table, or renames the table in the cache)
+    private:internal recordSourceConstraint(*Tables cache, AbstractForeignConstraint fk, string meth, bool executed) {
+        if (!cache || !cache.hasKey(fk.target.table)) {
+            return;
+        }
+        checkCallerMayChangeCachedTarget(cache, fk.target.table, meth, executed);
+        AbstractTable t = cache{fk.target.table};
+        t.addSourceConstraint(getSqlName(), sharesDescriptionsWith(t) ? fk : AbstractTable::copyDescription(fk));
+    }
+
+    # returns True if the given table is this table or a table of this table's connection and owner (qore#8947): the
+    # code that may change one of them may change the other, as callerMayUseConnection() and the checks of the
+    # description methods decide from the connection and the owner alone, so a description object of this table that
+    # is stored in the other one gives no code a reference that it could not get from this table
+    private:internal bool sharesDescriptionsWith(AbstractTable t) {
+        return t == self || (t.usesDatasource(ds) && t.getDatasourceOwner() === getDatasourceOwner());
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlockedIntern(string cname, softlist cols, string table,
@@ -17188,7 +17231,7 @@ on_exit printf("SQL> %s\n", sql);
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
                     #    getName());
                 }
-                opt.table_cache{fk.target.table}.addSourceConstraint(getSqlName(), fk);
+                recordSourceConstraint(opt.table_cache, fk, "getForeignConstraints", True);
             }
         }
         inDb = True;
