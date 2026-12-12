@@ -77,8 +77,10 @@ public class DataSchema inherits AbstractVersionedSchema {
         @param opts schema options (data_ts, index_ts, db_opts)
         @param al the access level (see @ref schema_upgrade_access)
 
-        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or it is @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" and
-        a key of the schema gives SQL text (see @ref schema_upgrade_access)
+        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or the effective access level is
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" (either explicitly or because the caller is restricted by
+        @ref Schema::SchemaAccessCheck::RestrictedCallerDomains "RestrictedCallerDomains") and a key of the schema
+        gives SQL text (see @ref schema_upgrade_access)
     */
     constructor(Qore::SQL::AbstractDatasource ds, string file_path,
             *hash<SchemaOptionInfo> opts, string al = AL_TRUSTED) {
@@ -94,8 +96,10 @@ public class DataSchema inherits AbstractVersionedSchema {
         @param opts schema options
         @param al the access level (see @ref schema_upgrade_access)
 
-        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or it is @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" and
-        a key of the schema gives SQL text (see @ref schema_upgrade_access)
+        @throw SCHEMA-ACCESS-ERROR the access level is unknown, or the effective access level is
+        @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" (either explicitly or because the caller is restricted by
+        @ref Schema::SchemaAccessCheck::RestrictedCallerDomains "RestrictedCallerDomains") and a key of the schema
+        gives SQL text (see @ref schema_upgrade_access)
     */
     constructor(Qore::SQL::AbstractDatasource ds, hash<auto> data,
             *hash<SchemaOptionInfo> opts, string al = AL_TRUSTED) {
