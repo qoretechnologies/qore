@@ -5298,7 +5298,7 @@ public:
         qore_call_t call_type) : loc(loc), call(call), call_type(call_type) {
     }
 
-    DLLLOCAL virtual QoreProgram* getProgram() const {
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
         return pgm;
     }
 
@@ -5306,21 +5306,21 @@ public:
         return pgm;
     }
 
-    DLLLOCAL virtual const AbstractStatement* getStatement() const {
+    DLLLOCAL virtual const AbstractStatement* getStatement() const override {
         return stmt;
     }
 
     //! returns the source location of the element
-    DLLLOCAL virtual const QoreProgramLocation& getLocation() const {
+    DLLLOCAL virtual const QoreProgramLocation& getLocation() const override {
         return loc;
     }
 
     //! returns the name of the function or method call
-    DLLLOCAL virtual const std::string& getCallName() const {
+    DLLLOCAL virtual const std::string& getCallName() const override {
         return call;
     }
 
-    DLLLOCAL virtual qore_call_t getCallType() const {
+    DLLLOCAL virtual qore_call_t getCallType() const override {
         return call_type;
     }
 
