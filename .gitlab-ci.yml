@@ -285,18 +285,18 @@ check-build-separate-units:
     - when: on_success
 
 # The compiler warnings in Qore's own sources (not in bundled third-party code or system headers) in the logs of the
-# jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, of test-macos and of build-perf, the only
-# release build with gcc, and build-separate-units/build.log of check-build-separate-units, whose separate compilation
-# units show warnings that the single compilation unit hides), reported by platform and build type, qore#7757: the job
-# downloads each build log (using the macOS job trace when its runner cannot upload artifacts), prints the warnings
-# and keeps them as a report.  It exits with 3
-# when there are any, which is allowed, so the pipeline passes with a warning (the job is orange) and the warnings are
-# fixed in the next batch; any other failure of the check is a failure.  It also reports the memory that the compiles of
-# the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py, qore#7780) and exits
-# with 3 when a build's peak is above 90% of its container's memory limit less 2 GiB, before a growth of the compiles
-# gets the build killed.  pipeline-passed does not need it, so it does not wait for it (it waits for test-macos, which
-# pipeline-passed also waits for).  The checker's tests: examples/test/runner/test_check_build_warnings.py and
-# examples/test/runner/test_ci_compile_memory.py
+# jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, among them build-alpine-arm64, the aarch64
+# release build with gcc, of test-macos and of build-perf, the x86_64 release build with gcc, and
+# build-separate-units/build.log of check-build-separate-units, whose separate compilation units show warnings that the
+# single compilation unit hides), reported by platform and build type, qore#7757: the job downloads each build log
+# (using the macOS job trace when its runner cannot upload artifacts), prints the warnings and keeps them as a report.
+# It exits with 3 when there are any, which is allowed, so the pipeline passes with a warning (the job is orange) and
+# the warnings are fixed in the next batch; any other failure of the check is a failure.  It also reports the memory
+# that the compiles of the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py,
+# qore#7780) and exits with 3 when a build's peak is above 90% of its container's memory limit less 2 GiB, before a
+# growth of the compiles gets the build killed.  pipeline-passed does not need it, so it does not wait for it (it waits
+# for test-macos, which pipeline-passed also waits for).  The checker's tests:
+# examples/test/runner/test_check_build_warnings.py and examples/test/runner/test_ci_compile_memory.py
 check-build-warnings:
   # not in the nightly or MR pipelines (same filters as .not-nightly), but when: always so a failed
   # needed job (for example a test failure in test-macos) does not skip the warnings report (qore#9148)
@@ -374,9 +374,10 @@ build-ubuntu-amd64:
 # errors and warnings on Linux were not seen before a batch was merged (qore#8406; the link failure of qore#8406 itself
 # needs x86-64 clang with GNU ld, which this pair does not catch).  This pair was chosen because no other job uses its
 # build: build-ubuntu-amd64 feeds the execution-mode and cmake jobs, build-alpine-amd64 the alpine cmake job.  gcc keeps
-# the debug builds of ubuntu-amd64 (and its ast, ir, jit and tiered jobs: AOT and JIT with gcc), alpine-amd64 and
-# alpine-arm64 (arm64 with gcc), the release builds of build-perf and of the other platforms' test jobs, and
-# check-build-separate-units.
+# the debug builds of ubuntu-amd64 (and its ast, ir, jit and tiered jobs: AOT and JIT with gcc) and alpine-amd64, the
+# release builds of alpine-arm64 (arm64 with gcc, which test-alpine-arm64 tests and whose frames build-alpine-arm64
+# checks against the aarch64 musl stack budgets, qore#8725), of build-perf (x86_64, the x86_64 budgets) and of the
+# other platforms' test jobs, and check-build-separate-units.
 build-ubuntu-arm64:
   extends: .qmod-cache
   # not in the nightly pipeline (see .not-nightly); these rules replace those of .qmod-cache, which follow
@@ -450,6 +451,15 @@ build-alpine-arm64:
     # limit up to 24Gi (memory_*_overwrite_max_allowed).
     KUBERNETES_MEMORY_REQUEST: "16Gi"
     KUBERNETES_MEMORY_LIMIT: "24Gi"
+    # the aarch64 stack check (qore#8725): a gcc Release build, whose frames of the per-call path of interpreted code
+    # build.sh checks against tools/stack-usage-budgets-aarch64-alpine-linux-musl.txt (as build-perf checks the x86_64
+    # budgets), failing the job when one is over its budget or the build differs from the one the budgets are
+    # calibrated for (MISCALIBRATED), and skipping the check for a GCC major version without budgets (a new compiler in
+    # the image, shown as skipped in the job's suite summary); test-alpine-arm64 tests this Release build (with
+    # --enable-debug, as the tests of the other Release builds).  A failed stack check fails this job, which leaves the
+    # pipeline without the aarch64 musl tests
+    CMAKE_BUILD_TYPE: "Release"
+    QORE_CI_STACK_CHECK: "1"
   services: []
   before_script: []
   script:

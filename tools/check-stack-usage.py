@@ -20,10 +20,16 @@ checked for a build that matches them all (unless --force is given: any other bu
 build, such as one made with a multi-config generator, or one of a target or of a compiler and major version without
 budgets, and fails as MISCALIBRATED otherwise).
 
-Budgets exist for Release builds only (a budget file for another build type is an error): CI checks them in the
-build-perf job (x86_64 Release), and the frames of debug builds, whose code is not what users run, are not budgeted.
-Per-level growth in debug builds is covered by examples/test/qore/stack/recursion-frame-budget.qtest, which the debug
-test jobs run on every target and which enforces the bytes per level of a recursion of interpreted code.
+Budgets exist for Release builds only (a budget file for another build type is an error); CI checks the budget file
+of each Release build that it makes (qore#8725): tools/stack-usage-budgets.txt (x86_64-linux-gnu) in the build-perf
+job, tools/stack-usage-budgets-aarch64-alpine-linux-musl.txt in the build-alpine-arm64 job (build.sh with
+QORE_CI_STACK_CHECK=1) and tools/stack-usage-budgets-arm64-apple-darwin-clang<major>.txt in the test-macos job, while
+tools/stack-usage-budgets-aarch64-linux-gnu.txt is for manual checks, not checked in CI.  The frames of debug builds,
+whose code is not what users run, are not budgeted.
+Per-level growth is covered by examples/test/qore/stack/recursion-frame-budget.qtest, which enforces the bytes per
+level of a recursion of interpreted code: its debug budgets in the debug test jobs, its release budgets in
+test-alpine-arm64 (the aarch64 musl Release build, which has no debug test job since qore#8725) and in test-perf
+(x86_64).
 
 The frame of a function is the largest of its records (all overloads; GCC records its .constprop and .isra clones,
 which are alternatives to it, under its own name), which is all of its frame as long as GCC did not split it: a
@@ -60,7 +66,9 @@ as "stack-usage-frame: " lines (also with --frames): "check-stack-usage.py --mak
 CI job's log, into a budget file of that build's compiler, flags and target, with the margin rule of margin(): max(32,
 the frame's 5% rounded up to a multiple of 16) bytes, 160 bytes for QoreIRInterpreter::execute.  A Release build of
 the budgets' compiler and major version that differs from them in any other way fails as MISCALIBRATED, with its
-frames, as a change of its flags must not turn the check off.
+frames, as a change of its flags must not turn the check off: also one compiled with another split of its single
+compilation unit (SINGLE_COMPILATION_UNIT_SPLIT, which CMake writes as single-compilation-unit-split; a budget file
+without the setting checks either, and a build configuration without the entry matches none with it).
 
 usage: check-stack-usage.py [--budgets FILE] [--force] [--verbose] [--frames] [--skip-exit-code CODE] BUILD_DIR
        check-stack-usage.py --make-budgets LOG
@@ -102,7 +110,7 @@ def parse_budgets(text, name="<budgets>"):
     """Parses a budget file.
 
     Returns (settings, budgets): settings are the "@key value" lines (compiler, build-type, target and the optional
-    compiler-version, build-type-flags, cxx-flags, hardening and ipo), budgets a list of
+    compiler-version, build-type-flags, cxx-flags, hardening, ipo and single-compilation-unit-split), budgets a list of
     (function, bytes, line number) in file order.  Blank lines and lines starting with # are ignored.
     """
     settings = {}
@@ -131,6 +139,10 @@ def parse_budgets(text, name="<budgets>"):
     for key in ("compiler", "build-type", "target"):
         if key not in settings:
             raise InputError("%s: missing setting @%s" % (name, key))
+    if "single-compilation-unit-split" in settings and settings["single-compilation-unit-split"] not in ("0", "1"):
+        raise InputError("%s: @single-compilation-unit-split %s: 0 or 1 (whether the budgets are for libqore compiled "
+            "as a split single compilation unit, SINGLE_COMPILATION_UNIT_SPLIT)" % (name,
+            settings["single-compilation-unit-split"]))
     if settings["build-type"].lower() != "release":
         raise InputError("%s: @build-type %s: frame budgets are calibrated for Release builds only" % (name,
             settings["build-type"]))
@@ -807,6 +819,16 @@ def calibration_mismatch(settings, config):
     if config.get("single-compilation-unit", "1") != "1":
         return ("libqore is not built as a single compilation unit (SINGLE_COMPILATION_UNIT=OFF or "
             "SINGLE_COMPILATION_UNIT_CHUNKS > 1), budgets for a single compilation unit")
+    # the split of the single compilation unit (SINGLE_COMPILATION_UNIT_SPLIT: the interpreter's call path and the rest
+    # as two units) changes what GCC inlines into the budgeted functions; budgets without the setting were made before
+    # it was recorded and check either build, and a configuration without the entry, written before CMake wrote it,
+    # matches none that have it
+    if "single-compilation-unit-split" in settings \
+            and config.get("single-compilation-unit-split", "") != settings["single-compilation-unit-split"]:
+        actual = config.get("single-compilation-unit-split", "")
+        return "single-compilation-unit-split %r, budgets for %r%s" % (actual,
+            settings["single-compilation-unit-split"], "" if actual else " (the build's configuration does not "
+            "record it: reconfigure the build)")
     return None
 
 
@@ -849,6 +871,7 @@ def frame_lines(config, results):
         "@build-type %s" % config.get("build-type", "?"),
         "@build-type-flags %s" % config.get("build-type-flags", ""), "@cxx-flags %s" % config.get("cxx-flags", ""),
         "@hardening %s" % config.get("hardening", ""), "@ipo %s" % config.get("ipo", "0"),
+        "@single-compilation-unit-split %s" % config.get("single-compilation-unit-split", ""),
         "@target %s" % normalize_target(config.get("target", "?"))]
     # an empty setting has no value, which a budget file does not allow: it is left out
     lines = [line for line in lines if len(line.split(None, 1)) == 2]

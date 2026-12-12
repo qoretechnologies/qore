@@ -72,7 +72,7 @@ CLANG_SU = "/src/lib/Function.cpp:10:10:UserVariantBase::eval\t512\tstatic\n"
 @contextlib.contextmanager
 def build_dir(su_text, compiler="GNU", build_type="Release", write_config=True, target="x86_64-linux-gnu",
         version="15.2.0", build_type_flags="-O3 -DNDEBUG", cxx_flags="-fno-strict-aliasing -std=c++20",
-        hardening="_FORTIFY_SOURCE=3 __CET__=3 __SSP_STRONG__=3", ipo="0", single_unit=None):
+        hardening="_FORTIFY_SOURCE=3 __CET__=3 __SSP_STRONG__=3", ipo="0", single_unit=None, split=None):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         if write_config:
@@ -83,6 +83,9 @@ def build_dir(su_text, compiler="GNU", build_type="Release", write_config=True, 
             if single_unit is not None:
                 with (tmp / "stack-usage-config.txt").open("a") as f:
                     f.write("single-compilation-unit=%s\n" % single_unit)
+            if split is not None:
+                with (tmp / "stack-usage-config.txt").open("a") as f:
+                    f.write("single-compilation-unit-split=%s\n" % split)
         if su_text is not None:
             obj = tmp / "CMakeFiles" / "libqore.dir" / "lib"
             obj.mkdir(parents=True)
@@ -117,31 +120,59 @@ def write_budgets(tmp, body,
     return str(path)
 
 
-# the frames that check-stack-usage.py --force reported for the release builds in CI's arm64 images (GCC 15.2):
-# Ubuntu (aarch64-linux-gnu) and Alpine (aarch64-alpine-linux-musl)
+# the frames that check-stack-usage.py reported for release builds of libqore in CI's arm64 images (GCC 15.2;
+# qore#8725): Ubuntu (aarch64-linux-gnu; a single compilation unit, not split, on 6b372700ec) and Alpine
+# (aarch64-alpine-linux-musl)
 ARM64_RELEASE_FRAMES = {
     "aarch64-linux-gnu": {
-        "QoreIRInterpreter::execute": 3488, "tryExecuteInterpreterInlineIRFunction": 768,
-        "tryExecuteInterpreterInlineIRStaticMethod": 784, "evalAndRef": 48, "AbstractQoreNode::eval": 64,
-        "AbstractMethodCallNode::exec": 160, "NormalMethodFunction::evalMethodTmpArgs": 768,
-        "StaticMethodFunction::evalMethodTmpArgs": 768, "qore_method_private::evalNormalVariant": 816,
-        "UserMethodVariant::evalMethod": 64, "UserVariantBase::eval": 416, "UserClosureVariant::evalClosure": 464,
-        "UserVariantBase::evalTiered": 272, "UserVariantBase::evalIntern": 128, "QoreFunction::evalFunction": 992,
-        "QoreFunction::evalFunctionTmpArgs": 1008, "UserFunctionVariant::evalFunction": 0,
-        "FunctionCallNode::evalImpl": 128, "StaticMethodCallNode::evalImpl": 160, "StatementBlock::execIntern": 288,
-        "StatementBlock::execImpl": 224, "AbstractStatement::exec": 304, "ReturnStatement::execImpl": 112,
+        "QoreIRInterpreter::execute": 3600, "tryExecuteInterpreterInlineIRFunction": 832,
+        "tryExecuteInterpreterInlineIRStaticMethod": 832, "evalAndRef": 64, "AbstractQoreNode::eval": 64,
+        "AbstractMethodCallNode::exec": 160, "AbstractMethodCallNode::execByNameTmpArgsDispatchEntry": 192,
+        "NormalMethodFunction::evalMethodTmpArgs": 800, "StaticMethodFunction::evalMethodTmpArgs": 800,
+        "qore_method_private::evalNormalVariant": 800, "UserMethodVariant::evalMethod": 32,
+        "UserVariantBase::eval": 384, "UserClosureVariant::evalClosure": 416, "UserVariantBase::evalTiered": 288,
+        "UserVariantBase::evalIntern": 112, "QoreFunction::evalFunction": 976, "QoreFunction::evalFunctionTmpArgs": 976,
+        "UserFunctionVariant::evalFunction": 0, "FunctionCallNode::evalImpl": 80, "StaticMethodCallNode::evalImpl": 176,
+        "StatementBlock::execIntern": 112, "StatementBlock::execImpl": 160, "AbstractStatement::exec": 320,
+        "ReturnStatement::execImpl": 144,
     },
 }
+# Alpine: the frames of build.sh's split single compilation unit (SINGLE_COMPILATION_UNIT_SPLIT), as
+# build-alpine-arm64 builds and checks it, on ca064267a5 (qore#8725), from which its budgets are made
 ARM64_RELEASE_FRAMES["aarch64-alpine-linux-musl"] = dict(ARM64_RELEASE_FRAMES["aarch64-linux-gnu"],
-    **{"QoreIRInterpreter::execute": 3504})
-# the functions budgeted after that measurement, not yet measured in the arm64 images: the frame measured on x86_64
-# (replace it with the arm64 frame when the arm64 budgets are measured again)
-ARM64_UNMEASURED_FRAMES = {
-    # qore#8207's out-of-line dispatch of a call with pre-evaluated arguments (its Lexical instance on x86_64)
-    "AbstractMethodCallNode::execByNameTmpArgsDispatchEntry": 224,
+    **{"UserMethodVariant::evalMethod": 64, "UserVariantBase::evalIntern": 128, "AbstractStatement::exec": 320,
+       "ReturnStatement::execImpl": 144, "StatementBlock::execImpl": 192,
+       "NormalMethodFunction::evalMethodTmpArgs": 816, "StaticMethodFunction::evalMethodTmpArgs": 816,
+       "qore_method_private::evalNormalVariant": 816, "UserVariantBase::evalTiered": 304,
+       "QoreFunction::evalFunction": 960, "UserClosureVariant::evalClosure": 416, "UserVariantBase::eval": 384})
+# the budget files made from their frames with the margin of the rule (budget_margin()), not kept from an earlier
+# calibration
+EXACT_ARM64_BUDGETS = ("aarch64-alpine-linux-musl",)
+# the frames of the x86_64 budgets as measured on 6b372700ec (glibc, GCC 15.2, release, in CI's build-perf image)
+X86_RELEASE_FRAMES = {
+    "QoreIRInterpreter::execute": 3664, "tryExecuteInterpreterInlineIRFunction": 848,
+    "tryExecuteInterpreterInlineIRStaticMethod": 848, "evalAndRef": 64, "AbstractQoreNode::eval": 64,
+    "AbstractMethodCallNode::exec": 176, "AbstractMethodCallNode::execByNameTmpArgsDispatchEntry": 224,
+    "NormalMethodFunction::evalMethodTmpArgs": 832, "StaticMethodFunction::evalMethodTmpArgs": 832,
+    "qore_method_private::evalNormalVariant": 800, "UserMethodVariant::evalMethod": 48,
+    "UserVariantBase::eval": 400, "UserClosureVariant::evalClosure": 432, "UserVariantBase::evalTiered": 304,
+    "UserVariantBase::evalIntern": 112, "QoreFunction::evalFunction": 992, "QoreFunction::evalFunctionTmpArgs": 1008,
+    "UserFunctionVariant::evalFunction": 32, "FunctionCallNode::evalImpl": 96, "StaticMethodCallNode::evalImpl": 192,
+    "StatementBlock::execIntern": 112, "StatementBlock::execImpl": 144, "AbstractStatement::exec": 320,
+    "ReturnStatement::execImpl": 144,
 }
-for _frames in ARM64_RELEASE_FRAMES.values():
-    _frames.update(ARM64_UNMEASURED_FRAMES)
+
+
+def budget_margin(func, frame):
+    """Returns the margin of the budget files' rule: 64 bytes for QoreIRInterpreter::execute, 32 for the inline calls,
+    else 5% of the frame rounded up to 16 bytes, at least 32"""
+    if func == "QoreIRInterpreter::execute":
+        return 64
+    if func.startswith("tryExecuteInterpreterInlineIR"):
+        return 32
+    return max(32, -(-frame // 20 // 16) * 16)
+
+
 ARM64_HARDENING = {
     "aarch64-linux-gnu": "_FORTIFY_SOURCE=3 __SSP_STRONG__=3",
     "aarch64-alpine-linux-musl": "_FORTIFY_SOURCE=2 __SSP_STRONG__=3",
@@ -200,31 +231,45 @@ class RepositoryBudgetsTest(unittest.TestCase):
 
     def test_arm64_calibration(self):
         # the release frames measured in CI's arm64 images pass their target's budgets (chosen by the target of the
-        # build), by the margin of the budgets, and the x86_64 budgets do not fit them (StatementBlock::execImpl); the
-        # frames of ARM64_UNMEASURED_FRAMES are x86_64 frames that only keep their functions from being MISSING here
+        # build), by the margin of the budgets
         for target, frames in ARM64_RELEASE_FRAMES.items():
             su = "".join("/src/lib/x.cpp:%d:1:int %s(int)\t%d\tstatic\n" % (i, f, size)
                 for i, (f, size) in enumerate(sorted(frames.items()), 1))
-            with build_dir(su, target=target, hardening=ARM64_HARDENING[target]) as d:
+            # the build of the target's CI job, whose split of the single compilation unit its budget file records
+            split = csu.parse_budgets(csu.select_budgets(target).read_text())[0]["single-compilation-unit-split"]
+            with build_dir(su, target=target, hardening=ARM64_HARDENING[target], split=split) as d:
                 rc, out, _ = run([str(d)])
                 self.assertEqual(0, rc, out)
                 self.assertIn("for %s; budgets calibrated for GNU, Release build for %s" % (target, target), out)
                 self.assertIn("OK: 24 function(s) within budget", out)
-                rc, out, _ = run(["--budgets", str(csu.DEFAULT_BUDGETS), "--force", str(d)])
+                # the x86_64 budgets, given with --budgets, do not check an arm64 build (only the budgets of its own
+                # target do): the build fails as MISCALIBRATED for them
+                rc, out, _ = run(["--budgets", str(csu.DEFAULT_BUDGETS), str(d)])
                 self.assertEqual(1, rc, out)
-                self.assertRegex(out, r"OVER\s+StatementBlock::execImpl")
+                self.assertIn("stack usage: FAILED: MISCALIBRATED: ", out)
+                self.assertIn("target %s, budgets for x86_64-linux-gnu" % target, out)
+                self.assertNotIn("within budget", out)
             settings, budgets = csu.parse_budgets(csu.select_budgets(target).read_text())
             for func, budget, _ in budgets:
-                # a margin of at least 32 bytes, but one array of 528 bytes more in a frame fails
-                self.assertGreaterEqual(budget - frames[func], 32, func)
+                # within the budget, which is at most the larger frame of the two targets plus the margin of the
+                # budget files (budget_margin()): a frame that is smaller than when its budget was set is the frame
+                # plus that margin, and a budget is never raised to keep the margin of a frame that grew (but in
+                # EXACT_ARM64_BUDGETS); one array of 528 bytes more in a frame fails
+                larger = max(f[func] for f in ARM64_RELEASE_FRAMES.values())
+                self.assertLessEqual(frames[func], budget, func)
+                self.assertLessEqual(budget, larger + budget_margin(func, larger), func)
                 self.assertLess(budget, frames[func] + 528, func)
+                if target in EXACT_ARM64_BUDGETS:
+                    # the frame plus the margin: no frame of the build that CI checks is at its budget
+                    self.assertEqual(frames[func] + budget_margin(func, frames[func]), budget, func)
 
     def test_ci_jobs(self):
-        # both jobs fail a build that their budgets are not calibrated for (the default, which no option turns off but
-        # --force), and skip a target or compiler major version without budgets with 77, which their summary shows as
-        # skipped (with 0, a suite run with qore_ci_suite shows a skip as passed)
+        # the jobs that check budgets (test-macos, build-perf, and build-alpine-arm64 with build.sh) fail a build that
+        # their budgets are not calibrated for (the default, which no option turns off but --force), and skip a target
+        # or compiler major version without budgets with 77, which their summary shows as skipped (with 0, a suite run
+        # with qore_ci_suite shows a skip as passed)
         docker = ROOT / "examples" / "test" / "docker_test"
-        for script, skippable in (("test-macos.sh", True), ("build-perf.sh", True)):
+        for script, skippable in (("test-macos.sh", True), ("build-perf.sh", True), ("build.sh", True)):
             text = re.sub(r"\\\n\s*", " ", (docker / script).read_text())
             calls = [line for line in text.splitlines() if "check-stack-usage.py" in line
                 and not line.lstrip().startswith("#")]
@@ -235,6 +280,49 @@ class RepositoryBudgetsTest(unittest.TestCase):
             self.assertNotIn("--strict-calibration", calls[0])
             self.assertEqual(skippable, "--skip-exit-code 77" in calls[0], calls[0])
             self.assertEqual(skippable, calls[0].lstrip().startswith("qore_ci_suite_skippable "), calls[0])
+
+    def test_budget_files_record_the_split_of_their_builds(self):
+        # every budget file records whether libqore was compiled as a split single compilation unit
+        # (SINGLE_COMPILATION_UNIT_SPLIT): build.sh (build-alpine-arm64) splits it, build-perf.sh and test-macos.sh do
+        # not, and the aarch64 glibc budgets were measured without the split (qore#8725)
+        docker = ROOT / "examples" / "test" / "docker_test"
+        tools = ROOT / "tools"
+        expected = {"stack-usage-budgets.txt": "0", "stack-usage-budgets-aarch64-alpine-linux-musl.txt": "1",
+            "stack-usage-budgets-aarch64-linux-gnu.txt": "0", "stack-usage-budgets-arm64-apple-darwin-clang17.txt": "0",
+            "stack-usage-budgets-arm64-apple-darwin-clang21.txt": "0"}
+        self.assertEqual(sorted(expected), sorted(p.name for p in tools.glob("stack-usage-budgets*.txt")))
+        for name, split in expected.items():
+            settings, _ = csu.parse_budgets((tools / name).read_text(), name)
+            self.assertEqual(split, settings.get("single-compilation-unit-split"), name)
+        # the scripts of the CI jobs that check them configure the build so
+        for script, names in (("build.sh", ["stack-usage-budgets-aarch64-alpine-linux-musl.txt"]),
+                ("build-perf.sh", ["stack-usage-budgets.txt"]),
+                ("test-macos.sh", ["stack-usage-budgets-arm64-apple-darwin-clang17.txt",
+                    "stack-usage-budgets-arm64-apple-darwin-clang21.txt"])):
+            text = (docker / script).read_text()
+            configured = "1" if re.search(r"(?m)^[^#\n]*-DSINGLE_COMPILATION_UNIT_SPLIT=ON", text) else "0"
+            for name in names:
+                self.assertEqual(expected[name], configured, "%s checks %s" % (script, name))
+        # CMake writes the entries of cmake/QoreStackUsageConfig.cmake (StackUsageUnitEntriesTest) into
+        # stack-usage-config.txt
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        self.assertRegex(cmake, r"(?m)^[ \t]*qore_stack_usage_unit_entries\(_qore_stack_usage_units\)")
+        write = re.search(r'(?ms)^[ \t]*file\(WRITE "\$\{CMAKE_BINARY_DIR\}/stack-usage-config\.txt"(.*?)\)\s*$', cmake)
+        self.assertIsNotNone(write, "CMakeLists.txt writes stack-usage-config.txt")
+        self.assertIn('"${_qore_stack_usage_units}"', write.group(1))
+        # the entries come only from the module, never written literally
+        self.assertNotIn("single-compilation-unit", write.group(1))
+
+    def test_x86_budgets_follow_the_margin_rule(self):
+        # the measured x86_64 frames fit their budgets, which are at most the frame plus the margin of the rule (a
+        # budget is never raised to keep the margin of a frame that grew); one array of 528 bytes more fails
+        _, budgets = csu.parse_budgets(BUDGETS.read_text(), str(BUDGETS))
+        self.assertEqual(sorted(X86_RELEASE_FRAMES), sorted(b[0] for b in budgets))
+        for func, budget, _ in budgets:
+            frame = X86_RELEASE_FRAMES[func]
+            self.assertLessEqual(frame, budget, func)
+            self.assertLessEqual(budget, frame + budget_margin(func, frame), func)
+            self.assertLess(budget, frame + 528, func)
 
     def test_budget_file_parses(self):
         settings, budgets = csu.parse_budgets(BUDGETS.read_text(), str(BUDGETS))
@@ -248,6 +336,62 @@ class RepositoryBudgetsTest(unittest.TestCase):
             self.assertIn(func, names)
         for _, size, _ in budgets:
             self.assertGreater(size, 0)
+
+
+@unittest.skipUnless(shutil.which("cmake"), "needs cmake")
+class StackUsageUnitEntriesTest(unittest.TestCase):
+    """The entries of stack-usage-config.txt that cmake/QoreStackUsageConfig.cmake makes from the build's
+    SINGLE_COMPILATION_UNIT, SINGLE_COMPILATION_UNIT_CHUNKS and SINGLE_COMPILATION_UNIT_SPLIT (qore#8725), run with
+    cmake -P as CMakeLists.txt runs it in its QORE_STACK_USAGE_REPORT block"""
+
+    def entries(self, **variables):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "entries.txt"
+            script = Path(tmp) / "entries.cmake"
+            script.write_text("".join('set(%s "%s")\n' % item for item in variables.items())
+                + 'include("%s/cmake/QoreStackUsageConfig.cmake")\n' % ROOT.as_posix()
+                + "qore_stack_usage_unit_entries(entries)\n"
+                + 'file(WRITE "%s" "${entries}")\n' % out.as_posix())
+            r = subprocess.run(["cmake", "-P", str(script)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, r.returncode, r.stdout + r.stderr)
+            self.assertEqual("", r.stderr)
+            text = out.read_text()
+        # exactly the two entries, each on a line of its own, as the checker reads them
+        self.assertEqual(["single-compilation-unit", "single-compilation-unit-split"],
+            [line.split("=", 1)[0] for line in text.splitlines()])
+        self.assertTrue(text.endswith("\n"), text)
+        config = csu.parse_config(text)
+        return config["single-compilation-unit"], config["single-compilation-unit-split"]
+
+    def test_entries(self):
+        # (SINGLE_COMPILATION_UNIT, SINGLE_COMPILATION_UNIT_CHUNKS, SINGLE_COMPILATION_UNIT_SPLIT) -> the entries, 0 or
+        # 1 whatever form of a true or false value the options have; None leaves the variable unset
+        for scu, chunks, split, expected in (
+                ("1", "1", "ON", ("1", "1")),          # build.sh: the split single compilation unit
+                ("ON", "1", "TRUE", ("1", "1")),
+                ("1", "1", "OFF", ("1", "0")),         # build-perf.sh, test-macos.sh: one unit, not split
+                ("1", "1", None, ("1", "0")),
+                ("1", None, "ON", ("1", "1")),         # chunks unset: one unit
+                ("1", "4", "ON", ("0", "0")),          # chunked: the split is ignored (CMakeLists.txt warns)
+                ("1", "4", "OFF", ("0", "0")),
+                ("OFF", "1", "ON", ("0", "0")),        # separate units
+                ("0", "1", "OFF", ("0", "0"))):
+            variables = {"SINGLE_COMPILATION_UNIT": scu, "SINGLE_COMPILATION_UNIT_CHUNKS": chunks,
+                "SINGLE_COMPILATION_UNIT_SPLIT": split}
+            variables = {k: v for k, v in variables.items() if v is not None}
+            with self.subTest(**variables):
+                self.assertEqual(expected, self.entries(**variables))
+
+    def test_entries_check_against_the_budgets(self):
+        # the entries of build.sh's build are those that the aarch64 musl budgets are calibrated for, and those of an
+        # unsplit build are not
+        settings, _ = csu.parse_budgets(csu.select_budgets("aarch64-alpine-linux-musl").read_text())
+        _, split = self.entries(SINGLE_COMPILATION_UNIT="1", SINGLE_COMPILATION_UNIT_CHUNKS="1",
+            SINGLE_COMPILATION_UNIT_SPLIT="ON")
+        self.assertEqual(settings["single-compilation-unit-split"], split)
+        _, split = self.entries(SINGLE_COMPILATION_UNIT="1", SINGLE_COMPILATION_UNIT_CHUNKS="1",
+            SINGLE_COMPILATION_UNIT_SPLIT="OFF")
+        self.assertNotEqual(settings["single-compilation-unit-split"], split)
 
 
 class ParseTest(unittest.TestCase):
@@ -431,6 +575,7 @@ class CheckTest(unittest.TestCase):
             b = write_budgets(d, "1 UserVariantBase::eval\n", settings)
             rc, out, _ = run(["--budgets", b, str(d)])
             self.assertEqual(1, rc, out)
+            self.assertRegex(out, r"OVER\s+UserVariantBase::eval")
         # other flags are not: link-time optimization, hardening flags, another optimization level
         for kwargs, text in (({"cxx_flags": "-fno-strict-aliasing -std=c++20 -flto"}, "cxx-flags"),
                 ({"cxx_flags": "-O2 -fstack-protector-strong -fno-strict-aliasing -std=c++20"}, "cxx-flags"),
@@ -470,6 +615,64 @@ class CheckTest(unittest.TestCase):
                         "not calibrated for this build: libqore is not built as a single compilation unit", out)
                     rc, out, _ = run(["--budgets", b, "--force", str(d)])
                     self.assertEqual(1, rc, out)
+
+    def test_split_single_compilation_unit(self):
+        # budgets that record the split of the single compilation unit (SINGLE_COMPILATION_UNIT_SPLIT) check only a
+        # build with the same split; another fails as MISCALIBRATED, as does a build whose configuration does not say
+        # (written before the entry existed: reconfigure it); --force checks it anyway
+        settings = ("@compiler GNU\n@build-type Release\n@compiler-version 15.2.0\n@target x86_64-linux-gnu\n"
+            "@single-compilation-unit-split %s\n")
+        for budget_split in ("0", "1"):
+            for config_split in ("0", "1", None):
+                with self.subTest(budgets=budget_split, config=config_split), \
+                        build_dir(GCC_SU, split=config_split) as d:
+                    b = write_budgets(d, "1 UserVariantBase::eval\n", settings % budget_split)
+                    rc, out, _ = run(["--budgets", b, "--skip-exit-code", "77", str(d)])
+                    self.assertEqual(1, rc, out)
+                    if config_split == budget_split:
+                        self.assertRegex(out, r"OVER\s+UserVariantBase::eval")
+                        self.assertNotIn("MISCALIBRATED", out)
+                        continue
+                    self.assertIn("FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are "
+                        "not calibrated for this build: single-compilation-unit-split %r, budgets for %r"
+                        % (config_split or "", budget_split), out)
+                    if config_split is None:
+                        self.assertIn("reconfigure", out)
+                    self.assertNotIn("OVER", out)
+                    rc, out, _ = run(["--budgets", b, "--force", str(d)])
+                    self.assertEqual(1, rc, out)
+                    self.assertIn("note: the budgets are not calibrated for this build: "
+                        "single-compilation-unit-split", out)
+                    self.assertRegex(out, r"OVER\s+UserVariantBase::eval")
+        # budgets that do not record it check every build, split or not
+        for config_split in ("0", "1", None):
+            with self.subTest(budgets=None, config=config_split), build_dir(GCC_SU, split=config_split) as d:
+                b = write_budgets(d, "1 UserVariantBase::eval\n")
+                rc, out, _ = run(["--budgets", b, str(d)])
+                self.assertEqual(1, rc, out)
+                self.assertRegex(out, r"OVER\s+UserVariantBase::eval")
+                self.assertNotIn("MISCALIBRATED", out)
+        # the setting is 0 or 1
+        for value in ("yes", "2", "on"):
+            with self.subTest(value=value), build_dir(GCC_SU, split="1") as d:
+                b = write_budgets(d, "1 UserVariantBase::eval\n", settings % value)
+                rc, _, err = run(["--budgets", b, str(d)])
+                self.assertEqual(2, rc, err)
+                self.assertIn("@single-compilation-unit-split %s: 0 or 1" % value, err)
+
+    def test_frames_record_the_split(self):
+        # the frames of a skipped build name its split, so that a budget file made from them (--make-budgets) records
+        # it; a configuration without the entry gives none
+        for config_split in ("0", "1", None):
+            with self.subTest(config=config_split), build_dir(GCC_SU, split=config_split) as d:
+                lines = csu.frame_lines(csu.parse_config((Path(d) / "stack-usage-config.txt").read_text()), [])
+                splits = [line for line in lines if "@single-compilation-unit-split" in line]
+                if config_split is None:
+                    self.assertEqual([], splits)
+                else:
+                    self.assertEqual(["stack-usage-frame: @single-compilation-unit-split %s" % config_split], splits)
+                    made = csu.make_budgets("\n".join(lines + ["stack-usage-frame: 512 UserVariantBase::eval"]))
+                    self.assertEqual(config_split, csu.parse_budgets(made)[0]["single-compilation-unit-split"])
 
     def test_input_errors(self):
         with build_dir(GCC_SU, write_config=False) as d:
@@ -1638,9 +1841,11 @@ class CalibrationTest(unittest.TestCase):
             for i, (func, budget, _) in enumerate(budgets, 1))
         build = {"compiler": settings["compiler"], "version": settings["compiler-version"],
             "target": settings["target"] + "27.2.0", "build_type_flags": settings["build-type-flags"],
-            "cxx_flags": settings["cxx-flags"], "hardening": settings["hardening"], "ipo": settings["ipo"]}
+            "cxx_flags": settings["cxx-flags"], "hardening": settings["hardening"], "ipo": settings["ipo"],
+            "split": settings["single-compilation-unit-split"]}
         for change, rc_expected, text in (({}, 0, "OK: %d function(s) within budget" % len(budgets)),
                 ({"cxx_flags": settings["cxx-flags"] + " -fno-omit-frame-pointer"}, 1, "FAILED: MISCALIBRATED"),
+                ({"split": "1"}, 1, "FAILED: MISCALIBRATED"),
                 ({"version": "16.0.0.16000026"}, 77, "SKIPPED: UNCALIBRATED-COMPILER")):
             with build_dir(su, **dict(build, **change)) as d:
                 rc, out, err = run(["--skip-exit-code", "77", str(d)])
@@ -1691,6 +1896,9 @@ stack-usage-frame: 112 ReturnStatement::execImpl
         path = ROOT / "tools" / "stack-usage-budgets-arm64-apple-darwin-clang17.txt"
         settings, budgets = csu.parse_budgets(path.read_text(), str(path))
         made_settings, made_budgets = csu.parse_budgets(csu.make_budgets(self.APPLE_CLANG17_LOG))
+        # the job's log predates the single-compilation-unit-split entry, which the file records as test-macos.sh
+        # configures the build (not split; test_budget_files_record_the_split_of_their_builds)
+        self.assertEqual("0", settings.pop("single-compilation-unit-split"))
         self.assertEqual(made_settings, settings)
         self.assertEqual([b[:2] for b in made_budgets], [b[:2] for b in budgets])
         _, clang21 = csu.parse_budgets((ROOT / "tools" / "stack-usage-budgets-arm64-apple-darwin-clang21.txt")
@@ -1701,7 +1909,8 @@ stack-usage-frame: 112 ReturnStatement::execImpl
         self.assertEqual(sorted(frames), sorted(b[0] for b in budgets))
         build = {"compiler": "AppleClang", "version": "17.0.0.17000013", "build_type": "release",
             "target": "arm64-apple-darwin24.6.0", "build_type_flags": "-O3 -DNDEBUG",
-            "cxx_flags": "-fno-strict-aliasing -std=c++20", "hardening": "__SSP__=1", "ipo": "0", "single_unit": "1"}
+            "cxx_flags": "-fno-strict-aliasing -std=c++20", "hardening": "__SSP__=1", "ipo": "0", "single_unit": "1",
+            "split": "0"}
         self.assertEqual(path, csu.select_budgets(build["target"], compiler="AppleClang", version=build["version"]))
         su = "".join("/src/lib/x.cpp:%d:%s\t%d\tstatic\n" % (i, func, size)
             for i, (func, size) in enumerate(sorted(frames.items()), 1))
@@ -1710,7 +1919,9 @@ stack-usage-frame: 112 ReturnStatement::execImpl
                     "FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are not calibrated "
                     "for this build: cxx-flags"),
                 ({"hardening": "__SSP_STRONG__=2"}, 1, "FAILED: MISCALIBRATED"),
-                ({"single_unit": "0"}, 1, "FAILED: MISCALIBRATED")):
+                ({"single_unit": "0"}, 1, "FAILED: MISCALIBRATED"),
+                ({"split": "1"}, 1, "FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are "
+                    "not calibrated for this build: single-compilation-unit-split '1', budgets for '0'")):
             with build_dir(su, **dict(build, **change)) as d:
                 rc, out, err = run(["--skip-exit-code", "77", str(d)])
                 self.assertEqual(rc_expected, rc, "%s: %s" % (change, out + err))
