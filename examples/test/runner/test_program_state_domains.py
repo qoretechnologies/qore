@@ -23,7 +23,9 @@ search refuse to such code.  These checks keep the tagging complete, by construc
    class in the module that a subclass can set (any member but a private:internal one) of such a type or untyped, or
    what another such parameter or member of a type that is not scalar leads to: an element p{k} or p[i], a member p.x or
    a method's value p.get(), which a subclass of the value's class can override, directly or through a local of a state
-   type, auto or untyped, or through the functions and methods of the same file that it passes it to; the value of a
+   type, auto or untyped, or through the functions and methods of the same file that it passes it to (a call qualified
+   with a class that the scan knows, Class::name(...), is a call of such an API only if the class declares it or
+   inherits a class that does: the call is resolved to a method of that class); the value of a
    method of the class or of a base class in the module that a subclass can override (any but a private:internal or
    static one) that returns such a type or an untyped value counts as such a member): code restricted
    from the domain can subclass a public class of the module and set such a member or call such a method, and such code
@@ -360,6 +362,17 @@ def tagged_methods(classes, decls):
     return rv
 
 
+def argument_api_classes(classes, decls):
+    """Returns {name: {class}} for the functions and methods of argument_apis(): the classes that declare a method of
+    that name of the domain that takes a Program, a ProgramControl or an Expression (None for a function)."""
+    rv = {}
+    for d in decls:
+        if d["name"] not in ("constructor", "copy", "destructor") and DOMAIN in effective_domains(d, classes) \
+                and any(STATE_TYPE.search(p.split("=")[0]) for p in d["params"].split(",")):
+            rv.setdefault(d["name"], set()).add(d["cls"])
+    return rv
+
+
 def argument_apis(classes, decls):
     """Returns the names of the functions and methods of the domain that take a Program, a ProgramControl or an
     Expression as an argument (also those of the binary modules, such as the reflection APIs)."""
@@ -465,11 +478,33 @@ def all_params(params):
     return rv
 
 
-#! a call of a function or method in the same file: name(...), Class::name(...), self.name(...), $.name(...)
-CALL = re.compile(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(?:\w+::)*(\w+)\s*\(")
+#! a call of a function or method in the same file: name(...), Class::name(...), self.name(...), $.name(...); the
+#! groups are the last qualifier (the class or namespace before the name, if any) and the name
+CALL = re.compile(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(?:(?:\w+::)*(\w+)::)?(\w+)\s*\(")
 
 
-def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None, member_getters=None):
+def qualified_elsewhere(qualifier, name, tagged, class_bases):
+    """True if a call qualifier::name(...) is not a call of the API of the domain of that name that takes a state type
+    (see argument_api_classes()): the qualifier is a class that the scan knows (a class of the modules or of the
+    library) that neither declares such an API of that name nor inherits a class that does, so the call is resolved
+    to a method of that class (such as AbstractDataProviderType::get(), which is not PluginRegistry::get()).  A call
+    without a qualifier, or with one that is not a known class (a namespace, such as Qore::), counts."""
+    declaring = tagged.get("arg_classes", {}).get(name)
+    if not qualifier or declaring is None:
+        return False
+    known = set(class_bases or ()) | tagged.get("qpp_classes", set())
+    if qualifier not in known or qualifier in declaring:
+        return False
+    saved = inv.BASES
+    inv.BASES = class_bases or {}
+    try:
+        return not inv.inherits(qualifier, declaring)
+    finally:
+        inv.BASES = saved
+
+
+def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None, member_getters=None,
+                    class_bases=None):
     """Returns (params, names, uses, passes) for the definition whose body is code[start:end].
 
     params lists the names of its parameters in order; names maps each variable that can hold a state type that the
@@ -480,7 +515,9 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
     parameter or a local variable of the same name hides a member.  member_getters are the methods of the class that a
     subclass can override and that return a state type or an untyped value ({method: type}, "" for an untyped one;
     see class_visible_getters()): the value of a call of one on the object (name(...), self.name(...)) counts as such a
-    member, as a subclass can override the method to return the Program of its caller.
+    member, as a subclass can override the method to return the Program of its caller.  class_bases ({class: {base}},
+    of all the files that the scan reads) gives the classes of the modules for the qualifier of a call (see
+    qualified_elsewhere()).
     """
     params = all_params(params_of(header))
     names = state_params(params_of(header))
@@ -562,7 +599,8 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             uses.append((m.start(), chain.group(1), "new Expression"))
     passes = []
     for m in CALL.finditer(body):
-        if m.group(1) in inv.KEYWORDS:
+        qualifier, callee = m.group(1), m.group(2)
+        if callee in inv.KEYWORDS:
             continue
         for pos, arg in enumerate(split_top(inv.arguments(body, m.end() - 1))):
             # a parameter, or what one leads to (an element, a member, a method's value)
@@ -570,11 +608,13 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             if root and root.group(1) in (set(names) | carriers):
                 arg = root.group(1)
             if arg in names or arg in carriers:
-                passes.append((m.start(), arg, m.group(1), pos))
+                passes.append((m.start(), arg, callee, pos))
                 # an API of the domain that takes a Program, a ProgramControl or an Expression as an argument (the
-                # other variants of such an API take other types, so only a value that can be a Program counts)
-                if arg in names and m.group(1) in tagged.get("args", ()):
-                    uses.append((m.start(), arg, "arg:" + m.group(1)))
+                # other variants of such an API take other types, so only a value that can be a Program counts); a
+                # call qualified with a class that has no such API calls a method of that class
+                if arg in names and callee in tagged.get("args", ()) \
+                        and not qualified_elsewhere(qualifier, callee, tagged, class_bases):
+                    uses.append((m.start(), arg, "arg:" + callee))
     # the value of a getter is reported as its call
     if getter_values:
         label = {k: k.rstrip("_") + "()" for k in getter_values}
@@ -899,7 +939,7 @@ def proxy_sites(code, path, tagged, bases=None, members=None, ctor_classes=None,
             mnames, mcarriers = class_visible_members(name.split("::")[0], members, all_bases_early)
             mgetters = class_visible_getters(name.split("::")[0], getters, all_bases_early)
         defs.append((start, name, header) + definition_uses(code, start, end, header, tagged, mnames, mcarriers,
-                                                            mgetters))
+                                                            mgetters, all_bases_early))
     members = member_uses(code, spans, tagged)
     ends = {start: end for start, end, _ in spans}
     all_bases = dict(bases)
@@ -1381,6 +1421,9 @@ class ProgramStateDomainsTest(unittest.TestCase):
     def test_proxies(self):
         tagged = tagged_methods(self.classes, self.decls)
         tagged["args"] = argument_apis(self.classes, self.decls)
+        tagged["arg_classes"] = argument_api_classes(self.classes, self.decls)
+        tagged["qpp_classes"] = {d["cls"] for d in self.decls if d["cls"]}
+        self.assertEqual(set(tagged["args"]), set(tagged["arg_classes"]))
         for name in ("load_user_module_with_program", "forName", "findAllRegex", "addProgram", "assignProgram",
                      "loadUserModuleWithProgram"):
             self.assertIn(name, tagged["args"])
@@ -1729,6 +1772,53 @@ public sub other(Program p) {
 """, True), "qlib/Probe.qm", {"Program": set(), "args": {"load_user_module_with_program", "forName"}}, {})
         self.assertEqual([("load_into", "p", "arg:load_user_module_with_program"), ("var_of", "p", "arg:forName")],
                          [(s[2], s[3], s[4]) for s in sites])
+
+    def test_proxy_argument_api_qualified(self):
+        # a call qualified with a class that the scan knows calls a method of that class: an API of the domain of the
+        # same name counts only if the class declares it or inherits a class that does (qore#9125, qore#8966)
+        code = inv.strip("""
+public class Types {
+    static auto get(auto v) { return v; }
+    static auto restore(auto v) { return Types::get(v); }
+}
+public class MyRegistry inherits PluginRegistry {
+}
+public auto sub own(auto v) {
+    return Types::get(v);
+}
+public auto sub registry(Program p) {
+    return PluginRegistry::get(p);
+}
+public auto sub namespaced(Program p) {
+    return Reflection::PluginRegistry::get(p);
+}
+public auto sub subclass(Program p) {
+    return MyRegistry::get(p);
+}
+public auto sub in_namespace(Program p) {
+    return Reflection::get(p);
+}
+public auto sub unqualified(auto v) {
+    return get(v);
+}
+""", True)
+        bases = {}
+        inv.definitions_in(code, bases)
+        tagged = {"Program": set(), "args": {"get"}, "arg_classes": {"get": {"PluginRegistry"}},
+                  "qpp_classes": {"PluginRegistry", "Queue"}}
+        sites = [(s[2], s[3], s[4]) for s in proxy_sites(code, "qlib/Probe.qm", tagged, bases, {}, set(), {})]
+        self.assertEqual([("registry", "p", "arg:get"), ("namespaced", "p", "arg:get"), ("subclass", "p", "arg:get"),
+                          ("in_namespace", "p", "arg:get"), ("unqualified", "v", "arg:get")], sites)
+        # a builtin class without the API is known too
+        self.assertTrue(qualified_elsewhere("Queue", "get", tagged, bases))
+        self.assertFalse(qualified_elsewhere("PluginRegistry", "get", tagged, bases))
+        self.assertFalse(qualified_elsewhere(None, "get", tagged, bases))
+        # an API that the table does not give classes for counts by its name
+        self.assertFalse(qualified_elsewhere("Types", "forName", tagged, bases))
+        # without the classes of the APIs, every call of the name counts
+        del tagged["arg_classes"]
+        self.assertIn(("own", "v", "arg:get"),
+                      [(s[2], s[3], s[4]) for s in proxy_sites(code, "qlib/Probe.qm", tagged, bases, {}, set(), {})])
 
     def test_proxy_member(self):
         # a Program that the caller gives in a parameter or in a key of a hash parameter, stored in a member on which
