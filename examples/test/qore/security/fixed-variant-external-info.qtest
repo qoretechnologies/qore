@@ -22,12 +22,16 @@
     code, and host grants: a grant that the module's code sets up lends the restriction to the module's own code, but
     not to the call references and closures of the caller that it calls, nor to a Program entered inside it.  A caller
     restricted without a sandbox does not restrict the module code that runs for it, also on the module's thread, nor
-    does one that runs where only the sandbox that its thread inherited from the code that started it governs.
+    does one that runs where only the sandbox that its thread inherited from the code that started it governs.  A
+    builtin call reference that one module's code creates and another module's code runs is relieved by the domains of
+    the module whose code calls it if it runs in that module's Program, else by those of the module whose code created
+    it, on the caller's thread and in a worker thread of the module: there, the restriction of the caller extends to
+    the module code that it called before the thread entered another Program.
 */
 class FixedVariantExternalInfoTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker
-        const Checks = 82;
+        const Checks = 118;
     }
 
     private {

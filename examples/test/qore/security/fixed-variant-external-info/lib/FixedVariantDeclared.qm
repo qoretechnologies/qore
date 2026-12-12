@@ -35,4 +35,50 @@ public namespace FixedVariantDeclared {
         return FixedVariantReader::run_closure_in_worker(auto sub () { return getenv(name); });
     }
 
+    #! a builtin call reference created by the module's own code
+    public code sub getenv_ref() {
+        return \getenv();
+    }
+
+    #! calls the reference on the caller's thread
+    public auto sub call_ref(code c, string name) {
+        return c(name);
+    }
+
+    #! the queue of the module's own worker thread, which the host starts: no caller starts it
+    our Queue Work;
+
+    #! starts the module's worker thread
+    public sub start_worker() {
+        Work = new Queue();
+        background sub () {
+            while (True) {
+                *list<auto> job = Work.get();
+                if (!job) {
+                    break;
+                }
+                try {
+                    job[1].push(job[0]());
+                } catch (hash<ExceptionInfo> ex) {
+                    job[1].push(ex);
+                }
+            }
+        }();
+    }
+
+    #! stops the module's worker thread
+    public sub stop_worker() {
+        Work.push();
+    }
+
+    #! calls the reference in the module's worker thread
+    public auto sub call_ref_in_worker(code c, string name) {
+        Queue q();
+        Work.push((auto sub () { return c(name); }, q));
+        auto rv = q.get();
+        if (rv.typeCode() == NT_HASH && rv.err) {
+            throw rv.err, rv.desc;
+        }
+        return rv;
+    }
 }

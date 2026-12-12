@@ -13774,29 +13774,51 @@ bool qore_caller_restricts_domain(int64 domain) {
     return qore_get_calling_code_restrictions(td).hasAny(dom);
 }
 
+//! returns true if the provenance frame \a frame is of sandboxed code restricted from external information: code
+//! restricted without a sandbox does not restrict the module code that runs for it
+static bool qore_provenance_frame_restricts_external_info(const QoreSandboxProvenanceHelper* frame) {
+    const QoreSandboxContext* ctx = frame->getContext();
+    return !ctx->inherited_only && (ctx->origin_restrictions & PO_NO_EXTERNAL_INFO)
+        && (ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
+            || ctx->origin_sandboxed);
+}
+
+//! returns true if module code below the latest switch between Programs that called the code running runs for
+//! restricted code (see qore_provenance_restricts_external_info()); defined below qore_get_program_switches()
+static bool qore_provenance_restricts_module_callers(ThreadData* td);
+
 bool qore_provenance_restricts_external_info() {
     ThreadData* td = thread_data.get();
     // no provenance frame: the code runs for no object or call reference of restricted code
     if (!td || !td->sandbox_provenance) {
         return false;
     }
-    // only the frames applied while the code of the current Program runs: those before the thread's latest switch
-    // between Programs are of the code that called it, whose own restrictions decide for the code that it calls, as
-    // for a direct call of module code, which runs with its caller's restrictions only for a sandboxed caller (see
-    // runtime_module_call_inherits_caller_restrictions()); and only the provenance of sandboxed code restricted from
-    // external information: code restricted without a sandbox does not restrict the module code that runs for it
+    // the frames applied while the code of the current Program runs; only the provenance of sandboxed code restricted
+    // from external information counts
     const QoreSandboxProvenanceHelper* switch_frame = td->latestSwitchProvenance();
+    const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
     bool restricted = false;
-    for (const auto* frame = td->sandbox_provenance; frame && frame != switch_frame; frame = frame->getPrevious()) {
-        const QoreSandboxContext* ctx = frame->getContext();
-        if (ctx->inherited_only || !(ctx->origin_restrictions & PO_NO_EXTERNAL_INFO)) {
-            continue;
-        }
-        if (ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
-                || ctx->origin_sandboxed) {
+    for (; frame && frame != switch_frame; frame = frame->getPrevious()) {
+        if (qore_provenance_frame_restricts_external_info(frame)) {
             restricted = true;
             break;
         }
+    }
+    // those applied before the latest switch are of the code that called the code running, whose own restrictions
+    // decide for the code that it calls, as for a direct call of module code, which runs with its caller's
+    // restrictions only for a sandboxed caller (see runtime_module_call_inherits_caller_restrictions()); module code
+    // that runs for restricted code is restricted as its sandboxed caller would be: the code of another Program that
+    // it calls (a function or a method of another module, a call reference that another module created) is
+    // restricted too (qore#9153); tested only if a frame below the switch restricts
+    if (!restricted && frame) {
+        bool below = false;
+        for (; frame; frame = frame->getPrevious()) {
+            if (qore_provenance_frame_restricts_external_info(frame)) {
+                below = true;
+                break;
+            }
+        }
+        restricted = below && qore_provenance_restricts_module_callers(td);
     }
     // a host grant lends the restriction to the trusted code that it runs (see qore_relieve_lent_caller_domains())
     return restricted && qore_caller_restricts_domain(QDOM_EXTERNAL_INFO);
@@ -14550,6 +14572,33 @@ static int qore_get_program_switches(ThreadData* td, std::vector<QoreProgramSwit
         visible = sw.size();
     }
     return 0;
+}
+
+static bool qore_provenance_restricts_module_callers(ThreadData* td) {
+    std::vector<QoreProgramSwitch> sw;
+    size_t visible;
+    if (qore_get_program_switches(td, sw, visible)) {
+        // fail closed: the callers are unknown
+        return true;
+    }
+    // frame i (1 .. visible) is the code that called the code of frame i - 1; the provenance frames applied while it
+    // ran are those after it was entered (sw[i].head; all that are older for the bottom frame) and before frame i - 1
+    // was entered (sw[i - 1].head).  The walk goes down while the calling code is a module's: the code of a Program
+    // that is not a module's calls with its own restrictions, which the call of module code applies (a sandboxed
+    // caller's); a module initialization barrier and the thread's scope of work hide the frames below them as callers
+    // (qore_get_program_switches())
+    for (size_t i = 1; i <= visible; ++i) {
+        if (!qore_program_is_module_inline(sw[i - 1].old_pgm)) {
+            return false;
+        }
+        const QoreSandboxProvenanceHelper* stop = i < sw.size() ? sw[i].head : nullptr;
+        for (const QoreSandboxProvenanceHelper* p = sw[i - 1].head; p && p != stop; p = p->getPrevious()) {
+            if (qore_provenance_frame_restricts_external_info(p)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 //! returns true if \a pgm is the Program of a library module whose name is in \a names (qore#8966)

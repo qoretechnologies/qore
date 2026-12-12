@@ -6,6 +6,7 @@
 #! host grant
 
 %modern
+%requires FixedVariantThird
 
 module FixedVariantReader {
     version = "1.0";
@@ -166,5 +167,25 @@ public namespace FixedVariantReader {
     public auto sub grant_program(Program p, string func, auto arg) {
         return call_static_method("SandboxManager", "callWithSystemPolicy",
             auto sub () { return p.callFunction(func, arg); });
+    }
+
+    #! a builtin call reference created by the module's own code
+    public code sub getenv_ref() {
+        return \getenv();
+    }
+
+    #! calls the reference on the caller's thread
+    public auto sub call_ref(code c, string name) {
+        return c(name);
+    }
+
+    #! calls the reference in the module's worker thread
+    public auto sub call_ref_in_worker(code c, string name) {
+        return run_in_worker(auto sub () { return c(name); });
+    }
+
+    #! a closure of the module's own that its worker thread runs calls a function of another module
+    public *string sub third_read_in_worker(string name) {
+        return run_in_worker(auto sub () { return FixedVariantThird::read_env(name); });
     }
 }

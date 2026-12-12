@@ -11,6 +11,7 @@
 %no-child-restrictions
 %requires FixedVariantReader
 %requires FixedVariantDeclared
+%requires FixedVariantThird
 
 const Name = "FIXED_VARIANT_PLANTED";
 
@@ -18,6 +19,7 @@ const Name = "FIXED_VARIANT_PLANTED";
 #! name, the type of another value, or the error
 const CallerSource = "%requires FixedVariantReader
 %requires FixedVariantDeclared
+%requires FixedVariantThird
 our auto q_planted;
 our int q_pid;
 our string q_host;
@@ -51,6 +53,33 @@ hash<string, string> sub run(bool grants) {
             return FixedVariantReader::read_env_object_worker(new FixedVariantReader::EnvReader(), Name);
         },
         \"declared-worker\": auto sub () { return FixedVariantDeclared::read_env_worker(Name); },
+        # builtin call references created by one module's own code and run by another module's code, on the caller's
+        # thread and in the other module's worker thread
+        \"undeclared-ref-declared-call\": auto sub () {
+            return FixedVariantDeclared::call_ref(FixedVariantReader::getenv_ref(), Name);
+        },
+        \"undeclared-ref-declared-worker\": auto sub () {
+            return FixedVariantDeclared::call_ref_in_worker(FixedVariantReader::getenv_ref(), Name);
+        },
+        \"declared-ref-undeclared-call\": auto sub () {
+            return FixedVariantReader::call_ref(FixedVariantDeclared::getenv_ref(), Name);
+        },
+        \"declared-ref-undeclared-worker\": auto sub () {
+            return FixedVariantReader::call_ref_in_worker(FixedVariantDeclared::getenv_ref(), Name);
+        },
+        \"third-ref-undeclared-call\": auto sub () {
+            return FixedVariantReader::call_ref(FixedVariantThird::getenv_ref(), Name);
+        },
+        \"third-ref-undeclared-worker\": auto sub () {
+            return FixedVariantReader::call_ref_in_worker(FixedVariantThird::getenv_ref(), Name);
+        },
+        \"third-function-undeclared-worker\": auto sub () { return FixedVariantReader::third_read_in_worker(Name); },
+        \"undeclared-ref-undeclared-worker\": auto sub () {
+            return FixedVariantReader::call_ref_in_worker(FixedVariantReader::getenv_ref(), Name);
+        },
+        \"declared-ref-declared-worker\": auto sub () {
+            return FixedVariantDeclared::call_ref_in_worker(FixedVariantDeclared::getenv_ref(), Name);
+        },
     };
     if (grants) {
         cases += {
@@ -98,6 +127,19 @@ const Refused = {
     "worker-dynamic": "INVALID-FUNCTION-ACCESS",
     "worker-object": "INVALID-FUNCTION-ACCESS",
     "declared-worker": "read",
+    # a builtin call reference is relieved by the module whose code calls it if it runs in that module's Program,
+    # else by the module whose code created it: neither module lends its domains to the other's code
+    "undeclared-ref-declared-call": "INVALID-FUNCTION-ACCESS",
+    "declared-ref-undeclared-call": "read",
+    "third-ref-undeclared-call": "INVALID-FUNCTION-ACCESS",
+    # in a module's worker thread, the restriction of the caller extends to the module code that it called before the
+    # thread entered another Program: the worker runs as it would run on the caller's thread
+    "undeclared-ref-declared-worker": "INVALID-FUNCTION-ACCESS",
+    "declared-ref-undeclared-worker": "read",
+    "third-ref-undeclared-worker": "INVALID-FUNCTION-ACCESS",
+    "third-function-undeclared-worker": "INVALID-FUNCTION-ACCESS",
+    "undeclared-ref-undeclared-worker": "INVALID-FUNCTION-ACCESS",
+    "declared-ref-declared-worker": "read",
 };
 
 #! the results under a host grant that the module's code sets up for a restricted Program
@@ -164,9 +206,11 @@ string sub res(code c) {
     }
 }
 
-# the module's worker thread, which no caller starts
+# the modules' worker threads, which no caller starts
 FixedVariantReader::start_worker();
 on_exit FixedVariantReader::stop_worker();
+FixedVariantDeclared::start_worker();
+on_exit FixedVariantDeclared::stop_worker();
 
 foreach hash<auto> kind in (Kinds.pairIterator()) {
     Program p = make_program(kind.value);
