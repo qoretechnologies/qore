@@ -471,6 +471,14 @@ int sub planted_calls() {
         return p;
     }
 
+    #! a Program restricted only from the file system and the network, without a sandbox
+    private static Program noFilesystem() {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(ServedSource, "no-filesystem");
+        return p;
+    }
+
     #! a Program that no sandbox governs, as the host's own code
     private static Program host() {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
@@ -650,13 +658,28 @@ int sub planted_calls() {
         assertEq("PERMISSION-DENIED", p.callFunction("fk_cache", u, "describe", "secret_t"));
         assertEq((1, 2), h.callFunction("fk_cache", u, "describe", "secret_t"));
 
-        # code that a trusted sandbox governs gets the target table in its cache as the host does when restricted code
-        # does not call it
+        # code that a trusted sandbox governs gets the target table in its cache as the host does when it adds a
+        # foreign constraint, which takes nothing from the table's connection; the description of the foreign
+        # constraints of a table that it did not create, and the datasource of the table for a template table, are
+        # refused to it as to any sandboxed code that does not own the connection (qore#9224), whether the table's
+        # class is the library's or the host's
         Program t = trustedGoverned();
-        assertEq((1, 2), t.callFunction("fk_cache", child(), "describe", "secret_t"));
-        assertEq((1, 2), t.callFunction("fk_cache", uncachedChild(), "describe", "secret_t"));
+        assertEq("PERMISSION-DENIED", t.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq("PERMISSION-DENIED", t.callFunction("fk_cache", uncachedChild(), "describe", "secret_t"));
         assertEq((1, 2), t.callFunction("fk_cache", child(), "add", "secret_t"));
-        assertEq((1, 2), t.callFunction("fk_cache", child(), "template", "secret_t"));
+        assertEq((1, 2), t.callFunction("fk_cache", uncachedChild(), "add", "secret_t"));
+        assertEq("PERMISSION-DENIED", t.callFunction("fk_cache", child(), "template", "secret_t"));
+        assertEq("PERMISSION-DENIED", t.callFunction("fk_cache", uncachedChild(), "template", "secret_t"));
+
+        # code that no sandbox governs and that is restricted only from the file system and the network gets them as
+        # the host does, through the driver's description and through the description that fills the cache afterwards
+        Program nofs = noFilesystem();
+        assertEq((1, 2), nofs.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq((1, 2), nofs.callFunction("fk_cache", uncachedChild(), "describe", "secret_t"));
+        assertEq((1, 2), nofs.callFunction("fk_cache", child(), "add", "secret_t"));
+        assertEq((1, 2), nofs.callFunction("fk_cache", uncachedChild(), "add", "secret_t"));
+        assertEq((1, 2), nofs.callFunction("fk_cache", child(), "template", "secret_t"));
+        assertEq((1, 2), nofs.callFunction("fk_cache", uncachedChild(), "template", "secret_t"));
 
         # nor without a table cache
         assertEq("PERMISSION-DENIED", p.callFunction("fk_names", child()));
