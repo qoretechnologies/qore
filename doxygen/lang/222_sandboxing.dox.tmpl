@@ -2903,7 +2903,9 @@ pgm.setTempDir(tmp);
     @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
     @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as
     @ref Qore::Program::loadModule() "Program::loadModule()", as a module file could be its own;
-    \c SANDBOX-ACCESS-ERROR), while a %Program that it
+    \c SANDBOX-ACCESS-ERROR), nor commit or roll back the code that is pending in it
+    (@ref Qore::Program::parseCommit() "Program::parseCommit()",
+    @ref Qore::Program::parseRollback() "Program::parseRollback()"; since %Qore 3.0), while a %Program that it
     creates itself is restricted as it is, and parses its code: that code would run as the %Program's code, and could
     hand code of the %Program to the restricted code through its side effects (a container of the restricted code in
     a global variable of the %Program, an argument of its callback), which no check of a value can see.  The calling

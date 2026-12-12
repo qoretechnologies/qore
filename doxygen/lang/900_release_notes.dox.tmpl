@@ -278,9 +278,9 @@
     other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
 
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
-    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
-    a module in a %Program not restricted from external information: a module or an application must restrict such a
-    %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
+    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse, commit or
+    roll back code or load a module in a %Program not restricted from external information, which a module or an
+    application must restrict or set up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
     @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
 
     @par The Release of a Thread's Resources Calls the Close Notification of a Persistent HTTP Handler
@@ -4276,6 +4276,11 @@
     - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+
+    - @ref Qore::Program::parseCommit() "Program::parseCommit()" and
+      @ref Qore::Program::parseRollback() "Program::parseRollback()" check the calling code as
+      @ref Qore::Program::parse() "Program::parse()" does, so restricted code cannot commit or roll back the pending code
+      of a Program lent to it (<a href="https://github.com/qoretechnologies/qore/issues/9301">issue 9301</a>)
 
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
