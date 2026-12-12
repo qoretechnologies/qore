@@ -4168,6 +4168,11 @@
       now committed as by @ref Qore::Program::parseCommit() "Program::parseCommit()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>)
 
+    - @ref Qore::Program::parseCommit() "Program::parseCommit()" and
+      @ref Qore::Program::parseRollback() "Program::parseRollback()" check the calling code as
+      @ref Qore::Program::parse() "Program::parse()" does, so restricted code cannot commit or roll back the pending code
+      of a Program lent to it (<a href="https://github.com/qoretechnologies/qore/issues/9301">issue 9301</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)

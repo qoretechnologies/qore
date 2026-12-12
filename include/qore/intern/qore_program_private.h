@@ -3250,7 +3250,8 @@ public:
         that the code parsed for that code never runs with fewer restrictions; the Program's options are not changed
         otherwise.  The source of a library module is parsed under a module initialization barrier, where the calling
         code is not looked at; the Program of any other module has the restrictions of the code that loads it (see the
-        module loader).
+        module loader).  A commit or a rollback of the pending code (QoreProgram::parseCommit(), parseRollback(), a
+        parse of empty code: parseEmpty()) is checked in the same way, as for a parse (qore#9301).
 
         @return 0 if the parse may go on, -1 if it is refused (an exception is raised in \a xsink)
     */
@@ -5601,7 +5602,11 @@ public:
         if (!hasPendingCode()) {
             return;
         }
-        // as QoreProgram::parseCommit()
+        // as QoreProgram::parseCommit(): restricted code on the call stack commits no code in a Program with fewer
+        // restrictions than its own (qore#9301)
+        if (checkCallerParseRestrictions(xsink)) {
+            return;
+        }
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
             return;
@@ -5661,6 +5666,11 @@ public:
 
     DLLLOCAL int parseRollback(ExceptionSink* xsink) {
         assert(xsink);
+        // restricted code on the call stack rolls back no code in a Program with fewer restrictions than its own, as
+        // it parses and commits none there (qore#9301)
+        if (checkCallerParseRestrictions(xsink)) {
+            return -1;
+        }
         // a sandboxed caller stays the caller of what the rollback runs in the Program, as for the other parse
         // entry points (see QoreCallerSandboxHelper; issue #6149)
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);

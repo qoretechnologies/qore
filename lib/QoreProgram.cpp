@@ -7517,6 +7517,11 @@ QoreValue qore_program_private::callFunctionGivenArgs(const char* name, QoreList
 }
 
 void QoreProgram::parseCommit(ExceptionSink* xsink, ExceptionSink* wS, int wm) {
+    // restricted code on the call stack commits no code in a Program with fewer restrictions than its own, as it
+    // parses none there (qore#9301); checked before the commit switches to the Program, as for a parse
+    if (priv->checkCallerParseRestrictions(xsink)) {
+        return;
+    }
     // before the commit switches to the Program: a sandboxed caller stays the caller of the initializers that the
     // commit runs (see QoreCallerSandboxHelper)
     QoreCallerSandboxHelper caller_sandbox(this, xsink);
