@@ -131,6 +131,9 @@ bool sub have_ipv6() {
     printf("restricted/service-name=%s\n", add(p, {"node": "127.0.0.1", "service": "http"}));
     printf("restricted/bad-octet=%s\n", add(p, {"node": "127.0.0.256", "service": 0}));
     printf("restricted/leading-zero-octet=%s\n", add(p, {"node": "127.0.0.01", "service": 0}));
+    # "$" would match before a final newline, which inet_pton() refuses
+    printf("restricted/ipv4-trailing-newline=%s\n", add(p, {"node": "127.0.0.1\n", "service": 0}));
+    printf("restricted/ipv6-trailing-newline=%s\n", add(p, {"node": "1::2\n", "service": 0}));
     printf("restricted/bad-port=%s\n", add(p, {"node": "127.0.0.1", "service": 65536}));
     # a single listener is bound by its socket, which resolves the name as Socket::bind() does for code that may
     # use the network

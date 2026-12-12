@@ -6917,8 +6917,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! returns True if the string is an IPv4 address in dotted decimal form with four parts, as inet_pton() reads it
+    /** The patterns end with \c \\z: \c $ would also match before a final newline, which inet_pton() refuses
+    */
     private:internal static bool isNumericIpv4(string addr) {
-        if (addr !~ /^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$/) {
+        if (addr !~ /^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}\z/) {
             return False;
         }
         foreach string octet in (addr.split(".")) {
@@ -6937,13 +6939,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     private:internal static bool isNumericIpv6(string addr) {
         # an IPv4 address in the last 32 bits counts as two groups
         if (addr =~ /\./) {
-            *string v4 = (addr =~ x/:([0-9.]+)$/)[0];
+            *string v4 = (addr =~ x/:([0-9.]+)\z/)[0];
             if (!v4 || !HttpServer::isNumericIpv4(v4)) {
                 return False;
             }
             addr = addr.substr(0, addr.size() - v4.size()) + "0:0";
         }
-        string groups = "^([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?$";
+        string groups = "^([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?\\z";
         int i = addr.find("::");
         if (i < 0) {
             return addr.regex(groups) && addr.split(":").size() == 8;

@@ -43,6 +43,8 @@ class HttpServerRestrictedListenerAddressTest inherits QUnit::Test {
             "restricted/service-name": "INVALID-FUNCTION-ACCESS",
             "restricted/bad-octet": "INVALID-FUNCTION-ACCESS",
             "restricted/leading-zero-octet": "INVALID-FUNCTION-ACCESS",
+            "restricted/ipv4-trailing-newline": "INVALID-FUNCTION-ACCESS",
+            "restricted/ipv6-trailing-newline": "INVALID-FUNCTION-ACCESS",
             "restricted/bad-port": "INVALID-FUNCTION-ACCESS",
             "restricted/single-hostname": "port",
             "unrestricted/hostname": "port",
