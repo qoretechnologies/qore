@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.19";
+    version = "1.20";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -193,6 +193,11 @@ hash<auto> schema = {
 };
     @endcode
 
+    Changing an attribute of a composite type that backs one or more typed tables (<tt>CREATE TABLE ... OF type</tt>)
+    across wall-clock and zone-aware temporal types follows @ref sqlutil_timestamp_alignment: populated typed tables
+    require a single shared explicit zone in \c timestamp_source_zones, conflicting zones or unsupported transitions
+    raise \c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED, and empty typed tables are rechecked under lock when the plan runs.
+
     @subsection pgsql_functions Function Handling
 
     @par Function Names and Matching
@@ -290,6 +295,12 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev120 PgsqlSqlUtilBase v1.20
+    - enforced @c timestamp_source_zones alignment rules for PostgreSQL composite-type attributes backing typed tables
+      (including recursive resolution of domains and arrays over temporal types for both typed tables and ordinary
+      columns, preflight lock/RLS/count rechecks, and PG < 9.5 dynamic RLS gating)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8729">issue 8729</a>)
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
     - the public static helpers \c PgsqlDatabase::tryExecArgs() and \c PgsqlDatabase::tryExecRaw() refuse the SQL
@@ -1502,6 +1513,317 @@ public class PgsqlSavepointHelper inherits AbstractSavepointHelper {
     }
 }
 
+#! Normalizes a PostgreSQL temporal type spelling (optional pg_catalog., quotes, precision, array suffixes, internal _ aliases)
+string sub pgsql_normalize_temporal_type(string type_name) {
+    string element = trim(type_name);
+    # Strip optional pg_catalog. prefix (quoted or unquoted, with optional whitespace around '.')
+    element =~ s/^(?:"pg_catalog"|pg_catalog)\s*\.\s*//i;
+    # Strip trailing bracket array suffixes ([] / [ 3 ])
+    element =~ s/(\s*\[\s*[0-9]*\s*\])+$//;
+    # Replace precision clauses with a space separator (PostgreSQL lexes e.g. timestamp(6)with time zone
+    # and timestamptz(6)array without requiring whitespace after ')')
+    element =~ s/\s*\(\s*[0-9]+\s*\)/ /;
+    element = trim(element);
+    # Strip trailing ARRAY keyword (after whitespace, ')' replaced by space above, or '"') and brackets
+    element =~ s/(?:\s+|(?<="))array(\s*\[\s*[0-9]*\s*\])*$//i;
+    element =~ s/(\s*\[\s*[0-9]*\s*\])+$//;
+    element = trim(element);
+    # Strip surrounding double quotes around a lowercase built-in PostgreSQL type identifier
+    if (element =~ /^"[a-z_]+"$/) {
+        element = element.substr(1, element.length() - 2);
+    }
+    # Strip PostgreSQL internal array type leading underscore (_date, _time, _timetz, _timestamp, _timestamptz)
+    element =~ s/^_(?=(?:date|timestamptz|timetz|timestamp|time)$)//i;
+    element =~ s/\s+/ /g;
+    return element;
+}
+
+#! True when a PostgreSQL type spelling denotes an array type
+bool sub pgsql_is_array_type(string type_name) {
+    string element = trim(type_name);
+    element =~ s/^(?:"pg_catalog"|pg_catalog)\s*\.\s*//i;
+    if (element =~ /\[\s*[0-9]*\s*\]$/) {
+        return True;
+    }
+    string no_prec = element;
+    no_prec =~ s/\s*\(\s*[0-9]+\s*\)/ /;
+    no_prec = trim(no_prec);
+    if (no_prec =~ /(?:\s+|(?<="))array$/i) {
+        return True;
+    }
+    if (no_prec =~ /^"[a-z_]+"$/) {
+        no_prec = no_prec.substr(1, no_prec.length() - 2);
+    }
+    return no_prec =~ /^_(?:date|timestamptz|timetz|timestamp|time)$/i;
+}
+
+#! Classifies a PostgreSQL native type name as wall-clock (False), zoned (True), or non-temporal (NOTHING)
+*bool sub pgsql_timestamp_has_zone(string type_name) {
+    string element = pgsql_normalize_temporal_type(type_name);
+    if (element =~ /^(date|(timestamp|time)( without time zone)?)$/i) {
+        return False;
+    }
+    if (element =~ /^(timestamptz|timetz|(timestamp|time) with time zone)$/i) {
+        return True;
+    }
+    return NOTHING;
+}
+
+#! True when altering a PostgreSQL type from old_type to new_type crosses wall-clock / zone-aware temporal semantics
+bool sub pgsql_changes_timestamp_zone(string old_type, string new_type) {
+    *bool old_zone = pgsql_timestamp_has_zone(old_type);
+    *bool new_zone = pgsql_timestamp_has_zone(new_type);
+    return exists old_zone && exists new_zone && old_zone != new_zone;
+}
+
+#! True when ALTER TYPE ... ALTER ATTRIBUTE ... CASCADE can safely apply zone to a populated typed-table attribute
+bool sub pgsql_supports_typed_attr_timestamp_zone(string old_type, string zone) {
+    string element = pgsql_normalize_temporal_type(old_type);
+    if (element !~ /^time(?!stamp)/i) {
+        return True;
+    }
+    # ALTER TYPE ... ALTER ATTRIBUTE has no USING clause: a date-less time requires a fixed offset
+    # (no calendar date for DST), and PostgreSQL's native timetz::time cast drops per-row offsets.
+    return (zone == "UTC" || zone =~ /^[+-]/) && !pgsql_timestamp_has_zone(old_type);
+}
+
+#! Returns a SQL expression resolving a pg_type row alias through domains and array element types to its base type
+string sub pgsql_base_type_sql_expr(string type_alias) {
+    return sprintf("case when %s.typtype = 'd' or (%s.typtype = 'b' and %s.typelem <> 0 and %s.typcategory = 'A') then "
+        "(with recursive u(cur_oid, is_arr, depth) as ("
+        "select %s.oid, false, 0 "
+        "union all "
+        "select case when t.typtype = 'd' then t.typbasetype else t.typelem end, "
+        "u.is_arr or (t.typtype = 'b' and t.typelem <> 0 and t.typcategory = 'A'), "
+        "u.depth + 1 "
+        "from u "
+        "join pg_catalog.pg_type t on t.oid = u.cur_oid "
+        "where u.depth < 32 "
+        "and (t.typtype = 'd' or (t.typtype = 'b' and t.typelem <> 0 and t.typcategory = 'A'))"
+        ") "
+        "select pg_catalog.format_type(u.cur_oid, null) || case when u.is_arr then '[]' else '' end "
+        "from u "
+        "join pg_catalog.pg_type t on t.oid = u.cur_oid "
+        "where t.typtype <> 'd' "
+        "and not (t.typtype = 'b' and t.typelem <> 0 and t.typcategory = 'A') "
+        "limit 1) end", type_alias, type_alias, type_alias, type_alias, type_alias);
+}
+
+#! Resolves a PostgreSQL domain (recursively) or array-of-domain type name to its underlying built-in temporal type
+*string sub pgsql_resolve_temporal_base_type(AbstractDatasource ds, string type_name) {
+    # Fast path: already a built-in temporal type (scalar or array)
+    if (exists pgsql_timestamp_has_zone(type_name)) {
+        return NOTHING;
+    }
+    if (ds.getDriverName() !~ /^(?:pgsql|jdbc)$/i) {
+        return NOTHING;
+    }
+    string raw = trim(type_name);
+    if (!raw.val()) {
+        return NOTHING;
+    }
+    # Fast-reject common built-in non-temporal types without a catalog round-trip
+    string stripped = raw;
+    stripped =~ s/^(?:"pg_catalog"|pg_catalog)\s*\.\s*//i;
+    stripped =~ s/(?:\s*\[\s*[0-9]*\s*\])+$//;
+    stripped =~ s/\s*\(\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*\)\s*$//;
+    stripped = trim(stripped);
+    stripped =~ s/(?:\s+|(?<="))array$//i;
+    stripped = trim(stripped);
+    if (stripped =~ /^(?:smallint|int2|integer|int|int4|bigint|int8|numeric|decimal|real|float|float4|float8|double precision|boolean|bool|text|varchar|character varying|char varying|char|character|bpchar|bit|bit varying|varbit|name|bytea|uuid|json|jsonb|xml|oid|interval|serial|bigserial|smallserial|money|inet|cidr|macaddr|macaddr8|pg_lsn|tsvector|tsquery|vector|halfvec|sparsevec|point|line|lseg|box|path|polygon|circle|int4range|int8range|numrange|tsrange|tstzrange|daterange|int4multirange|int8multirange|nummultirange|tsmultirange|tstzmultirange|datemultirange|regclass|regtype|regproc|regprocedure|regoper|regoperator|regconfig|regdictionary|regnamespace|regrole|xid|xid8|cid|tid|txid_snapshot|pg_snapshot|USER-DEFINED|ARRAY)$/i) {
+        return NOTHING;
+    }
+
+    bool outer_arr = False;
+    string base = raw;
+    if (base =~ /(?:\s*\[\s*[0-9]*\s*\])+$/) {
+        outer_arr = True;
+        base =~ s/(?:\s*\[\s*[0-9]*\s*\])+$//;
+        base = trim(base);
+    }
+    if (base =~ /(?:\s+|(?<="))array$/i) {
+        outer_arr = True;
+        base =~ s/(?:\s+|(?<="))array$//i;
+        base = trim(base);
+    }
+    base =~ s/\s*\(\s*[0-9]+(?:\s*,\s*[0-9]+)?\s*\)\s*$//;
+    base = trim(base);
+    if (!base.val()) {
+        return NOTHING;
+    }
+
+    # Parse optional schema-qualified PostgreSQL identifier directly so whitespace around '.'
+    # (e.g. "my_schema . gd_wall") and '$' / non-ASCII unquoted identifiers (e.g. "s$1.gd$wall")
+    # resolve identically to PostgreSQL's parser.
+    string id_pat = "(?:\"(?:[^\"]|\"\")++\"|[A-Za-z_\\x{80}-\\x{10ffff}][A-Za-z0-9_$\\x{80}-\\x{10ffff}]*)";
+    *list<*string> parts = regex_extract(base, sprintf("^(?:(%s)\\s*\\.\\s*)?(%s)$", id_pat, id_pat));
+    if (!parts) {
+        return NOTHING;
+    }
+    string raw_tname = parts[1];
+    string tname = pgsql_is_quoted_identifier(raw_tname) ? pgsql_unquote_identifier(raw_tname) : raw_tname.lwr();
+    *string tschema = exists parts[0]
+        ? (pgsql_is_quoted_identifier(parts[0]) ? pgsql_unquote_identifier(parts[0]) : parts[0].lwr())
+        : NOTHING;
+
+    string start_where = exists tschema
+        ? "n.nspname = %v and t.typname = %v"
+        : "t.typname = %v and pg_catalog.pg_type_is_visible(t.oid)";
+    string sql = "with recursive u(cur_oid, is_arr, depth) as ("
+        "select t.oid, %v::boolean, 0 "
+        "from pg_catalog.pg_type t "
+        "join pg_catalog.pg_namespace n on n.oid = t.typnamespace "
+        "where " + start_where + " "
+        "union all "
+        "select case when t.typtype = 'd' then t.typbasetype else t.typelem end, "
+        "u.is_arr or (t.typtype = 'b' and t.typelem <> 0 and t.typcategory = 'A'), "
+        "u.depth + 1 "
+        "from u "
+        "join pg_catalog.pg_type t on t.oid = u.cur_oid "
+        "where u.depth < 32 "
+        "and (t.typtype = 'd' or (t.typtype = 'b' and t.typelem <> 0 and t.typcategory = 'A'))"
+        ") "
+        "select pg_catalog.format_type(u.cur_oid, null) as base_type, u.is_arr "
+        "from u "
+        "join pg_catalog.pg_type t on t.oid = u.cur_oid "
+        "where t.typtype <> 'd' "
+        "and not (t.typtype = 'b' and t.typelem <> 0 and t.typcategory = 'A') "
+        "limit 1";
+    *hash<auto> row = exists tschema
+        ? ds.selectRow(sql, outer_arr, tschema, tname)
+        : ds.selectRow(sql, outer_arr, tname);
+    if (!row || !row.base_type.val()) {
+        return NOTHING;
+    }
+    string resolved = row.is_arr ? (row.base_type + "[]") : row.base_type;
+    return exists pgsql_timestamp_has_zone(resolved) ? resolved : NOTHING;
+}
+
+#! Wraps a zone-changing ALTER TYPE ... ALTER ATTRIBUTE ... CASCADE in a DO block with lock/RLS/count rechecks
+string sub pgsql_build_typed_attr_align_sql(string alter_sql, string type_name_arg, string old_attr,
+        *string explicit_zone, *list<int> approved_oids, *bool check_rls) {
+    # Resolve the type OID with ::regtype on the exact SQL object name used by ALTER TYPE, so search_path
+    # and identifier folding always match ALTER TYPE identically (preventing multi-schema or case bypasses).
+    string regtype_lit = pgsql_get_string_literal(pgsql_get_sql_object_name(type_name_arg));
+    string decl_rls = "";
+    string rls_check;
+    if (!exists check_rls) {
+        # Direct PgsqlType::getModifySql() has no Datasource; gate row_security_active() dynamically on server
+        # version >= 9.5 so the DO block stays valid on PostgreSQL < 9.5 while enforcing RLS on 9.5+.
+        decl_rls = " rls_active boolean;";
+        rls_check = sprintf("if pg_catalog.current_setting('server_version_num')::int >= 90500 then "
+            "execute 'select pg_catalog.row_security_active($1)' into rls_active using r.rel; "
+            "if rls_active then "
+            "raise exception using message = pg_catalog.format('%%s.%%s: row security prevents a complete timestamp count', "
+            "r.rel, %s); end if; end if; ", pgsql_get_string_literal(old_attr));
+    } else if (check_rls) {
+        rls_check = sprintf("if pg_catalog.row_security_active(r.rel) then "
+            "raise exception using message = pg_catalog.format('%%s.%%s: row security prevents a complete timestamp count', "
+            "r.rel, %s); end if; ", pgsql_get_string_literal(old_attr));
+    } else {
+        rls_check = "";
+    }
+    string guard_body = sprintf("%sexecute pg_catalog.format('select count(%%I) from %%I.%%I', %s, r.nspname, r.relname) into n; "
+        "if n > 0 then raise exception using message = pg_catalog.format('%%s.%%s: %%s non-NULL timestamp row(s) require an explicit zone', "
+        "r.rel, %s, n); end if;",
+        rls_check, pgsql_get_string_literal(old_attr), pgsql_get_string_literal(old_attr));
+    if (approved_oids) {
+        string oid_list = (map string($1), approved_oids).join(",");
+        guard_body = sprintf("if not (r.oid = any (array[%s]::oid[])) then %s end if;", oid_list, guard_body);
+    }
+    string post_alter_guard = sprintf(
+        "for r in select tc.oid, tc.oid::regclass as rel, tn.nspname, tc.relname "
+        "from pg_catalog.pg_class tc "
+        "join pg_catalog.pg_namespace tn on tn.oid = tc.relnamespace "
+        "where tc.reloftype = %s::regtype and not (tc.oid = any (checked_oids)) order by tc.oid loop "
+        "%sexecute pg_catalog.format('select count(%%I) from %%I.%%I', %s, r.nspname, r.relname) into n; "
+        "if n > 0 then raise exception using message = pg_catalog.format('%%s.%%s: %%s non-NULL timestamp row(s) require an explicit zone', "
+        "r.rel, %s, n); end if; "
+        "end loop;",
+        regtype_lit,
+        rls_check,
+        pgsql_get_string_literal(old_attr),
+        pgsql_get_string_literal(old_attr));
+    string decl_prior = "";
+    string exec_alter;
+    if (exists explicit_zone) {
+        string literal = pgsql_get_string_literal(explicit_zone);
+        string zone_sql = (explicit_zone =~ /^[+-]/ ? "interval " : "") + literal;
+        decl_prior = " prior text := current_setting('TimeZone');";
+        exec_alter = sprintf("execute %s; execute %s; %s perform pg_catalog.set_config('TimeZone',prior,true);",
+            pgsql_get_string_literal("set local time zone " + zone_sql),
+            pgsql_get_string_literal(alter_sql),
+            post_alter_guard);
+    } else {
+        exec_alter = sprintf("execute %s; %s", pgsql_get_string_literal(alter_sql), post_alter_guard);
+    }
+    string body = sprintf(
+        "declare r record; n bigint; checked_oids oid[] := array[]::oid[];%s%s begin "
+        "for r in select tc.oid, tc.oid::regclass as rel, tn.nspname, tc.relname, tc.relkind "
+        "from pg_catalog.pg_class tc "
+        "join pg_catalog.pg_namespace tn on tn.oid = tc.relnamespace "
+        "where tc.reloftype = %s::regtype order by tc.oid loop "
+        "if r.relkind <> 'f' then execute pg_catalog.format('lock table %%I.%%I in access exclusive mode', r.nspname, r.relname); end if; "
+        "%s checked_oids := array_append(checked_oids, r.oid); "
+        "end loop; %s end;",
+        decl_rls,
+        decl_prior,
+        regtype_lit,
+        guard_body,
+        exec_alter);
+    return "do " + pgsql_get_string_literal(body);
+}
+
+#! Emits SQL statements to alter old_type to template_type, applying preflighted timestamp-zone plans when present
+list<string> sub pgsql_get_type_modify_sql(PgsqlType template_type, PgsqlType old, *hash opt,
+        *hash<string, hash<auto>> attr_plans, *hash<string, string> old_base_types,
+        *hash<string, string> new_base_types) {
+    list<string> sqll = ();
+
+    list tl = template_type.getTypeList();
+    list oldtl = old.getTypeList();
+
+    # process differences in old attributes
+    foreach hash oldh in (oldtl.iterator()) {
+        # the names of the type and of its attributes are identifiers (qore#6579); preserve mixed-case catalog
+        # attribute names by quoting them so PostgreSQL does not fold them to lowercase
+        string old_attr_sql = oldh.name == oldh.name.lwr()
+            ? pgsql_get_sql_identifier(oldh.name)
+            : pgsql_quote_identifier(oldh.name);
+        if ($# >= tl.size()) {
+            sqll += sprintf("alter type %s drop attribute %s", pgsql_get_sql_object_name(template_type.name),
+                old_attr_sql);
+            continue;
+        }
+        hash h = tl[$#];
+        if (oldh.type != h.type) {
+            string alter = sprintf("alter type %s alter attribute %s type %s%s",
+                pgsql_get_sql_object_name(template_type.name), old_attr_sql, h.type,
+                opt.force ? " cascade" : "");
+            string old_base = old_base_types{oldh.name} ?? oldh.type;
+            string new_base = new_base_types{h.name} ?? h.type;
+            if (opt.force && (attr_plans.hasKey(oldh.name) || pgsql_changes_timestamp_zone(old_base, new_base))) {
+                *hash<auto> plan = attr_plans{oldh.name};
+                alter = pgsql_build_typed_attr_align_sql(alter, template_type.name, oldh.name,
+                    plan ? plan.explicit_zone : NOTHING,
+                    plan ? plan.approved_oids : NOTHING,
+                    plan ? plan.check_rls : NOTHING);
+            }
+            sqll += alter;
+        }
+        if (oldh.name != h.name) {
+            sqll += sprintf("alter type %s rename attribute %s to %s", pgsql_get_sql_object_name(template_type.name),
+                old_attr_sql, pgsql_get_sql_identifier(h.name));
+        }
+    }
+    # add any new attributes
+    for (int i = oldtl.size(); i < tl.size(); ++i)
+        sqll += sprintf("alter type %s add attribute %s %s", pgsql_get_sql_object_name(template_type.name),
+            pgsql_get_sql_identifier(tl[i].name), tl[i].type);
+
+    return sqll;
+}
+
 #! represents a PostgreSQL type
 public class PgsqlType inherits Qore::Serializable {
     public {
@@ -1512,10 +1834,16 @@ public class PgsqlType inherits Qore::Serializable {
         string src;
     }
 
+    private:internal {
+        #! Resolved base temporal types for domain/array-of-domain attributes (keyed by attribute name)
+        *hash<string, string> attr_base_types;
+    }
+
     #! creates the type from the supplied arguments
-    constructor(string n_name, string n_src) {
+    constructor(string n_name, string n_src, *hash<string, string> n_attr_base_types) {
         name = n_name;
         src = n_src;
+        attr_base_types = n_attr_base_types;
     }
 
     list<hash<auto>> getTypeList() {
@@ -1538,35 +1866,7 @@ public class PgsqlType inherits Qore::Serializable {
     }
 
     list<string> getModifySql(PgsqlType old, *hash opt) {
-        list<string> sqll = ();
-
-        list tl = getTypeList();
-        list oldtl = old.getTypeList();
-
-        #printf("tl: %Y\noldtl: %Y\n", tl, oldtl);
-
-        # process differences in old attributes
-        foreach hash oldh in (oldtl.iterator()) {
-            # the names of the type and of its attributes are identifiers (qore#6579)
-            if ($# >= tl.size()) {
-                sqll += sprintf("alter type %s drop attribute %s", pgsql_get_sql_object_name(name),
-                    pgsql_get_sql_identifier(oldh.name));
-                continue;
-            }
-            hash h = tl[$#];
-            if (oldh.type != h.type)
-                sqll += sprintf("alter type %s alter attribute %s type %s%s", pgsql_get_sql_object_name(name),
-                    pgsql_get_sql_identifier(oldh.name), h.type, opt.force ? " cascade" : "");
-            if (oldh.name != h.name)
-                sqll += sprintf("alter type %s rename attribute %s to %s", pgsql_get_sql_object_name(name),
-                    pgsql_get_sql_identifier(oldh.name), pgsql_get_sql_identifier(h.name));
-        }
-        # add any new attributes
-        for (int i = oldtl.size(); i < tl.size(); ++i)
-            sqll += sprintf("alter type %s add attribute %s %s", pgsql_get_sql_object_name(name),
-                pgsql_get_sql_identifier(tl[i].name), tl[i].type);
-
-        return sqll;
+        return pgsql_get_type_modify_sql(self, old, opt, NOTHING, old.attr_base_types, attr_base_types);
     }
 
     #! returns a string that can be used to create the type in the database
@@ -2019,27 +2319,19 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
 
     #! Classifies native timestamp types whose conversion changes the meaning of existing values
     private *bool timestampHasZone() {
-        string element = array_bind_type ?? native_type;
-        element =~ s/(\[\])+$//;
-        element =~ s/\([0-9]\)//;
-        if (element =~ /^(date|(timestamp|time)( without time zone)?)$/i) {
-            return False;
-        }
-        if (element =~ /^(timestamptz|timetz|(timestamp|time) with time zone)$/i) {
-            return True;
-        }
-        return NOTHING;
+        return pgsql_timestamp_has_zone(temporal_base_type ?? array_bind_type ?? native_type);
     }
 
     private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
-        string element = array_bind_type ?? native_type;
+        string src_type = temporal_base_type ?? array_bind_type ?? native_type;
+        string element = pgsql_normalize_temporal_type(src_type);
         if (element !~ /^time(?!stamp)/i) {
             return True;
         }
         # A time alone has no calendar date for DST. Casting a timetz array to time[] would discard
         # the individual offsets before the destination wall times had been computed.
-        return (zone == "UTC" || zone =~ /^[+-]/)
-            && !(timestampHasZone() && (array_bind_type || native_type =~ /\[\]$/));
+        bool is_array = exists array_bind_type || pgsql_is_array_type(src_type);
+        return (zone == "UTC" || zone =~ /^[+-]/) && !(timestampHasZone() && is_array);
     }
 
     private int countTimestampValues(AbstractTable t) {
@@ -2075,41 +2367,52 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         };
     }
 
+    private:internal {
+        #! Resolved base temporal type when the column or template type is a domain or array of a domain
+        *string temporal_base_type;
+    }
+
     #! empty constructor for subclasses
     private constructor() {
     }
 
     #! creates the column from the supplied arguments
-    constructor(string n, string nt, *string qt, int sz, bool nul, *string dv, *string cm, *softint bs, *int scale)
-            : AbstractColumn(n, nt, qt, sz, nul, dv, cm, scale) {
+    constructor(string n, string nt, *string qt, int sz, bool nul, *string dv, *string cm, *softint bs, *int scale,
+            *string tbt) : AbstractColumn(n, nt, qt, sz, nul, dv, cm, scale) {
         if (!exists bs) { bs = 0; }
         byte_size = bs;
+        temporal_base_type = tbt;
     }
 
     #! returns a string giving the native type of the column
     string getNativeTypeString() {
+        # PostgreSQL domains never take a (size) type modifier; return their name verbatim so
+        # domain names prefixed with time/timestamp/timetz/timestamptz are never spliced.
+        if (exists temporal_base_type && native_type != "ARRAY" && !exists pgsql_timestamp_has_zone(native_type)) {
+            return native_type;
+        }
         # Array declarations carry element precision in the type name. Without an explicit precision,
         # PostgreSQL keeps fractional seconds; appending (0) here would round every converted element.
         if (native_type =~ /^time.*\[\]$/i && (!size || native_type =~ /\([0-9]\)/)) {
             return native_type;
         }
         switch (native_type) {
-            case =~ /^timestamptz/: {
+            case =~ /^timestamptz(?:\s|$|\[)/: {
                 string sql = native_type;
                 splice sql, 11, 0, "(" + string(size) + ")";
                 return sql;
             }
-            case =~ /^timestamp/: {
+            case =~ /^timestamp(?:\s|$|\[)/: {
                 string sql = native_type;
                 splice sql, 9, 0, "(" + string(size) + ")";
                 return sql;
             }
-            case =~ /^timetz/: {
+            case =~ /^timetz(?:\s|$|\[)/: {
                 string sql = native_type;
                 splice sql, 6, 0, "(" + string(size) + ")";
                 return sql;
             }
-            case =~ /^time/: {
+            case =~ /^time(?:\s|$|\[)/: {
                 string sql = native_type;
                 splice sql, 4, 0, "(" + string(size) + ")";
                 return sql;
@@ -2184,19 +2487,25 @@ list l = col.getModifySql(t, newcol);
                 if (exists zone && supportsTimestampSourceZone(t, zone)) {
                     string literal = pgsql_get_string_literal(zone);
                     string zone_sql = (zone =~ /^[+-]/ ? "interval " : "") + literal;
-                    string element = array_bind_type ?? native_type;
+                    string src_type = temporal_base_type ?? array_bind_type ?? native_type;
+                    string element = pgsql_normalize_temporal_type(src_type);
                     bool time_only = element =~ /^time(?!stamp)/i;
-                    if (time_only && timestampHasZone() && !array_bind_type && native_type !~ /\[\]$/) {
-                        alter += sprintf(" using ((%s at time zone %s)::time)", ddl_name, zone_sql);
-                    } else if (array_bind_type || native_type =~ /\[\]$/ || time_only) {
-                        # Native casts preserve array dimensions, lower bounds and NULLs. A date-less time needs
-                        # a fixed offset: a DST region cannot supply an offset without a calendar date.
+                    bool src_is_array = exists array_bind_type || pgsql_is_array_type(src_type);
+                    bool dst_is_array = exists c.array_bind_type
+                        || pgsql_is_array_type(c.temporal_base_type ?? c.native_type);
+                    if (time_only && timestampHasZone() && !src_is_array) {
+                        string timetz_src = exists temporal_base_type ? ddl_name + "::timetz" : ddl_name;
+                        alter += sprintf(" using ((%s at time zone %s)::time)", timetz_src, zone_sql);
+                    } else if (src_is_array || dst_is_array || time_only || exists temporal_base_type
+                            || exists c.temporal_base_type) {
+                        # Native casts preserve array dimensions, lower bounds, NULLs, and domain constraints.
+                        # A date-less time needs a fixed offset: a DST region cannot supply an offset without a date.
                         string body = sprintf("declare prior text := current_setting('TimeZone'); begin execute %s; "
                             + "execute %s; perform pg_catalog.set_config('TimeZone',prior,true); end;",
                             pgsql_get_string_literal("set local time zone " + zone_sql), pgsql_get_string_literal(alter));
                         alter = "do " + pgsql_get_string_literal(body);
                     } else {
-                        string source = native_type == "date" ? ddl_name + "::timestamp" : ddl_name;
+                        string source = element == "date" ? ddl_name + "::timestamp" : ddl_name;
                         alter += sprintf(" using (%s at time zone %s)", source, zone_sql);
                     }
                 } else {
@@ -2446,6 +2755,13 @@ string str = col.getRenameSql(t, "new_name");
     #! returns @ref True "True" if the argument is equal to the current object, @ref False "False" if not
     private bool equalImpl(AbstractColumn c) {
         return True;
+    }
+}
+
+#! Module-internal bridge to reuse AbstractColumn::validateTimestampSourceZone without adding public API
+class PgsqlTypedAttributeZoneValidator inherits PgsqlColumn {
+    static validate(auto zone, string target_table, string target_column) {
+        AbstractColumn::validateTimestampSourceZone(zone, target_table, target_column);
     }
 }
 
@@ -3177,20 +3493,48 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     PgsqlType makeType(string name, string src, *hash opts) {
-        return new PgsqlType(name, src);
+        PgsqlType t(name, src);
+        hash<string, string> attr_base_types = {};
+        try {
+            foreach hash<auto> h in (t.getTypeList()) {
+                *string resolved = pgsql_resolve_temporal_base_type(ds, h.type);
+                if (exists resolved) {
+                    attr_base_types{h.name} = resolved;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TYPE-COMPONENT-ERROR") {
+                rethrow;
+            }
+        }
+        return attr_base_types ? new PgsqlType(name, src, attr_base_types) : t;
     }
 
     *PgsqlType getType(string name) {
+        return getTypeIntern(name).type;
+    }
+
+    private:internal *hash<auto> getTypeIntern(string name) {
         # a name without a schema is looked up in current_schema(), as for tables; matching on the name alone
         # merged the attributes of the types of that name in every schema
         hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
-        *hash qh = ds.select("select attname, pg_catalog.format_type(a.atttypid, a.atttypmod) type_def "
-            "from pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace, pg_catalog.pg_attribute a "
-            "where relkind = 'c' and attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped and relname = %v "
+        *hash qh = ds.select("select attname, pg_catalog.format_type(a.atttypid, a.atttypmod) type_def, "
+            + pgsql_base_type_sql_expr("pt") + " as base_type_def "
+            "from pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+            "join pg_catalog.pg_attribute a on a.attrelid = c.oid "
+            "join pg_catalog.pg_type pt on pt.oid = a.atttypid "
+            "where relkind = 'c' AND a.attnum > 0 AND NOT a.attisdropped and relname = %v "
             "and n.nspname = %v order by attnum", on.name, on.schema ?? get_pgsql_default_schema(ds));
         if (!qh.attname)
             return;
         name = on.sql_name;
+
+        hash<string, string> attr_base_types = {};
+        foreach hash<auto> row in (qh.contextIterator()) {
+            if (row.base_type_def.val() && exists pgsql_timestamp_has_zone(row.base_type_def)) {
+                attr_base_types{row.attname} = row.base_type_def;
+            }
+        }
 
         string src = foldl $1 + ", " + $2, (map sprintf("%s %s", $1.attname, $1.type_def), qh.contextIterator());
 
@@ -3201,7 +3545,11 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         # remove invalid "(1)" strings
         src = replace(src, "(1)", "");
 
-        return new PgsqlType(name, src);
+        *hash<string, string> abt = attr_base_types ? attr_base_types : NOTHING;
+        return {
+            "type": new PgsqlType(name, src, abt),
+            "attr_base_types": abt,
+        };
     }
 
     private PgsqlSequence makeSequenceImpl(string name, number start = 1, number increment = 1, *softnumber end, *hash opts) {
@@ -3603,37 +3951,292 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         return l;
     }
 
+    private:internal list<hash<auto>> getTypedTablesForType(string live_type_name, string default_schema,
+            *hash<auto> table_map) {
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(live_type_name);
+        string type_schema = on.schema ?? default_schema;
+        *hash<auto> qh = ds.select(
+            "select tc.oid, tn.nspname as schema_name, tc.relname as table_name, tc.relkind "
+            "from pg_catalog.pg_class c "
+            "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+            "join pg_catalog.pg_class tc on tc.reloftype = c.reltype "
+            "join pg_catalog.pg_namespace tn on tn.oid = tc.relnamespace "
+            "where c.relkind = 'c' and c.relname = %v and n.nspname = %v "
+            "order by tc.oid", on.name, type_schema);
+        list<hash<auto>> tables = ();
+        if (!qh.oid) {
+            return tables;
+        }
+        # Map live (schema, table) to target name from table_map when the target does not yet exist
+        hash<string, hash<string, string>> rename_targets = {};
+        if (table_map) {
+            foreach hash<auto> tm in (table_map.pairIterator()) {
+                if (tm.value.typeCode() != NT_STRING) {
+                    continue;
+                }
+                hash<PgsqlObjectName> src_on = pgsql_parse_object_name(tm.key);
+                hash<PgsqlObjectName> dst_on = pgsql_parse_object_name(tm.value);
+                string dst_schema = dst_on.schema ?? default_schema;
+                *hash<auto> dst_exists = ds.selectRow(
+                    "select 1 from pg_catalog.pg_class c "
+                    "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+                    "where c.relname = %v and n.nspname = %v", dst_on.name, dst_schema);
+                if (!dst_exists) {
+                    rename_targets{src_on.schema ?? default_schema}{src_on.name} = tm.value;
+                }
+            }
+        }
+        context (qh) {
+            string sn = %schema_name;
+            string tn = %table_name;
+            string live_name = (sn == default_schema) ? tn : (sn + "." + tn);
+            # Catalog identifiers from pg_catalog must be quoted to preserve uppercase letters and special chars
+            string sql_name = pgsql_quote_identifier(sn) + "." + pgsql_quote_identifier(tn);
+            bool renamed = exists rename_targets{sn}{tn};
+            string target_name = renamed ? rename_targets{sn}{tn} : live_name;
+            tables += {
+                "oid": int(%oid),
+                "schema_name": sn,
+                "table_name": tn,
+                "relkind": %relkind,
+                "live_name": live_name,
+                "target_name": target_name,
+                "sql_name": sql_name,
+                "default_schema": sn == default_schema,
+                "renamed": renamed,
+            };
+        }
+        return tables;
+    }
+
+    private:internal hash<auto> lookupTypedTableTimestampZone(hash<auto> tbl, string target_attr,
+            string default_schema, *hash<auto> opt) {
+        if (!exists opt.timestamp_source_zones || opt.timestamp_source_zones.typeCode() != NT_HASH) {
+            return {"has_zone": False};
+        }
+        # Derive lookup keys exclusively from destination names; when not renamed, construct them directly
+        # from the catalog (schema_name, table_name) so dots/spaces in identifiers are never misparsed.
+        list<string> keys_to_try = ();
+        if (!tbl.renamed) {
+            string sql_sn = pgsql_get_sql_identifier(tbl.schema_name);
+            string sql_tn = pgsql_get_sql_identifier(tbl.table_name);
+            list<string> cands = tbl.default_schema
+                ? (tbl.table_name, pgsql_quote_identifier(tbl.table_name), sql_tn,
+                    tbl.schema_name + "." + tbl.table_name, sql_sn + "." + sql_tn, tbl.sql_name)
+                : (tbl.schema_name + "." + tbl.table_name, sql_sn + "." + sql_tn, tbl.sql_name);
+            foreach string cand in (cands) {
+                if (!inlist(cand, keys_to_try)) {
+                    keys_to_try += cand;
+                }
+            }
+        } else {
+            hash<PgsqlObjectName> dst_on = pgsql_parse_object_name(tbl.target_name);
+            keys_to_try += tbl.target_name;
+            if (!exists dst_on.schema) {
+                foreach string cand in ((
+                    dst_on.name,
+                    pgsql_quote_identifier(dst_on.name),
+                    default_schema + "." + dst_on.name,
+                    pgsql_get_sql_identifier(default_schema) + "." + pgsql_get_sql_identifier(dst_on.name),
+                    pgsql_quote_identifier(default_schema) + "." + pgsql_quote_identifier(dst_on.name),
+                )) {
+                    if (!inlist(cand, keys_to_try)) {
+                        keys_to_try += cand;
+                    }
+                }
+            } else {
+                foreach string cand in ((
+                    dst_on.schema + "." + dst_on.name,
+                    pgsql_get_sql_identifier(dst_on.schema) + "." + pgsql_get_sql_identifier(dst_on.name),
+                    pgsql_quote_identifier(dst_on.schema) + "." + pgsql_quote_identifier(dst_on.name),
+                )) {
+                    if (!inlist(cand, keys_to_try)) {
+                        keys_to_try += cand;
+                    }
+                }
+            }
+        }
+        foreach string k in (keys_to_try) {
+            auto th = opt.timestamp_source_zones{k};
+            if (exists th && th.typeCode() == NT_HASH && exists th{target_attr}) {
+                return {"has_zone": True, "zone": th{target_attr}};
+            }
+        }
+        return {"has_zone": False};
+    }
+
+    private:internal hash<string, hash<auto>> preflightTypeTimestampAlignment(PgsqlType template_type,
+            PgsqlType old_type, string live_type_name, string default_schema, *hash<auto> table_map,
+            *hash<auto> opt, bool check_rls, *hash<string, string> old_attr_base_types) {
+        hash<string, hash<auto>> attr_plans = {};
+        list<hash<auto>> tl = template_type.getTypeList();
+        list<hash<auto>> oldtl = old_type.getTypeList();
+        *list<hash<auto>> typed_tables;
+        bool loaded_tables = False;
+
+        foreach hash<auto> oldh in (oldtl.iterator()) {
+            if ($# >= tl.size()) {
+                continue;
+            }
+            hash<auto> h = tl[$#];
+            if (oldh.type == h.type) {
+                continue;
+            }
+            string old_base = old_attr_base_types{oldh.name}
+                ?? pgsql_resolve_temporal_base_type(ds, oldh.type)
+                ?? oldh.type;
+            string new_base = pgsql_resolve_temporal_base_type(ds, h.type) ?? h.type;
+            if (!pgsql_changes_timestamp_zone(old_base, new_base)) {
+                continue;
+            }
+            if (!loaded_tables) {
+                typed_tables = getTypedTablesForType(live_type_name, default_schema, table_map);
+                loaded_tables = True;
+            }
+            if (!typed_tables) {
+                attr_plans{oldh.name} = {
+                    "explicit_zone": NOTHING,
+                    "approved_oids": NOTHING,
+                    "check_rls": check_rls,
+                };
+                continue;
+            }
+
+            # Pass 1: validate every supplied zone value (even on empty tables) and classify support
+            list<hash<auto>> entries = ();
+            hash<string, bool> valid_zones = {};
+            foreach hash<auto> tbl in (typed_tables) {
+                hash<auto> zinfo = lookupTypedTableTimestampZone(tbl, h.name, default_schema, opt);
+                bool supported = False;
+                if (zinfo.has_zone) {
+                    PgsqlTypedAttributeZoneValidator::validate(zinfo.zone, tbl.target_name, h.name);
+                    supported = pgsql_supports_typed_attr_timestamp_zone(old_base, zinfo.zone);
+                    if (supported) {
+                        valid_zones{zinfo.zone} = True;
+                    }
+                }
+                entries += {
+                    "tbl": tbl,
+                    "has_zone": zinfo.has_zone,
+                    "zone": zinfo.zone,
+                    "supported": supported,
+                };
+            }
+
+            # Pass 2: fast path when every typed table explicitly agrees on one valid supported zone
+            bool all_same_supported = valid_zones.size() == 1;
+            if (all_same_supported) {
+                foreach hash<auto> e in (entries) {
+                    if (!e.has_zone || !e.supported) {
+                        all_same_supported = False;
+                        break;
+                    }
+                }
+            }
+            if (all_same_supported) {
+                attr_plans{oldh.name} = {
+                    "explicit_zone": (keys valid_zones)[0],
+                    "approved_oids": (map int($1.tbl.oid), entries),
+                    "check_rls": check_rls,
+                };
+                continue;
+            }
+
+            # Pass 3: inspect RLS and row counts for every table whose population affects safety
+            list<hash<auto>> populated_zoned = ();
+            foreach hash<auto> e in (entries) {
+                if (e.has_zone && e.supported && valid_zones.size() == 1) {
+                    continue;
+                }
+                if (check_rls
+                        && ds.selectRow("select pg_catalog.row_security_active(%v::regclass) as active",
+                            e.tbl.sql_name).active) {
+                    throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s: row security prevents a complete timestamp count",
+                        e.tbl.live_name, oldh.name);
+                }
+                int rows = ds.selectRow(sprintf("select count(%s) n from %s",
+                    pgsql_quote_identifier(oldh.name), e.tbl.sql_name)).n;
+                if (rows > 0) {
+                    if (!e.has_zone) {
+                        throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s has %d non-NULL timestamp row(s); "
+                            "set timestamp_source_zones for this table and column or migrate the values explicitly",
+                            e.tbl.live_name, oldh.name, rows);
+                    }
+                    if (!e.supported) {
+                        throw "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", sprintf("%s.%s has %d non-NULL timestamp row(s); "
+                            "this driver requires an explicit column migration; see the SqlUtil timestamp migration guide",
+                            e.tbl.live_name, oldh.name, rows);
+                    }
+                    populated_zoned += e;
+                }
+            }
+
+            *string chosen_zone;
+            *list<int> approved_oids;
+            if (valid_zones.size() == 1) {
+                chosen_zone = (keys valid_zones)[0];
+                approved_oids = (map int($1.tbl.oid), entries, $1.has_zone && $1.supported && $1.zone == chosen_zone);
+            } else if (populated_zoned) {
+                string z0 = populated_zoned[0].zone;
+                for (int i = 1; i < populated_zoned.size(); ++i) {
+                    if (populated_zoned[i].zone != z0) {
+                        throw "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", sprintf("type %s attribute %s: populated typed tables "
+                            "specify conflicting timestamp_source_zones (%s: %y, %s: %y); migrate the tables explicitly",
+                            template_type.name, oldh.name, populated_zoned[0].tbl.live_name, z0,
+                            populated_zoned[i].tbl.live_name, populated_zoned[i].zone);
+                    }
+                }
+                chosen_zone = z0;
+                approved_oids = (map int($1.tbl.oid), entries, $1.has_zone && $1.supported && $1.zone == chosen_zone);
+            }
+            attr_plans{oldh.name} = {
+                "explicit_zone": chosen_zone,
+                "approved_oids": approved_oids,
+                "check_rls": check_rls,
+            };
+        }
+        return attr_plans;
+    }
+
     private list getAlignSqlImpl(hash schema_hash, *hash opt) {
         list<string> drv = getDriverOptionKeys();
         list l = ();
         if (opt.start) {
-            if (schemaUsesPgvector(schema_hash) && !pgExtensionExists("vector")) {
-                l += AbstractDatabase::doCallback(opt, "create extension if not exists vector",
-                    AbstractDatabase::AC_Create, "extension", "vector");
-            }
-
-            hash type_cache;
-
-            # rename any types
+            # Validate and plan all type renames and type modifications BEFORE emitting any DDL callback
+            # (so a TIMESTAMP-ZONE-ALIGNMENT-* refusal never leaves earlier callbacks executed).
             AbstractDatabase::checkDriverOptions(\schema_hash.type_map, drv);
+            list<hash<auto>> planned_renames = ();
+            hash<string, hash<auto>> type_cache = {};
             foreach hash<auto> th in (schema_hash.type_map.pairIterator()) {
                 if (th.value.typeCode() != NT_STRING)
                     throw "SCHEMA-DESCRIPTION-ERROR", sprintf("type_map %y value is not a string in the schema "
                         "description hash; got type %y instead (%s)", th.key, th.value.type(),
                         DataProvider::AbstractDataProvider::getErrorValue(th.value));
 
-                *PgsqlType type = getType(th.key);
+                *hash<auto> ti = getTypeIntern(th.key);
                 # a type is renamed only when the target does not exist; an existing target is aligned as described
                 # (issue #6729)
-                if (type && !getType(th.value)) {
-                    l += AbstractDatabase::doCallback(opt, type.getRenameSql(th.value), AbstractDatabase::AC_Rename, "type", th.key, NOTHING, th.value);
-                    type.name = th.value;
-                    type_cache{th.value} = type;
+                if (ti && !getType(th.value)) {
+                    PgsqlType type = ti.type;
+                    planned_renames += {
+                        "old_name": th.key,
+                        "new_name": th.value,
+                        "type": type,
+                        "rename_sql": type.getRenameSql(th.value),
+                    };
+                    PgsqlType renamed_type(th.value, type.src, ti.attr_base_types);
+                    type_cache{th.value} = {
+                        "type": renamed_type,
+                        "live_name": th.key,
+                        "attr_base_types": ti.attr_base_types,
+                    };
                 }
             }
 
-            # create missing types; update different types
             AbstractDatabase::checkDriverOptions(\schema_hash.types, drv);
+            list<hash<auto>> planned_types = ();
+            *string default_schema;
+            *bool check_rls;
             foreach string name in (schema_hash.types.keyIterator()) {
                 if (schema_hash.types{name}.typeCode() != NT_STRING)
                     throw "SCHEMA-DESCRIPTION-ERROR", sprintf("type %y value is not a string in the schema "
@@ -3641,23 +4244,64 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
                         DataProvider::AbstractDataProvider::getErrorValue(schema_hash.types{name}));
 
                 string src = schema_hash.types{name};
-
                 PgsqlType templateType(name, src);
 
-                # see if type exists
                 *PgsqlType type;
-                if (type_cache{name})
-                    type = type_cache{name};
-                else {
-                    type = getType(name);
-                    if (!type) {
-                        l += AbstractDatabase::doCallback(opt, templateType.getCreateSql(opt), AbstractDatabase::AC_Create, "type", name);
+                *hash<string, string> old_attr_base_types;
+                string live_name = name;
+                if (type_cache{name}) {
+                    type = type_cache{name}.type;
+                    live_name = type_cache{name}.live_name;
+                    old_attr_base_types = type_cache{name}.attr_base_types;
+                } else {
+                    *hash<auto> ti = getTypeIntern(name);
+                    if (!ti) {
+                        planned_types += {
+                            "action": AbstractDatabase::AC_Create,
+                            "name": name,
+                            "template": templateType,
+                        };
                         continue;
                     }
+                    type = ti.type;
+                    old_attr_base_types = ti.attr_base_types;
                 }
 
                 if (!templateType.equal(type)) {
-                    l += AbstractDatabase::doCallback(opt, templateType.getModifySql(type, opt + ("force": True)), AbstractDatabase::AC_Modify, "type", name);
+                    if (!exists default_schema) {
+                        default_schema = get_pgsql_default_schema(ds);
+                        check_rls = pgsql_get_server_version_num(ds) >= 90500;
+                    }
+                    hash<string, hash<auto>> attr_plans = preflightTypeTimestampAlignment(templateType, type,
+                        live_name, default_schema, schema_hash.table_map, opt, check_rls, old_attr_base_types);
+                    planned_types += {
+                        "action": AbstractDatabase::AC_Modify,
+                        "name": name,
+                        "template": templateType,
+                        "old": type,
+                        "attr_plans": attr_plans,
+                    };
+                }
+            }
+
+            if (schemaUsesPgvector(schema_hash) && !pgExtensionExists("vector")) {
+                l += AbstractDatabase::doCallback(opt, "create extension if not exists vector",
+                    AbstractDatabase::AC_Create, "extension", "vector");
+            }
+
+            foreach hash<auto> rn in (planned_renames) {
+                l += AbstractDatabase::doCallback(opt, rn.rename_sql, AbstractDatabase::AC_Rename, "type",
+                    rn.old_name, NOTHING, rn.new_name);
+            }
+
+            foreach hash<auto> pt in (planned_types) {
+                if (pt.action == AbstractDatabase::AC_Create) {
+                    l += AbstractDatabase::doCallback(opt, pt.template.getCreateSql(opt),
+                        AbstractDatabase::AC_Create, "type", pt.name);
+                } else {
+                    l += AbstractDatabase::doCallback(opt,
+                        pgsql_get_type_modify_sql(pt.template, pt.old, opt + ("force": True), pt.attr_plans),
+                        AbstractDatabase::AC_Modify, "type", pt.name);
                 }
             }
             return l;
@@ -6281,7 +6925,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "information_schema._pg_truetypmod(a.*, t.*)) as datetime_precision, "
             "a.atttypmod, "
             "case when a.attnotnull or (t.typtype = 'd' and t.typnotnull) then 'NO' else 'YES' end as is_nullable, "
-            "pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) as column_default, pgd.description "
+            "pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) as column_default, pgd.description, "
+            + pgsql_base_type_sql_expr("t") + " as base_type_def "
             "from pg_catalog.pg_attribute a "
             "join pg_catalog.pg_class c on (c.oid = a.attrelid) "
             "join pg_catalog.pg_namespace n on (n.oid = c.relnamespace) "
@@ -6346,13 +6991,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "pa.atttypmod, case when c.data_type = 'ARRAY' then pg_catalog.format_type(pa.atttypid, "
             "case when c.udt_name in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
             "then pa.atttypmod end) end as bind_type, is_nullable, "
-            "column_default, description from information_schema.columns c "
+            "column_default, description, " + pgsql_base_type_sql_expr("pt") + " as base_type_def "
+            "from information_schema.columns c "
             "join (select rc.oid as relid, rn.nspname as schemaname, rc.relname as relname "
             "from pg_catalog.pg_class rc join pg_catalog.pg_namespace rn on (rn.oid = rc.relnamespace) "
             "where rc.relkind in ('r', 'p', 'v', 'f')) st on (c.table_schema = st.schemaname and "
             "c.table_name = st.relname) left join pg_catalog.pg_description pgd on (st.relid = pgd.objoid "
             "and pgd.objsubid = c.ordinal_position) left join pg_catalog.pg_attribute pa on (st.relid = pa.attrelid and "
             "pa.attnum = c.ordinal_position and not pa.attisdropped) "
+            "left join pg_catalog.pg_type pt on pt.oid = pa.atttypid "
             "left join pg_catalog.pg_class owned on owned.oid = "
             "pg_get_serial_sequence(quote_ident(c.table_schema) || '.' || quote_ident(c.table_name), c.column_name)::regclass "
             + identity_join + "where table_schema = %v and table_name = %v order by ordinal_position", schema,
@@ -6410,6 +7057,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
             # issue #4348: strip quotes from columns using reserved words
             row.column_name =~ s/^"(.*)"$/$1/g;
+            *string tbt = row.base_type_def.val() && exists pgsql_timestamp_has_zone(row.base_type_def)
+                ? row.base_type_def
+                : NOTHING;
             if (row.numeric_precision) {
                 c = new PgsqlNumericColumn(row.column_name, row.data_type, th.qore, row.numeric_precision,
                     row.is_nullable == "YES", defval, row.description ? row.description : NOTHING, 0,
@@ -6417,7 +7067,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             } else {
                 c = new PgsqlColumn(row.column_name, row.data_type, th.qore, exists size ? size : 0,
                     row.is_nullable == "YES", defval, row.description ? row.description : NOTHING,
-                    row.character_octet_length, NOTHING);
+                    row.character_octet_length, NOTHING, tbt);
             }
             if (row.data_type == "ARRAY") {
                 c.array_bind_type = row.bind_type;
@@ -7378,8 +8028,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (opt.precision)
             return new PgsqlNumericColumn(cname, native_type, opt.qore_type, opt.precision, nullable,
                 opt.default_value, opt.comment, 0, opt.scale);
+        *string tbt = pgsql_resolve_temporal_base_type(ds, native_type);
         return new PgsqlColumn(cname, native_type, opt.qore_type, opt.size, nullable, opt.default_value,
-            opt.comment, 0);
+            opt.comment, 0, NOTHING, tbt);
     }
 
     private AbstractPrimaryKey addPrimaryKeyImpl(string cname, hash ch, *hash opt) {

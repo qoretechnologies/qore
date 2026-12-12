@@ -504,10 +504,10 @@
     process-wide module path if the source needs a denied @ref function_domains "functional domain".
 
     @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
-    Aligning a populated date or time column to or from a zone-aware type now raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
-    see @ref sqlutil_timestamp_alignment and
-    <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
+    Aligning a populated date or time column (or PostgreSQL composite-type attribute backing typed tables) to or from
+    a zone-aware type now raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless @c timestamp_source_zones gives the zone;
+    see @ref sqlutil_timestamp_alignment (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8729">issue 8729</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see

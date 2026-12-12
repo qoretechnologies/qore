@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.11.0";
+    version = "3.12.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -694,6 +694,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_12_0 SqlUtil v3.12.0
+    - enforced @c timestamp_source_zones alignment rules on PostgreSQL composite-type attributes backing typed tables
+      (including domains over temporal types) and added @c AbstractColumn::validateTimestampSourceZone()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8729">issue 8729</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - added the @ref select_option_forshare "forshare" select option and
@@ -3012,7 +3017,11 @@ list<auto> sql = live_orders.getAlignSql(template_orders, opt);
     For times without a calendar date, choose UTC or a fixed offset; a region alone cannot resolve DST.
     For a PostgreSQL array of zoned times without dates, convert the elements explicitly before removing
     their offsets. Native and JDBC PostgreSQL apply the explicit zone to the cast. A plan for an empty column
-    rechecks for values under the table lock when executed. MariaDB gives its ALTER statement a local
+    rechecks for values under the table lock when executed. PostgreSQL composite types backing typed tables
+    (<tt>CREATE TABLE ... OF type</tt>) follow the same @c timestamp_source_zones rule: populated typed tables
+    require a single shared explicit zone (conflicting zones across populated typed tables, date-less @c time
+    with a DST region, and @c timetz to @c time raise @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED), and empty
+    typed tables are rechecked under lock when the plan runs. MariaDB gives its ALTER statement a local
     @c time_zone setting; named zones require the server's zone tables. Its session setting is preserved
     after the statement. A maintenance window must cover planning and execution when returning standalone
     DDL on other engines; a population check at planning time describes the data visible to that transaction.
@@ -12362,6 +12371,16 @@ list l = col.getModifySql(t, newcol);
             return exists old_zone && exists new_zone && old_zone != new_zone;
         }
 
+        #! Validates an explicit source zone value from timestamp_source_zones
+        private static validateTimestampSourceZone(auto zone, string target_table, string target_column) {
+            if (zone.typeCode() != NT_STRING || (zone != "UTC"
+                    && zone !~ /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-][A-Za-z0-9_+-]*)+\z/
+                    && zone !~ /^([+-](0[0-9]|1[0-3]):[0-5][0-9]|\+14:00)\z/)) {
+                throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
+                    target_table, target_column);
+            }
+        }
+
         #! Checks the catalog column before emitting DDL, using the destination names to select an explicit zone
         private checkTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt, string target_table) {
             if (!changesTimestampZone(target)) {
@@ -12369,12 +12388,7 @@ list l = col.getModifySql(t, newcol);
             }
             auto zone = opt.timestamp_source_zones{target_table}{target.name};
             if (exists zone) {
-                if (zone.typeCode() != NT_STRING || (zone != "UTC"
-                        && zone !~ /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-][A-Za-z0-9_+-]*)+\z/
-                        && zone !~ /^([+-](0[0-9]|1[0-3]):[0-5][0-9]|\+14:00)\z/)) {
-                    throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
-                        target_table, target.name);
-                }
+                validateTimestampSourceZone(zone, target_table, target.name);
                 if (supportsTimestampSourceZone(t, target, zone)) {
                     return;
                 }
