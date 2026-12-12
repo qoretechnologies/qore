@@ -285,6 +285,7 @@ string sub caller_in(Program p, string func) {
     sm.setUncontrolledApiPolicy(True);
     sm.setFilesystemDefaultPolicy(True);
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     a.setSandboxManager(sm);
     printf("50 trusting sandbox, record:   %s | %s\n", issue_in(a, "cmdctxaware", "record"), history("cmdctxaware"));
     printf("51 trusting sandbox, code:     %s\n", issue_in(a, "cmdctxaware", "code"));
@@ -313,6 +314,7 @@ string sub child_of(*SandboxManager sm) {
     trusting.setUncontrolledApiPolicy(True);
     trusting.setFilesystemDefaultPolicy(True);
     trusting.setNetworkDefaultPolicy(True);
+    trusting.setNetworkBindDefaultPolicy(True);
     printf("55 child of trusting sandbox:    %s\n", child_of(trusting));
 }
 
@@ -326,6 +328,7 @@ string sub child_of(*SandboxManager sm) {
     sm.setUncontrolledApiPolicy(True);
     sm.setFilesystemDefaultPolicy(True);
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     n.setSandboxManager(sm);
     printf("56 trusting sandbox, no-uncontrolled: %s | %s\n", issue_in(n, "cmdctxaware", "record"),
         history("cmdctxaware"));
