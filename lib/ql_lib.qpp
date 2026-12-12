@@ -2463,6 +2463,8 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
 /** @param name the name of the module
     @param message the message that will be included in any exception when the module is attempted to be loaded
 
+    @return always 0: the module is in the blacklist (an error raises an exception instead)
+
     @throw BLACKLIST-ERROR the module is already loaded or its load is in progress (in any thread), so it cannot be
     blacklisted
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
@@ -2493,6 +2495,9 @@ int qore_add_module_to_blacklist_ex(string name, string message = "by an API cal
     if (rc_local == -1) {
         xsink->raiseException("BLACKLIST-ERROR", "Cannot blacklist module \"%s\", as it is already loaded or its "
             "load is in progress", n->c_str());
+        return QoreValue();
     }
+    // added now or already in the blacklist (qore#9318)
+    return 0;
 }
 ///@}

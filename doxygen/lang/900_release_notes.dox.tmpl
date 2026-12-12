@@ -4253,6 +4253,10 @@
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
 
+    - @ref Qore::qore_add_module_to_blacklist_ex() "qore_add_module_to_blacklist_ex()" returns 0, as its \c int
+      return type declares, instead of no value, which raised \c RUNTIME-TYPE-ERROR when assigned to an \c int
+      (<a href="https://github.com/qoretechnologies/qore/issues/9318">issue 9318</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
