@@ -482,8 +482,9 @@ list<auto> sub parseTokenResponse(auto body) {
     }
     *string token = data.access_token;
     if (!token.val()) {
+        # only the names of the keys: the response can hold other tokens, such as a refresh or ID token (qore#9192)
         throw "AZURE-AUTH-ERROR",
-            sprintf("token response missing 'access_token': %y", data);
+            sprintf("token response missing 'access_token': %s", http_get_value_summary(data));
     }
     auto raw_expires = data.expires_in;
     int expires_in;

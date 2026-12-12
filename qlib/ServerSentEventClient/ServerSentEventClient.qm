@@ -186,6 +186,11 @@ sse.observersReady();
       of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions": the \c ssl_pinned_cert, \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store options of the client and of its connection were ignored
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - logged connection URLs, connection errors and events that cannot be processed are masked; the URLs in the
+      texts of the client's exceptions have their query values masked, the argument of an \c SSE-CONNECT-ERROR
+      exception has the request and response headers and the URL masked and the response body described without
+      its data, and the text and the argument of an \c SSE-ERROR exception are masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
       scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a host can close a client and know when its last event callback has returned (see

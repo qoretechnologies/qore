@@ -638,7 +638,7 @@ sse.connect();
         try {
             connect(NOTHING, \info);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Failed to connect to HTTP server: %s", get_exception_string(ex));
+            logError("Failed to connect to HTTP server: %s", http_get_masked_exception_string(ex));
             rethrow;
         }
     }
@@ -1119,7 +1119,7 @@ sse.setEventQueue();
             if (!ph) {
                 # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
-                    get_masked_url(http_opts.url), keys sh);
+                    http_mask_url(get_masked_url(http_opts.url)), keys sh);
             }
             # replace sse scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
@@ -1184,8 +1184,8 @@ sse.setEventQueue();
             }
             validateIncomingEvent(event);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Error processing SSE event: %s (event data: %y)", get_exception_string(ex),
-                event);
+            logError("Error processing SSE event: %s (event data: %y)", http_get_masked_exception_string(ex),
+                http_get_masked_excerpt(event));
             return SSEEDC_CONTINUE;
         }
 
@@ -1451,7 +1451,7 @@ sse.setEventQueue();
                 # Any other exception: log if possible, then exit.
                 try {
                     if (client) {
-                        client.logError("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+                        client.logError("%s: %s: %s", get_ex_pos(ex), ex.err, http_mask_data(ex.desc));
                     }
                 } catch (hash<ExceptionInfo> ex2) {
                     if (ex2.err == "OBJECT-ALREADY-DELETED") {
@@ -1664,11 +1664,12 @@ sse.setEventQueue();
                 } catch (hash<ExceptionInfo> ex) {
                     ++retries;
                     if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
-                        logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err, ex.desc);
+                        logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err,
+                            http_mask_data(ex.desc));
                         rethrow;
                     }
                     logInfo("Reconnect %d: failed to connect to ServerSentEvent server: %s: %s; sleeping for %y and "
-                        "retrying", retries, ex.err, ex.desc, ReconnectDelay);
+                        "retrying", retries, ex.err, http_mask_data(ex.desc), ReconnectDelay);
 
                     # Use the Mutex and Condition variable to delay, because sleep() is protected with
                     # PO_NO_PROCESS_CONTROL
@@ -1686,7 +1687,7 @@ sse.setEventQueue();
             reconnectPostamble();
         } catch (hash<ExceptionInfo> ex) {
             try {
-                logError("Failed to reconnect: %s", get_exception_string(ex));
+                logError("Failed to reconnect: %s", http_get_masked_exception_string(ex));
             } catch (hash<ExceptionInfo> ex0) {
                 if (ex0.err != "OBJECT-ALREADY-DELETED") {
                     rethrow;
@@ -1709,7 +1710,8 @@ sse.setEventQueue();
         # log connect with URL
         string sseurl = hc.getSafeURL();
         sseurl =~ s/^http/sse/;
-        logInfo("Reconnect to %y", sseurl);
+        # the query of the URL can hold a credential (qore#9192)
+        logInfo("Reconnect to %y", http_mask_url(sseurl));
     }
 
     #! Connects to the server when reconnecting
@@ -1745,6 +1747,41 @@ sse.setEventQueue();
         logArgs(LoggerLevel::WARN, fmt, argv);
     }
 
+    #! Returns the request information of a failed connection for the log and the exception (qore#9192)
+    /** The request target, the effective URL and the URLs of followed redirects are masked as URLs, so that every
+        query value is masked; the rest is masked with http_mask_value()
+    */
+    private static auto maskConnectInfo(auto info) {
+        if (info.typeCode() != NT_HASH) {
+            return http_mask_value(info);
+        }
+        hash<auto> rv = info;
+        foreach string k in (keys rv) {
+            if (rv{k}.typeCode() == NT_STRING
+                && (k == "request-uri" || k == "effective-url" || k =~ /^redirect-[0-9]+$/)) {
+                rv{k} = http_mask_url(rv{k});
+            }
+        }
+        if (rv.redirects.typeCode() == NT_LIST) {
+            rv.redirects = map ServerSentEventClient::maskRedirect($1), rv.redirects;
+        }
+        return http_mask_value(rv);
+    }
+
+    #! Returns a followed redirect of the request information with its URLs masked (qore#9192)
+    private static auto maskRedirect(auto r) {
+        if (r.typeCode() != NT_HASH) {
+            return r;
+        }
+        hash<auto> rv = r;
+        foreach string k in ("request_url", "target_url", "location") {
+            if (rv{k}.typeCode() == NT_STRING) {
+                rv{k} = http_mask_url(rv{k});
+            }
+        }
+        return rv;
+    }
+
     private logError(string fmt, ...) {
         logArgs(LoggerLevel::ERROR, fmt, argv);
     }
@@ -1778,8 +1815,9 @@ sse.setEventQueue();
             on_error {
                 # the request headers can hold credentials, such as an Authorization header made from the URL
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (get_masked_url(url), RestClient::RestDiagnostics::redact(info, info.headers)));
-                rethrow $1.err, sprintf("%s: info: %y", $1.desc, info{"request-uri", "response-uri"});
+                    (http_mask_url(url), maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
+                rethrow $1.err, sprintf("%s: info: %y", http_mask_data($1.desc),
+                    maskConnectInfo(info{"request-uri", "response-uri"}));
             }
             # Use sendAndStream so the response body stays on the connection
             # for incremental reads via readServerSentEvent / readHTTPChunk.
@@ -1831,8 +1869,8 @@ sse.setEventQueue();
             }
         }
 
-        logInfo("Connected to %y (open: %y content encoding: %y chunked: %y)", hc.getSafeURL(), hc.isOpen(),
-            content_encoding, chunked ?? False);
+        logInfo("Connected to %y (open: %y content encoding: %y chunked: %y)", http_mask_url(hc.getSafeURL()),
+            hc.isOpen(), content_encoding, chunked ?? False);
         ++num_connects;
         cid = seq.next();
 

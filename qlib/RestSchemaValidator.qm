@@ -122,6 +122,15 @@ module RestSchemaValidator {
       @ref RestSchemaValidator::AbstractRestSchemaValidator::needsTypeBuild() "needsTypeBuild()" and
       @ref sandbox_object_ownership;
       <a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
+    - a response body that cannot be serialized is given as a masked excerpt in the log and in the \c ACCEPT-ERROR
+      exception, and the request or response body and the response headers are masked (the body as an excerpt) in
+      the \c DESERIALIZATION-ERROR exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+    - the text of a \c SCHEMA-VALIDATION-ERROR exception, which a REST handler logs and returns to the client in its
+      error response, no longer gives the value of the parameter, which can be a credential: it gives the name of the
+      parameter, its type and the constraint that it does not fit (a pattern, an enumeration, a bound, a format or a
+      length), and for a value that cannot be parsed in its format the error code instead of the description
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
     - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
@@ -1137,26 +1146,26 @@ public namespace RestSchemaValidator {
             if (exists pattern && !getPatternRegex(pattern).match(value))
                 throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y does not fit the parameter string pattern "
-                        "(pattern: %y, value: %y)", name, pl, path, ml, method, pattern, value);
+                        "(pattern: %y)", name, pl, path, ml, method, pattern);
             if ((enumValues || enumValueList) && !enumValues{value})
                 throw "SCHEMA-VALIDATION-ERROR",
-                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y, "
-                        "actual: %y)", name, pl, path, ml, method, enumValueList ?? keys enumValues, value);
+                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
+                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
                 string name, list<auto> v, reference<list> value) {
             if (type != "list" && type != "any")
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y is an array (%y), but "
-                    "the expected type is %y", name, getPathLabel(), path, getMethodLabel(), method, v, type);
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y is an array, but "
+                    "the expected type is %y", name, getPathLabel(), path, getMethodLabel(), method, type);
             checkEnumValueList(path, method, name, v);
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
                 string name, hash<auto> v, reference<hash> value) {
             if (type != "file" && type != "any" && type != "object")
-                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y is an object (%y), but "
-                    "the expected type is %y", name, getPathLabel(), path, getMethodLabel(), method, v, type);
+                throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y is an object, but "
+                    "the expected type is %y", name, getPathLabel(), path, getMethodLabel(), method, type);
             checkEnumValueList(path, method, name, v);
         }
 
@@ -1187,8 +1196,8 @@ public namespace RestSchemaValidator {
         private checkEnumValueList(string path, string method, string name, auto value) {
             if (!enumValueListAccepts(value)) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y does not fit the "
-                    "enumerated values (enum: %y, actual: %y)", name, getPathLabel(), path, getMethodLabel(), method,
-                    enumValueList, value);
+                    "enumerated values (enum: %y)", name, getPathLabel(), path, getMethodLabel(), method,
+                    enumValueList);
             }
         }
 
@@ -1218,13 +1227,13 @@ public namespace RestSchemaValidator {
                 if (exclusiveMax) {
                     if (value >= maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f, actual: %d)",
-                                name, pl, path, ml, method, maximum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
+                                name, pl, path, ml, method, maximum);
                 } else {
                     if (value > maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f, actual: %d)",
-                                name, pl, path, ml, method, maximum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
+                                name, pl, path, ml, method, maximum);
                 }
             }
 
@@ -1232,8 +1241,8 @@ public namespace RestSchemaValidator {
             if (exists exclusiveMaxValue) {
                 if (value >= exclusiveMaxValue)
                     throw "SCHEMA-VALIDATION-ERROR",
-                        sprintf("Parameter %y for %s %y and %s %y is too big (exclusiveMaximum: %f, actual: %d)",
-                            name, pl, path, ml, method, exclusiveMaxValue, value);
+                        sprintf("Parameter %y for %s %y and %s %y is too big (exclusiveMaximum: %f)",
+                            name, pl, path, ml, method, exclusiveMaxValue);
             }
 
             # Check minimum constraint (boolean exclusiveMin)
@@ -1241,13 +1250,13 @@ public namespace RestSchemaValidator {
                 if (exclusiveMin) {
                     if (value <= minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f, actual: %d)",
-                                name, pl, path, ml, method, minimum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
+                                name, pl, path, ml, method, minimum);
                 } else {
                     if (value < minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f, actual: %d)",
-                                name, pl, path, ml, method, minimum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
+                                name, pl, path, ml, method, minimum);
                 }
             }
 
@@ -1255,14 +1264,14 @@ public namespace RestSchemaValidator {
             if (exists exclusiveMinValue) {
                 if (value <= exclusiveMinValue)
                     throw "SCHEMA-VALIDATION-ERROR",
-                        sprintf("Parameter %y for %s %y and %s %y is too small (exclusiveMinimum: %f, actual: %d)",
-                            name, pl, path, ml, method, exclusiveMinValue, value);
+                        sprintf("Parameter %y for %s %y and %s %y is too small (exclusiveMinimum: %f)",
+                            name, pl, path, ml, method, exclusiveMinValue);
             }
 
             if ((enumValues || enumValueList) && !enumValues{value})
                 throw "SCHEMA-VALIDATION-ERROR",
-                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y, "
-                        "actual: %d)", name, pl, path, ml, method, enumValueList ?? keys enumValues, value);
+                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
+                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
         }
 
         private checkIntern(bool serialize, bool request, string type, *string format, string path, string method,
@@ -1291,13 +1300,13 @@ public namespace RestSchemaValidator {
                 if (exclusiveMax) {
                     if (value >= maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f, actual: %f)",
-                                name, pl, path, ml, method, maximum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
+                                name, pl, path, ml, method, maximum);
                 } else {
                     if (value > maximum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f, actual: %f)",
-                                name, pl, path, ml, method, maximum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too big (maximum: %f)",
+                                name, pl, path, ml, method, maximum);
                 }
             }
 
@@ -1305,8 +1314,8 @@ public namespace RestSchemaValidator {
             if (exists exclusiveMaxValue) {
                 if (value >= exclusiveMaxValue)
                     throw "SCHEMA-VALIDATION-ERROR",
-                        sprintf("Parameter %y for %s %y and %s %y is too big (exclusiveMaximum: %f, actual: %f)",
-                            name, pl, path, ml, method, exclusiveMaxValue, value);
+                        sprintf("Parameter %y for %s %y and %s %y is too big (exclusiveMaximum: %f)",
+                            name, pl, path, ml, method, exclusiveMaxValue);
             }
 
             # Check minimum constraint (boolean exclusiveMin)
@@ -1314,13 +1323,13 @@ public namespace RestSchemaValidator {
                 if (exclusiveMin) {
                     if (value <= minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f, actual: %f)",
-                                name, pl, path, ml, method, minimum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
+                                name, pl, path, ml, method, minimum);
                 } else {
                     if (value < minimum)
                         throw "SCHEMA-VALIDATION-ERROR",
-                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f, actual: %f)",
-                                name, pl, path, ml, method, minimum, value);
+                            sprintf("Parameter %y for %s %y and %s %y is too small (minimum: %f)",
+                                name, pl, path, ml, method, minimum);
                 }
             }
 
@@ -1328,14 +1337,14 @@ public namespace RestSchemaValidator {
             if (exists exclusiveMinValue) {
                 if (value <= exclusiveMinValue)
                     throw "SCHEMA-VALIDATION-ERROR",
-                        sprintf("Parameter %y for %s %y and %s %y is too small (exclusiveMinimum: %f, actual: %f)",
-                            name, pl, path, ml, method, exclusiveMinValue, value);
+                        sprintf("Parameter %y for %s %y and %s %y is too small (exclusiveMinimum: %f)",
+                            name, pl, path, ml, method, exclusiveMinValue);
             }
 
             if ((enumValues || enumValueList) && !enumValues{value}) {
                 throw "SCHEMA-VALIDATION-ERROR",
-                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y, "
-                        "actual: %f)", name, pl, path, ml, method, enumValueList ?? keys enumValues, value);
+                    sprintf("Parameter %y for %s %y and %s %y does not fit the enumerated values (enum: %y)",
+                        name, pl, path, ml, method, enumValueList ?? keys enumValues);
             }
 
             switch (format) {
@@ -1348,7 +1357,7 @@ public namespace RestSchemaValidator {
                 default:
                     throw "SCHEMA-VALIDATION-ERROR",
                     sprintf("Parameter %y for %s %y and %s %y has an invalid format: %y; expecting (\"float\", "
-                        "\"double\", or no value; value provided: %y)", name, pl, path, ml, method, format, value);
+                        "\"double\", or no value)", name, pl, path, ml, method, format);
             }
         }
 
@@ -1408,8 +1417,8 @@ public namespace RestSchemaValidator {
                             value = parse_base64_string(v);
                         } catch (hash<ExceptionInfo> ex) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid; value provided: %y (%s)", name, pl, path, ml, method, format, v,
-                                ex.desc);
+                                "is invalid (%s)", name, pl, path, ml, method, format,
+                                ex.err);
                         }
                         break;
                     # NOTE: deserializes to a binary object
@@ -1418,8 +1427,8 @@ public namespace RestSchemaValidator {
                             value = binary(v);
                         } catch (hash<ExceptionInfo> ex) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid; value provided: %y (%s)", name, pl, path, ml, method, format, v,
-                                ex.desc);
+                                "is invalid (%s)", name, pl, path, ml, method, format,
+                                ex.err);
                         }
                         break;
                     # NOTE: deserializes to a date/time value
@@ -1430,8 +1439,8 @@ public namespace RestSchemaValidator {
                             value = date(v);
                         } catch (hash<ExceptionInfo> ex) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y of type %y "
-                                "is invalid; value provided: %y (%s)", name, pl, path, ml, method, format, v,
-                                ex.desc);
+                                "is invalid (%s)", name, pl, path, ml, method, format,
+                                ex.err);
                         }
                         break;
                 }
@@ -1479,8 +1488,8 @@ public namespace RestSchemaValidator {
             }
             if ((enumValues || enumValueList) && !enumValues{value.toString()}) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for %s %y and %s %y does not fit the "
-                    "enumerated values (enum: %y, actual: %y)", name, getPathLabel(), path, getMethodLabel(),
-                    method, enumValueList ?? keys enumValues, value);
+                    "enumerated values (enum: %y)", name, getPathLabel(), path, getMethodLabel(),
+                    method, enumValueList ?? keys enumValues);
             }
         }
 
@@ -1552,7 +1561,7 @@ public namespace RestSchemaValidator {
         #! Throws an \c SCHEMA-VALIDATION-ERROR exception
         static private throwInvalidType(string name, string actual, string expected, auto value) {
             throw "SCHEMA-VALIDATION-ERROR",
-                sprintf("Parameter %y has invalid type %y (should be %y); value: %y", name, actual, expected, value);
+                sprintf("Parameter %y has invalid type %y (should be %y)", name, actual, expected);
         }
 
         #! Checks the value against the type
@@ -3681,8 +3690,7 @@ public namespace RestSchemaValidator {
                         }
                         if (value !~ /^([+-])?[0-9]+$/) {
                             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and method "
-                                "%y of type \"integer\" is invalid; value provided: %y", name, path, method,
-                                value);
+                                "%y of type \"integer\" is invalid", name, path, method);
                         }
                         return value.toInt();
                     }
@@ -3701,24 +3709,24 @@ public namespace RestSchemaValidator {
                                 return date(value);
                             } catch (hash<ExceptionInfo> ex) {
                                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and "
-                                    "method %y of type \"date\" is invalid; value provided: %y (%s)", name,
-                                    path, method, value, ex.desc);
+                                    "method %y of type \"date\" is invalid (%s)", name,
+                                    path, method, ex.err);
                             }
                         case "binary":
                             try {
                                 return binary(value);
                             } catch (hash<ExceptionInfo> ex) {
                                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and "
-                                    "method %y of type \"binary\" is invalid; value provided: %y (%s)",
-                                    name, path, method, value, ex.desc);
+                                    "method %y of type \"binary\" is invalid (%s)",
+                                    name, path, method, ex.err);
                             }
                         case "byte":
                             try {
                                 return parse_base64_string(value);
                             } catch (hash<ExceptionInfo> ex) {
                                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y for path %y and "
-                                    "method %y of type \"binary\" is invalid; value provided: %y (%s)",
-                                    name, path, method, value, ex.desc);
+                                    "method %y of type \"binary\" is invalid (%s)",
+                                    name, path, method, ex.err);
                             }
                     }
                     break;
@@ -5308,9 +5316,12 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 }
                 *hash<auto> dh = DataDeserializationSupport{ct};
                 if (!dh) {
+                    # the body is masked: the exception text is logged, and a request body can hold a credential,
+                    # such as the password of a login form (qore#9192)
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize request body; content-type is: %y; "
-                        "types supported: %y; response body: %y", ct,
-                        (keys DataDeserializationSupport) + (MimeTypeMultipartFormData,), http_body);
+                        "types supported: %y; request body: %y", ct,
+                        (keys DataDeserializationSupport) + (MimeTypeMultipartFormData,),
+                        http_get_masked_excerpt(http_body));
                 }
 
                 # Convert body to binary for non-text content types (e.g. CBOR)
@@ -5378,10 +5389,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     if (!DataSerializationSupport{base_ct}) {
                         log(LoggerLevel::ERROR, "error serializing response with unsupported "
                             "Content-Type %y required by the REST handler response: failed with response body: %Y",
-                            ct, response_body);
+                            ct, http_get_masked_excerpt(response_body));
                         throw "ACCEPT-ERROR", sprintf("cannot serialize response; you claim to accept only: %y; "
                             "types supported: %y (required by REST response handler); discarding response: %y",
-                            content_types, keys DataSerializationSupport, response_body),
+                            content_types, keys DataSerializationSupport, http_get_masked_excerpt(response_body)),
                             {"types": ctl};
                     }
                 } else {
@@ -5393,7 +5404,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 if (!ctl) {
                     throw "ACCEPT-ERROR", sprintf("cannot serialize response; you claim to accept only: %y; types "
                         "supported: %y; discarding response: %y", content_types, keys DataSerializationSupport,
-                        response_body), {"types": keys DataSerializationSupport};
+                        http_get_masked_excerpt(response_body)), {"types": keys DataSerializationSupport};
                 }
                 bool ok;
                 hash<ExceptionInfo> ex;
@@ -5451,8 +5462,11 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     ? http_get_field(hdr, "content-type")[0]
                     : http_get_field(hdr, "content-type")) ?? "";
                 if (!raw_ct.val()) {
+                    # the body and the headers are masked: the exception text is logged, and they can hold
+                    # credentials, such as the session cookie of a Set-Cookie header (qore#9192)
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize response body without a content-type; "
-                        "response body: %y; headers: %y", response_body, hdr);
+                        "response body: %y; headers: %y", http_get_masked_excerpt(response_body),
+                        http_mask_value(hdr));
                 }
                 *string ct = mime_get_base_type(raw_ct);
                 *hash<auto> dh = ct ? DataDeserializationSupport{ct} : NOTHING;
@@ -5463,9 +5477,10 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     dh = DataDeserializationSupport{MimeTypeOctetStream};
                 }
                 if (!dh) {
+                    # the body is masked: the exception text is logged (qore#9192)
                     throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize response body; content-type is: %y; "
                         "types supported: %y; response body: %y", http_get_field(hdr, "content-type"),
-                        keys DataDeserializationSupport, response_body);
+                        keys DataDeserializationSupport, http_get_masked_excerpt(response_body));
                 }
 
                 # Convert the body to binary for non-text content types (e.g. CBOR, octet-stream); binary formats

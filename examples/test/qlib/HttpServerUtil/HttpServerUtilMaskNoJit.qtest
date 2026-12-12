@@ -14,7 +14,10 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires HttpServerUtil
 %requires ../../TestInterpreter.qm
+
+%include mask-linear-cases.ql
 
 %exec-class HttpServerUtilMaskNoJitTest
 
@@ -35,13 +38,34 @@ public class HttpServerUtilMaskNoJitTest inherits QUnit::Test {
         assertEq(0, rc, out);
 
         assertTrue(out =~ /^engine interpreter$/m, "the child runs without PCRE2 JIT: " + out);
-        list<string> lines = select split("\n", out), $1 =~ /\t/;
-        assertEq(6, lines.size(), "one line for each value: " + out);
+        list<string> lines = select split("\n", out), $1 =~ /\t/ && $1 !~ /^(?:linear: |baseline\t)/;
+        assertEq(16, lines.size(), "one line for each value: " + out);
         foreach string line in (lines) {
             list<string> f = split("\t", line);
             assertEq("ok", f[2], f[0]);
             assertLt(MaxMs, f[1].toInt(), f[0] + ": milliseconds");
         }
+
+        # the values of the passes of http_mask_data() that could take quadratic time (qore#9192): each takes a time
+        # bounded by that of a text of the same size without anything to mask (about 1 MB); quadratic, they took
+        # seconds to minutes
+        *list<*string> baseline = (out =~ x/^baseline\t([0-9]+)$/m);
+        assertEq(1, baseline.size(), "the time of the baseline text: " + out);
+        int bound = mask_linear_bound(baseline[0].toInt());
+        list<string> linear = select split("\n", out), $1 =~ /^linear: /;
+        assertEq(mask_linear_case_count(), linear.size(), "one line for each linear-time value: " + out);
+        foreach string line in (linear) {
+            list<string> f = split("\t", line);
+            assertEq("ok", f[2], f[0]);
+            # the bound of the value: that of the baseline, or a higher one if the baseline was measured again
+            int case_bound = max(bound, f[3].toInt());
+            assertLt(case_bound, f[1].toInt(), sprintf("%s: microseconds (baseline %s)", f[0], baseline[0]));
+        }
+    }
+
+    #! Returns the number of linear-time values
+    private static int mask_linear_case_count() {
+        return mask_linear_cases().size();
     }
 
     #! Returns a shell-quoted argument

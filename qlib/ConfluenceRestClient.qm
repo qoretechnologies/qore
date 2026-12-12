@@ -353,7 +353,7 @@ public class ConfluenceRestClientBase {
         if (!sites) {
             if (logger) {
                 logger.warn("Confluence: the credential can reach no site; %y returned %y",
-                    AccessibleResourcesPath, body);
+                    AccessibleResourcesPath, http_get_masked_excerpt(body));
             }
             return;
         }

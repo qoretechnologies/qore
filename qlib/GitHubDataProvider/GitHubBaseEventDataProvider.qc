@@ -238,7 +238,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
             rethrow;
         }
         log(LoggerLevel::INFO, "%s: webhook %d created on %s/%s at %y for GitHub event %y", self.className(),
-            hook_id, owner, repo, webhook_info.url, getGitHubEvent());
+            hook_id, owner, repo, DataProviderWebhook::getMaskedUrl(webhook_info.url), getGitHubEvent());
     }
 
     #! Called to stop generating events
@@ -308,7 +308,7 @@ public class GitHubBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 rest.restDel(getHooksPath() + "/" + hook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::WARN, "%s: could not delete GitHub webhook %d on %s/%s: %s",
-                    self.className(), hook_id, owner, repo, get_exception_string(ex));
+                    self.className(), hook_id, owner, repo, http_get_masked_exception_string(ex));
             }
             remove hook_id;
         }

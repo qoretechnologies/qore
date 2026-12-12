@@ -269,10 +269,15 @@ public class HttpServerUtilTest inherits QUnit::Test {
         );
         # data about credentials is not masked
         map assertEq($1 + ": 1", http_mask_data($1 + ": 1")), (
-            "max_tokens", "token_type", "tokens", "passenger", "author", "secret_name", "cookies_enabled",
+            "max_tokens", "token_type", "passenger", "author", "public_key", "status_code", "maxOutputTokens",
+        );
+        # the masking fails closed: a plural or a name that contains a stem is masked, also when it describes data
+        # (qore#9192)
+        map assertEq($1 + ": <masked>...", http_mask_data($1 + ": 1")), (
+            "tokens", "secret_name", "cookies_enabled",
         );
         # an escaped serialized body, an unterminated quote and a quote inside a value do not expose the value
-        assertEq("{\"body\":\"{\\\"token\\\":<masked>...}",
+        assertEq("{\"body\":\"{\\\"token\\\":<masked>...,\\\"a\\\":1}\"}",
             http_mask_data("{\"body\":\"{\\\"token\\\":\\\"abc\\\",\\\"a\\\":1}\"}"));
         assertEq("token: <masked>...", http_mask_data("token: \"abc"));
         assertEq("token: <masked>...", http_mask_data("token: \"ab\"cd\""));
@@ -505,7 +510,7 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("<masked: invalid string of 13 bytes>", http_mask_url(invalid));
 
         # the values of URL-bearing headers are masked by http_mask_value(), whatever the case of their names, also
-        # in a list of values; other keys keep the query values that http_mask_data() does not mask
+        # in a list of values; the query values of the URLs of other keys are masked by http_mask_data() (qore#9192)
         hash<auto> hdr = {
             "Location": "https://x.invalid/inv.pdf?X-Amz-Signature=SIG&token=TOK",
             "content-location": "https://u:p@x.invalid/a#access_token=AT",
@@ -525,8 +530,8 @@ public class HttpServerUtilTest inherits QUnit::Test {
                 "<https://x.invalid/p?page=<masked>>; rel=\"prev\""),
             "Referer": "https://x.invalid/cb?code=<masked>&state=<masked>",
             "destination": "https://<masked>@x.invalid/d?x=<masked>",
-            "X-Other": "https://x.invalid/?a=b",
-            "location_name": "https://x.invalid/?a=b",
+            "X-Other": "https://x.invalid/?a=<masked>",
+            "location_name": "https://x.invalid/?a=<masked>",
             "nested": {"Location": "/r?sig=<masked>"},
         }, http_mask_value(hdr));
         # a URL-bearing header with a sensitive value is masked once

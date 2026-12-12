@@ -158,7 +158,10 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
     */
     private hash<RestClient::RestResponseInfo> doRestCommand(string method, string path, auto body) {
         # a client URL can hold a password
-        debug("REST %y %y (%y) body: %y", method, get_masked_url(rest.getUrl()), path, body);
+        if (isDebugEnabled()) {
+            debug("REST %y %y (%y) body: %s", method, http_mask_url(rest.getUrl()), http_mask_url(path),
+                http_get_value_summary(body));
+        }
         return rest.restDoRequest(method, path, body);
     }
 

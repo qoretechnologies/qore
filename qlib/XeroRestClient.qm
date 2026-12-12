@@ -290,7 +290,7 @@ public class XeroRestClientBase {
         if (!conns) {
             if (logger) {
                 logger.warn("Xero: the credential can reach no organisation; %y returned %y",
-                    ConnectionsPath, body);
+                    ConnectionsPath, http_get_masked_excerpt(body));
             }
             return;
         }

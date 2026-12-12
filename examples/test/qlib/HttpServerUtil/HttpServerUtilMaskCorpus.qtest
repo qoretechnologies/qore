@@ -1,0 +1,577 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the masking helpers of HttpServerUtil fail closed (qore#9192): every credential shape of the corpus below is masked
+# by http_mask_value() and http_mask_data(), under a sensitive name and in the text of a value whose name is not
+# sensitive; every shape has a tag of its own, so a failure names the shape that leaked
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+
+%include mask-linear-cases.ql
+
+%exec-class HttpServerUtilMaskCorpusTest
+
+#! the prefix of every fake credential of the corpus; no real credential is ever used
+const Tag = "Fake9192T";
+
+#! an object with a credential in a member, which a masked value must not give
+class MaskCorpusSecretHolder {
+    public {
+        string password = "Fake9192F5";
+    }
+}
+
+class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
+    public {
+        #! names that are sensitive: plurals, case and separator variants, credential stems and codes
+        const SensitiveKeys = (
+            "password", "Password", "PASSWORD", "passwords", "passwd", "passphrase", "passcode", "pwd",
+            "secret", "secrets", "secret_access_key", "aws_secret_access_key", "SecretAccessKey", "secretAccessKey",
+            "clientSecretValue", "client_secret", "accessKey", "access_key", "api_key", "apiKey", "apikeys",
+            "api-key-header", "X-Api-Key", "Ocp-Apim-Subscription-Key", "key", "keys", "private_key_id",
+            "signing_key", "token", "tokens", "access_token", "refresh_token", "id_token", "idToken", "pageToken",
+            "x-amz-security-token", "client_assertion", "session_id", "sessionId", "sessionKey", "session-token",
+            "jsessionid", "mcp-session-id", "signature", "sig", "X-Amz-Signature", "code", "auth_code",
+            "authorization_code", "device_code", "verification_code", "code_verifier", "otp", "totp", "pin",
+            "Authorization", "Authorization ", "Proxy-Authorization", "cookie", "Set-Cookie", "jwt", "bearer",
+            "credential", "credentials", "creds", "hmac", "auth", "x-auth", "SAMLAssertion",
+            # more credential names (qore#9192 review)
+            "pass_phrase", "pass-word", "privkey", "priv_key", "masterkey", "master_key", "appkey", "app_key",
+            "encryption_key", "totp_seed", "otpSeed", "seed_phrase", "mnemonic", "connstr", "conn_str",
+            "connectionString", "connection_string", "dsn", "db_dsn", "SAMLResponse", "SAMLRequest", "database_url",
+            "jdbcUrl", "session", "X-Session", "sid", "user_session", "PHPSESSID",
+        );
+
+        #! names that are not sensitive: token counts, data keys and words that only contain a stem's letters
+        const PlainKeys = (
+            "max_tokens", "maxOutputTokens", "prompt_tokens", "total_tokens", "promptTokenCount", "token_type",
+            "public_key", "primary_key", "sort_key", "partition_key", "status_code", "country_code", "error_code",
+            "passenger", "author", "auth_type", "tokenizer", "name", "url", "page", "keyboard", "monkey", "user",
+            "description", "id", "seed", "random_seed", "apple", "happy_key_count", "connection_timeout",
+        );
+    }
+
+    constructor() : QUnit::Test("HttpServerUtilMaskCorpus", "1.0", \ARGV) {
+        addTestCase("sensitive names", \sensitiveNames());
+        addTestCase("plain names", \plainNames());
+        addTestCase("value shapes under a plain name", \valueShapes());
+        addTestCase("text shapes", \textShapes());
+        addTestCase("pairs", \pairs());
+        addTestCase("value summaries", \summaries());
+        addTestCase("loggable text bodies", \loggableTextBodies());
+        addTestCase("masked exception strings", \exceptionStrings());
+        addTestCase("value ends", \valueEnds());
+        addTestCase("authorization schemes without regard to case", \schemeCase());
+        addTestCase("masked excerpts", \excerpts());
+        addTestCase("credential shapes in free text", \credentialShapes());
+        addTestCase("the masking fails closed", \failClosed());
+        addTestCase("linear time", \linearTime());
+        set_return_value(main());
+    }
+
+    sensitiveNames() {
+        foreach string key in (SensitiveKeys) {
+            assertTrue(http_is_sensitive_key(key), key);
+            string secret = Tag + "K" + $#;
+            # the value is masked in a hash, also nested in a list and as the name of a key/value pair in text
+            hash<auto> masked = http_mask_value({"outer": ({key: secret},)});
+            assertEq("<masked>", masked.outer[0]{key}, key);
+            string text = http_mask_data(sprintf("%s=%s&page=2", key, secret));
+            assertEq(-1, text.find(secret), key + ": " + text);
+            text = http_mask_data(sprintf("{\"%s\": \"%s\", \"page\": 2}", key, secret));
+            assertEq(-1, text.find(secret), key + ": " + text);
+        }
+    }
+
+    plainNames() {
+        foreach string key in (PlainKeys) {
+            assertFalse(http_is_sensitive_key(key), key);
+            assertEq({key: "visible"}, http_mask_value({key: "visible"}), key);
+        }
+    }
+
+    valueShapes() {
+        # each shape is the value of a name that is not sensitive
+        foreach hash<auto> shape in (getShapes()) {
+            string out = sprintf("%y", http_mask_value({"note": shape.value}));
+            assertEq(-1, out.find(shape.secret), shape.label + ": " + out);
+            assertTrue(out.find("<masked") >= 0, shape.label + ": " + out);
+            # and in the text of a log message
+            out = http_mask_data("value: " + shape.value);
+            assertEq(-1, out.find(shape.secret), shape.label + " (text): " + out);
+        }
+    }
+
+    textShapes() {
+        # what is not a credential stays readable
+        assertEq("GET /v1/items HTTP/1.1", http_mask_data("GET /v1/items HTTP/1.1"));
+        assertEq("status: 200, page: 3", http_mask_data("status: 200, page: 3"));
+        assertEq("https://example.invalid/v1/items", http_mask_url("https://example.invalid/v1/items"));
+        # a URL keeps its scheme, host and path
+        assertEq("https://example.invalid/cb?code=<masked>&state=<masked>",
+            http_mask_url("https://example.invalid/cb?code=" + Tag + "U1&state=s"));
+        # path parameters are masked by name
+        assertEq("/a;jsessionid=<masked>;v=1/b?token=<masked>&p=2",
+            mask_sensitive_url_query_values("/a;jsessionid=" + Tag + "U2;v=1/b?token=" + Tag + "U3&p=2"));
+        # the value of a sensitive name is masked to the end of the line, and a scheme keeps its name
+        assertEq("Authorization: <masked>...", http_mask_data("Authorization: Bearer " + Tag + "U4"));
+        assertEq("auth Basic <masked>", http_mask_data("auth Basic " + Tag + "U5"));
+    }
+
+    credentialShapes() {
+        # credentials of a known shape are masked whatever their name, in free text, keeping their prefix
+        foreach string text in (
+                "data eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGYWtlOTE5MlMxIn0.Fake9192S1sig tail",
+                "eyJhbGciOiJIUzI1NiJ9.eyJGYWtlOTE5MlMyIjoxfQ",
+                "use sk-proj-Fake9192S3abcdefghijklmnop now",
+                "sk-ant-api03-Fake9192S4abcdefghijkl",
+                "stripe sk_live_Fake9192S5abcdefghij",
+                "rk_test_Fake9192S6abcdefghijkl",
+                "gh ghp_Fake9192S7ABCDEFGHIJKLMNOPQR",
+                "gho_Fake9192S8abcdefghijklmnopqr ok",
+                "ghs_Fake9192S9abcdefghijklmnopqr",
+                "github_pat_Fake9192S10_abcdefghijklmno",
+                "glpat-Fake9192S11abcdefghij",
+                "xoxb-1234-Fake9192S12-abcdefgh",
+                "AIzaFake9192S13abcdefghijklmnopqrstuvw",
+                "key id AKIAFAKE9192S14ABCDE done",
+                "ASIAFAKE9192S15WXYZ1",
+                # a credential named in an error message
+                "invalid client secret Fake9192S16",
+                "Incorrect API key provided: Fake9192S17. You can find your API key at ...",
+                "my key is \"Fake9192S18\"",
+                "the token was 'Fake9192S19'",
+                "error: invalid password Fake9192S20x",
+                # session headers and names
+                "X-Session: Fake9192S21",
+                "session=Fake9192S22; Path=/",
+                "{\"sid\": \"Fake9192S23\"}",
+                # more shapes and states
+                "whsec_Fake9192S24abcdefghijkl",
+                "app xapp-1-A0Fake9192S25-1234567890-abcdef",
+                "jwe eyJhbGciOiJSU0EtT0FFUCJ9.Fake9192S26k.iv9192.ct9192.tag9192 end",
+                "client secret is wrong: Fake9192S27",
+                "token expired: Fake9192S28x",
+                "the secret key is Fake9192S29y",
+                "private key provided: Fake9192S30z",
+            ) {
+            string out = http_mask_data(text);
+            assertEq(-1, out.find("Fake9192S"), sprintf("%y -> %y", text, out));
+            assertNeq(-1, out.find("<masked>"), text);
+        }
+        # the prefix stays readable, and so does the text around the credential
+        assertEq("use sk-<masked> now", http_mask_data("use sk-proj-" + Tag + "abcdefghijklmnop now"));
+        assertEq("a eyJ<masked> b", http_mask_data("a eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln b"));
+        assertEq("id AKIA<masked> done", http_mask_data("id AKIAABCDEFGHIJKLMNOP done"));
+        # a credential state keeps its word, with the value after it masked
+        assertEq("token expired: <masked>", http_mask_data("token expired: " + Tag + "S34x"));
+        assertEq("the token revoked <masked> now", http_mask_data("the token revoked " + Tag + "S35x now"));
+        assertEq("client secret is wrong: <masked>", http_mask_data("client secret is wrong: " + Tag + "S36"));
+        # text without a credential of such a shape is kept
+        foreach string text in ("the token expired at 10:00", "eyJ only", "sk-short", "AKIA123", "ghp_short",
+                "the secret is hidden", "the key 12345678 was used", "skeleton-key", "an AKIAN word",
+                # a key without a qualifier is an identifier
+                "lookup key id1234567 not found", "cache key user:123456ab missing", "whsec_short",
+                "eyJa.b.c") {
+            if (text == "the token expired at 10:00") {
+                # a scheme name masks the word after it (see the schemes)
+                continue;
+            }
+            assertEq(text, http_mask_data(text), text);
+        }
+        # a hash key in the shape of a credential is masked, with its value
+        assertEq({"sk-<masked>": "<masked>", "x": 2}, http_mask_value({"sk-proj-Fake9192S31abcdefghijkl": 1, "x": 2}));
+        assertEq({"ghp_<masked>": "<masked>", "ghp_<masked> (1)": "<masked>"},
+            http_mask_value({"ghp_Fake9192S32ABCDEFGHIJKLMN": 1, "ghp_Fake9192S33ABCDEFGHIJKLMN": 2}));
+        # and a value already masked is kept
+        assertEq("sk-<masked>", http_mask_data("sk-<masked>"));
+        assertEq("invalid client secret <masked>", http_mask_data("invalid client secret <masked>"));
+    }
+
+    failClosed() {
+        # a string that the regular expression engine cannot process is described with its size, not given
+        # (an encoding that has no converter to UTF-8)
+        string odd = force_encoding("password=Fake9192F1 and text", "X-QORE-9192-NO-SUCH-ENCODING");
+        assertEq(sprintf("<masked: string of %d bytes>", odd.size()), http_mask_data(odd));
+        assertEq({"note": sprintf("<masked: string of %d bytes>", odd.size())}, http_mask_value({"note": odd}));
+        # a value that cannot be cut for an excerpt is described without its data
+        string bad = binary_to_string(<e2> + binary("Fake9192F2") + binary(strmul("a", 1100)), "UTF-8");
+        auto rv = http_get_masked_excerpt({"x": bad});
+        assertEq("hash of 1 key: (x)", rv);
+        # http_mask_value() does not throw, and masks what it cannot check
+        string bad_key = binary_to_string(binary("k") + <ff>, "UTF-8");
+        rv = http_mask_value({bad_key: "Fake9192F3", "x": 1});
+        assertEq({"<masked: invalid key 0>": "<masked>", "x": 1}, rv);
+        string bad_name = binary_to_string(binary("pass") + <ff> + binary("word"), "UTF-8");
+        rv = http_mask_value({"name": bad_name, "value": "Fake9192F4"});
+        assertEq("<masked>", rv.value);
+        # an object is described by its class, in a value and in an exception
+        MaskCorpusSecretHolder holder();
+        assertEq("<masked: object of class MaskCorpusSecretHolder>", http_mask_value(holder));
+        assertEq({"o": "<masked: object of class MaskCorpusSecretHolder>"}, http_mask_value({"o": holder}));
+        string es = http_get_masked_exception_string(<ExceptionInfo>{"err": "E", "desc": "d", "arg": {"o": holder}});
+        assertEq(-1, es.find("Fake9192F"), es);
+        assertNeq(-1, es.find("<masked: object of class MaskCorpusSecretHolder>"), es);
+        rv = http_get_masked_excerpt({"o": holder});
+        assertEq(-1, sprintf("%y", rv).find("Fake9192F"));
+    }
+
+    pairs() {
+        # a pair whose name is sensitive: as a hash, a list and text
+        assertEq({"name": "api_key", "value": "<masked>"}, http_mask_value({"name": "api_key", "value": Tag + "P1"}));
+        assertEq({"field": "password", "values": "<masked>"},
+            http_mask_value({"field": "password", "values": Tag + "P2"}));
+        assertEq(("password", "<masked>"), http_mask_value(("password", Tag + "P3")));
+        # a pair whose name is not sensitive is kept
+        assertEq({"name": "color", "value": "red"}, http_mask_value({"name": "color", "value": "red"}));
+        assertEq(("color", "red"), http_mask_value(("color", "red")));
+    }
+
+    summaries() {
+        assertEq("hash of 3 keys: (user, password, note)",
+            http_get_value_summary({"user": "u", "password": Tag + "S1", "note": "token=" + Tag + "S2"}));
+        assertEq("list of 2 elements", http_get_value_summary((Tag + "S3", 1)));
+        assertEq("string of 12 bytes", http_get_value_summary("Fake9192T-S4"));
+        assertEq("binary of 3 bytes", http_get_value_summary(binary("abc")));
+        assertEq("no value", http_get_value_summary());
+        assertEq("integer", http_get_value_summary(1));
+        # a key that is not a plain name is given by its size only
+        string out = http_get_value_summary({"a": 1, "token=" + Tag + "S5": 2});
+        assertEq("hash of 2 keys: (a, <key of 17 bytes>)", out);
+        # at most 32 names
+        hash<auto> big = map {"k" + $1: $1}, xrange(40);
+        out = http_get_value_summary(big);
+        assertTrue(out =~ /^hash of 40 keys: \(k0, .*k31, \.\.\.\)$/, out);
+        # a key with the shape of a credential is given by its size only: a credential can be the key of a map
+        foreach string key in ("abcd1234-efgh5678-ijkl9012", "a1b2c3d4_e5f6g7h8", "ab-12-cd-34-ef-56-gh",
+                "sk-" + Tag + "K1", "sk_live_" + Tag, "ghp_" + Tag, "xoxb-" + Tag, "AKIA" + Tag + "KEY1",
+                "AIza" + Tag, "eyJ" + Tag, "a1b2c3d4e5f6g7h8", "user_1234567", strmul("a", 33), "1abc", "a b") {
+            out = http_get_value_summary({key: 1});
+            assertEq(sprintf("hash of 1 key: (<key of %d bytes>)", key.size()), out, key);
+        }
+        foreach string key in ("name", "maxCompletionTokens", "pk_id", "x-api-key", "_id", "$ref", "@type",
+                "ns:item", "item2", "v1.2") {
+            assertEq(sprintf("hash of 1 key: (%s)", key), http_get_value_summary({key: 1}), key);
+        }
+    }
+
+    valueEnds() {
+        # a value without quotes after a sensitive name is masked to the end of its line, after "=", ":" and ">", as
+        # its end is not known: masking too much is harmless (qore#9192); each secret part is "Fake9192..." text
+        foreach string text in (
+                # authorization headers with parameterised schemes
+                "Authorization: Digest username=\"u\", realm=\"r\", nonce=\"n\", uri=\"/\", response=\"Fake9192V1\"",
+                "Proxy-Authorization: Digest username=\"u\", response=\"Fake9192V2\"",
+                "Authorization: Hawk id=\"dh37\", ts=1, mac=\"Fake9192V3\"",
+                "Authorization: HOBA result=\"kid.challenge.nonce.Fake9192V4\"",
+                "Authorization: Mutual sid=\"x\", data=\"Fake9192V5\"",
+                # cookies
+                "Cookie: sid=\"Fake9192V6\"; theme=x",
+                "Set-Cookie: __Host-sid=\"Fake9192V7\"; Path=/",
+                "Cookie: a=1, sid=Fake9192V8",
+                # values after "="
+                "password=Fake9192V9&3",
+                "password=correct horse Fake9192V10",
+                "Pwd=my secret Fake9192V11;Server=x",
+                "PWD={a;b}Fake9192V12",
+                "client_secret=abc,Fake9192V13",
+                "token=abc)Fake9192V14",
+                "secret=abc\"Fake9192V15",
+                "export PASSWORD=a\\ Fake9192V16",
+                # values after ":"
+                "password: P@ss,Fake9192V17",
+                "secret: ab]Fake9192V18",
+                "client_secret: abc}Fake9192V19",
+                "password: Fake9192V20 \"quoted\"",
+                "password: x \"Fake9192V21\"",
+                "api_key: [k1, Fake9192V22]",
+                "X-Api-Key: k1,Fake9192V23",
+                # the text of XML elements
+                "<password>a,Fake9192V24</password>",
+                "<password>a)Fake9192V25</password>",
+                "<password>a\"Fake9192V26</password>",
+                "<password>it's Fake9192V27</password>",
+                # a parameter of a connection string after ";", and a URL query decoded with a space in a value
+                ";Password=a Fake9192V28",
+                "Server=x;Password=a Fake9192V29;Database=y",
+                "/cb?password=correct Fake9192V30&page=2",
+                # a value in braces or quotes after ";" with a ";" in it, also with a doubled closing character
+                "Driver={ODBC};Server=x;PWD={Fake9192V40;Fake9192V41};Uid=u",
+                "Server=x;PWD={Fake9192V42;Fake9192V43}",
+                "Server=x;Password=\"Fake9192V44;Fake9192V45\";Uid=u",
+                "Server=x;Password='Fake9192V46;Fake9192V47';Uid=u",
+                "Server=x;PWD={a}}Fake9192V48;Fake9192V49};Uid=u",
+                "Server=x;Password=\"a\"\"Fake9192V50;Fake9192V51\";Uid=u",
+                "Server=x;Password='a''Fake9192V52;Fake9192V53';Uid=u",
+                "Server=x;PWD={Fake9192V54;no close",
+                # the text of an XML element on the lines after its start tag
+                "<entry key=\"password\">\n  Fake9192V55\n</entry>",
+                "<entry key=\"password\">  \n  Fake9192V56\n</entry>",
+                "<param name=\"password\">\nFake9192V57\n</param>",
+                "<param name=\"password\">\nFake9192V58",
+                "<password>\n Fake9192V59\n</password>",
+                # an attribute value over more than one line
+                "<input name=\"password\" value=\"Fake9192V60\nFake9192V61\">",
+                # text after a quoted value that is not a separator and a new name
+                "password=\"a\",Fake9192V62\"",
+                "password='a', Fake9192V63'",
+                "password:\"a\"}Fake9192V64",
+                "password=\"a\"  ;Fake9192V65",
+                "password: \"a\", \"Fake9192V66\"",
+                "X-Api-Key: \"k1\", \"Fake9192V67\"",
+                # a value that only starts with "<masked>" is masked whole
+                "password: <masked> Fake9192V31",
+                "password=<masked> Fake9192V32",
+                "password: <masked>Fake9192V33",
+            ) {
+            string out = http_mask_data(text);
+            assertEq(-1, out.find("Fake9192V"), sprintf("%y -> %y", text, out));
+            assertNeq(-1, out.find("<masked>"), text);
+        }
+        # the header name and what is not after a sensitive name stay readable
+        assertEq("Authorization: <masked>...", http_mask_data("Authorization: Digest username=\"u\", "
+            "response=\"Fake9192V34\""));
+        assertEq("x: 1\npassword: <masked>...\ny: 2", http_mask_data("x: 1\npassword: a b,c\ny: 2"));
+        # a value in quotes with its matching closing quote, also with escapes or in serialized text with escaped
+        # quotes, is masked alone, so the values after it stay readable
+        assertEq("{\"password\": <masked>..., \"x\": 1}",
+            http_mask_data("{\"password\": \"" + Tag + "E12\", \"x\": 1}"));
+        assertEq("{\"password\": <masked>..., \"x\": 1}",
+            http_mask_data("{\"password\": \"a\\\"b" + Tag + "\", \"x\": 1}"));
+        assertEq("{\\\"password\\\":<masked>...,\\\"x\\\":1}",
+            http_mask_data("{\\\"password\\\":\\\"" + Tag + "E13\\\",\\\"x\\\":1}"));
+        assertEq("password=<masked>..., x=1",
+            http_mask_data("password='" + Tag + "', x=1"));
+        # the parameters of a connection string after a value in braces or quotes stay readable
+        assertEq("Server=x;PWD=<masked>;Uid=u", http_mask_data("Server=x;PWD={a;" + Tag + "};Uid=u"));
+        assertEq("Server=x;Password=<masked>;Uid=u", http_mask_data("Server=x;Password=\"a;" + Tag + "\";Uid=u"));
+        # the text of an XML element ends at its closing tag (the value of "key", a sensitive name, is masked too)
+        assertEq("<entry key=<masked>...><masked></entry>\n<x>1</x>",
+            http_mask_data("<entry key=\"password\">\n  " + Tag + "\n</entry>\n<x>1</x>"));
+        # a quoted value followed by a separator and another name keeps the rest
+        assertEq("password=<masked>..., user=u", http_mask_data("password=\"" + Tag + "\", user=u"));
+        assertEq("{\"password\": <masked>..., \"user\": \"u\"}",
+            http_mask_data("{\"password\": \"" + Tag + "\", \"user\": \"u\"}"));
+        # a quoted value without an end, or followed by more than a separator, is masked to the end of the line
+        assertEq("password: <masked>...", http_mask_data("password: \"" + Tag + "E14 more"));
+        assertEq("password: <masked>...", http_mask_data("password: \"a\" " + Tag + "E35"));
+        # a value that is "<masked>" alone is kept
+        assertEq("password: <masked>\nx: 1", http_mask_data("password: <masked>\nx: 1"));
+        assertEq("\"token\": \"<masked>...\", \"y\": 2", http_mask_data("\"token\": \"<masked>...\", \"y\": 2"));
+        # URL query parameters end at the next parameter
+        assertEq("/cb?code=<masked>&page=2", http_mask_data("/cb?code=" + Tag + "&page=2"));
+        # the names of the review
+        foreach string name in ("pass_phrase", "privkey", "masterkey", "appkey", "totp_seed", "connstr", "conn_str",
+                "dsn", "SAMLResponse") {
+            foreach string sep in ("=", ": ") {
+                string out = http_mask_data(name + sep + Tag + "E15");
+                assertEq(-1, out.find(Tag), name + sep);
+            }
+            assertEq({"key": "<masked>", "value": "<masked>"}, http_mask_value({"key": name, "value": Tag + "E16"}),
+                name);
+            assertEq({"name": name, "value": "<masked>"}, http_mask_value({"name": name, "value": Tag + "E17"}),
+                name);
+        }
+        # the value of a pair before its name, in serialized data and in an XML element
+        foreach string text in ("{\"data\": \"Fake9192V36\", \"name\": \"password\"}",
+                "{\"value\": \"Fake9192V37\", \"key\": \"api_key\"}",
+                "<param value=\"Fake9192V38\" name=\"password\"/>") {
+            string out = http_mask_data(text);
+            assertEq(-1, out.find("Fake9192V"), sprintf("%y -> %y", text, out));
+        }
+        # the value of a pair after its name in an XML attribute with the other quote in it
+        string out = http_mask_data("<param name=\"password\" value=\"a'Fake9192V39\"/>");
+        assertEq(-1, out.find("Fake9192V"), out);
+    }
+
+    schemeCase() {
+        foreach string scheme in ("token", "TOKEN", "Token", "bearer", "BEARER", "basic", "apikey", "ApiKey",
+                "api-key", "sharedkey", "SharedKeyLite", "sharedaccesssignature", "googlelogin", "sapisidhash") {
+            string out = http_mask_data("x " + scheme + " " + Tag + "A1");
+            assertEq("x " + scheme + " <masked>", out, scheme);
+        }
+        foreach string text in ("digest username=\"u\", response=\"" + Tag + "A2\"",
+                "aws4-hmac-sha256 Credential=" + Tag + "A3", "aws AKIAIOSFODNN7EXAMPL:" + Tag + "A4",
+                "signature keyId=\"k\",signature=\"" + Tag + "A5\"") {
+            string out = http_mask_data(text);
+            assertEq(-1, out.find(Tag), text);
+        }
+        # a credential that only starts with "<masked>" is masked whole
+        assertEq("x Bearer <masked>", http_mask_data("x Bearer <masked>" + Tag + "A6"));
+        assertEq("x Bearer <masked>", http_mask_data("x Bearer <masked>"));
+    }
+
+    excerpts() {
+        # a string is masked before it is cut, so a credential at the end of the excerpt is masked whole
+        string out = http_get_masked_excerpt(strmul("x", 90) + " token=" + Tag + "X1" + strmul("y", 2000));
+        assertEq(-1, out.find("Fake"), out);
+        assertEq(strmul("x", 90) + " token=<ma...", out);
+        # a hash is masked by its keys, cut to 20 elements, and its strings to 100 characters
+        hash<auto> h = {"password": Tag + "X2", "note": strmul("n", 500)} + (map {"k" + $1: $1}, xrange(30));
+        auto rv = http_get_masked_excerpt(h);
+        assertEq("<masked>", rv.password);
+        assertEq(strmul("n", 100) + "...", rv.note);
+        assertEq(21, rv.size());
+        assertEq("12 hash keys omitted", rv._info_);
+        auto l = http_get_masked_excerpt(map $1, xrange(30));
+        assertEq(21, l.size());
+        assertEq("remaining 10 elements omitted", l[20]);
+        # a pair is found in the hash before it is cut: its value is masked also when the cut drops its name
+        hash<auto> pair = {"data": "Fake9192X3"} + (map {sprintf("f%02d", $1): $1}, xrange(20))
+            + {"name": "password"};
+        rv = http_get_masked_excerpt(pair);
+        assertEq(-1, sprintf("%y", rv).find("Fake9192X"), sprintf("%y", rv));
+        assertEq("<masked>", rv.data);
+        # and when the budget of elements runs out in the middle of the hash
+        list<auto> fields = ();
+        for (int i = 0; i < 19; ++i) {
+            push fields, {"a": 1, "b": 2, "c": 3, "d": 4};
+        }
+        push fields, {"data": "Fake9192X4", "name": "password"};
+        rv = http_get_masked_excerpt({"pre": (1,), "fields": fields});
+        assertEq(-1, sprintf("%y", rv).find("Fake9192X"), sprintf("%y", rv));
+        # a pair name in any case, also in a large hash, and a pair name of 4 MB
+        pair = {"data": "Fake9192X5"} + (map {sprintf("f%02d", $1): $1}, xrange(20)) + {"nAme": "password"};
+        rv = http_get_masked_excerpt(pair);
+        assertEq(-1, sprintf("%y", rv).find("Fake9192X"), sprintf("%y", rv));
+        pair = {"data": "Fake9192X6"} + (map {sprintf("f%04d", $1): $1}, xrange(5000)) + {"NaMe": "password"};
+        rv = http_get_masked_excerpt(pair);
+        assertEq(-1, sprintf("%y", rv).find("Fake9192X"), "large hash");
+        date long_start = now_us();
+        rv = http_get_masked_excerpt({"data": "x", "name": strmul("a", 4 * 1024 * 1024)});
+        assertLt(5s, now_us() - long_start, "a long name");
+        # a name that is too long to check is taken as sensitive
+        assertEq("<masked>", rv.data);
+        # a typed hash keeps its values
+        rv = http_get_masked_excerpt(<ExceptionInfo>{"err": "E", "desc": "d", "type": "User"});
+        assertEq(("E", "d"), (rv.err, rv.desc));
+        # a hash that is not a sensitive pair keeps its values
+        assertEq({"name": "color", "value": "red"}, http_get_masked_excerpt({"name": "color", "value": "red"}));
+        # binary data gives its size; small binary data is masked as by http_mask_value()
+        assertEq("binary data (200 bytes)", http_get_masked_excerpt(binary(strmul("b", 200))));
+        assertEq("<masked: binary of 3 bytes>", http_get_masked_excerpt(binary("abc")));
+        assertEq(1, http_get_masked_excerpt(1));
+        assertEq(NOTHING, http_get_masked_excerpt());
+        # the time does not depend on the size of the value
+        date start = now_us();
+        out = http_get_masked_excerpt(strmul("http://", 4 * 1024 * 1024));
+        assertLt(5s, now_us() - start);
+        assertEq(strmul("http://", 14) + "ht...", out);
+    }
+
+    linearTime() {
+        # the time of a pass of http_mask_data() is linear in the size of the text (qore#9192): each value of about
+        # 1 MB takes a time bounded by that of a text of the same size without anything to mask (with PCRE2 JIT in
+        # this process; mask-no-jit.q checks the same values without it)
+        string baseline_text = mask_linear_baseline();
+        int baseline = 0;
+        for (int i = 0; i < 3; ++i) {
+            date start = now_us();
+            http_mask_data(baseline_text);
+            int us = (now_us() - start).durationMicroseconds();
+            if (!i || us < baseline) {
+                baseline = us;
+            }
+        }
+        int bound = mask_linear_bound(baseline);
+        foreach hash<auto> i in (mask_linear_cases().pairIterator()) {
+            string rv;
+            int case_bound = bound;
+            int us = mask_linear_time(i.value, \case_bound, \rv);
+            if (m_options.verbose > 1) {
+                printf("%s: %d us (bound %d us)\n", i.key, us, case_bound);
+            }
+            assertLt(case_bound, us, sprintf("%s: %d us, baseline %d us", i.key, us, baseline));
+            assertFalse(rv =~ /^<masked: string of/, i.key + ": the value was masked, not refused");
+        }
+    }
+
+    loggableTextBodies() {
+        foreach string ct in ("text/plain", "TEXT/HTML; charset=utf-8", "application/json", "application/xml",
+                "application/problem+json", "application/soap+xml", "application/x-www-form-urlencoded",
+                "application/yaml", "application/x-ndjson", "image/svg+xml") {
+            assertTrue(http_is_loggable_text_body({"Content-Type": ct}), ct);
+            assertTrue(http_is_loggable_text_body({"content-type": ct, "content-encoding": "identity"}), ct);
+        }
+        foreach string ct in ("application/octet-stream", "application/pdf", "application/jwt", "image/png",
+                "application/zip", "multipart/form-data; boundary=x", "application/x-protobuf",
+                "application/vnd.ms-excel", "") {
+            assertFalse(http_is_loggable_text_body({"Content-Type": ct}), ct);
+        }
+        # without a type, with an encoding or with more than one type, a body is not text
+        assertFalse(http_is_loggable_text_body());
+        assertFalse(http_is_loggable_text_body({}));
+        assertFalse(http_is_loggable_text_body({"content-type": "text/plain", "content-encoding": "gzip"}));
+        assertFalse(http_is_loggable_text_body({"content-type": ("text/plain", "application/pdf")}));
+        assertFalse(http_is_loggable_text_body({"content-type": 1}));
+    }
+
+    exceptionStrings() {
+        string secret = Tag + "E1";
+        hash<ExceptionInfo> ex;
+        try {
+            throw "TEST-ERROR", "failed with token=" + secret, {
+                "response-headers": {"set-cookie": "sid=" + secret},
+                "response-body": "{\"access_token\": \"" + secret + "\"}",
+            };
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        # the plain string has the credential, the masked one does not
+        assertTrue(get_exception_string(ex).find(secret) >= 0);
+        string out = http_get_masked_exception_string(ex);
+        assertEq(-1, out.find(secret), out);
+        assertTrue(out =~ /TEST-ERROR: failed with token=<masked>/, out);
+    }
+
+    #! returns the credential shapes: each value has its own secret
+    private list<hash<auto>> getShapes() {
+        list<hash<auto>> rv = ();
+        int n = 0;
+        foreach list<auto> shape in ((
+            ("Basic scheme", "Basic %s"),
+            ("Bearer scheme", "Bearer %s"),
+            ("Token scheme", "Token %s"),
+            ("Negotiate scheme", "Negotiate %s"),
+            ("Authorization text", "Authorization Basic %s"),
+            ("Authorization header text", "Authorization: Bearer %s"),
+            ("Digest response", "Digest username=\"u\", realm=\"r\", response=\"%s\""),
+            ("AWS signature", "AWS4-HMAC-SHA256 Credential=AKIAFAKE/20260101/us-east-1/s3/aws4_request, "
+                "SignedHeaders=host, Signature=%s"),
+            ("SAS", "SharedAccessSignature sr=x&sig=%s&se=1"),
+            ("multipart field", "--b\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\n%s\r\n--b--\r\n"),
+            ("datasource", "pgsql:user/%s@db%host:5432"),
+            ("datasource with @", "pgsql:user/p@%s@db"),
+            ("URL query", "https://example.invalid/x?sig=%s&a=1"),
+            ("URL in text", "see https://example.invalid/x?a=1&state=%s now"),
+            ("URL fragment", "https://example.invalid/cb#access_token=%s"),
+            ("URL password", "https://user:%s@example.invalid/"),
+            ("URL token user", "https://%s@example.invalid/"),
+            ("escaped URL", "https:\\/\\/example.invalid\\/p?code=%s"),
+            ("path parameter", "http://example.invalid/p;jsessionid=%s?a=1"),
+            ("XML value attribute", "<input name=\"password\" value=\"%s\"/>"),
+            ("XML element text", "<entry key=\"password\">%s</entry>"),
+            ("XML element", "<password>%s</password>"),
+            ("PEM key", "-----BEGIN RSA PRIVATE KEY-----\nMIIE%s\n-----END RSA PRIVATE KEY-----\n"),
+            ("PEM key without end", "-----BEGIN PRIVATE KEY-----\nMIIE%s"),
+            ("JSON pair", "{\"name\":\"password\",\"value\":\"%s\"}"),
+            ("JSON list pair", "[\"password\", \"%s\"]"),
+            ("JSON member", "{\"access_token\":\"%s\"}"),
+            ("form", "grant_type=password&username=u&password=%s"),
+            ("text pair", "client_secret: %s"),
+            ("password text", "password %s"),
+        )) {
+            string secret = sprintf("%sV%d", Tag, ++n);
+            string value = replace(shape[1], "%s", secret);
+            push rv, {"label": shape[0], "secret": secret, "value": value};
+        }
+        return rv;
+    }
+}

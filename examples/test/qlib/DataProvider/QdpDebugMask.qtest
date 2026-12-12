@@ -1,0 +1,91 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in qdp child processes of its own binary started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class QdpDebugMaskTest
+
+#! qdp writes the debug information of a request with its credentials masked (qore#9192)
+/** With -v, qdp writes the debug information that a data provider reports to the console with
+    ConsoleDebugInfoCollector and its masker maskDebugInfo(): the URL, the headers, the text bodies and the error are
+    masked with HttpServerUtil, and a text body is written masked (without a masker, it is given by its size only).
+*/
+public class QdpDebugMaskTest inherits QUnit::Test {
+    public {
+        #! the module with the fixture provider
+        const FixtureModule = "QdpDebugMaskFixture.qm";
+
+        #! the fixture provider
+        const Provider = "qoretestqdpdebugmask{}";
+
+        #! the prefix of the fake credentials of the fixture
+        const Secret = "Fake9192Qdp";
+    }
+
+    private {
+        #! the absolute path of the directory of this script
+        string script_dir = realpath(get_script_dir());
+        TmpDir dir;
+    }
+
+    constructor() : Test("QdpDebugMaskTest", "1.0") {
+        dir = new TmpDir("qdp-debug-mask-");
+        addTestCase("debug information is masked", \debugMaskTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    #! runs qdp on the fixture provider with its output in files
+    private hash<auto> runQdp(string opts) {
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        # the child loads the modules of this repository first, as this test does with its module path
+        string module_dir = realpath(script_dir + "/../../../../qlib");
+        if (*string dirs = ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + dirs;
+        }
+        string cmd = sprintf("env -u QORE_DATA_PROVIDERS QORE_MODULE_DIR=%s %s --enable-debug %s -C %s -m %s %s "
+            "dorequest > %s 2> %s < /dev/null", quote(module_dir), quote(TestInterpreter::qore_interpreter()),
+            quote(script_dir + "/../../../../bin/qdp"),
+            opts, quote(script_dir + "/" + FixtureModule), quote(Provider), quote(out_path), quote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": ReadOnlyFile::readTextFile(out_path),
+            "err": ReadOnlyFile::readTextFile(err_path),
+        };
+    }
+
+    debugMaskTest() {
+        foreach string opts in ("-v", "-vv", "-vvv") {
+            hash<auto> r = runQdp(opts);
+            string all = r.out + r.err;
+            if (m_options.verbose > 1) {
+                printf("%s:\n%s\n", opts, all);
+            }
+            assertEq(0, r.rc, opts + ": qdp ends normally: " + r.err);
+            assertEq(-1, all.find(Secret), opts + ": no credential is written: " + all);
+            # the URL keeps its host and path
+            assertRegex("POST https://<masked>@example\\.invalid/v1\\?api_key=<masked>", r.out, opts);
+            assertRegex("Error: failed for https://example\\.invalid/v1\\?token=<masked>", r.out, opts);
+        }
+        # with headers (-vv) and bodies (-vvv)
+        hash<auto> r = runQdp("-vvv");
+        assertRegex("Authorization: <masked>", r.out);
+        assertRegex("Accept: application/json", r.out);
+        assertRegex("Set-Cookie: <masked>", r.out);
+        # the text bodies are written masked, which only a masker does
+        assertRegex("\\{\"user\": \"u\", \"password\": <masked>\\.\\.\\.\\}", r.out);
+        assertRegex("\\{\"access_token\": <masked>\\.\\.\\., \"count\": 1\\}", r.out);
+    }
+}

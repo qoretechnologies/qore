@@ -31,6 +31,8 @@
 %requires DataProvider
 %requires HttpClientIo
 %requires HttpClientStreamingIo
+# masks the request and response data in the log
+%requires HttpServerUtil >= 1.6
 %requires(reexport) ConnectionProvider >= 3.2
 
 %modern

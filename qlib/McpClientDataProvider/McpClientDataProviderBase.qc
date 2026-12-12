@@ -112,7 +112,7 @@ public class McpClientDataProviderBase inherits DataProvider::AbstractDataProvid
             return options.mcp;
         }
         if (options.url) {
-            @debug("Creating MCP client from URL: %y", get_masked_url(options.url));
+            @debug("Creating MCP client from URL: %y", http_mask_url(options.url));
             # the TLS client options of the tls_options option; the server's TLS certificate and host name are
             # verified unless they opt out (qore#9130)
             return new McpClient(options.url, {

@@ -486,6 +486,9 @@ Content-Length: 16
 /** @page resthandler_relnotes RestHandler Release Notes
 
     @section rh_1_7 RestHandler v1.7
+    - the debug log gives a request body that is not of a text type, or that has a content encoding, by its size only
+      (see @ref HttpServer::http_is_loggable_text_body() "http_is_loggable_text_body()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - a REST class of restricted code gets no argument from a query parameter that the handler's trusted authenticator
       declares as a credential of the platform; the message body and its fields are given unchanged (see
       @ref rest_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
@@ -1957,8 +1960,14 @@ public namespace RestHandler {
             hash<RestRequestServerInfo> req;
             try {
                 if (body && isLogDebugEnabled()) {
-                    string bstr = maskData(body.typeCode() == NT_STRING ? trim(body) : sprintf("%y", body));
-                    logDebug("REST DBG: body: %s", bstr);
+                    # a body that is not text, or that is encoded, is logged by its size only, as its bytes can hold
+                    # credentials that text masking cannot find (qore#9192)
+                    if (!http_is_loggable_text_body(hdr)) {
+                        logDebug("REST DBG: body: <%d bytes, not text>", body.size());
+                    } else {
+                        string bstr = maskData(body.typeCode() == NT_STRING ? trim(body) : sprintf("%y", body));
+                        logDebug("REST DBG: body: %s", bstr);
+                    }
                 }
 
                 req = parseRequestWithValidator(cx, hdr.method, path, body, \hdr);

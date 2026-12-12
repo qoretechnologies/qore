@@ -249,7 +249,9 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         int retries = 0;
         while (True) {
             try {
-                debug("Google Drive %s %y", method, path);
+                if (isDebugEnabled()) {
+                    debug("Google Drive %s %y", method, http_mask_url(path));
+                }
                 if (raw) {
                     return rest.restDoRawRequest(method.upr(), path, body, hdr);
                 }
@@ -468,7 +470,8 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         }
         # the session URI is absolute and on the same host as the client's target, so only its path is used
         string session_path = GoogleDriveDataProviderBase::getSessionPath(session);
-        debug("Google Drive resumable upload session %y", session_path);
+        # the upload ID in the query of the session URI is a capability (qore#9192)
+        debug("Google Drive resumable upload session %y", http_mask_url(session_path));
 
         # NOTE: the next chunk is read before the current one is sent, so that every request knows whether it
         # is the last.  A chunk that is not the last declares an unknown total ("bytes a-b/*"), and the last

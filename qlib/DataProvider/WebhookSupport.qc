@@ -111,6 +111,43 @@ public class DataProviderWebhook {
         return DataProviderWebhook::webhookCreate(config);
     }
 
+    #! Returns the form of a webhook URL for the log: its origin alone (qore#9192)
+    /** The public URL of a webhook is a bearer value: anyone who knows it can send events, and the infrastructure
+        can put a secret in any part of it, its path, its query or its user information; the log gets the scheme,
+        the host and the port, and \c "/<masked>" for the rest
+
+        @par Example:
+        @code{.py}
+# "https://hooks.example.invalid/<masked>"
+string str = DataProviderWebhook::getMaskedUrl("https://hooks.example.invalid/wh/7f3a9c?token=x");
+        @endcode
+
+        @param url the URL of a webhook
+
+        @return the URL for the log; \c "<no URL>" without one, and a message giving its size for a string that is
+        not a URL with a scheme
+
+        @since DataProvider 3.15
+    */
+    static string getMaskedUrl(*string url) {
+        if (!url.val()) {
+            return "<no URL>";
+        }
+        *string origin;
+        try {
+            origin = (url =~ x/^([a-z][a-z0-9+.-]*:\/\/[^\/?#\s]*)/i)[0];
+        } catch () {
+            # a URL that cannot be matched, as with an invalid encoding, is not given
+        }
+        if (!origin) {
+            return sprintf("<masked: URL of %d bytes>", url.size());
+        }
+        # anything after the origin is masked whole, and the user information of the origin is masked
+        bool rest = url.size() > origin.size();
+        origin =~ s/^([^:]+:\/\/)[^\/?#\s]*@/$1<masked>@/;
+        return rest ? origin + "/<masked>" : origin;
+    }
+
     #! Delete a webhook
     /** @param info the hash returned by createWebhook() containing \c url and \c ctx keys
 
