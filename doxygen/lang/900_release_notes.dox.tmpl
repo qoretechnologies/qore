@@ -131,6 +131,12 @@
     @ref http_client_migration_qore2_targets (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue
     9089</a>).
 
+    @par An Empty Program::parse() Commits Pending Code
+    \c parse("") after @ref Qore::Program::parsePending() "Program::parsePending()" did nothing in 2.x and now commits
+    the pending code, so in a Program without \c PO_ALLOW_REPARSE a following \c parseCommit() or \c parsePending()
+    fails with a \c PARSE-ERROR "parsing can only happen once..."; drop the empty parse or the later call
+    (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>).
+
     @par Duplicate and Invalid Base Class Constructor Argument Lists
     Duplicate ancestor constructor lists now keep the most-derived list and skip later ones instead of 2.x release
     builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
