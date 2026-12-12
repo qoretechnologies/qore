@@ -552,10 +552,12 @@ public class BflImageGenerator inherits QoreMediaUtils::AbstractImageGenerator {
             throw "MEDIA-CONFIG-ERROR",
                 "ImageGeneratorConfig.api_key is required for the BFL backend";
         }
+        # the TLS client options of the configuration; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
         rest = new BflRestClientIo({
             "apikey": config.api_key,
             "url":    config.url ?? BflRestClient::DefaultUrl,
-        });
+        } + HttpClientIo::http_client_tls_client_options(config.tls_options));
         model = config.model ?? BflRestClient::DefaultImageModel;
         # the provider options may be narrowed (ex: hash<string, int>), and adding the aspect ratio would throw
         hash<auto!> provider_defaults = config.provider_options ?? {};
@@ -622,10 +624,12 @@ public class BflVideoGenerator inherits QoreMediaUtils::AbstractVideoGenerator {
             throw "MEDIA-CONFIG-ERROR",
                 "VideoGeneratorConfig.api_key is required for the BFL backend";
         }
+        # the TLS client options of the configuration; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
         hash<auto> rest_opts = {
             "apikey": config.api_key,
             "url":    config.url ?? BflRestClient::DefaultUrl,
-        };
+        } + HttpClientIo::http_client_tls_client_options(config.tls_options);
         rest = new BflRestClientIo(rest_opts);
         video_model = config.model ?? BflRestClient::DefaultVideoModel;
         defaults = {"mode": "t2v"} + config.provider_options;
