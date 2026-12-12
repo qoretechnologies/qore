@@ -238,6 +238,12 @@ module CsvUtil {
       record and in the record type with the 1-based physical starting line number, raising
       \c ABSTRACTCSVITERATOR-ERROR if the input already defines a \c "source_row" column
       (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
+    - fixed multi-line quoted records being re-split after advancing the underlying line iterator in
+      @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" (which also affects default output without
+      \c "source_row": a multi-line first record with generated fake headers, and reading the same multi-line
+      record with @ref CsvUtil::AbstractCsvIterator::getValue() "getValue()" followed by
+      @ref CsvUtil::AbstractCsvIterator::getRecordList() "getRecordList()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
 
     @section csvutil_v1_13 Version 1.13
     - the errors of all writers and iterators (@ref CsvUtil::AbstractCsvWriter "AbstractCsvWriter" and

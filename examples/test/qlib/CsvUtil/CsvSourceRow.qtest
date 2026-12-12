@@ -43,6 +43,10 @@ class CsvSourceRowTest inherits QUnit::Test {
         addTestCase("blank and comment lines counted in source_row", \blankAndCommentLinesTest());
         addTestCase("quoted multi-line records report starting line", \multilineQuotedRecordsTest());
         addTestCase("fake headers with multi-line first record and repeated getValue", \fakeHeadersMultilineTest());
+        addTestCase("default-mode multi-line split cache regressions (without source_row)",
+            \defaultMultilineRegressionTest());
+        addTestCase("multi-type spec with source_row, extended_record, and later-type collision",
+            \multiTypeSourceRowTest());
         addTestCase("consistency with iterator index() and lineNumber()", \iteratorCountersConsistencyTest());
         addTestCase("collision with existing source_row column fails clearly", \collisionRefusalTest());
         addTestCase("provider constructors (path, stream, data) and search filtering",
@@ -242,6 +246,84 @@ class CsvSourceRowTest inherits QUnit::Test {
         assertEq(4, it.getValue().source_row);
     }
 
+    defaultMultilineRegressionTest() {
+        # Regression (a) without source_row: fake-header multi-line first record must not be re-split
+        string csv_fake = "1,\"first\nsecond\nthird\"\n2,next\n";
+        list<hash<auto>> recs = readAll(new CsvReadDataProvider({"data": csv_fake}));
+        assertEq(2, recs.size());
+        assertEq({"0": "1", "1": "first\nsecond\nthird"}, recs[0]);
+        assertEq({"0": "2", "1": "next"}, recs[1]);
+
+        # Regression (b) without source_row: multi-type multi-line record read with getValue() then getRecordList()
+        hash<auto> spec = {
+            "t1": {"kind": {"type": "string", "value": "A"}, "body": "string"},
+            "t2": {"kind": {"type": "string", "value": "B"}, "body": "string", "extra": "int"},
+        };
+        string csv_mt = "A,\"line1\nline2\"\nB,\"x\ny\",42\n";
+        CsvDataIterator it(csv_mt, spec, {});
+        assertTrue(it.next());
+        hash<auto> rec1 = it.getValue();
+        list<auto> lst1 = it.getRecordList();
+        assertEq({"kind": "A", "body": "line1\nline2"}, rec1);
+        assertEq(("A", "line1\nline2"), lst1);
+        assertTrue(it.next());
+        hash<auto> rec2 = it.getValue();
+        list<auto> lst2 = it.getRecordList();
+        assertEq({"kind": "B", "body": "x\ny", "extra": 42}, rec2);
+        assertEq(("B", "x\ny", 42), lst2);
+        assertFalse(it.next());
+    }
+
+    multiTypeSourceRowTest() {
+        # Multi-type positive test with source_row: True (kills M11)
+        hash<auto> spec = {
+            "t1": {"kind": {"type": "string", "value": "A"}, "body": "string"},
+            "t2": {"kind": {"type": "string", "value": "B"}, "body": "string", "extra": "int"},
+        };
+        # Line 1: A,"m1
+        # Line 2: m2"
+        # Line 3: (blank)
+        # Line 4: B,"n1
+        # Line 5: n2",99
+        string csv = "A,\"m1\nm2\"\n\nB,\"n1\nn2\",99\n";
+        CsvDataIterator it(csv, spec, {"source_row": True});
+        *hash<string, AbstractDataField> rt = it.getRecordType();
+        assertTrue(rt.hasKey("source_row"), "multi-type getRecordType() must include source_row (M11)");
+        assertEq("int", rt.source_row.getType().getName());
+
+        assertTrue(it.next());
+        assertEq({"kind": "A", "body": "m1\nm2", "source_row": 1}, it.getValue());
+        # getRecordList() returns only CSV column values, not source_row
+        assertEq(("A", "m1\nm2"), it.getRecordList());
+        assertTrue(it.next());
+        assertEq({"kind": "B", "body": "n1\nn2", "extra": 99, "source_row": 4}, it.getValue());
+        assertEq(("B", "n1\nn2", 99), it.getRecordList());
+        assertFalse(it.next());
+
+        # Multi-type with extended_record: True + source_row: True
+        CsvDataIterator it_ext(csv, spec, {"source_row": True, "extended_record": True});
+        assertTrue(it_ext.next());
+        assertEq({"type": "t1", "record": {"kind": "A", "body": "m1\nm2", "source_row": 1}}, it_ext.getValue());
+        assertTrue(it_ext.next());
+        assertEq({"type": "t2", "record": {"kind": "B", "body": "n1\nn2", "extra": 99, "source_row": 4}},
+            it_ext.getValue());
+        assertFalse(it_ext.next());
+
+        # Collision in a LATER (2nd) type of a multi-type spec must still throw ABSTRACTCSVITERATOR-ERROR (kills M7)
+        assertThrows("ABSTRACTCSVITERATOR-ERROR", "source_row", sub () {
+            new CsvDataIterator("A,1\nB,2,x\n", {
+                "first_type": {"kind": {"type": "string", "value": "A"}, "id": "int"},
+                "second_type": {"kind": {"type": "string", "value": "B"}, "id": "int", "source_row": "string"},
+            }, {"source_row": True});
+        });
+
+        # Case-sensitivity: "Source_Row" without tolwr is NOT a collision; both keys coexist
+        list<hash<auto>> mixed = readAll(new CsvReadDataProvider({
+            "data": "id,Source_Row\n1,orig\n", "header_names": True, "source_row": True,
+        }));
+        assertEq(({"id": "1", "Source_Row": "orig", "source_row": 2},), mixed);
+    }
+
     iteratorCountersConsistencyTest() {
         # Line 1: id,note
         # Line 2: 1,one
@@ -368,5 +450,9 @@ class CsvSourceRowTest inherits QUnit::Test {
         assertRegex("1-based", opt.desc);
         assertRegex("ABSTRACTCSVITERATOR-ERROR", opt.desc);
         assertRegex("source_row", opt.desc);
+        assertRegex("at construction", opt.desc);
+        assertRegex("case-sensitive", opt.desc);
+        assertRegex("tolwr", opt.desc);
+        assertEq(-1, opt.desc.find("comment lines"), "option docs must not claim comment-line skipping");
     }
 }
