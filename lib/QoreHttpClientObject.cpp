@@ -59,6 +59,7 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QoreHttpHeaderTokens.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/ql_crypto.h"
 
@@ -8797,46 +8798,6 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     return ans.release();
 }
 
-// returns true if a header value has the given token, compared case-insensitively; the value is a comma-separated
-// token list (RFC 9110 section 5.6.1) given as a string, as a list of values, which are sent as repeated headers, or as
-// another value, which is sent as a string; with protocol_version, a token also matches with a "/version" suffix, as
-// in the Upgrade header (RFC 9110 section 7.8)
-static bool qore_http_header_has_token(const QoreValue& v, const char* token, bool protocol_version) {
-    if (v.getType() == NT_LIST) {
-        ConstListIterator li(v.get<const QoreListNode>());
-        while (li.next()) {
-            if (li.getValue().getType() != NT_LIST
-                    && qore_http_header_has_token(li.getValue(), token, protocol_version)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    QoreStringValueHelper str(v);
-    size_t token_len = strlen(token);
-    const char* p = str->c_str();
-    const char* end = p + str->size();
-    while (p < end) {
-        const char* comma = static_cast<const char*>(memchr(p, ',', end - p));
-        const char* elem_end = comma ? comma : end;
-        // trim optional whitespace
-        while (p < elem_end && (*p == ' ' || *p == '\t')) {
-            ++p;
-        }
-        const char* e = elem_end;
-        while (e > p && (e[-1] == ' ' || e[-1] == '\t')) {
-            --e;
-        }
-        size_t len = e - p;
-        if (len >= token_len && !qore_ascii_strncasecmp(p, token, token_len)
-                && (len == token_len || (protocol_version && p[token_len] == '/'))) {
-            return true;
-        }
-        p = comma ? comma + 1 : end;
-    }
-    return false;
-}
-
 QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const char* mname, const char* meth,
         const char* mpath, const QoreHashNode* headers, const QoreStringNode* msg_body, const void* data,
         unsigned size, const ResolvedCallReferenceNode* send_callback, bool getbody, QoreHashNode* info,
@@ -8894,11 +8855,11 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
             while (hi.next()) {
                 const char* key = hi.getKey();
                 if (!qore_ascii_strcasecmp(key, "Connection")) {
-                    if (qore_http_header_has_token(hi.get(), "upgrade", false)) {
+                    if (q_http_header_has_token(hi.get(), "upgrade", false)) {
                         has_conn_upgrade = true;
                     }
                 } else if (!qore_ascii_strcasecmp(key, "Upgrade")) {
-                    if (qore_http_header_has_token(hi.get(), "websocket", true)) {
+                    if (q_http_header_has_token(hi.get(), "websocket", true)) {
                         has_upgrade_ws = true;
                     }
                 }

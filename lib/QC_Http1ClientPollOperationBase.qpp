@@ -43,6 +43,7 @@
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QoreHttpHeaderTokens.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -2182,6 +2183,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             AutoLocker al(stream_lock);
             method = active_method;
             upgrade_requested = active_upgrade;
+            request_close_io = active_request_close;
         }
 
         // A final response has started (an interim response is only a promise of one, see below): a failure from
@@ -3096,7 +3098,8 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
         return awaitBufferedSend(xsink);
     }
 
-    bool close = connection_close;
+    // a connection that the server or the request ends is not used again (qore#9228)
+    bool close = connection_close || request_close_io;
     // Full-duplex streaming: a response delivered while the chunked request
     // body is still open means the connection cannot be safely reused — force
     // close (see dispatchStreamingEnd() for the same rationale).
@@ -3379,7 +3382,8 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
 
     int stream_id;
     AbstractAsyncAction* action = nullptr;
-    bool close = connection_close;
+    // a connection that the server or the request ends is not used again (qore#9228)
+    bool close = connection_close || request_close_io;
     bool keep_completed_channel = false;
     // a completed request's action that this one replaces is released after stream_lock, as releasing an action can
     // run code that uses this operation again
@@ -3987,6 +3991,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
     // Add request headers (skip HTTP/2 pseudo-headers)
     bool has_content_length = false;
     bool upgrade_requested = false;
+    // the caller asked for the connection to end with the response (RFC 9112 section 9.6; qore#9228)
+    bool request_close = false;
     if (user_headers) {
         ConstHashIterator hi(user_headers);
         while (hi.next()) {
@@ -4030,11 +4036,23 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
                 req->concat(sv->c_str());
                 req->concat("\r\n");
             }
-            if (!qore_ascii_strcasecmp(key, "content-length")) {
-                has_content_length = true;
-            } else if (!qore_ascii_strcasecmp(key, "upgrade") && !v.isNullOrNothing()) {
-                // the request asks for a protocol upgrade, which a 101 response accepts (RFC 9110 section 7.8)
-                upgrade_requested = true;
+            // the first letter of the name, in lower case, selects the comparisons that can match (a character
+            // that is not a letter cannot become one of these letters)
+            char k0 = key[0] | 0x20;
+            if (k0 == 'c') {
+                if (!qore_ascii_strcasecmp(key, "content-length")) {
+                    has_content_length = true;
+                } else if (!qore_ascii_strcasecmp(key, "connection") && q_http_header_has_token(v, "close", false)) {
+                    request_close = true;
+                }
+            } else if (k0 == 'u') {
+                if (!qore_ascii_strcasecmp(key, "upgrade") && !v.isNullOrNothing()) {
+                    // the request asks for a protocol upgrade, which a 101 response accepts (RFC 9110 section 7.8)
+                    upgrade_requested = true;
+                }
+            } else if (k0 == 'p' && (is_proxy_plain || proxy_tunnel) && !qore_ascii_strcasecmp(key, "proxy-connection")
+                    && q_http_header_has_token(v, "close", false)) {
+                request_close = true;
             }
         }
     }
@@ -4123,6 +4141,7 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             active_sid = (int)stream_id;
             active_method = method;
             active_upgrade = upgrade_requested;
+            active_request_close = request_close;
             streaming_active = streaming;
             streaming_send = streaming_send_flag;
             send_body_ended = false;

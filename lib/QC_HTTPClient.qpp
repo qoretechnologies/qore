@@ -175,9 +175,14 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     connection is also not kept when more data follows the response on it, whether the response has no body (a
     response to \c HEAD, or one with the status 204 or 304) or one that was read whole: data that the client has
     already received after the end of the response, or that it can read at once, closes the connection, as does a
-    \c 101 response to a request that does not take the connection over, which ends HTTP on it.  The next
+    \c 101 response to a request that does not take the connection over, which ends HTTP on it.  A request whose
+    \c Connection header has the \c close option (RFC 9112 section 9.6), or, with a proxy, whose
+    \c Proxy-Connection header has it, also ends its HTTP/1.x connection, whatever the response says: the
+    connection is closed once the response has been read.  The next
     request after a response that does not keep the connection, including a redirect, opens a new connection.  The
-    HTTP/1.x connections of the @ref httpclientiointro "HttpClientIo" module are kept or closed alike.
+    HTTP/1.x connections of the @ref httpclientiointro "HttpClientIo" module are kept or closed alike.  HTTP/2 and
+    HTTP/3 have no \c Connection header (RFC 9113 section 8.2.2, RFC 9114 section 4.2): it is not sent, and the
+    connection, whose streams other requests share, is kept.
 
     @anchor httpclient_interim_responses
     An HTTP/1.x interim response, which is any response with a \c 1xx status other than \c 101 (such as
