@@ -826,9 +826,16 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         that the calling code does not own is not changed, so that the call can give other code only the connection
         of an object that the calling code could give it itself; an application does not call it
 
+        A table whose description objects are shared with another table (see
+        @ref sqlutil_sandbox_object_changes) keeps its owner; a table that has description objects gets the new owner,
+        but shares none of them with another table afterwards (qore#8947)
+
         @param owner the ID of the Program of the new owner (see getDatasourceOwner())
 
         @return @ref True if the owner was changed, @ref False if the calling code does not own the object
+
+        @throw PERMISSION-DENIED the object is a table that shares description objects with another table (a table of
+        its table cache, or a copy of it) (since %SqlUtil 3.11.0)
 
         @since %SqlUtil 3.11.0
     */
@@ -837,8 +844,17 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         if (!exists ds_owner || ds_owner != SandboxManager::getCallerProgramId()) {
             return False;
         }
+        if (owner !== ds_owner) {
+            ownerChanging("setDatasourceOwner");
+        }
         ds_owner = owner;
         return True;
+    }
+
+    # called before the owner of this object changes (qore#8947): AbstractTable refuses the change of a table that
+    # shares description objects with another table, and shares none afterwards if it has description objects; other
+    # objects have no description objects
+    private ownerChanging(string meth) {
     }
 
     # gives an object that the library created on this object's connection this object's owner (qore#8977): the
@@ -851,6 +867,9 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
             throw "PERMISSION-DENIED", sprintf("the owner of an object of connection %y is not given to an object of "
                 "another connection (%y)", dsdesc, obj.dsdesc);
         }
+        if (obj.ds_owner !== ds_owner) {
+            obj.ownerChanging("passDatasourceOwner");
+        }
         obj.ds_owner = ds_owner;
     }
 
@@ -861,6 +880,9 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         if (src.ds != ds) {
             throw "PERMISSION-DENIED", sprintf("the owner of an object of connection %y is not taken by an object of "
                 "another connection (%y)", src.dsdesc, dsdesc);
+        }
+        if (src.ds_owner !== ds_owner) {
+            ownerChanging("takeDatasourceOwnerOf");
         }
         ds_owner = src.ds_owner;
     }

@@ -762,6 +762,18 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # True while the object takes a description that the library wrote itself (setupLibraryTableIntern()): its
         # SQL fragments are not its caller's, so they are not checked as the caller's (qore#9135)
         bool library_description = False;
+
+        # True once a description object of this table is shared with another table, or the other table's with this
+        # table (qore#8947; see sharesDescriptionsWith()): a table cache of tables of one connection and owner, or a
+        # copy of the table (copy()); the table's owner and connection are not changed then (see ownerChanging()), as
+        # the other table's description objects would be reached through it under another owner or connection.  A
+        # copy keeps it (the members of the object are copied)
+        transient bool shares_descriptions = False;
+
+        # True once the owner or the connection of this table changed while the table had description objects
+        # (qore#8947; see ownerChanging()): code may hold them from the earlier owner or connection, so the table
+        # shares no description object with another table any more.  A copy keeps it
+        transient bool pair_changed = False;
     }
 
     #! creates the object; private constructor
@@ -782,6 +794,11 @@ public class AbstractTable inherits AbstractSqlUtilBase {
     }
 
     #! copies the object
+    /** @note The copy shares the targets of the foreign constraints and the source constraints with the table that was
+        copied, so neither changes its owner or its connection afterwards (see
+        @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and setDatasource(); since
+        %SqlUtil 3.11.0)
+    */
     copy(AbstractTable old) {
         # a copy of an object that was created for code without access of its own to the application's data, or a copy
         # made for such code, is such an object as well (qore#8947)
@@ -809,6 +826,13 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         }
         partitionStrategyLoaded = old.partitionStrategyLoaded;
         partitionsLoaded = old.partitionsLoaded;
+
+        # the copy shares the targets of the foreign constraints and the source constraints with the table that was
+        # copied, so neither changes its owner or its connection (qore#8947; see ownerChanging())
+        if (hasDescriptionObjects()) {
+            shares_descriptions = True;
+            old.shares_descriptions = True;
+        }
 
         # the copied indexes support the copied constraints, not those of the table that was copied, so that a
         # constraint renamed or dropped with its index in the copy is the one that the index supports
@@ -858,7 +882,12 @@ table.create();
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
         is not library code: code that was only lent the table does not move it, and the data that its owner writes and
-        reads with it, to another connection (since %SqlUtil 3.11.0)
+        reads with it, to another connection; or the table shares description objects with another table (a table of
+        its table cache, or a copy of it), which would be reached through it on the other connection
+        (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+
+        @note A table that has description objects shares none of them with another table after its connection
+        changed (since %SqlUtil 3.11.0)
     */
     setDatasource(AbstractDatasource nds) {
         # code that was lent the table would move the owner's queries to a connection of its own (qore#8977): only code
@@ -875,6 +904,9 @@ table.create();
         l.lock();
         on_exit l.unlock();
 
+        if (nds != ds) {
+            ownerChanging("setDatasource");
+        }
         ds = nds;
         inDb = False;
         # the keys of another connection's driver are read again
@@ -3719,18 +3751,27 @@ printf("%s;\n", sql);
         # (qore#8947): the foreign constraint names the table in the SQL and makes it check the values of this table,
         # which tells the caller whether a value is in it, whatever table object of that name the cache has
         checkCallerTableCacheName(table);
-        if (cache.hasKey(table))
-            return cache{table}.describeIntern();
-        # a target table of an object that the calling code created with a datasource that it gave is such an object
-        # as well, for the same code
-        # an object of this object's connection, which belongs to this object's owner from its creation (qore#8977)
-        Table t(ds, table, {"datasource_of": self}
-            + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
-        if (cache) {
-            #printf("*** adding %s to cache\n", name);
-            cache.add(table, t.getTable());
+        AbstractTable target;
+        if (cache.hasKey(table)) {
+            target = cache{table};
+        } else {
+            # a target table of an object that the calling code created with a datasource that it gave is such an
+            # object as well, for the same code
+            # an object of this object's connection, which belongs to this object's owner from its creation (qore#8977)
+            Table t(ds, table, {"datasource_of": self}
+                + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
+            target = t.getTable();
+            if (cache) {
+                #printf("*** adding %s to cache\n", name);
+                cache.add(table, target);
+            }
         }
-        return t.getTable().describeIntern();
+        # the columns are stored in the targets of the foreign constraints of this table (the drivers keep them with
+        # Columns::subset()): this table holds the target table's own column objects only if the two tables share
+        # their description objects, otherwise description copies (qore#8947)
+        return sharesDescriptionsWith(target)
+            ? target.describeIntern()
+            : cast<Columns>(AbstractTable::copyDescription(target.describeIntern()));
     }
 
     # the policy of getSubtableFromString() for the table with the given name that this object names for the calling
@@ -3844,8 +3885,9 @@ printf("%s;\n", sql);
     }
 
     # records a foreign constraint of this table as a source constraint of its target table in a table cache, if the
-    # cache holds the target table: the only place where the library stores a description object of one table in
-    # another table (qore#8947).  The record changes the target table object, so the calling code must be able to
+    # cache holds the target table: with getReferencedTableColumnsUnlocked() (the columns of the target of a foreign
+    # constraint), the only place where the library stores a description object of one table in another table
+    # (qore#8947).  The record changes the target table object, so the calling code must be able to
     # change it (see checkCallerMayChangeCachedTarget(); \a executed: the database has the constraint).  The target
     # table gets the constraint object itself only if it is this table or a table of this table's connection and
     # owner, which the same code may change (callerMayUseConnection() decides from the connection and the owner
@@ -3863,12 +3905,47 @@ printf("%s;\n", sql);
         t.addSourceConstraint(getSqlName(), sharesDescriptionsWith(t) ? fk : AbstractTable::copyDescription(fk));
     }
 
-    # returns True if the given table is this table or a table of this table's connection and owner (qore#8947): the
-    # code that may change one of them may change the other, as callerMayUseConnection() and the checks of the
-    # description methods decide from the connection and the owner alone, so a description object of this table that
-    # is stored in the other one gives no code a reference that it could not get from this table
+    # returns True if the given table is this table, or a table of this table's connection and owner that may share
+    # description objects with it, and marks both as sharing them (qore#8947): the code that may change one of them
+    # may change the other, as callerMayUseConnection() and the checks of the description methods decide from the
+    # connection and the owner alone, so a description object of this table that is stored in the other one gives no
+    # code a reference that it could not get from this table.  The connection and the owner must be the ones that the
+    # tables had when their description objects were handed out: a table whose owner or connection changed after it
+    # had description objects (pair_changed, see ownerChanging()) shares none, as code may hold them from before; and
+    # neither table changes its owner or connection once they share (shares_descriptions)
     private:internal bool sharesDescriptionsWith(AbstractTable t) {
-        return t == self || (t.usesDatasource(ds) && t.getDatasourceOwner() === getDatasourceOwner());
+        if (t == self) {
+            return True;
+        }
+        if (pair_changed || t.pair_changed || !t.usesDatasource(ds)
+                || t.getDatasourceOwner() !== getDatasourceOwner()) {
+            return False;
+        }
+        shares_descriptions = True;
+        t.shares_descriptions = True;
+        return True;
+    }
+
+    # returns True if the table has description objects, which code may hold
+    private:internal bool hasDescriptionObjects() {
+        return exists columns || exists primaryKey || exists indexes || exists foreignConstraints
+            || exists constraints || exists triggers;
+    }
+
+    # called before the owner (AbstractSqlUtilBase::setDatasourceOwner() and the library's helpers) or the connection
+    # (setDatasource()) of this table changes (qore#8947): the description objects that the table shares with
+    # another table (see sharesDescriptionsWith()) would be reached through it under the new owner or connection, so
+    # the change is refused; the description objects that the table has may be held by code from before the change, so
+    # it shares none with another table afterwards.  final: a subclass does not skip it
+    final private ownerChanging(string meth) {
+        if (shares_descriptions) {
+            throw "PERMISSION-DENIED", sprintf("%s: %s(): the table shares description objects with another table of "
+                "its connection and owner (a table of a table cache, or a copy of the table), so its owner and its "
+                "connection are not changed; use a new table object", getDesc(), meth);
+        }
+        if (hasDescriptionObjects()) {
+            pair_changed = True;
+        }
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlockedIntern(string cname, softlist cols, string table,

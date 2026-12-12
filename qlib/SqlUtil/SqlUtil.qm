@@ -437,12 +437,21 @@ module SqlUtil {
       foreign constraints as well; all are checked before anything is changed or any SQL callback runs
 
     A table in a cache records the foreign constraints of the other cached tables that reference it (its source
-    constraints).  It holds the constraint object of the source table itself only if both tables have the same
-    connection and owner, so that the code that may change one may change the other; otherwise it holds a description
-    copy.  So a table that the host lent keeps its constraints when the host records them in a table of the calling
-    code's own (\c getForeignConstraints() with a cache of the calling code), whatever the calling code does with that
-    table and its description objects, and a constraint of the calling code that a lent table records is not shared
-    with it (since %SqlUtil 3.11.0).
+    constraints), and a foreign constraint holds the columns of its target table.  A table holds such a description
+    object of another table (the constraint object of the source table, the column objects of the target table) only
+    if both tables have the same connection and owner, so that the code that may change one may change the other;
+    otherwise it holds a description copy.  A table that shares description objects with another table (a table of
+    its cache, or a copy of it made with \c copy()) keeps its owner and its connection:
+    @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
+    @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for it;
+    and a table whose owner or connection changed after it had description objects, which code may hold from before,
+    shares none with another table afterwards.  So a table holds only copies of the description objects of a table of
+    another connection or owner, and no code changes the constraints or the SQL of another table through the
+    description objects of a table that it may change: a table that the host lent keeps its constraints and its SQL
+    when the host records them in a table of the calling code's own (\c getForeignConstraints() with a cache of the
+    calling code), whatever the calling code does with that table and its description objects (it sets their members,
+    renames the table or its columns, or gives the table another owner), and a constraint of the calling code that a
+    lent table records is not shared with it (since %SqlUtil 3.11.0).
 
     The decision is about the code that the library acts for, so a wrapper, a table cache or another module of the
     library that forwards such a call for that code does not pass it.  The methods that change the table in the
@@ -750,9 +759,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       \c PERMISSION-DENIED for it; added @ref SqlUtil::Tables::checkCallerMayRename() "Tables::checkCallerMayRename()"
       (see @ref sqlutil_sandbox_object_changes;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
-    - a cached table records a foreign constraint of a table of another connection or owner as a description copy,
-      not as the other table's own object, so that no code changes a table's constraints through another table (see
-      @ref sqlutil_sandbox_object_changes;
+    - a table holds only copies of the description objects of a table of another connection or owner (the foreign
+      constraints that a cached table records, the target columns of a foreign constraint), and a table that shares
+      description objects with another table keeps its owner and its connection, so that no code changes the
+      constraints of another table through a table that it may change (see @ref sqlutil_sandbox_object_changes;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed @ref SqlUtil::AbstractTable::rename() "AbstractTable::rename()" with a table cache,
       @ref SqlUtil::Tables::tableRenamed() "Tables::tableRenamed()" and an alignment that renames a cached table

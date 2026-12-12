@@ -523,6 +523,7 @@ SqlUtil::AbstractTable method normalizePartitionStrategyDriverForAlignmentImpl(h
 SqlUtil::AbstractTable method normalizePartitionStrategyForAlignmentUnlocked(*hash<::SqlUtil::PartitionStrategy> strategy)
 SqlUtil::AbstractTable method normalizePartitionStrategyLevelUnlocked(hash<auto> strategy, string err, bool subpartition)
 SqlUtil::AbstractTable method normalizePartitionStrategyUnlocked(hash<auto> strategy, string err)
+SqlUtil::AbstractTable method ownerChanging(string meth)
 SqlUtil::AbstractTable method parseDpqlExpressionIntern(string dpql, int role, object<::DataProvider::AbstractDataProviderType> expected_type)
 SqlUtil::AbstractTable method partitionAutoStrategyCoversSpecImpl(hash<::SqlUtil::PartitionSpec> spec)
 SqlUtil::AbstractTable method partitionBoundLess(auto left, auto right)
