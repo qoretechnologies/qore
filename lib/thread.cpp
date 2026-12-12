@@ -16087,6 +16087,13 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     pgm_id = src->pgm_id;
     // a continuation of code in a trusted build stays one, and keeps the restrictions of the code that created it
     in_build = src->in_build;
+    // library_origin is not copied: a copy counts all of its origin restrictions for all code, also for the code of a
+    // Program that is not a module's (fails closed; qore#9229).  Only the context of a call reference or closure in
+    // the registry of reference contexts is marked (qore_capture_call_reference_origin_intern()), while the copies are
+    // made of the provenance or owner of an object (qore_object_private::setCopyProvenance(),
+    // qore_sandbox_owned_creation_context()) and of the context of an asynchronous operation (AsyncIoControllerPriv),
+    // so no code path copies a marked context today.  No assertion: a later change that copied one would only lose
+    // the relief of qore#9229 for the copy, which is not an error
     origin_restrictions = src->origin_restrictions;
     program_creation = src->program_creation;
     work_gen = src->work_gen;

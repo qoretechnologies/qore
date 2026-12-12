@@ -7,6 +7,7 @@
 %modern
 
 %requires reflection
+%requires Q9229OtherMod
 
 module Q9229HostMod {
     version = "1.0";
@@ -22,6 +23,10 @@ public namespace Q9229HostMod {
 #! the host's callback, which the host sets before restricted code runs
 our *code host_cb;
 
+#! the host's callback that calls the module's closure kept as \c "reg" (see keep()), which the host sets before
+#! restricted code runs
+our *code host_kept_cb;
+
 #! closures that the module created for its caller and keeps for the host, which calls them itself
 our *hash<string, code> kept;
 
@@ -33,6 +38,11 @@ public string sub reg() [dom=PROCESS_CONTROL] {
 #! sets the host's callback
 public sub set_host_cb(code c) {
     host_cb = c;
+}
+
+#! sets the host's callback that calls the module's closure kept as \c "reg"
+public sub set_host_kept_cb(code c) {
+    host_kept_cb = c;
 }
 
 #! calls the host's callback directly
@@ -70,6 +80,14 @@ public string sub call_nested_closure() {
     return outer();
 }
 
+#! calls the host's callback that calls the module's closure kept as \c "reg" through a closure that the module
+#! creates for its caller: the host's code is entered after the frame of this closure, and the kept closure's frame
+#! after the host's entry, so the kept closure's body is still restricted
+public string sub call_closure_host_kept() {
+    code c = string sub () { return host_kept_cb(); };
+    return c();
+}
+
 #! the body of a closure that the module creates for its caller calls the API that declares the domain
 public string sub closure_body() {
     code c = string sub () { return reg(); };
@@ -85,12 +103,15 @@ public string sub closure_after_host() {
     return c();
 }
 
-#! creates closures for the caller and keeps them for the host: one calls the API that declares the domain, the
-#! other the host's callback
+#! creates closures for the caller and keeps them for the host: one calls the API that declares the domain, one the
+#! host's callback, one the host's callback that calls the first one, and one the API of another library module that
+#! declares the domain
 public sub keep() {
     kept = {
         "reg": string sub () { return reg(); },
         "host": string sub () { return host_cb(); },
+        "host_kept_reg": string sub () { return host_kept_cb(); },
+        "othermod": string sub () { return Q9229OtherMod::other_reg(); },
     };
 }
 

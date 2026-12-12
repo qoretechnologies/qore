@@ -52,6 +52,19 @@ Q9229HostMod::set_host_cb(string sub () {
     return sprintf("host denied=%y %s", denied, res);
 });
 
+#! the host's callback that calls the module's closure kept as "reg", which the module created for the caller: whether
+#! the host's own code is denied the domain, and the result of the kept closure, whose body is the caller's
+Q9229HostMod::set_host_kept_cb(string sub () {
+    bool denied = SandboxManager::isCallerDomainDeniedAtEntry(DOM_PROCESS_CONTROL);
+    string res;
+    try {
+        res = Q9229HostMod::get_kept("reg")();
+    } catch (hash<ExceptionInfo> ex) {
+        res = ex.err;
+    }
+    return sprintf("host denied=%y kept_reg: %s", denied, res);
+});
+
 string mode = shift ARGV;
 string caller = shift ARGV;
 
@@ -66,7 +79,12 @@ if (caller == "sandboxed") {
     p.setSandboxManager(new SandboxManager());
 }
 
+# a module that the caller loads by its path, which is not library code: only the callers that may read the file
+# system (a sandbox refuses the path)
+bool path_module = caller == "restricted" || caller == "unrestricted";
+
 string code = "%requires Q9229HostMod
+" + (path_module ? "%requires " + realpath(get_script_dir()) + "/pathmod/Q9229PathMod.qm\n" : "") + "
 string sub result(hash<ExceptionInfo> ex) {
     return ex.err + \": \" + ex.desc;
 }
@@ -92,15 +110,32 @@ code += "    # the restricted Program's own code that module code calls back, di
     catch (hash<ExceptionInfo> ex) { l += \"caller_ref: \" + result(ex); }
     # the module creates closures for this code that the host calls itself
     Q9229HostMod::keep();
-    return l;
+    # the host's code that a closure that the module created calls, which calls the module's closure that was kept
+    # for this code: the host's code decides for itself, while the kept closure's body, whose frame is applied after
+    # the host's code was entered, is still restricted
+    try { l += \"closure_host_kept_reg: \" + Q9229HostMod::call_closure_host_kept(); }
+    catch (hash<ExceptionInfo> ex) { l += \"closure_host_kept_reg: \" + result(ex); }
+";
+if (path_module) {
+    code += "    # the host's code that the library module's code calls for a module that this code loaded by its
+    # path: directly, and through a closure of that module, which is this code's own: its restrictions count for the
+    # host's code
+    try { l += \"pathmod_direct: \" + Q9229PathMod::call_direct(); }
+    catch (hash<ExceptionInfo> ex) { l += \"pathmod_direct: \" + result(ex); }
+    try { l += \"pathmod_closure: \" + Q9229PathMod::call_closure(); }
+    catch (hash<ExceptionInfo> ex) { l += \"pathmod_closure: \" + result(ex); }
+";
+}
+code += "    return l;
 }
 ";
 p.parse(code, "caller");
 map printf("%s\n", $1), p.callFunction("run");
 
 # the host's own code calls the module's closures that were created for the caller: the body of the one that calls
-# the API is still the caller's, while the host's code that the other calls decides for itself
-foreach string name in ("reg", "host") {
+# the API is still the caller's, also when the host's code that another one calls calls it, and so is the body of the
+# one that calls the API of another library module, while the host's code that the others call decides for itself
+foreach string name in ("reg", "host", "host_kept_reg", "othermod") {
     string res;
     try {
         res = Q9229HostMod::get_kept(name)();

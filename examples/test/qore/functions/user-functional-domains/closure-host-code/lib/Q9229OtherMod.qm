@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# another library module of closure-host-code.qtest: an API that declares the domain that the restricted callers are
+# restricted from, which a closure of Q9229HostMod calls (qore#9229)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module Q9229OtherMod {
+    version = "1.0";
+    desc = "second test module for qore#9229";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL";
+}
+
+#! the module's API
+public namespace Q9229OtherMod {
+#! a registration API that declares the domain that the restricted callers are restricted from
+public string sub other_reg() [dom=PROCESS_CONTROL] {
+    return "other registered";
+}
+}

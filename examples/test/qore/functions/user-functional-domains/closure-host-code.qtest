@@ -18,24 +18,27 @@
 
 #! The host's code that a closure or call reference of library code reaches decides for itself (qore#9229)
 /** A closure or call reference that the code of a library module creates while it serves a restricted caller
-    records the caller's restrictions: they count for the closure's own body and for the code of the restricted
-    %Program, but not for the code of the host (a %Program that is not a module's) that the closure calls, which is
-    checked under the host's own options exactly as when the module's code calls it directly.  The host's callback
-    here asks whether it is denied a domain that the caller is restricted from
-    (SandboxManager::isCallerDomainDeniedAtEntry()) and calls a module API that declares the domain, which it may
-    call; the caller's own calls of the API, through the module's code, the body of the module's closure (also after
-    the host's code returned, and when the host calls the closure itself) and the caller's own callbacks, are still
-    refused, and a call reference that the caller created itself keeps its restrictions for the host's code that it
-    reaches.  A call reference that a builtin creates when the module's code calls it through reflection is not the
-    module's own code (the reflection call runs with its caller's restrictions as an override that is not the
-    module's): for a caller restricted without a sandbox, its restrictions count for the host's code that it reaches;
-    for a sandboxed caller, the module's code keeps its own override for the reflection call, and the reference is the
-    module's.
+    records the caller's restrictions: they count for the closure's own body and the module code that it calls, but
+    not for the code of a %Program that is not a module's that the closure calls: the host's code is checked under the
+    host's own options exactly as when the module's code calls it directly, and the code of the restricted %Program
+    that it calls back under that %Program's own options.  The host's callback here asks whether it is denied a domain
+    that the caller is restricted from (SandboxManager::isCallerDomainDeniedAtEntry()) and calls a module API that
+    declares the domain, which it may call; the caller's own calls of the API, through the module's code, the body of
+    the module's closure (also after the host's code returned, when the host calls the closure itself, when the host's
+    code that another closure of the module for the same caller reached calls it, and when it calls the API of another
+    library module) and the caller's own callbacks, are still refused, and a call reference that the caller created
+    itself, or a closure of a module that the caller loaded by its path (which is not library code), keeps its
+    restrictions for the host's code that it reaches.  A call reference that a builtin creates when the module's code
+    calls it through reflection is not the module's own code (the reflection call runs with its caller's restrictions
+    as an override that is not the module's): for a caller restricted without a sandbox, its restrictions count for
+    the host's code that it reaches; for a sandboxed caller, the module's code keeps its own override for the
+    reflection call, and the reference is the module's.
 
     The callers are restricted with \c PO_NO_PROCESS_CONTROL, without a sandbox, with a sandbox that the host trusts
     (\c QSEL_CODE_SAFETY) and with the sandbox of a tenant (\c QSEL_TENANT_ISOLATION); an unrestricted caller is the
-    control.  Each case runs in a child process of its own, which loads the module from a directory of the module
-    path (so that it is library code), in the AST, IR, JIT and tiered execution modes.
+    control.  Each case runs in a child process of its own, which loads the modules from a directory of the module
+    path (so that they are library code), in the AST, IR, JIT and tiered execution modes; the restricted and
+    unrestricted callers also load a module by its path (a sandbox refuses the path).
 */
 class ClosureHostCodeTest inherits QUnit::Test {
     private {
@@ -58,11 +61,27 @@ class ClosureHostCodeTest inherits QUnit::Test {
         const Refused = "INVALID-FUNCTION-ACCESS: parse options do not allow access to function 'reg()'; functional "
             "domain: PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)";
 
-        #! the output of a restricted caller: the host's code is not denied the domain and registers in each way it is
-        #! reached, also when the host calls the module's closure itself; the body of the module's closure (also after
-        #! the host's code has returned, and when the host calls it) and the caller's own code are refused; a call
-        #! reference that the caller created itself keeps its restrictions for the code that it reaches, also the
-        #! host's
+        #! the error of the restricted caller's code that calls the API of the other library module
+        const RefusedOther = "INVALID-FUNCTION-ACCESS: parse options do not allow access to function 'other_reg()'; "
+            "functional domain: PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)";
+
+        #! the result of the host's code that calls the module's closure kept for a restricted caller, when a closure
+        #! that the module created for that caller reached it, or when the host called such a closure itself: the
+        #! host's code decides for itself, while the kept closure's body, whose frame is applied after the host's code
+        #! was entered, is still restricted (qore#9229)
+        const HostKeptReg = "host denied=False kept_reg: INVALID-FUNCTION-ACCESS";
+
+        #! the results of the host's code that the library module reaches for a module that the caller loaded by its
+        #! path, by caller (only callers that may read the file system load it): directly, the host decides; through a
+        #! closure of the path-loaded module, which is the caller's own code, the caller's restrictions count
+        const PathMod = {
+            "restricted": "pathmod_direct: host denied=False registered
+pathmod_closure: host denied=True INVALID-FUNCTION-ACCESS
+",
+            "sandboxed": "",
+            "tenant": "",
+        };
+
         #! the result of the host's code reached through a call reference that a builtin created when the module called
         #! it through reflection, by caller: it is not the module's own code, so the restrictions of a caller without a
         #! sandbox count for the host's code that it reaches
@@ -72,6 +91,12 @@ class ClosureHostCodeTest inherits QUnit::Test {
             "tenant": "host denied=False registered",
         };
 
+        #! the output of a restricted caller: the host's code is not denied the domain and registers in each way it is
+        #! reached, also when the host calls the module's closure itself; the body of the module's closure (also after
+        #! the host's code has returned, when the host calls it, also from the host's code that another closure of
+        #! the module reached, and when it calls another library module's API) and the caller's own code are refused;
+        #! a call reference that the caller created itself, and a closure of a module that it loaded by its path, keep
+        #! their restrictions for the code that they reach, also the host's
         const ExpectedRestricted = "direct: host denied=False registered
 closure: host denied=False registered
 ref: host denied=False registered
@@ -82,8 +107,11 @@ refl_ref: REFL_REF
 own_direct: " + Refused + "
 own_closure: " + Refused + "
 caller_ref: host denied=True INVALID-FUNCTION-ACCESS
-kept_reg: " + Refused + "
+closure_host_kept_reg: " + HostKeptReg + "
+PATH_MODkept_reg: " + Refused + "
 kept_host: host denied=False registered
+kept_host_kept_reg: " + HostKeptReg + "
+kept_othermod: " + RefusedOther + "
 ";
 
         #! the output of an unrestricted caller
@@ -97,8 +125,13 @@ refl_ref: host denied=False registered
 own_direct: registered
 own_closure: registered
 caller_ref: host denied=False registered
+closure_host_kept_reg: host denied=False kept_reg: registered
+pathmod_direct: host denied=False registered
+pathmod_closure: host denied=False registered
 kept_reg: registered
 kept_host: host denied=False registered
+kept_host_kept_reg: host denied=False kept_reg: registered
+kept_othermod: other registered
 ";
     }
 
@@ -143,12 +176,27 @@ kept_host: host denied=False registered
             string err;
             string out = run(mode, caller, \err);
             string l = label(mode, caller, out, err);
-            # a direct call and the calls through the module's closures and call references give the same result
             hash<string, string> results = parse(out);
+            # the body of the module's closure kept for the caller stays restricted when the host's code calls it,
+            # also when that code was entered after the frame of another closure of the module for the same caller:
+            # through a closure of the module that the caller's code called, and one that the host called itself
+            assertEq(HostKeptReg, results.closure_host_kept_reg, sprintf("%s: closure_host_kept_reg", l));
+            assertEq(HostKeptReg, results.kept_host_kept_reg, sprintf("%s: kept_host_kept_reg", l));
+            # and when it calls another library module's API, also when the host calls it
+            assertEq(RefusedOther, results.kept_othermod, sprintf("%s: kept_othermod", l));
+            if (caller == "restricted") {
+                # a closure of a module that the caller loaded by its path is the caller's own code: its restrictions
+                # count for the host's code that it reaches, while the host decides on a direct call
+                assertEq("host denied=True INVALID-FUNCTION-ACCESS", results.pathmod_closure,
+                    sprintf("%s: pathmod_closure", l));
+                assertEq(results.direct, results.pathmod_direct, sprintf("%s: pathmod_direct", l));
+            }
+            # a direct call and the calls through the module's closures and call references give the same result
             foreach string c in (HostCases) {
                 assertEq(results.direct, results{c}, sprintf("%s: %s", l, c));
             }
-            assertEq(replace(ExpectedRestricted, "REFL_REF", ReflRef{caller}), out, l);
+            assertEq(replace(replace(ExpectedRestricted, "REFL_REF", ReflRef{caller}), "PATH_MOD", PathMod{caller}),
+                out, l);
         }
     }
 
