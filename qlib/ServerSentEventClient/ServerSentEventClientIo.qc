@@ -306,8 +306,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         if (opts.token.val() && !connect_headers.Authorization) {
             connect_headers.Authorization = sprintf("%s %s", opts.token_type ?? "Bearer", opts.token);
         } else if (!connect_headers.Authorization) {
-            *string username = url_info.username;
-            *string password = url_info.password;
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            *string username = decode_url_userinfo(url_info.username);
+            *string password = decode_url_userinfo(url_info.password, True);
             if ((!username.val() || !password.val()) && opts.username.val() && opts.password.val()) {
                 username = opts.username;
                 password = opts.password;

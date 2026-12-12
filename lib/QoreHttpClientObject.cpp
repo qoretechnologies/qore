@@ -3192,7 +3192,8 @@ struct qore_httpclient_priv {
         }
     }
 
-    DLLLOCAL int setUrlUnlocked(const char* str, ExceptionSink* xsink) {
+    //! Sets the URL of the client; enc is the encoding of its text (qore#9200)
+    DLLLOCAL int setUrlUnlocked(const char* str, ExceptionSink* xsink, const QoreEncoding* enc = QCS_DEFAULT) {
         ExceptionSink parse_sink;
         QoreURL url(&parse_sink, str, 0);
 
@@ -3208,7 +3209,7 @@ struct qore_httpclient_priv {
 
         con_info next;
         bool port_set = false;
-        if (next.set_url(url, port_set, xsink)) {
+        if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
 
@@ -3256,7 +3257,9 @@ struct qore_httpclient_priv {
         return 0;
     }
 
-    DLLLOCAL int setProxyUrlUnlocked(const char* pstr, ExceptionSink* xsink) {
+    //! Sets the proxy URL of the client; enc is the encoding of its text (qore#9200)
+    DLLLOCAL int setProxyUrlUnlocked(const char* pstr, ExceptionSink* xsink,
+            const QoreEncoding* enc = QCS_DEFAULT) {
         ExceptionSink parse_sink;
         QoreURL url(&parse_sink, pstr, 0);
 
@@ -3271,7 +3274,7 @@ struct qore_httpclient_priv {
         // the proxy URL is set only if it is valid: a URL that is refused leaves the proxy URL as it was (qore#8710)
         con_info next;
         bool port_set = false;
-        if (next.set_url(url, port_set, xsink)) {
+        if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
 
@@ -4645,7 +4648,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
         if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
-            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink)) {
+            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
             return -1;
         }
     }
@@ -4673,7 +4676,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
         if (q_check_http_string(**val, "URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
-            || http_priv->setUrlUnlocked(str.c_str(), xsink)) {
+            || http_priv->setUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
             return -1;
         }
     }

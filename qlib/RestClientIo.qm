@@ -1497,8 +1497,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (!opts.username) {
                 hash<UrlInfo> url_info = parse_url(url);
                 if (url_info.username) {
-                    opts.username = url_info.username;
-                    opts.password = url_info.password;
+                    # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+                    opts.username = decode_url_userinfo(url_info.username);
+                    opts.password = decode_url_userinfo(url_info.password, True);
                 }
             }
 

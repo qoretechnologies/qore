@@ -177,6 +177,8 @@ sse.observersReady();
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
     @subsection serversenteventclient_v1_1 Version 1.1
+    - @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" sends the user name and password
+      of the URL percent-decoded (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - the data provider of an SSE connection takes the connection's asynchronous client, with all the options of the
       connection (its TLS options, headers, timeouts and proxy), where it created a client from a selection without
       the TLS options (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)

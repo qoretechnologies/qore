@@ -507,6 +507,8 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
+    - the user name and password of an HTTP location are sent percent-decoded
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - the \c LOCATION-ERROR for an invalid \c http_version option describes a string that is not valid in its
       encoding instead of giving its invalid bytes (UTF-8) or raising \c ENCODING-CONVERSION-ERROR (UTF-16)
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)

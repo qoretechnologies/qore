@@ -987,13 +987,14 @@ class A2aServerHandlerTest inherits QUnit::Test {
         # authentication
         hash<A2aTaskInfo> task = handler.createTask();
         client.setPushNotificationConfig(task.id, {
-            "url": replace(webhook_base, "http://", "http://user:pass@") + "/webhook/path?x=1",
+            # the user information is percent-decoded (qore#9200)
+            "url": replace(webhook_base, "http://", "http://user:p%40ss@") + "/webhook/path?x=1",
         });
         handler.updateTaskState(task.id, A2aTaskState::Working);
         assertEq(1, webhook.requests.size());
         assertEq("POST", webhook.requests[0].method);
         assertEq("/webhook/path?x=1", webhook.requests[0].path);
-        assertEq("Basic " + make_base64_string("user:pass"), webhook.requests[0].authorization);
+        assertEq("Basic " + make_base64_string("user:p@ss"), webhook.requests[0].authorization);
         assertEq(task.id, webhook.requests[0].body.id);
         assertEq(0, (select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/).size());
 

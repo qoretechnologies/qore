@@ -1065,7 +1065,8 @@ hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo:
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else if (opts.username.val() && opts.password.val()) {
             AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
-            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
+            # the options are not encoded, and the user information of the location is percent-decoded (qore#9200)
+            authority = sprintf("%s:%s@%s", encode_url(opts.username, True), encode_url(opts.password, True), host);
         } else {
             authority = host;
         }
