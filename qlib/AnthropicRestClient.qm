@@ -129,9 +129,9 @@ stream.close();
     @section AnthropicRestClientRelnotes Release Notes
 
     @subsection AnthropicRestClientv1_1 AnthropicRestClient v1.1
-    - tool-result messages marked with \c cache_control (on @ref QoreLlmUtils::ChatMessage::cache_control
-      "ChatMessage::cache_control" or a @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control")
-      emit \c cache_control on the \c tool_result block
+    - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
+      emit \c cache_control on the \c tool_result block, and tool messages carrying text in \c content_parts send
+      that text (falling back to \c content)
       (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
 
     @subsection AnthropicRestClientv1_0 AnthropicRestClient v1.0
@@ -1861,9 +1861,6 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
     }
 
     private static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
-        if (msg.content.val()) {
-            return msg.content;
-        }
         if (msg.content_parts) {
             list<string> texts = ();
             foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
@@ -1875,13 +1872,10 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
                 return texts.join("");
             }
         }
-        return "";
+        return msg.content ?? "";
     }
 
     private static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
-        if (msg.cache_control.typeCode() == NT_HASH) {
-            return msg.cache_control;
-        }
         if (msg.content_parts) {
             *hash<auto> cc;
             foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {

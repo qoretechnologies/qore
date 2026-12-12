@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -185,15 +185,23 @@ hash<ChatResponse> r = p.chat((
 
     @section bedrockrestclientrelnotes Release Notes
 
+    @subsection bedrockrestclient_v1_3 BedrockRestClient v1.3
+    - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
+      emit a Converse \c cachePoint after the turn's \c toolResult blocks (deduplicated to at most one \c cachePoint
+      per merged tool-result group, keeping the widest TTL), and tool messages carrying text in \c content_parts send
+      that text (falling back to \c content); unlike Anthropic, where \c cache_control stays on the marked
+      \c tool_result block, Bedrock Converse requires all \c toolResult blocks to lead the user turn so a mark on an
+      earlier tool result moves to after the last \c toolResult of the turn
+      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
+
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
     - a structured-output schema (an OpenAI \c response_format json_schema,
       @ref QoreLlmUtils::LlmRequestOptions::output_schema "LlmRequestOptions::output_schema" or the schema of
       \c complete()) is enforced: natively with Converse \c outputConfig.textFormat for the models in
       @ref BedrockRestClient::NativeStructuredOutputModelPrefixes "NativeStructuredOutputModelPrefixes", otherwise
       as a single tool whose input is returned as the JSON content; see @ref bedrock_structured_output
-    - a system block, a content block, a tool, or a tool-result message marked with \c cache_control is followed by a
-      Converse \c cachePoint, so the request is cached up to it
-      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
+    - a system block, a content block or a tool marked with \c cache_control is followed by a Converse
+      \c cachePoint, so the request is cached up to it
     - usage counts the input read from and written to the prompt cache: the prompt and input counts are the whole
       input, with \c prompt_tokens_details.cached_tokens, \c cache_read_input_tokens and \c cache_write_input_tokens
     - a reasoning effort asks the Claude models that take adaptive thinking for it at that effort; \c minimal is
@@ -2101,10 +2109,12 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
             last_content += content_blocks;
         }
         if (role == "user") {
-            # the tool results first (followed by any cachePoint attached to them), then the other blocks,
-            # each in their order
+            # Converse requires all toolResult blocks first in a user turn, so any cachePoint attached to a toolResult
+            # moves to after the last toolResult of the turn (unlike Anthropic, where cache_control stays on the
+            # marked tool_result block).  Emit at most one cachePoint for the merged tool-result group, keeping the
+            # widest TTL (1h > 5m > default).
             list<hash<auto>> results = ();
-            list<hash<auto>> tool_cache_points = ();
+            *hash<auto> merged_tool_cp;
             list<hash<auto>> other = ();
             bool in_tool_group = False;
             foreach hash<auto> blk in (last_content) {
@@ -2112,23 +2122,40 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                     push results, blk;
                     in_tool_group = True;
                 } else if (in_tool_group && exists blk.cachePoint) {
-                    push tool_cache_points, blk;
+                    merged_tool_cp = pickWiderCachePoint(merged_tool_cp, blk);
                 } else {
                     push other, blk;
                     in_tool_group = False;
                 }
             }
             if (results) {
-                last_content = results + tool_cache_points + other;
+                last_content = results + (merged_tool_cp ? (merged_tool_cp,) : ()) + other;
             }
         }
         wire_messages[last].content = last_content;
     }
 
-    private:internal static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
-        if (msg.content.val()) {
-            return msg.content;
+    #! Returns the cachePoint block with the wider TTL (1h > 5m > default)
+    private:internal static hash<auto> pickWiderCachePoint(*hash<auto> current, hash<auto> candidate) {
+        if (!current) {
+            return candidate;
         }
+        int cur_rank = cachePointTtlRank(current.cachePoint.ttl);
+        int cand_rank = cachePointTtlRank(candidate.cachePoint.ttl);
+        return cand_rank > cur_rank ? candidate : current;
+    }
+
+    private:internal static int cachePointTtlRank(*string ttl) {
+        if (ttl == "1h") {
+            return 2;
+        }
+        if (ttl == "5m") {
+            return 1;
+        }
+        return 0;
+    }
+
+    private:internal static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
         if (msg.content_parts) {
             list<string> texts = ();
             foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
@@ -2140,13 +2167,10 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 return texts.join("");
             }
         }
-        return "";
+        return msg.content ?? "";
     }
 
     private:internal static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
-        if (msg.cache_control.typeCode() == NT_HASH) {
-            return msg.cache_control;
-        }
         if (msg.content_parts) {
             *hash<auto> cc;
             foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {

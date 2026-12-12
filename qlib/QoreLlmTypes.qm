@@ -677,8 +677,6 @@ public hashdecl ChatMessage {
         only carried through the conversation and returned verbatim.
         Providers that do not use reasoning blocks leave this unset. */
     *list<auto> reasoning_blocks;
-    #! Provider-specific cache-control metadata for providers that support it (e.g. tool-result breakpoints)
-    *hash<auto> cache_control;
 }
 
 #! Definition of a tool the LLM can call
