@@ -141,6 +141,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
 
     @section websockethandler_v2_8 Version 2.8
+    - the end and, on HTTP/2 and HTTP/3, the frames of a connection get a
+      @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for a connection that the HTTP server
+      started; the stream processor reads the frames from the stream context that the handler created, never from the
+      one that the connection returns; see @ref hsu_handler_context_boundary
+      (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
     - the code of a handler of restricted code (a subclass of a restricted %Program) gets no value of the server in
       the context of the upgrade request, of startImpl() or of getConnectionImpl() (the code of the server's I/O and
       its mask of log messages; the handler's own object of the listener is given as before); this class's trusted
@@ -454,10 +459,6 @@ public class WebSocketConnection {
         *AsyncSocketIo::AsyncSocketIoController async_ctrl;
         *AsyncSocketIo::AbstractStreamContext stream_ctx;
 
-        #! Optional stream processor for async H2/H3 I/O
-        /** @since WebSocketHandler 2.7
-        */
-        *WebSocketStreamProcessor stream_processor;
 
         #! True once the transport close has been signaled (guards against duplicate close frames)
         /** Set by @ref signalTransportClose() under @ref io_mutex.
@@ -556,6 +557,14 @@ public class WebSocketConnection {
     }
 
     private:internal {
+        #! Optional stream processor for async H2/H3 I/O
+        /** only this class reads it, so that no subclass can run the processing of the stream's frames
+            (qore#9079)
+
+            @since WebSocketHandler 2.7
+        */
+        *WebSocketStreamProcessor stream_processor;
+
         #! The socket used by the server for this connection
         Socket sock;
 
@@ -2000,11 +2009,31 @@ class WebSocketStreamProcessor {
         *int close_timer_id;
     }
 
+    private:internal {
+        #! the stream context that the handler created for the connection; the frames are read from it, never from
+        #! one that the connection returns (qore#9079)
+        *AsyncSocketIo::AbstractStreamContext stream_ctx;
+
+        #! True if the stream is the one whose start the server granted to the handler (qore#9079)
+        bool server_started;
+    }
+
     #! Creates the stream processor
-    constructor(WebSocketConnection wsc, WebSocketHandler handler, Counter done) {
+    /** @param wsc the connection
+        @param handler the connection's handler
+        @param done the counter decremented when the stream closes
+        @param server_started whether the stream is the one whose start the server granted to \a handler (see
+        @ref HttpServer::AbstractHttpSocketHandlerInterface::grantServerStart() "grantServerStart()"); only then can
+        the handler verify the frames of its messages (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker",
+        qore#9079)
+    */
+    constructor(WebSocketConnection wsc, WebSocketHandler handler, Counter done, bool server_started = False,
+            *AsyncSocketIo::AbstractStreamContext stream_ctx) {
         self.wsc = wsc;
+        self.stream_ctx = stream_ctx;
         self.handler = handler;
         self.done = done;
+        self.server_started = server_started;
         self.last_recv_ms = clock_get_monotonic_us() / 1000;
     }
 
@@ -2066,7 +2095,7 @@ class WebSocketStreamProcessor {
         # the client's close frame before the end of the stream reports the close code (connectionClosed() runs on
         # another thread once the done callback has run); another thread does not take the frames from it
         if (process_mutex.lockOwner()) {
-            recordReceivedClose(wsc.getStreamContext());
+            recordReceivedClose(stream_ctx);
         }
         if (close_timer) {
             try {
@@ -2122,7 +2151,7 @@ class WebSocketStreamProcessor {
             }
             close_sent = True;
         }
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
         if (!ctx) {
             markClosedOnce();
             return;
@@ -2209,7 +2238,7 @@ class WebSocketStreamProcessor {
         # no close frame was received from the client, so the close code is 1006, which is never sent
         handler.logDebug("H2/H3 WebSocket client did not answer the close frame within %d ms; ending the stream",
             close_timeout_ms);
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
         if (ctx) {
             endStream(ctx);
         }
@@ -2321,14 +2350,14 @@ class WebSocketStreamProcessor {
         closed); anything that does escape is caught by @ref notifyIo()'s \c on_error,
         which releases the admission gate.
     */
-    private processFrames() {
+    private:internal processFrames() {
         AutoLock al(process_mutex);
         # Re-check after acquiring the mutex (another worker may have closed us)
         if (isClosed()) {
             return;
         }
 
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
         if (!ctx) {
             markClosedOnce();
             return;
@@ -2493,8 +2522,10 @@ class WebSocketStreamProcessor {
                     # thread before gotMessage() runs.  Mirrors HttpServer.qm
                     # which wraps handler.handleRequest() the same way on the
                     # H1.1 path.
-                    *hash<auto> tld_save = handler.saveThreadLocalData();
-                    on_exit handler.restoreThreadLocalData(tld_save);
+                    # the handler's code runs in a server frame (qore#9079)
+                    *hash<auto> tld_save;
+                    ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save, server_started);
+                    on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
                     # the per-message hook runs first; if it throws, the message is not delivered, and the stream
                     # stays open
                     try {
@@ -2634,7 +2665,7 @@ class WebSocketStreamProcessor {
         # handler has already been signaled above. Any blocking here affects
         # only this worker thread, not the listener's shutdown wait.
         AutoLock al(process_mutex);
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
         if (ctx) {
             try {
                 ctx.sendWebSocketClose(ws_encode_message("", WSOP_Close));
@@ -2795,7 +2826,7 @@ class WebSocketStreamProcessor {
         if (isClosed()) {
             return;
         }
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = stream_ctx;
         if (ctx) {
             try {
                 # a PING is not queued while the stream's send buffer is over its backpressure threshold: the client
@@ -3636,6 +3667,9 @@ handler.setCloseTimeout(2s);
             }
         }
         if (dup_err) {
+            # the server's grant of a start in progress on this thread is removed first: no code of the handler that
+            # runs for this setup can take it for the connection being set up (qore#9079)
+            takeServerStart(sock);
             # the server reports no handoff once it has called this method: the handler is not started, which it
             # reports itself, once, outside the lock (qore#9111)
             try {
@@ -3739,6 +3773,8 @@ handler.setCloseTimeout(2s);
     */
     bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
         softstring cid = cx.id;
+        # the server's grant of this start, taken before any code of the handler runs (qore#9079)
+        *hash<auto> server_grant = takeServerStart(sock);
         # the server's values of the connection (the code of its I/O in "header-info"): the context of a handler of
         # restricted code has none of them; this class's trusted code gets them (qore#9161)
         hash<auto> server_info = getServerInfo(cx);
@@ -3764,6 +3800,11 @@ handler.setCloseTimeout(2s);
                 cid);
         }
         bool is_ws_async = exists ws_poll_op;
+        # the connection is the server's only with the socket, the poll operation handle and the context (with its
+        # header information: the stream queue and the server's callbacks) of the server's grant; === compares the
+        # context deeply with exact types, and its closures and objects by identity: only the connection's frames and
+        # its end can be verified by the handler (qore#9079)
+        bool server_started = server_grant && server_grant.handle == ws_poll_op && cx === server_grant.cx;
         @debug(bool h2_ws_debug_handler = is_http2 && getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
         @debug {
             if (h2_ws_debug_handler) {
@@ -3825,6 +3866,9 @@ handler.setCloseTimeout(2s);
             # below)
             wsc.forceStop();
         }
+        # the stream context that this method creates for HTTP/2 or HTTP/3; the stream processor reads the frames from
+        # it, not from what the connection returns (qore#9079)
+        *AsyncSocketIo::AbstractStreamContext ws_stream_ctx;
         if (is_http2) {
             @assert(h2_stream_id > 0, "missing HTTP/2 stream id for WebSocket");
             # The I/O controller reads HTTP/2 frames from TCP and
@@ -3843,8 +3887,9 @@ handler.setCloseTimeout(2s);
                     async_ctrl.wakeSocket(sock);
                 }
             };
-            wsc.setStreamContext(new AsyncSocketIo::Http2StreamContext(
-                sock, h2_stream_id, h2_data_queue, h2_uses_frame_state, h2_wake));
+            ws_stream_ctx = new AsyncSocketIo::Http2StreamContext(sock, h2_stream_id, h2_data_queue,
+                h2_uses_frame_state, h2_wake);
+            wsc.setStreamContext(ws_stream_ctx);
             # Stream listener registration is deferred until after setup is complete
             # (the processor is created later, after extensions and registered())
         } else if (is_http3) {
@@ -3859,9 +3904,9 @@ handler.setCloseTimeout(2s);
                     async_ctrl.wakeSocket(sock);
                 }
             };
-            wsc.setStreamContext(new AsyncSocketIo::Http3StreamContext(
-                sock, h3_session_id, h3_stream_id, wake, h3_data_queue,
-                uses_frame_state));
+            ws_stream_ctx = new AsyncSocketIo::Http3StreamContext(sock, h3_session_id, h3_stream_id, wake,
+                h3_data_queue, uses_frame_state);
+            wsc.setStreamContext(ws_stream_ctx);
         }
 
         # Set up async H1 WebSocket I/O
@@ -3888,7 +3933,7 @@ handler.setCloseTimeout(2s);
             ws_poll_op.setExtensionRsvMask(pending_extensions{cid}.rsv_mask ?? 0);
             wsc.setWsPollOp(ws_poll_op);
             # Give the poll op references for frame dispatch from worker thread
-            ws_poll_op.setConnection(wsc, self);
+            ws_poll_op.setConnection(wsc, self, server_started);
         }
 
         # Set negotiated extensions on the connection (stored by handleRequest)
@@ -3969,7 +4014,7 @@ handler.setCloseTimeout(2s);
             *WebSocketConnection end_wsc = wsc;
             code<nothing()> end = sub () {
                 on_exit releaseEndedConnection(\end_wsc);
-                endAsyncConnection(end_op, end_wsc, cid, lid, server_end, server_hold);
+                endAsyncConnection(end_op, end_wsc, cid, lid, server_end, server_hold, server_started);
             };
             # from here on the poll op ends the connection; called at once if it has ended already
             deferred = True;
@@ -4006,7 +4051,7 @@ handler.setCloseTimeout(2s);
         *code<nothing(code<nothing()>)> submit_end = server_info.ws_submit;
         *code<nothing()> accept_end = server_info.ws_accept_end;
         Counter stream_done(1);
-        WebSocketStreamProcessor stream_proc(wsc, self, stream_done);
+        WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx);
         wsc.setStreamProcessor(stream_proc);
         on_exit if (!deferred) {
             wsc.setStreamProcessor();
@@ -4046,7 +4091,7 @@ handler.setCloseTimeout(2s);
             *WebSocketConnection end_wsc = wsc;
             code<nothing()> end = sub () {
                 on_exit releaseEndedConnection(\end_wsc);
-                endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold);
+                endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold, server_started);
             };
             deferred = True;
             accept_end();
@@ -4101,7 +4146,7 @@ handler.setCloseTimeout(2s);
         counts the connection (issue #7188)
     */
     private:internal endAsyncConnection(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, WebSocketConnection wsc,
-            string cid, string lid, *code<nothing()> server_end, *code<nothing()> server_hold) {
+            string cid, string lid, *code<nothing()> server_end, *code<nothing()> server_hold, bool server_started) {
         # the server holds itself until its end of the connection (server_end) has run
         if (server_hold) {
             try {
@@ -4139,8 +4184,10 @@ handler.setCloseTimeout(2s);
             # the connection's close callbacks run in this handler's thread-local context, as they did on the
             # thread that ran startImpl() and as gotMessage() does on a thread of the pool (for example a Qorus
             # service's context)
-            *hash<auto> tld_save = saveThreadLocalData();
-            on_exit restoreThreadLocalData(tld_save);
+            # the handler's code runs in a server frame (qore#9079)
+            *hash<auto> tld_save;
+            ServerFrameMarker tld_marker = ServerFrameMarker::enter(self, \tld_save, server_started);
+            on_exit restoreThreadLocalData(tld_marker, tld_save);
             finishConnectionIntern(wsc, ws_poll_op, cid);
         } catch (hash<ExceptionInfo> ex) {
             logError("exception ending a WebSocket connection: %s", get_exception_string(ex));

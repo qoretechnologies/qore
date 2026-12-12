@@ -1,0 +1,1703 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 and HTTP/2 (TLS) requests and WebSocket connections of the async I/O controller and its handler thread pool
+
+/*  HttpServerFrameMarker.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Verifies the frame marker of the HTTP server modules (qore#9079): each frame around a handler's code gives the
+    handler a ServerFrameMarker in saveThreadLocalData(ServerFrameMarker) that ServerFrameMarker::isServerFrame() and
+    HttpServer::isServerFrame() accept once, for that handler, on the thread entering the frame, while the handler's
+    data is saved; a marker that is claimed twice, checked on another thread, checked for another handler (also by a
+    save of another handler that the handler calls with it), kept beyond the save or given to
+    restoreThreadLocalData() does not pass, and a marker cannot be copied.  Each save has one restore with the same
+    marker, and a save that throws has none.  This holds at every frame (request and reply, after_send, HTTP/1.1
+    WebSocket frames on the handler pool, HTTP/2 WebSocket frames, WebSocket close) for a handler of unrestricted code
+    and for one that sandboxed, restricted code created.  Only a marker that the code of the server modules created
+    passes: the markers that ServerFrameMarker::enter() gives when its caller is code that is not a module's,
+    restricted code, a call reference, an override of a server class's method or a module of a server module's name
+    loaded from an untrusted directory never pass, and the server modules loaded from an untrusted directory still
+    serve their handlers, with markers that never pass.  WebSocket frames over HTTP/1.1 of a connection that other code
+    set up on a poll operation have markers that never pass.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires AsyncSocketIo
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerFrameMarkerTest
+
+#! a handler that overrides only the methods without a marker, as handlers written before the marker do
+class LegacyHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the number of saves and restores
+        Counter saves();
+        Counter restores();
+    }
+
+    *hash<auto> saveThreadLocalData() {
+        saves.inc();
+        return {"legacy": True};
+    }
+
+    restoreThreadLocalData(*hash<auto> data) {
+        if (data.legacy) {
+            restores.inc();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "legacy"};
+    }
+}
+
+#! keeps the markers of its saves without checking them there, and checks each in its restore
+class UncheckedHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the markers of the saves
+        list<ServerFrameMarker> kept();
+        #! the result of each check in a restore
+        list<bool> in_restore();
+        Mutex lck();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        AutoLock al(lck);
+        kept += marker;
+        return {};
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        bool passed = ServerFrameMarker::isServerFrame(marker, self);
+        AutoLock al(lck);
+        in_restore += passed;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "unchecked"};
+    }
+}
+
+#! checks the markers of its saves; another handler calls its save with the markers of its own frames
+class VictimHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the result of each check
+        list<bool> results();
+        Mutex lck();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        bool passed = ServerFrameMarker::isServerFrame(marker, self);
+        AutoLock al(lck);
+        results += passed;
+        return {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "victim"};
+    }
+}
+
+#! gives the marker of each of its frames to the save of another handler before it checks the marker itself
+class ReplayHandler inherits AbstractHttpRequestHandler {
+    public {
+        VictimHandler victim();
+        #! the result of each check of its own
+        list<bool> own();
+        Mutex lck();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        victim.saveThreadLocalData(marker);
+        bool passed = ServerFrameMarker::isServerFrame(marker, self);
+        AutoLock al(lck);
+        own += passed;
+        return {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "replay"};
+    }
+}
+
+#! throws in its first save, after it checked the marker
+class ThrowingSaveHandler inherits AbstractHttpRequestHandler {
+    public {
+        *ServerFrameMarker first;
+        bool passed;
+        #! the restores with the marker of the save that threw
+        int restores = 0;
+        Mutex lck();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        AutoLock al(lck);
+        if (!first) {
+            first = marker;
+            passed = ServerFrameMarker::isServerFrame(marker, self);
+            throw "TEST-SAVE-ERROR", "the handler's context cannot be saved";
+        }
+        return {};
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        AutoLock al(lck);
+        if (first && marker == first) {
+            ++restores;
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "throwing"};
+    }
+}
+
+#! a WebSocket handler that checks the markers of its frames
+class ProbeWsHandler inherits WebSocketHandler {
+    public {
+        Queue results();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        results.push(ServerFrameMarker::isServerFrame(marker, self));
+        return {};
+    }
+}
+
+#! the target of a poll operation whose frames run on handler-pool drainers
+class FrameTestTarget inherits HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return <HttpRequestResultInfo>{"close": True};
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+}
+
+#! a WebSocket handler whose save sets another connection on the poll operation of its frame
+class SwitchingProbeWsHandler inherits ProbeWsHandler {
+    public {
+        *HttpWebSocketPollOperation op;
+        *RecordingWsConnection other;
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        if (op && other) {
+            op.setConnection(other, self);
+        }
+        return ProbeWsHandler::saveThreadLocalData(marker);
+    }
+}
+
+#! records the messages of a WebSocket connection
+class RecordingWsConnection inherits WebSocketConnection {
+    public {
+        Queue messages();
+    }
+
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        messages.push(msg);
+    }
+}
+
+#! echoes the messages of a WebSocket connection
+class EchoWsConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+}
+
+#! records the frame and whether the marker passes for each save
+class VictimWsHandler inherits WebSocketHandler {
+    public {
+        Queue results();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoWsConnection(self);
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        bool valid = ServerFrameMarker::isServerFrame(marker, self);
+        string site = "unknown";
+        foreach hash<auto> f in (get_thread_call_stack()) {
+            if (f.function == "HttpWebSocketPollOperation::processServerFrame"
+                || f.function == "WebSocketStreamProcessor::processFrames") {
+                site = "message";
+                break;
+            }
+            if (f.function == "WebSocketHandler::endAsyncConnection") {
+                site = "end";
+                break;
+            }
+            if (f.function == "HttpServer::handleRequest") {
+                site = "request";
+                break;
+            }
+        }
+        results.push({"site": site, "valid": valid});
+        return NOTHING;
+    }
+}
+
+#! a stream queue of the handler that relays the items of the server's stream queue
+class RelayQueue inherits Queue {
+    private {
+        Queue server_queue;
+    }
+
+    constructor(Queue server_queue) {
+        self.server_queue = server_queue;
+    }
+
+    *hash<QueueTryResult<auto>> tryGet() {
+        return server_queue.tryGet();
+    }
+}
+
+#! in its own start, which the server called, replaces the server's stream queue in the context with one of its own
+#! that relays the server's
+class OwnQueueWsHandler inherits VictimWsHandler {
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        cx."header-info".stream_data_queue = new RelayQueue(cx."header-info".stream_data_queue);
+        return WebSocketHandler::startImpl(lid, cx, hdr, sock);
+    }
+}
+
+#! in its own start, which the server called, changes the context outside its header information
+class ChangedContextWsHandler inherits VictimWsHandler {
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        cx.forged = True;
+        return WebSocketHandler::startImpl(lid, cx, hdr, sock);
+    }
+}
+
+#! a relay of the server's stream queue that counts its reads
+class CountingRelayQueue inherits RelayQueue {
+    public {
+        Counter reads();
+    }
+
+    constructor(Queue server_queue) : RelayQueue(server_queue) {
+    }
+
+    *hash<QueueTryResult<auto>> tryGet() {
+        reads.inc();
+        return RelayQueue::tryGet();
+    }
+}
+
+#! a connection that returns a stream context of its own (on the server's socket and stream, reading a relay of the
+#! server's stream queue) from getStreamContext()
+class ForgedContextConnection inherits EchoWsConnection {
+    public {
+        CountingRelayQueue relay;
+    }
+
+    private {
+        *AsyncSocketIo::Http2StreamContext forged;
+        Mutex lck();
+    }
+
+    constructor(WebSocketHandler h, Queue server_queue) : EchoWsConnection(h) {
+        relay = new CountingRelayQueue(server_queue);
+    }
+
+    *AsyncSocketIo::AbstractStreamContext getStreamContext() {
+        *AsyncSocketIo::AbstractStreamContext real = WebSocketConnection::getStreamContext();
+        if (!real) {
+            return NOTHING;
+        }
+        AutoLock al(lck);
+        if (!forged) {
+            AsyncSocketIo::Http2StreamContext h2 = cast<AsyncSocketIo::Http2StreamContext>(real);
+            forged = new AsyncSocketIo::Http2StreamContext(h2.getSocket(), h2.getStreamId(), relay,
+                h2.usesFrameState());
+        }
+        return forged;
+    }
+}
+
+#! serves connections that return a stream context of their own
+class ForgedContextWsHandler inherits VictimWsHandler {
+    public {
+        *ForgedContextConnection conn;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return conn = new ForgedContextConnection(self, cx."header-info".stream_data_queue);
+    }
+}
+
+#! in its own start, which the server called, looks for the server's grant with another socket and then again with the
+#! socket of the start
+class GrantProbeWsHandler inherits VictimWsHandler {
+    public {
+        list<bool> probes();
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        probes += exists takeServerStart(new Socket());
+        probes += exists takeServerStart(sock);
+        return WebSocketHandler::startImpl(lid, cx, hdr, sock);
+    }
+}
+
+#! in its own start(), which the server calls, wraps one of the server's callbacks of the context with a closure that
+#! forwards to it (and so could keep what the server passes to it)
+class SwapCallbackWsHandler inherits VictimWsHandler {
+    public {
+        string key;
+        bool called;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket s) {
+        auto orig = cx."header-info"{key};
+        if (orig) {
+            cx."header-info"{key} = sub (*softlist<auto> args) {
+                called = True;
+                call_function_args(orig, args);
+            };
+        }
+        return WebSocketHandler::start(lid, cx, hdr, s);
+    }
+}
+
+#! passes the context of the start that the server called (with the server's poll operation handle or stream queue)
+#! to another handler's startImpl()
+class ThiefWsHandler inherits WebSocketHandler {
+    public {
+        VictimWsHandler victim;
+        #! True: through the victim's start(), False: through its startImpl()
+        bool via_start;
+    }
+
+    constructor(VictimWsHandler victim, bool via_start) {
+        self.victim = victim;
+        self.via_start = via_start;
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        return via_start ? victim.start(lid, cx, hdr, sock) : victim.startImpl(lid, cx, hdr, sock);
+    }
+}
+
+#! in its own start, which the server called, replaces the server's poll operation handle in the context with one
+#! that it creates for a poll operation of its own
+class OwnHandleWsHandler inherits VictimWsHandler {
+    public {
+        HttpWebSocketPollOperation op;
+        Socket client;
+        Socket server;
+        Queue ready();
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        client = new Socket();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        server = listener.accept();
+        op = new HttpWebSocketPollOperation(server);
+        cx."header-info".ws_poll_op = new HttpWebSocketPollOperationHandle(op);
+        on_exit ready.push(True);
+        return WebSocketHandler::startImpl(lid, cx, hdr, sock);
+    }
+}
+
+#! in its own start, which the server called, takes the server's poll operation handle from the context and sets a
+#! connection of its own on it, claiming that the server started it
+class StolenHandleWsHandler inherits VictimWsHandler {
+    public {
+        *RecordingWsConnection other;
+        Queue ready();
+    }
+
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        bool rv = WebSocketHandler::startImpl(lid, cx, hdr, sock);
+        *HttpWebSocketPollOperationHandle handle = cx."header-info".ws_poll_op;
+        on_exit ready.push(exists handle);
+        if (handle) {
+            other = new RecordingWsConnection(self);
+            handle.setConnection(other, self, True);
+        }
+        return rv;
+    }
+}
+
+#! a handler that only implements the methods that the poll operation calls, without inheriting a handler class
+class DuckWsHandler {
+    public {
+        list<auto> events = ();
+    }
+
+    int getMaxMessageSize() {
+        return 0;
+    }
+
+    *hash<auto> saveThreadLocalData() {
+        events += "save";
+        return {"saved": 1};
+    }
+
+    restoreThreadLocalData(*hash<auto> data) {
+        push events, ("restore", data);
+    }
+
+    messageReceived(auto wsc, auto msg) {
+        events += "message " + msg;
+    }
+
+    logError(string fmt) {
+        events += "error " + vsprintf(fmt, argv);
+    }
+}
+
+#! the connection of a poll operation that test code sets up
+class ProbeWsConnection {
+    public {
+        Queue messages();
+    }
+
+    bool validateRsvBits(bool rsv1, bool rsv2, bool rsv3) {
+        return True;
+    }
+
+    int gotRawMessage(hash<auto> h) {
+        return 0;
+    }
+
+    applyIncomingExtensions(reference<auto> msg, hash<auto> ctx) {
+    }
+
+    validateIncomingMessage(reference<auto> msg) {
+    }
+
+    gotMessage(auto msg) {
+        messages.push(msg);
+    }
+
+    notifyIo() {
+    }
+}
+
+class HttpServerFrameMarkerTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+
+        #! the source of the handlers, loaded in an unrestricted and in a sandboxed, restricted Program
+        const HandlerSource = "%modern
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+
+# the frames, by a function on the stack of the handler's save and restore
+const Sites = {
+    \"ResponseAfterSendNotifier::call\": \"after-send\",
+    \"WebSocketStreamProcessor::processFrames\": \"ws-h2-frame\",
+    \"WebSocketHandler::endAsyncConnection\": \"ws-close\",
+    \"HttpWebSocketPollOperation::processServerFrame\": \"ws-pool-frame\",
+    \"HttpServer::handleRequest\": \"request\",
+};
+
+string sub frame_site() {
+    foreach hash<auto> f in (get_thread_call_stack()) {
+        *string s = Sites{f.function};
+        if (s) {
+            return s;
+        }
+    }
+    return \"unknown\";
+}
+
+# checks a marker in the handler's save: for another handler, on another thread, a copy, then this thread twice
+hash<auto> sub check_marker(ServerFrameMarker marker, AbstractHttpRequestHandler handler) {
+    bool other_handler = ServerFrameMarker::isServerFrame(marker, new AbstractHttpRequestHandler());
+    Queue other();
+    background sub () { other.push(ServerFrameMarker::isServerFrame(marker, handler)); }();
+    bool other_thread = other.get();
+    string copy;
+    try {
+        marker.copy();
+        copy = \"copied\";
+    } catch (hash<ExceptionInfo> ex) {
+        copy = ex.err;
+    }
+    bool valid = HttpServer::HttpServer::isServerFrame(marker, handler);
+    bool again = ServerFrameMarker::isServerFrame(marker, handler);
+    return {\"what\": \"save\", \"site\": frame_site(), \"valid\": valid, \"again\": again,
+        \"other_thread\": other_thread, \"other_handler\": other_handler, \"copy\": copy};
+}
+
+class FrameRecorder {
+    private:internal {
+        Queue events;
+        list<ServerFrameMarker> kept = ();
+        list<bool> restored = ();
+        Mutex lck();
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    *hash<auto> save(ServerFrameMarker marker, AbstractHttpRequestHandler handler) {
+        {
+            AutoLock al(lck);
+            kept += marker;
+            restored += False;
+        }
+        events.push(check_marker(marker, handler));
+        return {\"saved\": True};
+    }
+
+    restore(ServerFrameMarker marker, AbstractHttpRequestHandler handler, *hash<auto> data) {
+        bool valid = ServerFrameMarker::isServerFrame(marker, handler);
+        # the restore gets the marker of a save that was not restored yet
+        bool paired;
+        {
+            AutoLock al(lck);
+            for (int i = 0; i < kept.size(); ++i) {
+                if (kept[i] == marker && !restored[i]) {
+                    restored[i] = True;
+                    paired = True;
+                    break;
+                }
+            }
+        }
+        events.push({\"what\": \"restore\", \"site\": frame_site(), \"valid\": valid, \"data\": data,
+            \"paired\": paired});
+    }
+
+    # the kept markers checked after their frames, and the number of saves without a restore
+    hash<auto> checkKept(AbstractHttpRequestHandler handler) {
+        AutoLock al(lck);
+        return {
+            \"passed\": (map ServerFrameMarker::isServerFrame($1, handler), kept),
+            \"unrestored\": (select restored, !$1).size(),
+        };
+    }
+}
+
+class FrameRequestHandler inherits AbstractHttpRequestHandler {
+    public {
+        FrameRecorder rec;
+    }
+
+    constructor(Queue events) {
+        rec = new FrameRecorder(events);
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        return rec.save(marker, self);
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        rec.restore(marker, self, data);
+    }
+
+    hash<auto> checkKept() {
+        return rec.checkKept(self);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"ok\", \"after_send\": sub (hash<auto> info, bool sent) {}};
+    }
+}
+
+class FrameWsConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+}
+
+class FrameWsHandler inherits WebSocketHandler {
+    public {
+        FrameRecorder rec;
+    }
+
+    constructor(Queue events) : WebSocketHandler() {
+        rec = new FrameRecorder(events);
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new FrameWsConnection(self);
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        return rec.save(marker, self);
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        rec.restore(marker, self, data);
+    }
+
+    hash<auto> checkKept() {
+        return rec.checkKept(self);
+    }
+}
+
+# a subclass of a server class whose override enters a frame around the handler's code
+class OverrideWsHandler inherits WebSocketHandler {
+    public {
+        string result = \"not called\";
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        result = ServerFrameMarker::isServerFrame(marker, self) ? \"passed\" : \"refused\";
+        return NOTHING;
+    }
+
+    *hash<auto> saveThreadLocalData() {
+        *hash<auto> d;
+        ServerFrameMarker::enter(self, \\d);
+        return NOTHING;
+    }
+}
+
+# records whether the markers of its saves pass
+class ProbeHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue results();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        results.push(ServerFrameMarker::isServerFrame(marker, self));
+        return NOTHING;
+    }
+}
+
+object sub make_request_handler(Queue events) {
+    return new FrameRequestHandler(events);
+}
+
+object sub make_ws_handler(Queue events) {
+    return new FrameWsHandler(events);
+}
+
+object sub make_probe_handler() {
+    return new ProbeHandler();
+}
+
+nothing sub enter_direct(AbstractHttpRequestHandler h) {
+    *hash<auto> d;
+    ServerFrameMarker::enter(h, \\d);
+}
+
+nothing sub enter_by_reference(code c, AbstractHttpRequestHandler h) {
+    *hash<auto> d;
+    c(h, \\d);
+}
+
+string sub enter_by_override() {
+    OverrideWsHandler h();
+    h.saveThreadLocalData();
+    return h.result;
+}
+";
+
+        #! the source of a module that has the name of a server module, for the child process
+        const FakeModuleSource = "%modern
+%requires HttpServerUtil
+module ServerSentEventHandler {
+    version = \"9.9\";
+    desc = \"a module with the name of a server module\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace FakeServerModule {
+    class ProbeHandler inherits AbstractHttpRequestHandler {
+        public {
+            string result = \"not called\";
+        }
+
+        *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+            result = ServerFrameMarker::isServerFrame(marker, self) ? \"passed\" : \"refused\";
+            return NOTHING;
+        }
+    }
+
+    public string sub try_enter() {
+        ProbeHandler h();
+        *hash<auto> d;
+        ServerFrameMarker::enter(h, \\d);
+        return h.result;
+    }
+}
+";
+
+        #! the source of a module in a trusted module directory that is not a server module and that passes the flag
+        #! of the HttpServerUtil handle to a poll operation
+        const ForgeModuleSource = "%modern
+%requires HttpServerAsyncIo
+module ForgeModule {
+    version = \"1.0\";
+    desc = \"passes the flag of the HttpServerUtil handle\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public namespace ForgeModule {
+    public sub forge_connection(object op, auto conn, auto handler) {
+        op.setConnection(conn, handler, True);
+    }
+}
+";
+
+        #! the script of a child process whose poll operation gets its connection from the module above
+        const ForgeScript = "%modern
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires WebSocketUtil
+%requires ForgeModule
+
+class Probe inherits AbstractHttpRequestHandler {
+    public {
+        string result = \"not called\";
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        result = ServerFrameMarker::isServerFrame(marker, self) ? \"passed\" : \"refused\";
+        return NOTHING;
+    }
+
+    int getMaxMessageSize() {
+        return 0;
+    }
+
+    messageReceived(auto wsc, auto msg) {
+    }
+
+    logError(string fmt) {
+    }
+}
+
+class Conn {
+    bool validateRsvBits(bool rsv1, bool rsv2, bool rsv3) {
+        return True;
+    }
+
+    int gotRawMessage(hash<auto> h) {
+        return 0;
+    }
+
+    applyIncomingExtensions(reference<auto> msg, hash<auto> ctx) {
+    }
+
+    validateIncomingMessage(reference<auto> msg) {
+    }
+
+    gotMessage(auto msg) {
+    }
+
+    notifyIo() {
+    }
+}
+
+Socket listener();
+listener.bind(\"127.0.0.1:0\");
+listener.listen();
+Socket client();
+client.connect(\"127.0.0.1:\" + listener.getSocketInfo().port);
+Socket server = listener.accept();
+HttpWebSocketPollOperation op(server);
+Probe h();
+ForgeModule::forge_connection(op, new Conn(), h);
+client.send(ws_encode_message(\"hello\", WSOP_Text, True, True));
+while (True) {
+    *hash<SocketPollInfo> info = op.continuePoll();
+    if (op.hasReceivedFrames()) {
+        break;
+    }
+    if (!info || !Socket::poll((info,), 60000)) {
+        print(\"no frame\");
+        exit(1);
+    }
+}
+op.onPollComplete();
+print(h.result);
+";
+
+        #! the script of the child process
+        const ChildScript = "%modern
+%prepend-module-path \"${SCRIPT_DIR}/mods\"
+%requires ServerSentEventHandler
+print(FakeServerModule::try_enter());
+";
+
+        #! the script of a child process that loads the server modules from a directory given with
+        #! %prepend-module-path, which is not a trusted module directory
+        const UntrustedServerScript = "%modern
+%prepend-module-path \"@QLIB@\"
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+
+class Handler inherits AbstractHttpRequestHandler {
+    public {
+        list<bool> results();
+        Mutex lck();
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        bool passed = ServerFrameMarker::isServerFrame(marker, self);
+        AutoLock al(lck);
+        results += passed;
+        return NOTHING;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+}
+
+class WsHandler inherits WebSocketHandler {
+    public {
+        list<bool> results();
+        Mutex lck();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        bool passed = ServerFrameMarker::isServerFrame(marker, self);
+        AutoLock al(lck);
+        results += passed;
+        return NOTHING;
+    }
+}
+
+Handler h();
+WsHandler wsh();
+HttpServer hs(<HttpServerOptionInfo>{});
+hs.setDefaultHandler(\"h\", h);
+hs.setHandler(\"ws\", \"ws\", NOTHING, wsh);
+int port = hs.addListener(<HttpListenerOptionInfo>{\"node\": \"127.0.0.1\", \"service\": 0}).port;
+hs.waitForAsyncIo();
+HTTPClient hc({\"url\": \"http://127.0.0.1:\" + port, \"timeout\": 30s});
+string body = hc.get(\"/\");
+# a WebSocket connection starts and echoes a message (the start of a connection is not verified)
+Queue msgs();
+WebSocketClient wsc(sub (*data msg) { if (exists msg) { msgs.push(msg); } },
+    {\"url\": \"ws://127.0.0.1:\" + port + \"/ws\", \"timeout\": 30s});
+wsc.connect();
+wsc.send(\"echoed\");
+string echo = msgs.get(30000);
+wsc.disconnect();
+hs.stop();
+printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).size(), echo, wsh.results.size(),
+    (select wsh.results, $1).size());
+";
+    }
+
+    private {
+        Logger mLogger;
+        ExecMode exec_mode;
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : Test("HttpServerFrameMarkerTest", "1.0") {
+        mLogger = new Logger("frame-marker-test", LoggerLevel::getLevelError());
+        mLogger.addAppender(new StdoutAppender());
+        # the Programs that the test creates run in the test's execution mode
+        exec_mode = Modes{TestInterpreter::exec_mode(get_script_path()) ?? "ir"};
+        addTestCase("frames of an unrestricted Program's handlers", \unrestrictedFramesTest());
+        addTestCase("frames of a sandboxed, restricted Program's handlers", \restrictedFramesTest());
+        addTestCase("handlers overriding only the methods without a marker", \legacyHandlerTest());
+        addTestCase("a marker not checked in its save does not pass after the save", \uncheckedMarkerTest());
+        addTestCase("a marker given to another handler's save does not pass there", \replayMarkerTest());
+        addTestCase("a save that throws has no restore", \throwingSaveTest());
+        addTestCase("only the server modules' code creates a marker that passes", \enterNeverPassesTest());
+        addTestCase("a server module's name from an untrusted directory", \untrustedModuleTest());
+        addTestCase("server modules from an untrusted directory still serve", \untrustedServerTest());
+        addTestCase("WebSocket frames of a connection that other code sets up", \foreignConnectionTest());
+        addTestCase("the flag of the handle from another trusted module", \forgedFlagModuleTest());
+        addTestCase("a server's start context passed to another handler's start", \startContextTest());
+        addTestCase("a connection that other code starts", \otherCodeStartTest());
+        addTestCase("the poll operation's and the connection's internal members", \internalMembersTest());
+        set_return_value(main());
+    }
+
+    unrestrictedFramesTest() {
+        framesTest(getProgram(False), "unrestricted");
+    }
+
+    restrictedFramesTest() {
+        framesTest(getProgram(True), "restricted");
+    }
+
+    legacyHandlerTest() {
+        LegacyHandler h();
+        int port;
+        HttpServer hs = startServer(h, False, \port);
+        on_exit hs.stop();
+
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        hash<auto> info;
+        string body = hc.get("/", NOTHING, \info);
+        assertEq("legacy", body);
+        hs.stop();
+        # the request and the reply are frames: the old methods are called through the default overloads
+        assertGe(2, h.saves.getCount(), "the server calls saveThreadLocalData() of a handler without the overload");
+        assertEq(h.saves.getCount(), h.restores.getCount(), "each save has its restore");
+    }
+
+    uncheckedMarkerTest() {
+        UncheckedHandler h();
+        int port;
+        HttpServer hs = startServer(h, False, \port);
+        on_exit hs.stop();
+
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        assertEq("unchecked", hc.get("/"));
+        # the stop waits for the frames of the request
+        hs.stop();
+        # the request and the reply are frames
+        assertGe(2, h.kept.size(), "the handler kept the markers of its saves");
+        assertEq(h.kept.size(), h.in_restore.size(), "each save has its restore");
+        foreach bool passed in (h.in_restore) {
+            assertFalse(passed, sprintf("marker %d does not pass in its restore", $#));
+        }
+        foreach ServerFrameMarker marker in (h.kept) {
+            assertFalse(ServerFrameMarker::isServerFrame(marker, h),
+                sprintf("marker %d does not pass after its frame", $#));
+        }
+    }
+
+    replayMarkerTest() {
+        ReplayHandler h();
+        int port;
+        HttpServer hs = startServer(h, False, \port);
+        on_exit hs.stop();
+
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        assertEq("replay", hc.get("/"));
+        hs.stop();
+        # the request and the reply are frames
+        assertGe(2, h.own.size(), "the handler checked the markers of its frames");
+        assertEq(h.own.size(), h.victim.results.size(), "the other handler's save got each marker");
+        foreach bool passed in (h.victim.results) {
+            assertFalse(passed, sprintf("marker %d does not pass in the other handler's save", $#));
+        }
+        foreach bool passed in (h.own) {
+            assertTrue(passed, sprintf("marker %d still passes for the handler of its frame", $#));
+        }
+    }
+
+    throwingSaveTest() {
+        ThrowingSaveHandler h();
+        int port;
+        HttpServer hs = startServer(h, False, \port);
+        on_exit hs.stop();
+
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        hash<auto> info;
+        try {
+            hc.get("/", NOTHING, \info);
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of the save is the error of the request
+        }
+        hs.stop();
+        assertTrue(h.passed, "the marker of the frame passes in the save before it throws");
+        assertEq(0, h.restores, "a save that throws has no restore");
+        assertTrue(exists h.first, "the save got a marker");
+        if (h.first) {
+            assertFalse(ServerFrameMarker::isServerFrame(h.first, h), "the marker does not pass after the frame");
+        }
+    }
+
+    enterNeverPassesTest() {
+        Program up = getProgram(False);
+        Program rp = getProgram(True);
+        foreach Program p in ((up, rp)) {
+            string what = p == up ? "unrestricted" : "restricted";
+            object probe = p.callFunction("make_probe_handler");
+            AbstractHttpRequestHandler h = cast<AbstractHttpRequestHandler>(probe);
+
+            # (b) code that is not a module's: the host's own code and a Program's code; the save is called, with a
+            # marker that never passes
+            {
+                *hash<auto> d;
+                ServerFrameMarker::enter(h, \d);
+                assertFalse(probe.results.get(Timeout), what + ": the host's own code");
+            }
+            up.callFunction("enter_direct", h);
+            assertFalse(probe.results.get(Timeout), what + ": an unrestricted Program's code");
+            rp.callFunction("enter_direct", h);
+            assertFalse(probe.results.get(Timeout), what + ": restricted code");
+
+            # (c) a call reference runs its target: the code that calls it is the immediate caller
+            code enter_ref = \ServerFrameMarker::enter();
+            up.callFunction("enter_by_reference", enter_ref, h);
+            assertFalse(probe.results.get(Timeout), what + ": a call reference called by an unrestricted Program");
+            rp.callFunction("enter_by_reference", enter_ref, h);
+            assertFalse(probe.results.get(Timeout), what + ": a call reference called by restricted code");
+            {
+                *hash<auto> d;
+                enter_ref(h, \d);
+                assertFalse(probe.results.get(Timeout), what + ": a call reference called by the host");
+            }
+
+            # (d) an override of a method of a server class
+            assertEq("refused", p.callFunction("enter_by_override"), what + ": an override of a server class's method");
+        }
+
+        # a marker cannot be created otherwise
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(exec_mode);
+        assertThrows("PARSE-TYPE-ERROR", "no variants were accessible", \p.parse(), ("%modern\n"
+            "%requires HttpServerUtil\nServerFrameMarker sub make() { return new ServerFrameMarker(); }", "marker"));
+    }
+
+    untrustedModuleTest() {
+        TmpDir tmp("frame-marker-");
+        string mods = tmp.path + DirSep + "mods";
+        mkdir(mods);
+        File f();
+        f.open2(mods + DirSep + "ServerSentEventHandler.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(FakeModuleSource);
+        f.close();
+        string script = tmp.path + DirSep + "child.q";
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ChildScript);
+        f.close();
+
+        string cmd = sprintf("'%s' %s '%s' 2>&1", TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), script);
+        # (a) the directory is not a trusted module directory: the markers of the module of a server module's name
+        # never pass
+        string out = backquote(cmd);
+        assertEq("refused", trim(out), "a server module's name loaded from an untrusted directory");
+
+        # the same module from a trusted module directory passes, so the refusal is the directory's
+        *string mod_dir = ENV.QORE_MODULE_DIR;
+        string trusted = mods + (mod_dir ? PathSep + mod_dir : "");
+        out = backquote(sprintf("QORE_MODULE_DIR='%s' %s", trusted, cmd));
+        assertEq("passed", trim(out), "the same module from a trusted module directory");
+
+        # (b) the library code of a module that is not a server module never passes, even from a trusted module
+        # directory
+        f.open2(mods + DirSep + "FrameProbeModule.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(FakeModuleSource, "module ServerSentEventHandler {", "module FrameProbeModule {"));
+        f.close();
+        string other_script = tmp.path + DirSep + "other.q";
+        f.open2(other_script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(ChildScript, "%requires ServerSentEventHandler", "%requires FrameProbeModule"));
+        f.close();
+        out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' 2>&1", trusted, TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), other_script));
+        assertEq("refused", trim(out), "a module that is not a server module from a trusted module directory");
+    }
+
+    untrustedServerTest() {
+        TmpDir tmp("frame-marker-");
+        string qlib = realpath(get_script_dir() + DirSep + ".." + DirSep + ".." + DirSep + ".." + DirSep + ".."
+            + DirSep + "qlib");
+        string script = tmp.path + DirSep + "server.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(UntrustedServerScript, "@QLIB@", qlib));
+        f.close();
+
+        # the module path without the repository's qlib directory, so that the server modules are loaded from the
+        # directory that the script prepends
+        list<string> dirs = ();
+        foreach string dir in ((ENV.QORE_MODULE_DIR ?? "").split(PathSep)) {
+            if (dir.empty()) {
+                continue;
+            }
+            *string real;
+            try {
+                real = realpath(dir);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (real != qlib) {
+                dirs += dir;
+            }
+        }
+        string env = dirs ? sprintf("QORE_MODULE_DIR='%s'", dirs.join(PathSep)) : "env -u QORE_MODULE_DIR";
+        string out = trim(backquote(sprintf("%s '%s' %s '%s' 2>&1", env, TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), script)));
+        list<string> fields = out.split(" ");
+        assertEq(6, fields.size(), out);
+        assertEq("served", fields[0], "the server serves the request: " + out);
+        assertGe(2, fields[1].toInt(), "the handler's saves are called in the request and the reply: " + out);
+        assertEq(0, fields[2].toInt(), "no marker passes: " + out);
+        assertEq("echoed", fields[3], "a WebSocket connection starts and echoes: " + out);
+        assertGe(1, fields[4].toInt(), "the WebSocket handler's save is called for the message: " + out);
+        assertEq(0, fields[5].toInt(), "no marker of the WebSocket connection passes: " + out);
+    }
+
+    foreignConnectionTest() {
+        # a connection set on the poll operation during a frame does not get the frame's message: the frame uses the
+        # connection that it read with its handler and flag
+        {
+            # the frames run on a handler-pool drainer, outside the operation's lock, as for a server's connection
+            AsyncSocketIoController io_ctrl(False);
+            on_exit io_ctrl.stop();
+            HttpAsyncSocketIoController ctrl(io_ctrl, NOTHING, {"max_handler_threads": 1});
+            on_exit delete ctrl;
+            FrameTestTarget target();
+            SwitchingProbeWsHandler h();
+            RecordingWsConnection first(h);
+            h.other = new RecordingWsConnection(h);
+            runForeignFrame(sub (HttpWebSocketPollOperation op) {
+                op.setCompletionContext(ctrl, "frame-test", "websocket", target);
+                op.setConnection(first, h);
+                h.op = op;
+            });
+            assertFalse(h.results.get(Timeout), "the marker of the frame does not pass");
+            assertEq("hello", first.messages.get(Timeout), "the frame's connection gets the message");
+            assertEq(0, h.other.messages.size(), "the connection set during the frame does not get the message");
+        }
+
+        # the poll operation is set up by test code, not by a server module: its frames never pass
+        {
+            ProbeWsHandler h();
+            runForeignFrame(sub (HttpWebSocketPollOperation op) { op.setConnection(new ProbeWsConnection(), h); });
+            assertEq(1, h.results.size(), "the handler's save ran in the frame");
+            assertFalse(h.results.get(), "the marker of the frame does not pass");
+        }
+        # the flag that the HttpServerUtil handle passes on counts only from the handle's code
+        {
+            ProbeWsHandler h();
+            runForeignFrame(sub (HttpWebSocketPollOperation op) {
+                op.setConnection(new ProbeWsConnection(), h, True);
+            });
+            assertEq(1, h.results.size(), "the handler's save ran in the frame with the flag");
+            assertFalse(h.results.get(), "the flag from other code does not make the marker pass");
+        }
+        # a handle that test code creates for its own poll operation: the handle checks its own caller
+        {
+            ProbeWsHandler h();
+            runForeignFrame(sub (HttpWebSocketPollOperation op) {
+                HttpWebSocketPollOperationHandle handle(op);
+                handle.setConnection(new ProbeWsConnection(), h);
+            });
+            assertEq(1, h.results.size(), "the handler's save ran in the frame through a handle");
+            assertFalse(h.results.get(), "a handle that other code creates does not make the marker pass");
+        }
+        # a handler of another class is called as before, without a marker: the data that its save returns is given
+        # to its restore
+        {
+            DuckWsHandler h();
+            ProbeWsConnection conn();
+            runForeignFrame(sub (HttpWebSocketPollOperation op) { op.setConnection(conn, h); });
+            # the restore runs when the frame ends, after the message's code
+            assertEq(("save", "message hello", ("restore", {"saved": 1})), h.events,
+                "the save and the restore of a handler of another class are a pair around the frame");
+            assertEq(1, conn.messages.size(), "the message reaches the connection");
+            assertEq("hello", conn.messages.get(), "the message is the frame's");
+        }
+    }
+
+    forgedFlagModuleTest() {
+        TmpDir tmp("frame-marker-");
+        string mods = tmp.path + DirSep + "mods";
+        mkdir(mods);
+        File f();
+        f.open2(mods + DirSep + "ForgeModule.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ForgeModuleSource);
+        f.close();
+        string script = tmp.path + DirSep + "forge.q";
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ForgeScript);
+        f.close();
+
+        # the module and the repository's server modules are in trusted module directories, so the caller of the
+        # poll operation's setConnection() is library code, but not that of HttpServerUtil
+        string qlib = realpath(get_script_dir() + DirSep + ".." + DirSep + ".." + DirSep + ".." + DirSep + ".."
+            + DirSep + "qlib");
+        *string mod_dir = ENV.QORE_MODULE_DIR;
+        string dirs = mods + PathSep + qlib + (mod_dir ? PathSep + mod_dir : "");
+        string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' 2>&1", dirs,
+            TestInterpreter::qore_interpreter(), TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            script));
+        assertEq("refused", trim(out), "the flag from another trusted module does not make the marker pass");
+    }
+
+    startContextTest() {
+        foreach bool h2 in ((False, True)) {
+            string what = h2 ? "HTTP/2" : "HTTP/1.1";
+            # the control: the handler's own start, which the server calls, gives frames that pass
+            {
+                VictimWsHandler victim();
+                hash<string, list<bool>> sites = runStartContext(victim, victim, h2, what + " own start");
+                assertEq((True,), sites.message, what + ": the frame of a message of the handler's own start passes");
+                assertEq((True,), sites.end, what + ": the end of the handler's own start passes");
+            }
+            # another handler gives the context of its start to the handler's startImpl() or start(): the connection
+            # is not the server's for the handler, also with the server's poll operation handle or stream queue
+            foreach bool via_start in ((False, True)) {
+                string how = sprintf("%s passed context through %s", what, via_start ? "start()" : "startImpl()");
+                VictimWsHandler victim();
+                ThiefWsHandler thief(victim, via_start);
+                hash<string, list<bool>> sites = runStartContext(thief, victim, h2, how);
+                assertEq((False,), sites.message, how + ": the frame of a message does not pass");
+                assertEq((False,), sites.end, how + ": the end does not pass");
+            }
+        }
+
+        # a stream queue that the handler puts in the context of its own start: only the server's stream queue gives
+        # frames that pass
+        {
+            OwnQueueWsHandler h();
+            hash<string, list<bool>> sites = runStartContext(h, h, True, "HTTP/2 own stream queue");
+            assertEq((False,), sites.message, "the frame of a message read from the handler's own queue does not pass");
+            assertEq((False,), sites.end, "the end of a stream with the handler's own queue does not pass");
+        }
+
+        # a context that the handler changes outside its header information in its own start: the context is not the
+        # server's
+        foreach bool h2 in ((False, True)) {
+            string what = sprintf("%s changed context", h2 ? "HTTP/2" : "HTTP/1.1");
+            ChangedContextWsHandler h();
+            hash<string, list<bool>> sites = runStartContext(h, h, h2, what);
+            assertEq((False,), sites.message, what + ": the frame of a message does not pass");
+            assertEq((False,), sites.end, what + ": the end does not pass");
+        }
+
+        # a connection that returns a stream context of its own: the frames are read from the context that the handler
+        # created, never from the connection's
+        {
+            ForgedContextWsHandler h();
+            hash<string, list<bool>> sites = runStartContext(h, h, True, "HTTP/2 connection's own stream context");
+            assertEq(0, h.conn.relay.reads.getCount(), "the connection's own stream context is never read");
+            assertEq((True,), sites.message, "the frame of a message read from the handler's context passes");
+            assertEq((True,), sites.end, "the end of the server's connection passes");
+        }
+
+        # a callback of the context that the handler wraps in its own start(): the context is not the server's
+        foreach hash<auto> c in (
+                {"h2": False, "key": "ws_end"},
+                {"h2": False, "key": "ws_accept_end"},
+                {"h2": True, "key": "register_stream_listener"},
+                {"h2": True, "key": "ws_submit"},
+            ) {
+            string what = sprintf("%s wrapped %s", c.h2 ? "HTTP/2" : "HTTP/1.1", c.key);
+            SwapCallbackWsHandler h(c.key);
+            hash<string, list<bool>> sites = runStartContext(h, h, c.h2, what);
+            assertTrue(h.called, what + ": the wrapped callback was called");
+            assertEq((False,), sites.message, what + ": the frame of a message does not pass");
+            assertEq((False,), sites.end, what + ": the end does not pass");
+        }
+
+        # the grant matches the socket of the start only, and it is taken once
+        foreach bool h2 in ((False, True)) {
+            string what = h2 ? "HTTP/2" : "HTTP/1.1";
+            GrantProbeWsHandler h();
+            hash<string, list<bool>> sites = runStartContext(h, h, h2, what + " grant probe");
+            assertEq((False, False), h.probes, what + ": no grant for another socket, and none left after the take");
+            assertEq((False,), sites.message, what + ": the frame of a message after the grant was taken does not pass");
+            assertEq((False,), sites.end, what + ": the end after the grant was taken does not pass");
+        }
+
+        # the server's handle, which the handler finds in the context of its start: a connection that handler code sets
+        # on it, also with the flag of a server start, gets frames that do not pass
+        {
+            StolenHandleWsHandler h();
+            int port;
+            HttpServer hs = startServer(h, False, \port);
+            on_exit hs.stop();
+            WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + port, "timeout": Timeout});
+            wsc.connect();
+            on_exit wsc.disconnect();
+            assertTrue(h.ready.get(Timeout), "the context of the start has the server's handle");
+            wsc.send("hello");
+            assertEq("hello", h.other.messages.get(Timeout), "the connection that handler code sets gets the message");
+            *hash<auto> r;
+            while (True) {
+                r = h.results.get(Timeout);
+                if (r.site != "request") {
+                    break;
+                }
+            }
+            assertEq({"site": "message", "valid": False}, r,
+                "the frame of a connection that handler code sets on the server's handle does not pass");
+        }
+
+        # a handle that the handler creates in its own start for a poll operation of its own: only a handle that a
+        # server module creates gives frames that pass
+        {
+            OwnHandleWsHandler h();
+            int port;
+            HttpServer hs = startServer(h, False, \port);
+            on_exit hs.stop();
+            WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + port, "timeout": Timeout});
+            wsc.connect();
+            on_exit wsc.disconnect();
+            assertTrue(h.ready.get(Timeout), "the handler's start set up the connection");
+            h.client.send(ws_encode_message("hello", WSOP_Text, True, True));
+            while (True) {
+                *hash<SocketPollInfo> info = h.op.continuePoll();
+                if (h.op.hasReceivedFrames()) {
+                    break;
+                }
+                assertTrue(exists info, "the operation waits for the rest of the frame");
+                assertTrue(boolean(Socket::poll((info,), 60000)), "the frame arrives");
+            }
+            h.op.onPollComplete();
+            *hash<auto> r;
+            while (True) {
+                r = h.results.get(Timeout);
+                if (r.site != "request") {
+                    break;
+                }
+            }
+            assertEq({"site": "message", "valid": False}, r,
+                "the frame of a message of a handle that the handler creates does not pass");
+            # ends the connection of the handler's poll operation, so that the server can stop
+            h.op.forceClose();
+            h.client.close();
+            while (True) {
+                r = h.results.get(Timeout);
+                if (r.site != "request") {
+                    break;
+                }
+            }
+            assertEq({"site": "end", "valid": False}, r, "the end of a handle that the handler creates does not pass");
+        }
+    }
+
+    internalMembersTest() {
+        # a subclass cannot set the connection, the handler or the frame target of the poll operation, nor enter a
+        # frame, and a connection subclass cannot reach the stream processor of its connection: the internal members
+        # and methods are not visible to it at all; each case has a twin that reaches a private member or method of
+        # the same class the same way and parses, so that a refusal for another reason cannot pass
+        string op_head = "class Forge inherits HttpServerAsyncIo::HttpWebSocketPollOperation {
+                constructor() : HttpServerAsyncIo::HttpWebSocketPollOperation(new Socket()) {}";
+        string conn_head = "class Forge inherits WebSocketHandler::WebSocketConnection {
+                constructor(WebSocketHandler::WebSocketHandler h) : WebSocketHandler::WebSocketConnection(h) {}";
+        list<hash<auto>> cases = (
+            {"name": "poll operation frame target", "error": "bareword 'frame_target'",
+             "refused": op_head + " run(object h) { frame_target = {\"handler\": h, \"server\": True}; } }",
+             "allowed": op_head + " run(object h) { done = new Counter(); } }"},
+            {"name": "poll operation connection", "error": "bareword 'wsc'",
+             "refused": op_head + " run(object c) { wsc = c; } }",
+             "allowed": op_head + " run(object c) { done = c; } }"},
+            {"name": "poll operation handler", "error": "bareword 'handler'",
+             "refused": op_head + " run(object h) { handler = h; } }",
+             "allowed": op_head + " run(object h) { done = h; } }"},
+            {"name": "poll operation frame", "error": "'processServerFrame\\(\\)' cannot be found",
+             "refused": op_head + " run() { processServerFrame({\"type\": \"text\", \"data\": \"x\"}); } }",
+             "allowed": op_head + " run() { signalDone(); } }"},
+            {"name": "connection stream processor", "error": "bareword 'stream_processor'",
+             "refused": conn_head + " bool run() { return exists stream_processor; } }",
+             "allowed": conn_head + " bool run() { return io_pending; } }"},
+        );
+        foreach hash<auto> c in (cases) {
+            {
+                Program p(PO_NEW_STYLE);
+                p.setExecMode(exec_mode);
+                *string desc;
+                try {
+                    p.parse(c.refused, c.name);
+                } catch (hash<ExceptionInfo> ex) {
+                    desc = ex.desc;
+                }
+                assertRegex(c.error, desc ?? "<parsed>", c.name + ": a subclass cannot reach the internal member");
+            }
+            {
+                Program p(PO_NEW_STYLE);
+                p.setExecMode(exec_mode);
+                *string desc;
+                try {
+                    p.parse(c.allowed, c.name + " (twin)");
+                } catch (hash<ExceptionInfo> ex) {
+                    desc = ex.desc;
+                }
+                assertEq(NOTHING, desc, c.name + ": the twin that reaches a private member parses");
+            }
+        }
+        # the twin runs: a subclass sets a private member of the poll operation
+        {
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(exec_mode);
+            p.parse(op_head + " bool run() { done = new Counter(); return exists done; } }
+                bool sub forge_ok() { return (new Forge()).run(); }", "control");
+            assertTrue(p.callFunction("forge_ok"), "a subclass sets a member that it may set");
+        }
+    }
+
+    otherCodeStartTest() {
+        # only the HTTP server grants the start of a connection
+        {
+            VictimWsHandler h();
+            Socket s();
+            assertThrows("SERVER-START-ERROR", \h.grantServerStart(), (s, NOTHING, {}));
+            assertThrows("SERVER-START-ERROR", \h.revokeServerStart());
+        }
+
+        # other code starts a connection of its own through the public startAsyncWebSocketForRequest()
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        on_exit client.close();
+        Socket server = listener.accept();
+        on_exit server.close();
+
+        VictimWsHandler h();
+        HttpWebSocketPollOperation op(server);
+        HttpWebSocketPollOperationHandle handle(op);
+        Queue ended();
+        hash<auto> cx = {
+            "id": "other-code-1",
+            "header-info": {
+                "ws_end": sub () { ended.push(True); },
+                "ws_accept_end": sub () {},
+            },
+        };
+        h.startAsyncWebSocketForRequest("other-code", cx, {}, server, handle);
+        client.send(ws_encode_message("hello", WSOP_Text, True, True));
+        while (True) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (op.hasReceivedFrames()) {
+                break;
+            }
+            assertTrue(exists info, "the operation waits for the rest of the frame");
+            assertTrue(boolean(Socket::poll((info,), 60000)), "the frame arrives");
+        }
+        op.onPollComplete();
+        assertEq({"site": "message", "valid": False}, h.results.get(Timeout),
+            "the frame of a message of a connection that other code starts does not pass");
+        op.forceClose();
+        assertEq({"site": "end", "valid": False}, h.results.get(Timeout),
+            "the end of a connection that other code starts does not pass");
+        assertTrue(ended.get(Timeout), "the connection's end ran");
+    }
+
+    #! serves a WebSocket connection with the given handler and returns the victim's results by frame
+    private hash<string, list<bool>> runStartContext(WebSocketHandler served, VictimWsHandler victim, bool h2,
+            string what) {
+        int port;
+        HttpServer hs = startServer(served, h2, \port);
+        on_exit hs.stop();
+        Queue msgs();
+        hash<auto> copts = {"url": (h2 ? "wss" : "ws") + "://127.0.0.1:" + port, "timeout": Timeout};
+        if (h2) {
+            copts += {"http_version": "2.0", "ssl_verify_cert": False};
+        }
+        WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, copts);
+        wsc.connect();
+        wsc.send("hello");
+        assertEq("hello", msgs.get(Timeout), what + ": the message is echoed");
+        wsc.disconnect();
+        hash<string, list<bool>> sites = {"message": (), "end": ()};
+        # the end runs after the client disconnects
+        while (!sites.end) {
+            hash<auto> r = victim.results.get(Timeout);
+            assertNeq("unknown", r.site, what + ": a known frame");
+            # the frames of the request reach the handler that the server serves only
+            if (r.site == "request") {
+                assertTrue(served == victim, what + ": a request frame of the served handler");
+                continue;
+            }
+            sites{r.site} += r.valid;
+        }
+        hs.stop();
+        return sites;
+    }
+
+    #! Sets up a poll operation on a connected socket pair with the given code and has it process one masked text frame
+    private runForeignFrame(code setup) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port);
+        on_exit client.close();
+        Socket server = listener.accept();
+        on_exit server.close();
+
+        HttpWebSocketPollOperation op(server);
+        setup(op);
+        # the I/O thread's part: the operation decodes the frame that the client sends
+        client.send(ws_encode_message("hello", WSOP_Text, True, True));
+        while (True) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            # the operation keeps waiting for further frames after it decoded one
+            if (op.hasReceivedFrames()) {
+                break;
+            }
+            assertTrue(exists info, "the operation waits for the rest of the frame");
+            assertTrue(boolean(Socket::poll((info,), 60000)), "the frame arrives");
+        }
+        # no completion context: the frame is processed inline
+        op.onPollComplete();
+    }
+
+    private Program getProgram(bool restricted) {
+        Program p(restricted
+            ? PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS
+            : PO_NEW_STYLE);
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.setExecMode(exec_mode);
+        p.parse(HandlerSource, restricted ? "restricted-handlers" : "unrestricted-handlers");
+        return p;
+    }
+
+    private framesTest(Program p, string label) {
+        # a request: the request, the reply and the after_send callback are frames
+        {
+            Queue events();
+            object h = p.callFunction("make_request_handler", events);
+            int port;
+            HttpServer hs = startServer(cast<AbstractHttpRequestHandler>(h), False, \port);
+            on_exit hs.stop();
+            HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+            assertEq("ok", hc.get("/"));
+            # the request and the reply are frames in HttpServer::handleRequest()
+            checkFrames(events, {"request": 2, "after-send": 1}, label + " request");
+            hs.stop();
+            checkRemaining(events, label + " request");
+            checkKept(h, label + " request");
+        }
+
+        # WebSocket connections: frames of HTTP/1.1 messages run on the handler pool, those of HTTP/2 on the stream;
+        # the end of the connection is a frame too
+        foreach bool h2 in ((False, True)) {
+            string what = sprintf("%s WebSocket %s", label, h2 ? "HTTP/2" : "HTTP/1.1");
+            Queue events();
+            object h = p.callFunction("make_ws_handler", events);
+            int port;
+            HttpServer hs = startServer(cast<AbstractHttpRequestHandler>(h), h2, \port);
+            on_exit hs.stop();
+
+            Queue msgs();
+            hash<auto> copts = {"url": (h2 ? "wss" : "ws") + "://127.0.0.1:" + port, "timeout": Timeout};
+            if (h2) {
+                copts += {"http_version": "2.0", "ssl_verify_cert": False};
+            }
+            WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, copts);
+            wsc.connect();
+            wsc.send("hello");
+            assertEq("hello", msgs.get(Timeout), what + ": the message is echoed");
+            wsc.disconnect();
+            checkFrames(events, {"request": 2, (h2 ? "ws-h2-frame" : "ws-pool-frame"): 1, "ws-close": 1}, what);
+            hs.stop();
+            checkRemaining(events, what);
+            checkKept(h, what);
+        }
+    }
+
+    #! checks the events until the given number of saves is seen in each of the given frames
+    private checkFrames(Queue events, hash<string, int> sites, string what) {
+        hash<string, int> need = sites;
+        while (need) {
+            hash<auto> ev = events.get(Timeout);
+            checkEvent(ev, what);
+            if (ev.what == "save" && exists need{ev.site} && !--need{ev.site}) {
+                remove need{ev.site};
+            }
+        }
+    }
+
+    #! checks the events left after the server stopped
+    private checkRemaining(Queue events, string what) {
+        while (events.size()) {
+            checkEvent(events.get(), what);
+        }
+    }
+
+    private checkEvent(hash<auto> ev, string what) {
+        string desc = sprintf("%s: %s in frame %y", what, ev.what, ev.site);
+        assertNeq("unknown", ev.site, desc + ": a known frame");
+        if (ev.what == "save") {
+            assertFalse(ev.other_thread, desc + ": the marker does not pass on another thread");
+            assertFalse(ev.other_handler, desc + ": the marker does not pass for another handler");
+            assertEq("METHOD-IS-PRIVATE", ev.copy, desc + ": the marker cannot be copied");
+            assertTrue(ev.valid, desc + ": the marker of the frame passes");
+            assertFalse(ev.again, desc + ": the marker passes only once");
+        } else {
+            assertEq("restore", ev.what);
+            assertFalse(ev.valid, desc + ": the marker does not pass in the restore");
+            assertEq({"saved": True}, ev.data, desc + ": the restore gets the saved data");
+            assertTrue(ev.paired, desc + ": the restore gets the marker of a save that was not restored");
+        }
+    }
+
+    #! the markers kept by the handler do not pass after their frames, and each save had its restore
+    private checkKept(object h, string what) {
+        hash<auto> kept = h.checkKept();
+        assertGt(0, kept.passed.size(), what + ": markers were kept");
+        foreach bool passed in (kept.passed) {
+            assertFalse(passed, sprintf("%s: kept marker %d does not pass after its frame", what, $#));
+        }
+        assertEq(0, kept.unrestored, what + ": each save has its restore");
+    }
+
+    private HttpServer startServer(AbstractHttpRequestHandler handler, bool tls, reference<int> port) {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": mLogger});
+        hs.setDefaultHandler("frame-handler", handler);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            lopts.cert = new SSLCertificate(TestCertificates::CertPem);
+            lopts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        port = hs.addListener(lopts).port;
+        hs.waitForAsyncIo();
+        return hs;
+    }
+}

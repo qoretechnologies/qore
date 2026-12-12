@@ -38,6 +38,7 @@
 %endtry
 
 %modern
+%allow-weak-references
 
 module HttpServerUtil {
     version = "1.7";
@@ -396,12 +397,93 @@ string target = mask_sensitive_url_query_values("/cb?code=c&state=s&invite=i&pag
 server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     @endcode
 
+    @subsection hsu_handler_context_boundary The Handler Context Boundary
+
+    The HTTP server modules (@ref HttpServer::ServerFrameMarker::ServerModules "the server modules": HttpServer,
+    WebSocketHandler, HttpServerAsyncIo and ServerSentEventHandler) run a handler's code in a frame: before the
+    handler's code runs, the server saves the thread-local data of the handler with
+    @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)
+    "AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)", and afterwards it restores it with
+    @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+    "AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)", so that a handler can set up
+    the context that its code needs (for example the context of the application that owns the handler) on whichever
+    thread the server runs the code.  The frames are the request (with its authentication), the reply (which also
+    starts WebSocket and SSE connections), the \c after_send callback, the messages of a WebSocket connection over
+    HTTP/1.1, HTTP/2 and HTTP/3, the end of a WebSocket connection, and
+    @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" (in the frame of the reply or in
+    one of its own).  Some calls of a handler run without a frame:
+    canHandleInline() and handleInlineRequest() (inline requests, answered on the callback dispatcher), and
+    handleExpectHeader(), which runs before the request's frame; the start of a socket handler runs in the frame of the
+    reply.  The server calls
+    only the overloads with the marker; their default implementations call the methods without it, so handlers that
+    override only those keep working unchanged.
+
+    The marker given to the handler (a @ref HttpServer::ServerFrameMarker "ServerFrameMarker") lets the handler tell
+    the server's frame from a call of its methods by other code:
+    @ref HttpServer::ServerFrameMarker::isServerFrame() "ServerFrameMarker::isServerFrame(marker, self)" (or
+    @ref HttpServer::HttpServer::isServerFrame() "HttpServer::isServerFrame()") returns @ref True "True" only for the
+    marker of the frame that the server is entering for that handler on the current thread, only while the handler's
+    data is being saved, and only once per marker, so a marker that is kept, replayed later, given to another handler
+    or given to another thread does not pass; a marker cannot be copied.  The handler checks the marker first in its
+    save, before it runs any other code.  Only a marker that the code of the server modules created with
+    @ref HttpServer::ServerFrameMarker::enter() "ServerFrameMarker::enter()" can pass:
+    - its immediate caller must be library code of a server module, that is, the code of a module of that name loaded
+      from a trusted module directory (see @ref Qore::SandboxManager::getImmediateCaller()
+      "SandboxManager::getImmediateCaller()"); for a module of the same name loaded from another directory, code that
+      is not a module's (also the host's), code that calls enter() through a call reference and an override of a
+      method of a server class, enter() still calls the handler's save, with a marker that never passes, so that a
+      server whose modules are loaded from another directory serves its handlers as before
+    - the marker attests code identity, not provenance: it shows that the server's code entered the frame around the
+      handler's code, not whom that code serves; when the server dispatches into a handler that restricted or
+      sandboxed code created (for example an object of a subclass of a trusted handler class), %Qore attributes the
+      server's work for that handler to the handler's creator, and the frame is still the server's own; likewise the
+      frames of a server that other code created and gave the handler to are server frames around the handler's code
+    - nor does the marker attest the data of a frame: items that a handler's own code puts in the stream queue of its
+      HTTP/2 or HTTP/3 WebSocket connection (which it gets in the start context) are read as frames of the connection,
+      so a handler checks the data of a message as data from the peer
+    - the server modules call enter() only in their handler frames, and never in a closure; the static checks of the
+      test suite enforce this; the frames of WebSocket messages (over HTTP/1.1, HTTP/2 and HTTP/3) and of the end of a
+      WebSocket connection can be verified only for the connection whose start the server granted to the handler (see
+      AbstractHttpSocketHandlerInterface::grantServerStart() and
+      @ref HttpServerAsyncIo::HttpWebSocketPollOperation::setConnection() "HttpWebSocketPollOperation::setConnection()")
+
+    @par Example:
+    @code{.py}
+class MyHandler inherits AbstractHttpRequestHandler {
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        # check the marker before any other code runs
+        bool server_frame = ServerFrameMarker::isServerFrame(marker, self);
+        *hash<auto> saved = saveThreadLocalData();
+        if (server_frame) {
+            # only the server's own frame gets the application context
+            enterApplicationContext();
+        }
+        return saved;
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        leaveApplicationContext();
+        restoreThreadLocalData(data);
+    }
+}
+    @endcode
+
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
 
     @section httputil1_7 HttpServerUtil 1.7
+    - the server modules enter each frame around a handler's code with a
+      @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify for itself with
+      @ref HttpServer::ServerFrameMarker::isServerFrame() "ServerFrameMarker::isServerFrame()" and that it receives in
+      the new overloads
+      @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)
+      "saveThreadLocalData(ServerFrameMarker)" and
+      @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+      "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)"; see @ref hsu_handler_context_boundary
+      (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
+
     - added @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams()
       "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
       names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
@@ -7160,6 +7242,129 @@ class HttpRequestAuthScope {
     }
 }
 
+#! The token of a server frame: the server gives it to a handler's saveThreadLocalData() when it runs the handler's code
+/** A server frame is the bracket in which the HTTP server modules run the code of a request handler (or of the
+    handler's connections): the server calls
+    @ref AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker) "saveThreadLocalData(ServerFrameMarker)"
+    before the handler's code and
+    @ref AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+    "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)" after it, with a marker of the frame.  An application
+    that switches into a handler's own context in its save and restore implementations can tell with isServerFrame()
+    that the save is the server's frame around that handler's code, and not a call of the handler's or of other code:
+    isServerFrame() accepts a marker only for the handler that the frame was entered for, only while the save of that
+    frame runs, only on the thread that entered it, and only once.  A marker cannot be copied.
+
+    The restore of the frame gets the same marker object, so that the application can match it with the save; the
+    marker is not valid there anymore.
+
+    The code of the HTTP server modules enters frames with enter().  Only a marker that their code created can pass:
+    the trust rule is code identity, the immediate caller of enter() (see
+    @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()") must be library code of
+    one of the @ref ServerModules, that is, code of a module of that name loaded from a trusted module directory.  For
+    any other caller (code that is not a module's, a module of a server module's name loaded from another directory,
+    code that calls enter() through a call reference, as a call reference runs its target and its caller is the
+    immediate caller, or an override of a method of a server class) enter() still calls the handler's save, with a
+    marker that never passes, so that a server whose modules are loaded from another directory serves its handlers as
+    before, without a frame that a handler can verify.
+
+    A marker therefore attests that the server's code entered the frame around the handler's code; it does not attest
+    whom that code serves (provenance): when the server dispatches into a handler that restricted or sandboxed code
+    created (for example a subclass of a trusted handler class), %Qore attributes the server's work for that handler to
+    its creator, and the frame is still the server's own.  Code that has a handler can also give it to a server that
+    it creates itself; the frames of that server are still the server's frames around the handler's code.  The server
+    modules call enter() only in their handler brackets, never in a closure, which the static check of the test suite
+    enforces.
+
+    @see @ref hsu_handler_context_boundary
+
+    @since HttpServerUtil 1.7
+*/
+public final class ServerFrameMarker {
+    public {
+        #! the modules whose code may create a server frame
+        const ServerModules = ("HttpServer", "WebSocketHandler", "HttpServerAsyncIo", "ServerSentEventHandler");
+    }
+
+    private:internal {
+        #! the server modules (@ref ServerModules) as a set, for the lookup in enter()
+        const ServerModuleSet = map {$1: True}, ServerModules;
+
+        #! the thread that created the marker
+        int tid;
+        #! True while the save of the frame runs, if the frame can be verified
+        bool active;
+        #! True once isServerFrame() has accepted the marker
+        bool claimed;
+        #! the handler that the frame was entered for (a weak reference)
+        *AbstractHttpRequestHandler handler;
+    }
+
+    #! creates the marker of a frame on the current thread
+    private:internal constructor() {
+        tid = gettid();
+    }
+
+    #! a marker cannot be copied
+    /** @throw SERVER-FRAME-ERROR always
+    */
+    private:internal copy() {
+        throw "SERVER-FRAME-ERROR", "a server frame marker cannot be copied";
+    }
+
+    #! Enters a server frame for the given handler: calls its save with a new marker and returns the marker
+    /** The caller restores the handler's context with
+        @ref AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+        "restoreThreadLocalData(marker, data)" when the handler's code has run.
+
+        @param handler the handler whose code runs in the frame
+        @param data receives what the handler's save returned
+        @param live @ref False to enter a frame whose marker never passes (for code that the server runs in the
+        handler's context, but that the handler's frame must not vouch for)
+
+        @return the marker of the frame, which can pass isServerFrame() only while the handler's save runs
+
+        @note the marker can pass only if the immediate caller is the library code of one of the HTTP server modules
+        (@ref ServerModules) loaded from a trusted module directory; for any other caller it never passes.  The save's
+        exceptions are passed on, and no restore is due then
+    */
+    static ServerFrameMarker enter(AbstractHttpRequestHandler handler, reference<*hash<auto>> data, bool live = True) {
+        ServerFrameMarker marker();
+        if (live) {
+            # The rule is code identity: the immediate caller (see SandboxManager::getImmediateCaller()) must be
+            # library code (a module loaded from a trusted module directory) of one of the server modules.  Whom that
+            # code serves is deliberately not considered: when the server dispatches into a handler that restricted
+            # or sandboxed code created, Qore attributes the work to that code (restricted is set or the trusted run
+            # ends at the server's frame), and the frame is still the server's own.  The check is inline and the
+            # module lookup is a hash lookup, as this code runs for every request that the server dispatches.
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            marker.active = caller && caller.library && caller.module && ServerModuleSet{caller.module};
+        }
+        marker.handler := handler;
+        on_exit marker.active = False;
+        data = handler.saveThreadLocalData(marker);
+        return marker;
+    }
+
+    #! Returns @ref True if the given marker is the one of the server frame for the given handler whose save runs now
+    #! on this thread
+    /** It returns @ref True only once for a marker: a marker that code keeps or passes on is not valid again.
+
+        @param marker the marker given to
+        @ref AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker) "saveThreadLocalData(ServerFrameMarker)"
+        @param handler the handler that checks the marker (normally \c self in its save)
+
+        @return @ref True if \a marker was created by the code of the server modules for the server frame of
+        \a handler whose save runs now on the current thread and was not accepted before
+    */
+    static bool isServerFrame(ServerFrameMarker marker, AbstractHttpRequestHandler handler) {
+        if (!marker.active || marker.claimed || marker.tid != gettid() || !(marker.handler === handler)) {
+            return False;
+        }
+        marker.claimed = True;
+        return True;
+    }
+}
+
 #! abstract class that all HTTP request handler objects must inherit from
 /** Reimplement handleRequest() in subclasses
 
@@ -9900,6 +10105,41 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     restoreThreadLocalData(*hash<auto> data) {
     }
 
+    #! Called by the server before it runs the handler's code, with the marker of the server frame
+    /** The HTTP server modules call this variant (never the one without arguments) when they run the code of the
+        handler or of its connections; an application that needs to tell the server's save from other calls overrides
+        it and checks the marker with @ref ServerFrameMarker::isServerFrame() "ServerFrameMarker::isServerFrame()".
+
+        @param marker the marker of the server frame, valid only while this call runs
+
+        @return any data to give to
+        @ref restoreThreadLocalData(ServerFrameMarker, *hash<auto>) "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)"
+
+        @note the default implementation returns the value of saveThreadLocalData() (the variant without arguments),
+        so that handlers that override only that variant keep working
+
+        @see @ref hsu_handler_context_boundary
+
+        @since HttpServerUtil 1.7
+    */
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        return saveThreadLocalData();
+    }
+
+    #! Called by the server after it ran the handler's code, with the marker of the server frame
+    /** @param marker the marker that the save of the frame got; it is not valid anymore, and serves to match the
+        restore with the save
+        @param data the data that
+        @ref saveThreadLocalData(ServerFrameMarker) "saveThreadLocalData(ServerFrameMarker)" returned
+
+        @note the default implementation calls restoreThreadLocalData() (the variant with only the data)
+
+        @since HttpServerUtil 1.7
+    */
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        restoreThreadLocalData(data);
+    }
+
     #! Called once for a protocol upgrade or dedicated connection that this handler answered for but that never started
     /** The server calls this method when @ref handleRequest() answered a request with a handoff of the connection to
         a socket handler, but the handoff ended before the handler's
@@ -10168,11 +10408,22 @@ public final class HttpWebSocketPollOperationHandle {
     private:internal {
         #! the poll operation, which holds the connection's socket
         HttpWebSocketPollOperationBase op;
+
+        #! True if a server module created the handle (qore#9079); defence in depth, as the grant's handle identity
+        #! already requires the server's handle
+        bool server_created;
     }
 
     #! Creates the handle of a poll operation
+    /** @note only a handle that the library code of one of the HTTP server modules creates can give a connection
+        frames that a handler verifies (see setConnection())
+    */
     constructor(HttpWebSocketPollOperationBase op) {
         self.op = op;
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        bool server_caller = caller && caller.library && caller.module
+            && ServerFrameMarker::ServerModules.contains(caller.module);
+        server_created = server_caller;
     }
 
     #! A copy of a handle is not supported
@@ -10228,8 +10479,23 @@ public final class HttpWebSocketPollOperationHandle {
     }
 
     #! Sets the connection and its handler that the frames are dispatched to
-    nothing setConnection(auto wsc, auto handler) {
-        call_object_method(op, "setConnection", wsc, handler);
+    /** @param wsc the WebSocket connection
+        @param handler the connection's handler
+        @param server_started whether the connection is the one whose start the server granted to \a handler (see
+        AbstractHttpSocketHandlerInterface::grantServerStart()); counted only from the library code of one of the HTTP
+        server modules
+
+        @note the frames of the connection's messages can have markers that pass (see @ref ServerFrameMarker) only if
+        a server module created the handle, the immediate caller of this method is the library code of one of the
+        HTTP server modules (@ref ServerFrameMarker::ServerModules) and \a server_started is set; the handle checks
+        this and tells the poll operation, which counts it only from this module's code (qore#9079)
+    */
+    nothing setConnection(auto wsc, auto handler, bool server_started = False) {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        bool server_caller = caller && caller.library && caller.module
+            && ServerFrameMarker::ServerModules.contains(caller.module);
+        bool server_connection = server_created && server_caller && server_started;
+        call_object_method(op, "setConnection", wsc, handler, server_connection);
     }
 
     #! Sets the counter that is decremented when the connection ends
@@ -10303,6 +10569,89 @@ public class AbstractHttpSocketHandlerInterface {
 
         #! listener reference hash mutex
         Mutex m();
+    }
+
+    private:internal {
+        #! the server's grants of the start of a connection, by thread id; protected by @ref grant_lock (qore#9079)
+        hash<string, hash<auto>> server_grants;
+
+        #! the lock of @ref server_grants
+        Mutex grant_lock();
+    }
+
+    #! Grants the start of a connection on the current thread to this handler; for the HTTP server only
+    /** The HTTP server calls this method right before it calls start() (or
+        \c WebSocketHandler::startAsyncWebSocketForRequest()) for a connection that it set up, and revokeServerStart()
+        when that call returns.  \c WebSocketHandler::startImpl() takes the grant once, before its own setup runs (see
+        takeServerStart()); the connection whose socket, poll operation handle and context (with its header
+        information: its stream queue and the server's callbacks) are those of the grant is the server's, and only its
+        frames and its end get markers that can pass (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker",
+        qore#9079).
+
+        An \c HttpServer module that is not loaded from a trusted module directory records no grant: its connections
+        start as before, and are not verified.
+
+        @param sock the socket that the server passes to start()
+        @param handle the handle of the connection's poll operation that the server passes in the context or to
+        \c WebSocketHandler::startAsyncWebSocketForRequest(), if any
+        @param cx the context that the server passes to start()
+
+        @throw SERVER-START-ERROR the immediate caller is not the code of the \c HttpServer module
+
+        @since HttpServerUtil 1.7
+    */
+    final nothing grantServerStart(Socket sock, *HttpWebSocketPollOperationHandle handle, hash<auto> cx) {
+        if (!checkServerStartCaller()) {
+            return;
+        }
+        AutoLock al(grant_lock);
+        server_grants{sprintf("%d", gettid())} = {"sock": sock, "handle": handle, "cx": cx};
+    }
+
+    #! Removes the grant of the current thread, if the handler did not take it; for the HTTP server only
+    /** @throw SERVER-START-ERROR the immediate caller is not the code of the \c HttpServer module
+
+        @since HttpServerUtil 1.7
+    */
+    final nothing revokeServerStart() {
+        if (!checkServerStartCaller()) {
+            return;
+        }
+        AutoLock al(grant_lock);
+        remove server_grants{sprintf("%d", gettid())};
+    }
+
+    #! Takes the grant of the current thread (see grantServerStart()); the grant is removed in any case
+    /** @param sock the socket that start() got
+
+        @return the grant (keys \c sock, \c handle and \c cx) if the server granted the start of a connection
+        with this socket on the current thread, or @ref nothing if not
+
+        @note a subclass can call this method before \c WebSocketHandler::startImpl() does (for example in an override
+        of start()); it then only makes its own connection unverified
+
+        @since HttpServerUtil 1.7
+    */
+    private final *hash<auto> takeServerStart(Socket sock) {
+        AutoLock al(grant_lock);
+        *hash<auto> grant = remove server_grants{sprintf("%d", gettid())};
+        # == compares objects by identity: only the socket of the granted start matches
+        return (grant && grant.sock == sock) ? grant : NOTHING;
+    }
+
+    #! Returns True if the immediate caller is the library code of the HttpServer module (which records a grant)
+    /** @return @ref True for the library code of the \c HttpServer module (loaded from a trusted module directory),
+        @ref False for the code of an \c HttpServer module that is not (it records no grant, and its connections are
+        not verified)
+
+        @throw SERVER-START-ERROR the immediate caller is not the code of the \c HttpServer module
+    */
+    private:internal static bool checkServerStartCaller() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller || caller.module != "HttpServer") {
+            throw "SERVER-START-ERROR", "only the HTTP server grants the start of a connection";
+        }
+        return caller.library;
     }
 
     #! Returns a closure that can be used to confirm that the connection has been closed

@@ -498,6 +498,10 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - the server enters each frame around a handler's code with a
+      @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify with
+      @ref HttpServer::HttpServer::isServerFrame() "HttpServer::isServerFrame()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
     - the resource path of a request (\c hdr.path, \c url.path) keeps a percent-encoded \c "?" as \c "%3F", so
       that only the query of the request target follows a \c "?"; the paths \c "/a%3F" and \c "/a%253F" both give
       \c "a%3F", so a handler that decodes the path again cannot tell them apart (use \c cx.raw_path for that); a
@@ -2408,6 +2412,43 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     #! returns the HTTP server version string
     static string getHttpServerVersionString() {
         return HttpServer::HttpServerVersion;
+    }
+
+    #! Returns @ref True if the given marker is that of the server frame for the given handler that is being entered on
+    #! the current thread
+    /** The same as @ref HttpServer::ServerFrameMarker::isServerFrame() "ServerFrameMarker::isServerFrame()": a handler
+        calls it in its @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)
+        "saveThreadLocalData(ServerFrameMarker)" override to tell that the server's code is entering a frame around
+        the handler's code; it returns @ref True only once per marker, only for the handler that the frame was entered
+        for, on the thread that entered the frame, while the handler's data is being saved.
+
+        @param marker the marker given to the handler
+        @param handler the handler that checks the marker (normally \c self)
+
+        @return @ref True if \a marker is that of the server frame of \a handler being entered on the current thread
+        and it was not claimed before; @ref False if not
+
+        @par Example:
+        @code{.py}
+*hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+    # check the marker before any other code runs
+    bool server_frame = HttpServer::isServerFrame(marker, self);
+    # the data saved is that from before the frame, which the restore puts back
+    *hash<auto> saved = saveThreadLocalData();
+    if (server_frame) {
+        # the server's code is entering a frame around this handler's code
+        enterTrustedContext();
+    }
+    return saved;
+}
+        @endcode
+
+        @see @ref hsu_handler_context_boundary
+
+        @since HttpServer 1.7
+    */
+    static bool isServerFrame(ServerFrameMarker marker, AbstractHttpRequestHandler handler) {
+        return ServerFrameMarker::isServerFrame(marker, handler);
     }
 
     #! Sets the default text encoding: the encoding assumed for request text without an encoding declaration
@@ -7611,8 +7652,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     request_scope.endRequest();
                 }
 
-                *hash<auto> tld_save = handler.saveThreadLocalData();
-                on_exit handler.restoreThreadLocalData(tld_save);
+                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+                *hash<auto> tld_save;
+                ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
 
                 # the handler's preprocessRequest() and authenticateRequest() get the request context by reference:
                 # they get a copy of it, whose changes are taken over afterwards except for the keys that identify
@@ -7946,8 +7989,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # service-log routing, and any other service-context API called from the
             # setup path.
             if (handler) {
-                *hash<auto> tld_save = handler.saveThreadLocalData();
-                on_exit handler.restoreThreadLocalData(tld_save);
+                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+                *hash<auto> tld_save;
+                ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
                 sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
                 # a handoff that sendReply() did not start (qore#9111); one that raised an error is settled below
                 if (request_helper.upgrade_guard) {
@@ -8725,11 +8770,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 }
                             }
                         }
+                        Socket start_sock = request_helper.handler_sock ?? http_handler_connection_socket(s);
                         # the handler is started: it is responsible for the stream from here on (qore#9111)
                         if (startSocketHandler(handler, request_helper, sock_cx, bool sub (hash<auto> start_cx) {
+                            # the start of this connection is the server's, with the context that the handler gets
+                            # (qore#9079)
+                            sockhandler.grantServerStart(start_sock, NOTHING, start_cx);
+                            on_exit sockhandler.revokeServerStart();
                             return sockhandler.start(listener.getID(), start_cx, sock_hdr,
-                                request_helper.startingHandler(handoffTestArg(request_helper.handler_sock
-                                    ?? http_handler_connection_socket(s))));
+                                request_helper.startingHandler(handoffTestArg(start_sock)));
                         })) {
                             request_helper.setDedicatedExternal();
                         }
@@ -8951,6 +9000,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         }
                     }
                     try {
+                        # the start of this connection is the server's: its socket, poll operation handle and context are
+                        # granted to the handler (qore#9079)
+                        Socket start_sock;
+                        *HttpServer::HttpWebSocketPollOperationHandle start_handle;
+                        if (socket_view) {
+                            start_sock = request_helper.handler_sock;
+                            start_handle = new HttpServer::HttpWebSocketPollOperationHandle(ws_poll_op);
+                        } else {
+                            start_sock = (cx."header-info".http2 || cx."header-info".http3)
+                                ? (request_helper.handler_sock ?? http_handler_connection_socket(s))
+                                : http_handler_connection_socket(s);
+                            start_handle = ws_cx."header-info".ws_poll_op;
+                        }
                         # an asynchronous HTTP/1.1 WebSocket connection returns as soon as it is set up, and its
                         # handler runs ws_end when it ends; no thread of the handler pool waits for it
                         # the WebSocket handler takes over the connection of an HTTP/1.1 request, whose own
@@ -8965,17 +9027,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 # WebSocketHandler whose startAsyncWebSocketForRequest() cannot start reports it
                                 # itself (qore#9111)
                                 ? startSocketHandler(handler, request_helper, ws_cx, auto sub (hash<auto> start_cx) {
+                                    # the start of this connection is the server's, with the context that the handler
+                                    # gets (qore#9079)
+                                    sockhandler.grantServerStart(start_sock, start_handle, start_cx);
+                                    on_exit sockhandler.revokeServerStart();
                                     return call_object_method(handler, "startAsyncWebSocketForRequest",
-                                        listener.getID(), start_cx, ws_hdr, request_helper.handler_sock,
-                                        request_helper.startingHandler(handoffTestArg(
-                                            new HttpServer::HttpWebSocketPollOperationHandle(ws_poll_op))));
+                                        listener.getID(), start_cx, ws_hdr, start_sock,
+                                        request_helper.startingHandler(handoffTestArg(start_handle)));
                                 })
                                 : startSocketHandler(handler, request_helper, ws_cx, bool sub (hash<auto> start_cx) {
+                                    sockhandler.grantServerStart(start_sock, start_handle, start_cx);
+                                    on_exit sockhandler.revokeServerStart();
                                     return sockhandler.start(listener.getID(), start_cx, ws_hdr,
-                                        request_helper.startingHandler(handoffTestArg(
-                                            (cx."header-info".http2 || cx."header-info".http3)
-                                                ? (request_helper.handler_sock ?? http_handler_connection_socket(s))
-                                                : http_handler_connection_socket(s))));
+                                        request_helper.startingHandler(handoffTestArg(start_sock)));
                                 }))
                             && holder.isAccepted();
                         if (externally_managed) {
@@ -18059,8 +18123,10 @@ class ResponseAfterSendNotifier {
             *HttpServer::AbstractHttpRequestHandler handler, HttpListener listener, bool sent) {
         try {
             if (handler) {
-                *hash<auto> tld_save = handler.saveThreadLocalData();
-                on_exit handler.restoreThreadLocalData(tld_save);
+                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+                *hash<auto> tld_save;
+                ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
                 callback(cx, sent);
             } else {
                 callback(cx, sent);
@@ -18386,25 +18452,32 @@ class UpgradeHandoffGuard {
     #! Calls the handler's AbstractHttpRequestHandler::upgradeAbandoned(); an error is logged and not propagated
     /** @param reason the reason to report if no step of the server gave one
         @param in_tld True if the handler's thread-local data is current (see
-        AbstractHttpRequestHandler::saveThreadLocalData()); if False, it is made current around the call
+        AbstractHttpRequestHandler::saveThreadLocalData()); if False, the call runs in a server frame of its own (see
+        ServerFrameMarker)
         @param late True if the guard is fired by the destructor of its RequestHelper, which is logged
     */
     fire(string reason, bool in_tld, bool late) {
         string why = self.reason ?? reason;
         ListenerLog::log(listener, "cid %s: the connection handoff of handler %y was abandoned%s: %s", cx.id,
             cx.handler_name, late ? " (settled late)" : "", why);
+        # the step of the handler's code that runs, for the message of an error (an error of the restore is reported
+        # with that of upgradeAbandoned())
+        string step = "upgradeAbandoned()";
         try {
-            *hash<auto> tld_save;
-            if (!in_tld) {
-                tld_save = handler.saveThreadLocalData();
+            if (in_tld) {
+                handler.upgradeAbandoned(cx, why);
+            } else {
+                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+                *hash<auto> tld_save;
+                step = "the save of the thread-local data for upgradeAbandoned()";
+                ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
+                step = "upgradeAbandoned()";
+                handler.upgradeAbandoned(cx, why);
             }
-            on_exit if (!in_tld) {
-                handler.restoreThreadLocalData(tld_save);
-            }
-            handler.upgradeAbandoned(cx, why);
         } catch (hash<ExceptionInfo> ex) {
-            ListenerLog::logError(listener, "cid %s: upgradeAbandoned() of handler %y raised an error, which is "
-                "ignored: %s: %s: %s", cx.id, cx.handler_name, get_ex_pos(ex), ex.err, ex.desc);
+            ListenerLog::logError(listener, "cid %s: %s of handler %y raised an error, which is ignored: %s: %s: %s",
+                cx.id, step, cx.handler_name, get_ex_pos(ex), ex.err, ex.desc);
         }
     }
 }

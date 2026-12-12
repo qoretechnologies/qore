@@ -27,6 +27,7 @@
     socket handler (a 101 response, or a streaming response to an HTTP/2 or HTTP/3 extended CONNECT request) that
     ended before the handler was started, and never for a handler that was started (qore#9111).  Each case serves
     its requests and then stops its server, which waits for every request: the calls counted then are all there are.
+    Every call runs in a server frame whose marker passes ServerFrameMarker::isServerFrame() (qore#9079).
 
     The cases of the failures that no request can cause (the listener stopping between the server's checks, an error
     in a step of the handoff) use the QORE_HTTP_HANDOFF_TEST_FAIL hook of the server, which is compiled with
@@ -66,6 +67,33 @@ class Recorder {
         list<string> events = ();
         #! the contexts given to upgradeAbandoned()
         list<hash<auto>> contexts = ();
+        #! the server frames of the threads: whether the marker of each frame passed, innermost last
+        hash<string, list<bool>> frames = {};
+        #! for each call of upgradeAbandoned(), whether it ran in a server frame whose marker passed (NOTHING: in no
+        #! frame)
+        list<*bool> abandon_frames = ();
+    }
+
+    #! Records the start of a server frame on the current thread, whose marker passed or not
+    enterFrame(bool valid) {
+        AutoLock al(m);
+        frames{gettid()} += valid;
+    }
+
+    #! Records the end of the innermost server frame on the current thread
+    leaveFrame() {
+        AutoLock al(m);
+        string tid = gettid().toString();
+        pop frames{tid};
+        if (!frames{tid}) {
+            remove frames{tid};
+        }
+    }
+
+    #! Returns, for each call of upgradeAbandoned(), whether it ran in a server frame whose marker passed
+    list<*bool> getAbandonFrames() {
+        AutoLock al(m);
+        return abandon_frames;
     }
 
     abandon(hash<auto> cx, string reason) {
@@ -75,6 +103,7 @@ class Recorder {
         AutoLock al(m);
         abandoned{id} += (reason,);
         contexts += cx;
+        abandon_frames += (frames{gettid()} ?? ()).last();
         events += "abandoned";
     }
 
@@ -184,6 +213,15 @@ class RecordingSocketHandler inherits AbstractHttpSocketHandler {
         }
     }
 
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        rec.enterFrame(ServerFrameMarker::isServerFrame(marker, self));
+        return NOTHING;
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        rec.leaveFrame();
+    }
+
     private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
         rec.start(cx.id);
         if (conf.throw_start) {
@@ -210,6 +248,15 @@ class RecordingPlainHandler inherits AbstractHttpRequestHandler {
 
     upgradeAbandoned(hash<auto> cx, string reason) {
         rec.abandon(cx, reason);
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        rec.enterFrame(ServerFrameMarker::isServerFrame(marker, self));
+        return NOTHING;
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        rec.leaveFrame();
     }
 }
 
@@ -256,6 +303,15 @@ class ExtWsHandler inherits WebSocketHandler {
     upgradeAbandoned(hash<auto> cx, string reason) {
         WebSocketHandler::upgradeAbandoned(cx, reason);
         rec.abandon(cx, reason);
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        rec.enterFrame(ServerFrameMarker::isServerFrame(marker, self));
+        return NOTHING;
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        rec.leaveFrame();
     }
 
     int pendingCount() {
@@ -333,6 +389,48 @@ WebSocketHandler sub get_ws(code rec, code started) {
 }
 ";
 
+        #! a sandboxed tenant's WebSocketHandler whose start sets up its connection a second time: the second setup is
+        #! abandoned while the server's start is still in progress
+        const TenantReentrantWsSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires WebSocketHandler
+
+class TenantReentrantWs inherits WebSocketHandler {
+    private { code rec; code probe; *Socket start_sock; bool reenter = True; }
+    constructor(code rec, code probe) {
+        self.rec = rec;
+        self.probe = probe;
+    }
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        WebSocketHandler::upgradeAbandoned(cx, reason);
+        # a grant of the server's start still in place here could be taken for the connection being set up
+        probe(exists takeServerStart(start_sock));
+        rec(cx, reason);
+    }
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket sock) {
+        if (reenter) {
+            reenter = False;
+            start_sock = sock;
+            try {
+                startAsyncWebSocketForRequest(lid, cx, hdr, sock,
+                    new HttpWebSocketPollOperationHandle(new HttpWebSocketPollOperation(new Socket())));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != \"WEBSOCKET-HANDLER-ERROR\") {
+                    rethrow;
+                }
+            }
+        }
+        return False;
+    }
+}
+
+WebSocketHandler sub get_ws(code rec, code probe) {
+    return new TenantReentrantWs(rec, probe);
+}
+";
+
         #! a sandboxed tenant's socket handler that gets the socket of its request and is not a WebSocketHandler
         const TenantSource = "%modern
 %requires HttpServer
@@ -395,6 +493,7 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
             \tenantWsTest(), False);
         addTestCase("WebSocketHandler releases the extensions of an abandoned handoff", \wsExtensionsTest());
         addTestCase("16: startAsyncWebSocketForRequest() finds the connection being set up", \reentrantTest());
+        addTestCase("16: the server's grant is gone when a second setup is reported", \reentrantGrantTest());
         addTestCase("a callback that raises an error", \throwingCallbackTest());
         addTestCase("two handoffs on one connection (h1)", \sequenceTest(), "h1");
         addTestCase("two handoffs on one connection (h2)", \sequenceTest(), "h2");
@@ -545,7 +644,8 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
         int port = addListener(server, "h1");
         rawUpgrade(port);
         server.stop();
-        checkOnce(rec, "startAsyncWebSocketForRequest");
+        # the tenant's handler does not record its frames
+        checkOnce(rec, "startAsyncWebSocketForRequest", False);
     }
 
     #! The context given to a handler of restricted code is the one that its handleRequest() got: without the
@@ -619,7 +719,8 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
             assertEq(101, code, "the 101 response is sent before the handler is started");
         }
         if (fail) {
-            checkOnce(rec, "HTTP-HANDOFF-TEST-ERROR");
+            # the tenant's handler does not record its frames
+            checkOnce(rec, "HTTP-HANDOFF-TEST-ERROR", False);
             assertEq((), rec.getStarted(), "the handler is not started");
         } else {
             list<string> started = rec.getStarted();
@@ -728,6 +829,36 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
         assertRegex("already being set up", rec.getAllReasons()[0]);
     }
 
+    #! A second setup during the server's start is reported without the server's grant of the start (qore#9079)
+    reentrantGrantTest() {
+        Recorder rec();
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantReentrantWsSource, "tenant-reentrant-ws");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        tenant.setSandboxManager(sm);
+        list<bool> probes = ();
+        Mutex m();
+        code probe = sub (bool granted) {
+            AutoLock al(m);
+            probes += granted;
+        };
+        object handler = tenant.callFunction("get_ws", \rec.abandon(), probe);
+        {
+            HttpServer server(serverOptions());
+            on_exit delete server;
+            server.setDefaultHandler("ws", handler);
+            int port = addListener(server, "h1");
+            rawUpgrade(port);
+            server.stop();
+        }
+        hash<string, int> counts = rec.getCounts();
+        assertEq((1,), counts.values(), "the second setup is reported once");
+        assertRegex("already being set up", rec.getAllReasons()[0]);
+        AutoLock al(m);
+        assertEq((False,), probes, "upgradeAbandoned() cannot take the server's grant of the start");
+    }
+
     throwingCallbackTest() {
         foreach string proto in ("h1", "h2") {
             Recorder rec();
@@ -761,6 +892,7 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
             server.stop();
             assertEq(2, rec.getCounts().size(), proto + ": one call for each request");
             assertEq((1, 1), rec.getCounts().values(), proto + ": once each");
+            assertEq((True, True), rec.getAbandonFrames(), proto + ": each call runs in a server frame (qore#9079)");
             # the error is logged and ignored: the server's handling of the request does not see it
             assertEq(2, cap.get("upgradeAbandoned\\(\\) of handler .* raised an error, which is ignored: .*"
                 "TEST-CALLBACK-ERROR").size(), proto + ": the errors are logged");
@@ -814,7 +946,11 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
     }
 
     #! Checks that the case's handoff was reported once, with a reason that matches the pattern
-    private checkOnce(Recorder rec, string pattern) {
+    /** @param rec the recorder of the case
+        @param pattern the pattern that the reason must match
+        @param frames True if the handler records its server frames (Recorder::enterFrame())
+    */
+    private checkOnce(Recorder rec, string pattern, bool frames = True) {
         # settled by an exit of the server, not by the backstop of the request's destructor
         assertEq(1, cap.get("was abandoned").size(), "the server logs the abandoned handoff");
         assertEq((), cap.get("settled late"), "the handoff is settled by the server's exit");
@@ -823,6 +959,11 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
         assertEq((1,), counts.values(), "it is reported once");
         list<string> reasons = rec.getAllReasons();
         assertTrue(regex(reasons[0] ?? "", pattern), sprintf("the reason %y matches %y", reasons[0], pattern));
+        # the handler's code runs in a server frame, whose marker passes (qore#9079)
+        if (frames) {
+            assertEq((True,), rec.getAbandonFrames(), "the call runs in a server frame whose marker passes");
+        }
+        assertEq((), cap.get("raised an error"), "the call raises no error");
     }
 
     #! Sends the case's request: an HTTP/1.1 upgrade request, or an extended CONNECT of a WebSocket client
