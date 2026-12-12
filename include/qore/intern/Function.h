@@ -1876,10 +1876,20 @@ DLLLOCAL bool qore_runtime_withholds_external_info();
 //! returns QDOM_EXTERNAL_INFO if \a vflags has it and the code of \a pgm, a module's, runs for an object or a call
 //! reference of code restricted from it (see qore_provenance_restricts_external_info()), unless the library module
 //! declares the domain for its own code; else QDOM_DEFAULT
-/** For the checks whose runtime parse options do not have the restriction: a closure or object created for restricted
-    code that runs on a thread that the restricted code did not start (qore#9153)
+/** For the checks of a call of a builtin variant that runs in \a pgm whose runtime parse options do not have the
+    restriction: a closure or object created for restricted code that runs on a thread that the restricted code did
+    not start (qore#9153).  The relief is decided on the code as the variant check decides it
+    (qore_get_variant_denied_domains_intern()): the domains that the decision on the calling code read, if it is the
+    own code of \a pgm, else, for a call through a call reference, those that the decision on the code that created it
+    read, if that is the own code of \a pgm (qore#9013)
+
+    @param vflags the functional domains of the variant
+    @param pgm the Program that the call runs in
+    @param caller_code the code making the call, as decided for the call
+    @param call_ref_creator the context that created the call reference that the call is made through, else nullptr
 */
-DLLLOCAL int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm);
+DLLLOCAL int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm,
+        const QoreCallerCode* caller_code, const QoreCallRefCreatorOptions* call_ref_creator);
 
 //! sets the runtime parse options override for a call of a user variant; see qore_set_user_call_runtime_po_override()
 /** The part of qore_set_user_call_runtime_po_override() for module code and for code that runs in a Program other

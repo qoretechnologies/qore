@@ -2015,6 +2015,50 @@ int64 qore_relieve_lent_caller_domains(int64 denied) {
     return denied;
 }
 
+//! returns the decision on the code whose module's declared functional domains relieve a call of a builtin variant
+//! that runs in \a run_pgm, or nullptr if none relieves it
+/** The calling code if it is in \a run_pgm (qore#8523), else, for a call through a call reference, the code that
+    created the reference if the decision taken when it was created found it to be the own code of \a run_pgm
+    (QoreCallRefCreatorOptions::code, qore#8553, qore#9013).  A call with no calling code, or whose calling code has no
+    Program (code that runs in the Program of a library module but is not the module's own, qore#8634), is relieved by
+    neither (fails closed)
+*/
+static QORE_INTERN_ALWAYS_INLINE const QoreCallerCode* qore_builtin_relief_code(const QoreCallerCode* caller_code,
+        const QoreCallRefCreatorOptions* call_ref_creator, const QoreProgram* run_pgm) {
+    if (!run_pgm || !caller_code || !caller_code->pgm) {
+        return nullptr;
+    }
+    if (caller_code->pgm == run_pgm) {
+        return caller_code;
+    }
+    return call_ref_creator && call_ref_creator->code.pgm == run_pgm ? &call_ref_creator->code : nullptr;
+}
+
+//! returns QDOM_EXTERNAL_INFO if \a vflags has it and the code running in \a pgm, a module's, runs for an object or a
+//! call reference of code restricted from it, unless the module declares the domain for the code that \a get_code
+//! decides (see qore_get_provenance_denied_domains()); \a get_code is called only for such code
+template <typename GetReliefCode>
+static QORE_INTERN_ALWAYS_INLINE int64 qore_provenance_denied_domains(int64 vflags, const QoreProgram* pgm,
+        GetReliefCode get_code) {
+    // the code of a module that runs the closure or the method of an object created for restricted code, on a thread
+    // that the restricted code did not start (a worker thread of the module, a task of an I/O controller), does not
+    // have the caller's restrictions in its runtime parse options: the provenance of the closure or object has them
+    if (!(vflags & QDOM_EXTERNAL_INFO) || !pgm || !qore_program_is_module_inline(pgm)
+            || !qore_provenance_restricts_external_info()) {
+        return QDOM_DEFAULT;
+    }
+    // a library module that declares the domain uses it for its own code, also where no call into the module set its
+    // override: only the domains that the decision on the code read, and only if it found the code to be the own
+    // code of pgm (qore#9013); code of another Program that runs in pgm is not relieved
+    const QoreCallerCode* code = get_code();
+    assert(!code || !code->pgm || code->pgm == pgm);
+    return code && code->pgm == pgm
+            && !(qore_relieve_module_declared_domains(QoreParseOptions(PO_NO_EXTERNAL_INFO), code)
+                & PO_NO_EXTERNAL_INFO)
+        ? QDOM_DEFAULT
+        : QDOM_EXTERNAL_INFO;
+}
+
 bool qore_runtime_withholds_external_info() {
     // as for a call of a builtin function of the domain, which runs in the Program of the code that makes it, in the
     // code of a host Program that runs for a borrower restricted from external information (qore#7678)
@@ -2031,25 +2075,21 @@ bool qore_runtime_withholds_external_info() {
     const QoreProgram* pgm = runtime_get_program(td);
     QoreParseOptions po = qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), td, pgm);
     if (!(po & PO_NO_EXTERNAL_INFO)) {
-        return qore_get_provenance_denied_domains(QDOM_EXTERNAL_INFO, pgm);
+        // the code reading is the code running in pgm, decided now, as for the relief of module code above
+        QoreCallerCode code;
+        return qore_provenance_denied_domains(QDOM_EXTERNAL_INFO, pgm, [&] () -> const QoreCallerCode* {
+            code = runtime_caller_code_program(td, pgm);
+            return &code;
+        });
     }
     return qore_relieve_lent_caller_domains(QDOM_EXTERNAL_INFO);
 }
 
-int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm) {
-    // the code of a module that runs the closure or the method of an object created for restricted code, on a thread
-    // that the restricted code did not start (a worker thread of the module, a task of an I/O controller), does not
-    // have the caller's restrictions in its runtime parse options: the provenance of the closure or object has them
-    if (!(vflags & QDOM_EXTERNAL_INFO) || !pgm || !qore_program_is_module_inline(pgm)
-            || !qore_provenance_restricts_external_info()) {
-        return QDOM_DEFAULT;
-    }
-    // a library module that declares the domain uses it for its own code, also where no call into the module set its
-    // override (the code that runs is the module's own: a closure or a method of a class of its Program)
-    if (!(qore_relieve_program_declared_domains(QoreParseOptions(PO_NO_EXTERNAL_INFO), pgm) & PO_NO_EXTERNAL_INFO)) {
-        return QDOM_DEFAULT;
-    }
-    return QDOM_EXTERNAL_INFO;
+int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm, const QoreCallerCode* caller_code,
+        const QoreCallRefCreatorOptions* call_ref_creator) {
+    return qore_provenance_denied_domains(vflags, pgm, [=] () {
+        return qore_builtin_relief_code(caller_code, call_ref_creator, pgm);
+    });
 }
 
 namespace {
@@ -2093,7 +2133,7 @@ static QORE_INTERN_NOINLINE int64 qore_get_fixed_builtin_caller_denied_domains(
     // that runs for a closure or an object of restricted code can have the restriction in its provenance only
     if (!qore_denied_domains(vflags, ppo)
         && !(caller.userDomPo() && qore_denied_domains(vflags, *caller.userDomPo()))) {
-        return qore_get_provenance_denied_domains(vflags, getProgram());
+        return qore_get_provenance_denied_domains(vflags, getProgram(), caller.caller_code, caller.call_ref_creator);
     }
     // a call from a foreign thread with no current Program is not checked, as in a run-time variant search
     const QoreProgram* pgm = getProgram();
@@ -5414,12 +5454,9 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
     // the restriction classes are checked with the options before the relief: a class that the module declares does
     // not lift the class that its caller imposes from the uncontrolled APIs that it calls (qore#7832)
     const QoreParseOptions class_po = po;
-    if (run_pgm && caller_code && caller_code->pgm) {
-        if (caller_code->pgm == run_pgm) {
-            po = qore_relieve_module_declared_domains(po, caller_code);
-        } else if (call_ref_creator && !variant->isUser() && call_ref_creator->code.pgm == run_pgm) {
-            po = qore_relieve_module_declared_domains(po, &call_ref_creator->code);
-        }
+    if (const QoreCallerCode* code = qore_builtin_relief_code(caller_code,
+            variant->isUser() ? nullptr : call_ref_creator, run_pgm)) {
+        po = qore_relieve_module_declared_domains(po, code);
     }
     rv |= qore_denied_domains(vflags, po);
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce, as for
@@ -6075,7 +6112,7 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                 int64 denied = qore_relieve_lent_caller_domains(qore_get_runtime_variant_denied_domains(variant,
                     vflags, ppo, user_dom_po, call_ref_creator, user_dom_code, caller_code, pgm));
                 if (!denied && !variant->isUser()) {
-                    denied = qore_get_provenance_denied_domains(vflags, pgm);
+                    denied = qore_get_provenance_denied_domains(vflags, pgm, caller_code, call_ref_creator);
                 }
                 if (denied) {
                     if (!(variant_filter & QRFV_ONLY_USER)) {
