@@ -42,6 +42,8 @@ module I18nUnknownContextFailure {
             ctx = "";
         } else if (mode == "unmapped-path") {
             ctx = "/nonexistent/path/unloaded.qm";
+        } else if (mode == "path") {
+            ctx = ENV.QORE_I18N_TEST_UNKNOWN_CTX_PATH;
         }
         try {
             throw "UNKNOWN-CTX-ERROR", "simulated registration failure with unknown origin";
