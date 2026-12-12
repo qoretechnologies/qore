@@ -28,6 +28,7 @@
 %requires QUnit
 %requires Mime
 %requires DataProvider
+%requires reflection
 
 %exec-class RegisterActionAtomicityTest
 
@@ -39,8 +40,12 @@ class RegisterActionAtomicityTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("RegisterActionAtomicity", "1.0", \ARGV) {
-        addTestCase("duplicate refusal leaves app capability flags unchanged",
+        addTestCase("duplicate refusal leaves app capability flags and initactionmap unchanged",
             \duplicateRefusalLeavesAppFlagsUnchanged());
+        addTestCase("new action registration removes pending entry and prunes empty app",
+            \newActionRemovesPendingAndPrunesApp());
+        addTestCase("lazy replace removes pending entry and updates app capability flag",
+            \lazyReplaceRemovesPendingAndUpdatesFlag());
         addTestCase("unregistered app refusal preserves pending action in initactionmap",
             \unregisteredAppRefusalPreservesPendingAction());
         addTestCase("scheme+cls refusal preserves pending action and app flags",
@@ -94,6 +99,32 @@ class RegisterActionAtomicityTest inherits QUnit::Test {
         return (select DataProviderActionCatalog::getActionsNoInit(app), $1.action == action)[0];
     }
 
+    private StaticMember getInitActionMapMember() {
+        return Class::forName("DataProvider::DataProviderActionCatalog").getStaticMember("initactionmap");
+    }
+
+    private bool hasPendingApp(string app) {
+        return getInitActionMapMember().getValue().hasKey(app);
+    }
+
+    private bool hasPendingAction(string app, string action) {
+        hash<auto> m = getInitActionMapMember().getValue();
+        return exists m{app}{action};
+    }
+
+    private seedPendingAction(string app, string action) {
+        StaticMember sm = getInitActionMapMember();
+        hash<string, hash<string, hash<auto>>> m = sm.getValue();
+        m{app}{action} = {
+            "init": sub () {},
+            "kind": "action",
+            "app": app,
+            "action": action,
+            "governed": False,
+        };
+        sm.setValue(m);
+    }
+
     private assertPendingPresent(string app, string action, string msg) {
         bool threw = False;
         try {
@@ -120,6 +151,10 @@ class RegisterActionAtomicityTest inherits QUnit::Test {
         assertEq(False, info.supports_create ?? False, "premise: supports_create unset");
         assertEq(False, info.supports_update ?? False, "premise: supports_update unset");
 
+        # Seed a pending initactionmap entry for app/act1 to verify conflicting duplicate leaves it intact (M2)
+        seedPendingAction(app, "act1");
+        assertTrue(hasPendingAction(app, "act1"), "premise: pending entry seeded in initactionmap");
+
         # Refused duplicate with a different action_code that would flip supports_create
         hash<DataProviderActionInfo> dup_create = makeAction(app, "act1", DPAT_CREATE);
         try {
@@ -130,23 +165,100 @@ class RegisterActionAtomicityTest inherits QUnit::Test {
             assertRegex("already registered", ex.desc);
         }
 
-        # App capability flags and registered action must be completely unchanged
+        # App capability flags, registered action, and pending initactionmap entry must be completely unchanged
         info = getAppNoInit(app);
         assertEq(True, info.supports_find ?? False, "supports_find remains True");
         assertEq(False, info.supports_create ?? False, "refused duplicate must not set supports_create");
         assertEq(False, info.supports_update ?? False, "supports_update remains False");
         assertEq(DPAT_FIND, getAppActionNoInit(app, "act1").action_code);
+        assertTrue(hasPendingAction(app, "act1"), "refused conflicting duplicate must preserve initactionmap entry");
 
-        # Positive control 1: identical duplicate succeeds without mutating unrelated flags
+        # Positive control 1: identical duplicate succeeds, removes pending entry (M5), and prunes empty app (M3)
         DataProviderActionCatalog::registerAction(find_act);
         info = getAppNoInit(app);
         assertEq(True, info.supports_find ?? False);
         assertEq(False, info.supports_create ?? False);
+        assertFalse(hasPendingAction(app, "act1"), "identical duplicate must remove pending entry");
+        assertFalse(hasPendingApp(app), "identical duplicate must prune empty app key from initactionmap");
 
         # Positive control 2: valid new DPAT_CREATE action sets supports_create
         DataProviderActionCatalog::registerAction(makeAction(app, "act2", DPAT_CREATE));
         info = getAppNoInit(app);
         assertEq(True, info.supports_create ?? False, "valid create action sets supports_create");
+    }
+
+    newActionRemovesPendingAndPrunesApp() {
+        string app = uniqueApp("RegActAtomNewPend");
+        registerDynamicApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        bool cb_ran = False;
+        DataProviderActionCatalog::registerPendingAppAction(app, "pend-new", sub () {
+            cb_ran = True;
+        });
+        assertTrue(hasPendingAction(app, "pend-new"), "premise: pending action present");
+
+        # Direct registration of the new action must clear the pending entry (M1) and prune the empty app key (M3)
+        DataProviderActionCatalog::registerAction(makeAction(app, "pend-new", DPAT_FIND));
+        assertFalse(hasPendingAction(app, "pend-new"), "new action registration must remove pending entry");
+        assertFalse(hasPendingApp(app), "new action registration must prune empty app key from initactionmap");
+
+        # Lookup must return the registered action without invoking the removed pending callback
+        *hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppAction(app, "pend-new");
+        assertEq(DPAT_FIND, act.action_code);
+        assertFalse(cb_ran, "removed pending callback must not run on subsequent lookup");
+    }
+
+    lazyReplaceRemovesPendingAndUpdatesFlag() {
+        string app = uniqueApp("RegActAtomLazyRepl");
+        registerDynamicApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        int runs = 0;
+        bool pending_before = False;
+        bool pending_after = True;
+        bool pending_app_after = True;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            if (runs == 1) {
+                DataProviderActionCatalog::registerAction(makeAction(app, "lazy-act", DPAT_FIND));
+                throw "PROGRAM-INTERRUPTED", "simulated transient interruption for retry";
+            }
+            # Seed a pending entry right before the lazy-replace registerAction() so initPending() does not drain it
+            # first; capture state before/after registerAction() and assert outside the callback (assertions inside
+            # a lazy callback are swallowed, and getActions() drains pending entries after the callback returns)
+            seedPendingAction(app, "lazy-act");
+            pending_before = hasPendingAction(app, "lazy-act");
+            DataProviderActionCatalog::registerAction(makeAction(app, "lazy-act", DPAT_CREATE));
+            pending_after = hasPendingAction(app, "lazy-act");
+            pending_app_after = hasPendingApp(app);
+        });
+
+        bool interrupted = False;
+        try {
+            DataProviderActionCatalog::getActions(app);
+        } catch (hash<ExceptionInfo> ex) {
+            interrupted = True;
+            assertEq("PROGRAM-INTERRUPTED", ex.err, ex.desc);
+        }
+        assertTrue(interrupted, "premise: first lazy run raised transient failure");
+        assertEq(1, runs, "premise: lazy callback ran once");
+        *hash<DataProviderAppInfo> info = getAppNoInit(app);
+        assertEq(True, info.supports_find ?? False, "premise: supports_find set on run 1");
+        assertEq(False, info.supports_create ?? False, "premise: supports_create unset before run 2");
+
+        # Run 2 retries the lazy registration and enters the replaceAction() branch
+        *list<hash<DataProviderActionInfo>> acts = DataProviderActionCatalog::getActions(app);
+        assertEq(2, runs, "lazy callback retried on second lookup");
+        assertTrue(pending_before, "premise: pending entry seeded before lazy replace");
+        assertFalse(pending_after, "lazy replace must remove pending entry immediately (M8a)");
+        assertFalse(pending_app_after, "lazy replace must prune empty app key immediately (M3)");
+        assertEq(1, acts.size());
+        assertEq(DPAT_CREATE, acts[0].action_code, "lazy replace updated action_code");
+        info = getAppNoInit(app);
+        assertEq(True, info.supports_create ?? False, "lazy replace must update app capability flag (M8b)");
+        assertFalse(hasPendingAction(app, "lazy-act"), "lazy replace must leave no pending entry (M8a)");
+        assertFalse(hasPendingApp(app), "lazy replace must leave no empty app key in initactionmap (M3)");
     }
 
     unregisteredAppRefusalPreservesPendingAction() {
