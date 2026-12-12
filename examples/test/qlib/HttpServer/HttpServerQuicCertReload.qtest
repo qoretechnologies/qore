@@ -637,6 +637,13 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         return {\"err\": ex.err, \"desc\": ex.desc};
     }
 }
+*hash<auto> sub add_listener(object server, hash<auto> opts) {
+    try {
+        server.addListener(opts);
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
 ", "quic-cert-loc-sandbox");
 
         int count = server.getListeners().size();
@@ -656,7 +663,32 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
                 assertEq("PERMISSION-DENIED", err.err, what + ": " + (err ? err.err + ": " + err.desc : "no error"));
             }
         }
+
+        # the private key location is checked on its own: a certificate in an allowed data: location does not let the
+        # private key be read from a file, by addQuicListener() or by addListener() (which reads the locations of a
+        # listener that gets a QUIC listener itself); addListener() is called on a plain HttpServer, as it checks the
+        # locations in a task of the module's thread pool, which sees the caller's restriction only for a server object
+        # of the module's own class
+        HttpServer plain(<HttpServerOptionInfo>{});
+        on_exit plain.stop();
+        string data_cert = "data://" + cert_a;
+        foreach string loc in ((garbage, missing)) {
+            foreach string func in (("add_quic", "add_listener")) {
+                hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "enable_h3": True,
+                    "cert_loc": data_cert,
+                    "key_loc": loc,
+                };
+                string what = sprintf("%s(): a data: certificate and %s key file", func,
+                    loc == garbage ? "a garbage" : "a missing");
+                *hash<auto> err = p.callFunction(func, func == "add_quic" ? server : plain, opts);
+                assertEq("PERMISSION-DENIED", err.err, what + ": " + (err ? err.err + ": " + err.desc : "no error"));
+            }
+        }
         assertEq(count, server.getListeners().size(), "no listener was added");
+        assertEq(0, plain.getListeners().size(), "no listener was added to the plain server");
     }
 
     #! Checks the certificate and private key objects of the listeners of a pair
