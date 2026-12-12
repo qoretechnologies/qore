@@ -303,6 +303,29 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                     parse_url(getEffectiveUrl(conn, info, "bedrock")).host, region + " " + url);
             }
         }
+        # a URL of the runtime endpoint of a region with no aws_region selects that region: it is not moved to the default
+        # region (the data of an owner who named a region in the URL would reach another one)
+        foreach string url in ("bedrock://bedrock-runtime.eu-central-1.amazonaws.com",
+                "https://bedrock-runtime.eu-central-1.amazonaws.com", "https://bedrock-runtime.eu-central-1.amazonaws.com:443") {
+            # a configuration with no aws_region (createConnection() adds the default of the required option)
+            object conn = info.cls.newObject({"name": "url-host-test", "desc": "test", "url": url,
+                "opts": ExtraOptions.bedrock}, {"monitor": False});
+            assertEq("bedrock-runtime.eu-central-1.amazonaws.com", parse_url(getEffectiveUrl(conn, info, "bedrock")).host,
+                url);
+            assertEq("eu-central-1", conn.getConnectionOptions().aws_region, url + ": the region of the URL");
+            BedrockRestConnection pc("b", "", url, {"monitor": False});
+            assertEq("bedrock-runtime.eu-central-1.amazonaws.com", parse_url(getEffectiveUrl(pc, info, "bedrock")).host,
+                url + " (positional)");
+            assertEq("eu-central-1", pc.getConnectionOptions().aws_region, url + ": the region (positional)");
+            # an explicit region still decides, as before
+            object other = createConnection(info, url, {"aws_region": "eu-west-1"});
+            assertEq("bedrock-runtime.eu-west-1.amazonaws.com", parse_url(getEffectiveUrl(other, info, "bedrock")).host,
+                url + " with another region");
+        }
+        # the class's default URL (us-east-1) without a region is the default region
+        object dc = info.cls.newObject({"name": "url-host-test", "desc": "test", "url": BedrockRestConnection::DefaultUrl,
+            "opts": ExtraOptions.bedrock}, {"monitor": False});
+        assertEq("bedrock-runtime.us-east-1.amazonaws.com", parse_url(getEffectiveUrl(dc, info, "bedrock")).host);
         # a URL that names another host or port is used: a gateway, a local server, a private endpoint
         foreach hash<auto> c in (
             {"url": "bedrock://gateway.example.com", "host": "gateway.example.com"},

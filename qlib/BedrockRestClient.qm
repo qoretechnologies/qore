@@ -185,7 +185,8 @@ hash<ChatResponse> r = p.chat((
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
     - a connection uses the host that its URL names (a gateway or a local server); the runtime endpoint of
       \c aws_region is used for a placeholder URL only (no host, \c "x" or the Bedrock endpoint of any region), and an
-      \c aws_region that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR
+      \c aws_region that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR; a URL of the runtime
+      endpoint of a region with no \c aws_region selects that region, and is not moved to the default one
       (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - the control-plane URL is derived from the runtime endpoint of an AWS region only; the URL of a gateway is used
       as it is, and no other host is derived from it (@ref BedrockRestClient::BedrockRestConnection::getControlPlaneUrl()
@@ -625,8 +626,9 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : AwsRestClient::AwsRestConnection(name, description,
-                BedrockRestConnection::getEndpointUrl(name, url, options.aws_region), attributes,
-                options) {
+                BedrockRestConnection::getEndpointUrl(name, url,
+                    BedrockRestConnection::getRegionOptions(url, options).aws_region), attributes,
+                BedrockRestConnection::getRegionOptions(url, options)) {
     }
 
     #! Creates a Bedrock connection from a saved configuration
@@ -737,26 +739,52 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         return BedrockRestConnection::getConfig({"name": name, "url": url, "opts": {"aws_region": region}}).url;
     }
 
+    #! Returns the region of a valid Bedrock runtime endpoint URL of an AWS region (the standard port, https or bedrock)
+    /** @return the region, or @ref nothing for any other URL (a gateway, a placeholder, one that cannot be parsed) */
+    private static *string getUrlRegion(*string url) {
+        if (!url.val()) {
+            return;
+        }
+        *hash<auto> uh;
+        try {
+            uh = parse_url(url);
+        } catch (hash<ExceptionInfo> ex) {
+            # endpointConfig() raises the error, without the URL
+        }
+        *list<*string> m = uh.host.val() ? (uh.host =~ x/^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/) : NOTHING;
+        if (m[0].val() && (!exists uh.port || uh.port == 443)
+            && (!uh.protocol.val() || uh.protocol == "bedrock" || uh.protocol == "https")
+            && AwsRestClient::AwsRestClientBase::isRegionName(m[0])) {
+            return m[0];
+        }
+    }
+
+    #! Returns the options with the region of the URL when they have none
+    /** A URL of the runtime endpoint of a region without an \c aws_region selects that region: the connection must not
+        send the requests, signed for another region, to the region that the owner named in the URL, nor move its
+        URL to the default region
+
+        @return \a options, with the \c aws_region of the URL if \a options has none and the URL is that of the
+        runtime endpoint of a region
+    */
+    private static hash<auto> getRegionOptions(*string url, hash<auto> options) {
+        if (!options.aws_region.val()) {
+            if (*string region = BedrockRestConnection::getUrlRegion(url)) {
+                return options + {"aws_region": region};
+            }
+        }
+        return options;
+    }
+
     #! Normalizes a saved connection configuration
     private static hash<auto> getConfig(hash<auto> config) {
-        hash<auto> opts = config.opts ?? {};
+        hash<auto> opts = BedrockRestConnection::getRegionOptions(config.url, config.opts ?? {});
         string endpoint = BedrockRestConnection::getRuntimeUrl(opts.aws_region);
         # the endpoint of another region is the stored default or an earlier selection: the region decides
         list<string> alternates;
         *string url = config.url;
-        if (url.val()) {
-            *hash<auto> uh;
-            try {
-                uh = parse_url(url);
-            } catch (hash<ExceptionInfo> ex) {
-                # endpointConfig() raises the error, without the URL
-            }
-            *list<*string> m = uh.host.val() ? (uh.host =~ x/^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/) : NOTHING;
-            if (m[0].val() && (!exists uh.port || uh.port == 443)
-                && (!uh.protocol.val() || uh.protocol == "bedrock" || uh.protocol == "https")
-                && AwsRestClient::AwsRestClientBase::isRegionName(m[0])) {
-                alternates += url;
-            }
+        if (BedrockRestConnection::getUrlRegion(url)) {
+            alternates += url;
         }
         return RestConnection::endpointConfig(config, endpoint, alternates) + {
             "opts": opts,

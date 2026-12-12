@@ -3092,6 +3092,10 @@
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
+      - an \c aws_region or \c aws_sts_region that is not the name of an AWS region raises
+        \c CONNECTION-OPTION-ERROR, where 2.x accepted it and built the host of the signed requests from it
+        (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
       - see @ref awsrestclientv1_4 for all changes
 
     - @ref bulksqlutilintro "BulkSqlUtil" module

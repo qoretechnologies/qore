@@ -268,7 +268,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl, Grok and Bedrock) use: the host, port and scheme of the
       URL of a configuration are used (a gateway or a local server), and only a platform's placeholder URL selects the
       service's own endpoint, in place of the URL being ignored in silence; the update callbacks of those connections
-      apply the same rule (@ref RestClient::RestConnection::selectEndpointUrl() "selectEndpointUrl()"), and the
+      apply the same rule (@ref RestClient::RestConnection::selectEndpointUrl() "selectEndpointUrl()"; the host of a
+      URL, without an error that could hold it, is @ref RestClient::RestConnection::getUrlHost() "getUrlHost()"), and the
       companion services of AssemblyAI are not reached through a gateway
       (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
