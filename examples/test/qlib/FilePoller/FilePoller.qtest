@@ -141,12 +141,14 @@ public class FilePollerTest inherits QUnit::Test {
     private filenameMasks() {
         TmpDir dir("file-poller-glob-");
         foreach string name in (("x.csv", "x.csv.done", "x.csv.part", "xcsv", "X.CSV", "a+b.csv",
-                "a(1).csv", "a1.csv", "a2.csv", "x.csv\n", "open[.csv")) {
+                "a(1).csv", "a1.csv", "a2.csv", "x.csv\n", "open[.csv", "2rows.csv", ".hidden.csv", "two\nlines.csv")) {
             File f();
             f.open2(dir.path + "/" + name, O_CREAT | O_WRONLY);
         }
         foreach auto row in ((
-            ("*.csv", ("a(1).csv", "a+b.csv", "a1.csv", "a2.csv", "open[.csv", "x.csv")),
+            ("*.csv", (".hidden.csv", "2rows.csv", "a(1).csv", "a+b.csv", "a1.csv", "a2.csv", "open[.csv",
+                "two\nlines.csv", "x.csv")),
+            ("[[:digit:]]*.csv", ("2rows.csv",)),
             ("a+b.csv", ("a+b.csv",)),
             ("a(1).csv", ("a(1).csv",)),
             ("a?.csv", ("a1.csv", "a2.csv")),

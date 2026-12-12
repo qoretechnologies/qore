@@ -116,6 +116,9 @@ module Util {
 
 
     @section util_3_2 Util 3.2
+    - @ref Util::glob_to_regex() now treats an unmatched opening bracket as a literal and converts
+      the rest of the glob. This also applies to glob patterns used by module-zip. Bracket expressions
+      can contain POSIX character classes such as <tt>[[:digit:]]</tt>.
     - added @ref Util::filename_glob_to_regex() for whole-filename matching (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
     @section util_3_1 Util 3.1
@@ -2770,7 +2773,15 @@ public string sub glob_to_regex(string pat) {
                 s.advance();
             }
             while (!s.atEnd() && s.peek() != ord("]")) {
-                s.advance();
+                if (s.match("[:")) {
+                    # A POSIX class ends at ":]"; its closing bracket belongs to the class name.
+                    while (s.peekByte() >= ord("a") && s.peekByte() <= ord("z")) {
+                        s.advanceByte();
+                    }
+                    s.match(":]");
+                } else {
+                    s.advance();
+                }
             }
             if (s.atEnd()) {
                 # An unmatched opening bracket is literal. Resume after it to translate the suffix.
@@ -2795,7 +2806,10 @@ public string sub glob_to_regex(string pat) {
 }
 
 #! Converts a shell glob to a regex matching one entire filename, including any newline characters.
-/** @param pat a shell pattern with <tt>*</tt>, <tt>?</tt> and bracket classes
+/** A backslash is literal. A leading dot is an ordinary filename character, so <tt>*</tt>
+    matches dotfiles as well.
+
+    @param pat a shell pattern with <tt>*</tt>, <tt>?</tt> and bracket classes
     @return a regex suitable for matching a directory entry's name
     @since Util 3.2
 */
