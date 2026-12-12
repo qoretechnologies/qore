@@ -1,0 +1,349 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The safe options of a connection (its information without passwords and its ping results) show the URLs that its
+    option values hold with their passwords masked, as the URL of the connection is shown (qore#9299)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires ConnectionProvider
+%requires DbDataProvider
+
+%exec-class ConnectionUrlOptionUserInfoTest
+
+#! a test-only connection with options of every kind of value; its ping checks nothing
+class UrlOptionConnection inherits AbstractConnectionWithInfo {
+    public {
+        const ConnectionScheme = <ConnectionSchemeInfo>{
+            "display_name": "URL Option Test Connection",
+            "short_desc": "Test connection with URL-valued options",
+            "desc": "Test connection with URL-valued options",
+            "cls": Class::forName("UrlOptionConnection"),
+            "schemes": {
+                "urloptiontest": True,
+            },
+            "options": {
+                "endpoint": <ConnectionOptionInfo>{
+                    "display_name": "Endpoint",
+                    "short_desc": "A URL",
+                    "type": "string",
+                    "desc": "A URL",
+                },
+                "mirrors": <ConnectionOptionInfo>{
+                    "display_name": "Mirrors",
+                    "short_desc": "A list of URLs",
+                    "type": "list",
+                    "desc": "A list of URLs",
+                },
+                "routes": <ConnectionOptionInfo>{
+                    "display_name": "Routes",
+                    "short_desc": "A hash of URLs",
+                    "type": "hash",
+                    "desc": "A hash of URLs",
+                },
+                "label": <ConnectionOptionInfo>{
+                    "display_name": "Label",
+                    "short_desc": "Text",
+                    "type": "string",
+                    "desc": "Text",
+                },
+                "count": <ConnectionOptionInfo>{
+                    "display_name": "Count",
+                    "short_desc": "A number",
+                    "type": "int",
+                    "desc": "A number",
+                },
+                "deep": <ConnectionOptionInfo>{
+                    "display_name": "Deep",
+                    "short_desc": "Any value",
+                    "type": "auto",
+                    "desc": "Any value",
+                },
+            },
+        };
+    }
+
+    constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : AbstractConnectionWithInfo(name, desc, url, attributes, options) {
+    }
+
+    string getType() {
+        return "urloptiontest";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        throw "UNSUPPORTED", "test-only connection";
+    }
+
+    private pingImpl() {
+    }
+
+    private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionScheme;
+    }
+}
+
+class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
+    public {
+        #! the classes that reimplement AbstractConnection::getSafeOptions(), each reviewed to call the base
+        #! implementation on the options that it returns
+        const ReviewedOverrides = {
+            "DbDataProvider::DatasourceConnection": "masks the driver options of the result of the base implementation",
+        };
+    }
+
+    private {
+        # dummy passwords, unique to this run
+        string pw = "dummy-pw-" + get_random_string(12);
+    }
+
+    constructor() : QUnit::Test("ConnectionUrlOptionUserInfo", "1.0", \ARGV) {
+        addTestCase("the safe options mask the passwords of URLs", \safeOptionsTest());
+        addTestCase("HttpConnection options", \httpConnectionTest());
+        addTestCase("header redaction cache and fault paths", \headerPathsTest());
+        addTestCase("values that are not URLs with a password", \lookAlikeTest());
+        addTestCase("nested values", \depthTest());
+        addTestCase("strings that are not valid in their encoding", \invalidEncodingTest());
+        addTestCase("DatasourceConnection options", \datasourceConnectionTest());
+        addTestCase("every scheme's safe options pass the base implementation", \overrideGuardTest());
+        set_return_value(main());
+    }
+
+    #! asserts that the value given does not show the password of this run
+    private assertNoPassword(auto v, string label) {
+        assertEq(-1, sprintf("%y", v).find(pw), label);
+    }
+
+    safeOptionsTest() {
+        hash<auto> opts = {
+            "endpoint": "https://api-user:" + pw + "@api.example.invalid:8443/v1?x=1",
+            "mirrors": ("ftp://m1:" + pw + "@m1.example.invalid/pub", "https://m2.example.invalid/pub"),
+            "routes": {
+                "a": "http://ra:" + pw + "@a.example.invalid/",
+                "b": {"c": "ra:" + pw + "@c.example.invalid:22"},
+            },
+            "label": "plain text",
+            "count": 5,
+        };
+        UrlOptionConnection c("t", "test", "urloptiontest://h", {"monitor": False}, opts);
+        hash<auto> expected = {
+            "endpoint": "https://api-user:<masked>@api.example.invalid:8443/v1?x=1",
+            "mirrors": ("ftp://m1:<masked>@m1.example.invalid/pub", "https://m2.example.invalid/pub"),
+            "routes": {
+                "a": "http://ra:<masked>@a.example.invalid/",
+                "b": {"c": "ra:<masked>@c.example.invalid:22"},
+            },
+            "label": "plain text",
+            "count": 5,
+        };
+        # every output without passwords
+        foreach hash<auto> info in (c.getInfo(), c.getExtendedInfo(), c.getInfo({"with_passwords": False})) {
+            assertEq(expected, info.opts{keys expected});
+            assertNoPassword(info, "info");
+        }
+        hash<PingInfo> ping = c.ping();
+        assertTrue(ping.ok);
+        assertEq(expected, ping.opts{keys expected});
+        assertNoPassword(ping, "ping");
+        # the information with passwords and the configuration are unchanged
+        assertEq(opts.endpoint, c.getInfo({"with_passwords": True}).opts.endpoint);
+        assertEq(opts.routes, c.getInfo({"with_passwords": True}).opts.routes);
+        assertEq(opts.mirrors, c.getConfigHash().opts.mirrors);
+        assertEq(opts.endpoint, c.getRealOptions().endpoint);
+    }
+
+    httpConnectionTest() {
+        # the connection's own password differs: a header value that holds it is redacted as a whole
+        HttpConnection h("h", "test", "https://h-user:dummy-own@example.invalid/", {"monitor": False}, {
+            "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "ssl_cert_path": "https://c-user:" + pw + "@certs.example.invalid/c.pem",
+            "headers": {"X-Upstream": "http://x-user:" + pw + "@up.example.invalid/"},
+            "ping_body": {"a": ("ftp://f-user:" + pw + "@f.example.invalid/x",)},
+        });
+        hash<auto> opts = h.getInfo().opts;
+        assertEq("http://p-user:<masked>@proxy.example.invalid:3128", opts.proxy);
+        assertEq("https://c-user:<masked>@certs.example.invalid/c.pem", opts.ssl_cert_path);
+        # a header value that holds no form of a sensitive value is shown with its URL masked
+        assertEq("http://x-user:<masked>@up.example.invalid/", opts.headers."X-Upstream");
+        assertEq({"a": ("ftp://f-user:<masked>@f.example.invalid/x",)}, opts.ping_body);
+        assertEq("https://h-user:<masked>@example.invalid", h.getInfo().url);
+        assertNoPassword(h.getInfo(), "HttpConnection info");
+        assertEq("http://p-user:" + pw + "@proxy.example.invalid:3128", h.getInfo({"with_passwords": True}).opts.proxy);
+    }
+
+    #! the options are masked on every path of the header redaction: built, taken from the cache, and failed
+    headerPathsTest() {
+        HttpConnection h("h", "test", "https://example.invalid/", {"monitor": False}, {
+            "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "headers": {"X-A": "visible"},
+        });
+        # the first call builds the redaction, the second takes it from the cache
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> opts = h.getInfo().opts;
+            assertEq("http://p-user:<masked>@proxy.example.invalid:3128", opts.proxy, "call " + (i + 1));
+            assertEq({"X-A": "visible"}, opts.headers, "call " + (i + 1));
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the fault needs a debug build of the library");
+        }
+%ifdef QoreDebug
+        AbstractConnection::dbgSetHeaderRedactionContextFault(True);
+        on_exit AbstractConnection::dbgSetHeaderRedactionContextFault(False);
+%endif
+        # a connection whose redaction is not cached: the header options are redacted as a whole
+        HttpConnection f("f", "test", "https://example.invalid/", {"monitor": False}, {
+            "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "headers": {"X-A": "visible"},
+        });
+        hash<auto> opts = f.getInfo().opts;
+        assertEq("<redacted>", opts.headers);
+        assertEq("http://p-user:<masked>@proxy.example.invalid:3128", opts.proxy);
+    }
+
+    lookAlikeTest() {
+        list<auto> unchanged = ("plain text", "/etc/ssl/c.pem", "user@example.com", "http://proxy.example.invalid:3128",
+            "http://user@proxy.example.invalid:3128", "12:30", "urn:isbn:0451450523", 42, True, 1.5, 2026-12-12,
+            "", <0a0b>, {}, ());
+        UrlOptionConnection c("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": unchanged});
+        assertEq(unchanged, c.getInfo().opts.deep);
+        # a value that get_masked_url() cannot read as a URL is masked as a whole
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "deep": ("http://u:p/" + pw + "@h.example.invalid:1/x", "u:" + pw + "/x@h.example.invalid"),
+        });
+        assertEq(("<masked>", "<masked>"), c.getInfo().opts.deep);
+        # hash keys and binary values
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "routes": {"http://k:" + pw + "@k.example.invalid/": "x", "plain": "y"},
+            "deep": (binary("http://b:" + pw + "@b.example.invalid/"), <0a0b>),
+        });
+        hash<auto> opts = c.getInfo().opts;
+        assertEq({"http://k:<masked>@k.example.invalid/": "x", "plain": "y"}, opts.routes);
+        assertEq(("<masked>", <0a0b>), opts.deep);
+        assertNoPassword(opts, "keys and binary values");
+        # a URL without a password is shown as it is, as the connection's own URL is
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "endpoint": "http://token-user@h.example.invalid/",
+        });
+        assertEq("http://token-user@h.example.invalid/", c.getInfo().opts.endpoint);
+    }
+
+    #! a string that is not valid in its encoding is not shown, and neither getInfo() nor ping() throws
+    invalidEncodingTest() {
+        string bad_url = binary_to_string(binary("http://u:") + binary(pw) + <ff> + binary("@h.example.invalid/"),
+            "UTF-8");
+        string bad_text = binary_to_string(<6162ff63>, "UTF-8");
+        string latin1 = convert_encoding("http://u:" + pw + "\u00e4@h.example.invalid/", "ISO-8859-1");
+        UrlOptionConnection c("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "endpoint": bad_url,
+            "label": bad_text,
+            "deep": (latin1,),
+        });
+        hash<auto> opts = c.getInfo().opts;
+        assertEq("<masked>", opts.endpoint);
+        # without a ":" before an "@" it is no URL with a password, and is shown as it is
+        assertEq(binary(bad_text), binary(opts.label));
+        assertEq("http://u:<masked>@h.example.invalid/", opts.deep[0]);
+        assertEq("ISO-8859-1", opts.deep[0].encoding());
+        hash<PingInfo> ping = c.ping();
+        assertTrue(ping.ok);
+        assertEq("<masked>", ping.opts.endpoint);
+    }
+
+    depthTest() {
+        string url = "http://d-user:" + pw + "@d.example.invalid/";
+        # a string in the 16th list (lists nested 15 levels inside the option value): masked as a URL
+        auto v = url;
+        for (int i = 0; i < 16; ++i) {
+            v = (v,);
+        }
+        UrlOptionConnection c("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": v});
+        auto out = c.getInfo().opts.deep;
+        for (int i = 0; i < 16; ++i) {
+            out = out[0];
+        }
+        assertEq("http://d-user:<masked>@d.example.invalid/", out);
+        # a hash nested 16 levels inside the option value: replaced as a whole
+        v = {"k": url};
+        for (int i = 0; i < 16; ++i) {
+            v = (v,);
+        }
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": v});
+        out = c.getInfo().opts.deep;
+        for (int i = 0; i < 16; ++i) {
+            out = out[0];
+        }
+        assertEq("<masked>", out);
+        assertNoPassword(c.getInfo(), "deep info");
+        # a hash nested 15 levels inside: its URL is masked
+        v = {"k": url};
+        for (int i = 0; i < 15; ++i) {
+            v = (v,);
+        }
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": v});
+        out = c.getInfo().opts.deep;
+        for (int i = 0; i < 15; ++i) {
+            out = out[0];
+        }
+        assertEq({"k": "http://d-user:<masked>@d.example.invalid/"}, out);
+    }
+
+    datasourceConnectionTest() {
+        # the driver options are masked by the class after the base implementation
+        DatasourceConnection c("ds", "test", "db://pgsql:u/" + pw + "@db%localhost:5432{application_name=http://a:" + pw
+            + "@a.example.invalid/}", {"monitor": False}, {"min": 2, "max": 3});
+        hash<auto> info = c.getInfo();
+        assertNoPassword(info, "datasource info");
+        assertEq({"application_name": "****", "max": 3, "min": 2}, info.opts);
+    }
+
+    overrideGuardTest() {
+        # the connection schemes of the modules that are loaded here
+        hash<string, bool> seen;
+        foreach hash<auto> i in (ConnectionSchemeCache::get().pairIterator()) {
+            Class cls = i.value.cls;
+            string path = cls.getPathName();
+            if (seen{path}) {
+                continue;
+            }
+            seen{path} = True;
+            hash<MethodAccessInfo> m = cls.findMethod("getSafeOptions");
+            string decl = cast<Class>(m.method.getClass()).getPathName();
+            assertTrue(decl == "ConnectionProvider::AbstractConnection" || ReviewedOverrides{decl},
+                sprintf("scheme %y: class %s reimplements getSafeOptions() in %s, which is not reviewed", i.key,
+                    path, decl));
+        }
+        # the walk covers the schemes of this test's modules
+        assertTrue(seen."ConnectionProvider::HttpConnection");
+        assertTrue(seen."DbDataProvider::DatasourceConnection");
+        # every reviewed class still reimplements it (an entry that does not is stale)
+        foreach string cls in (keys ReviewedOverrides) {
+            assertEq(cls, cast<Class>(Class::forName(cls).findMethod("getSafeOptions").method.getClass()).getPathName());
+        }
+    }
+}

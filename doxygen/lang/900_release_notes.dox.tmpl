@@ -509,6 +509,12 @@
     object's class reaches that parent class first (see @ref multiple_inheritance_order;
     <a href="https://github.com/qoretechnologies/qore/issues/6798">issue 6798</a>).
 
+    @par Connection Information Masks the Passwords of URLs in Option Values
+    Connection information without passwords and ping results give the URLs that option values hold, such as
+    \c proxy, with their passwords masked, as the URL of the connection is (see
+    @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
+    <a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>).
+
     @par A Connection That Was Never Checked Is Not Up
     A connection is not up until a successful ping or connection proves it up: one that was never checked reports
     \c up @ref False with the status \c "not checked", and a REST connection's ping without \c ping_method connects
