@@ -4248,6 +4248,9 @@
       @ref Qore::Program::parsePending() "Program::parsePending()" added, as @ref Qore::Program::parseCommit()
       "Program::parseCommit()" does, where it stayed pending; so does an empty file or stream that the C++ API parses
       (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>)
+    - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
+      returning @ref nothing and leaking the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
 
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
