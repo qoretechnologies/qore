@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 1.10
+%requires(reexport) ConnectionProvider >= 3.3
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.7";
+    version = "2.8";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -319,7 +319,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_7 RestClient v2.7
+    @section restclientv2_8 RestClient v2.8
     - added @ref RestClient::RestConnection::endpointConfig() "RestConnection::endpointConfig()", which the connections
       to a hosted service (the AI providers with a public API, such as DeepSeek, Mistral, Groq, Fireworks, Together,
       Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl, Grok and Bedrock) use: the host, port and scheme of the
@@ -329,6 +329,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       URL, without an error that could hold it, is @ref RestClient::RestConnection::getUrlHost() "getUrlHost()"), and the
       companion services of AssemblyAI are not reached through a gateway
       (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - the logged response bodies of a failed OAuth2 token request and of the authentication errors of a connection
+      ping, and the logged schema location of a connection ping, are masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+
+    @section restclientv2_7 RestClient v2.7
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
       @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed, tenant, and
@@ -381,9 +386,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       the client; the ping of a REST connection whose \c ping_path is the URL of another origin is made with it, and
       a token of the connection in its refresh window is refreshed on its own origin first
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
-    - the logged response bodies of a failed OAuth2 token request and of the authentication errors of a connection
-      ping, and the logged schema location of a connection ping, are masked
-      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -10097,7 +10099,7 @@ public class RestConnection inherits AbstractRestConnection {
         @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
         password
 
-        @since %RestClient 2.7
+        @since %RestClient 2.8
     */
     static hash<auto> endpointConfig(hash<auto> config, string endpoint, *list<string> placeholders) {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL would throw
@@ -10121,7 +10123,7 @@ public class RestConnection inherits AbstractRestConnection {
         @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
         password
 
-        @since %RestClient 2.7
+        @since %RestClient 2.8
     */
     static string selectEndpointUrl(*string url, string endpoint, *list<string> placeholders, *string name) {
         if (url.val()) {
@@ -10169,7 +10171,7 @@ public class RestConnection inherits AbstractRestConnection {
     /** unlike parse_url(), it never raises an error, whose message can hold the URL and a password in it; the error of a
         URL that cannot be parsed is that of endpointConfig()
 
-        @since %RestClient 2.7
+        @since %RestClient 2.8
     */
     static *string getUrlHost(*string url) {
         if (!url.val()) {
