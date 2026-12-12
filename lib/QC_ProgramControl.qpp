@@ -128,7 +128,7 @@ hashdecl StepInTargetInfo {
 
     @since %Qore 0.8.13
  */
-qclass ProgramControl [arg=QoreProgram* p; dom=DEBUGGER];
+qclass ProgramControl [arg=QoreProgram* p; dom=DEBUGGER,EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
 
 //! Throws an exception to prevent objects of this class being created from script
 /**

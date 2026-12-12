@@ -28,6 +28,9 @@
 %modern
 
 module DatasourceProvider {
+    # EMBEDDED_LOGIC: the Programs that the module creates to load the datasource provider modules; never a Program,
+    # Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "EMBEDDED_LOGIC";
     version = "1.2";
     desc    = "API for providing datasource connection strings";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
@@ -189,6 +192,9 @@ $env:QORE_DATASOURCE_PROVIDERS="MyDatasourceProvider;OtherDatasourceProvider"
       name, instead of the string; the verbose output of @ref DatasourceProvider::get_ds_string() "get_ds_string()"
       shows no text of the exception of a provider module for such a string
       (<a href="https://github.com/qoretechnologies/qore/issues/6988">issue 6988</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @subsection datasourceprovider_1_1 DatasourceProvider 1.1
     - added support for the \c get_ds_hash() function
@@ -581,10 +587,12 @@ namespace Priv {
     # declares that its targets are the host's choice
     *string sub try_get_ds_string(string mod, string str, bool host, reference<bool> host_targets) {
         # the script path appears in exception locations (issue #6988)
-        *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
-        if (!p) {
+        *Program lp = load_provider(mod, sprintf("Qore::DatasourceProvider(%s,%s)", mod, get_ds_desc(str)), host);
+        if (!lp) {
             return;
         }
+        # a typed receiver: the call is resolved when the module is parsed
+        Program p = lp;
         *string rv = p.callFunction("get_mod_ds_string", str);
         host_targets = exists rv && is_host_targets(p);
         return rv;
@@ -593,7 +601,12 @@ namespace Priv {
     # returns the datasource strings of the module; for code that may not receive the host's secrets, only those of
     # a module that resolves names for the calling code
     *hash<string, string> sub try_get_ds_hash(string mod, bool host) {
-        *Program p = load_provider(mod, sprintf("Qore::DatasourceProvider(%s)", mod), host);
-        return p ? p.callFunction("get_mod_ds_hash") : NOTHING;
+        *Program lp = load_provider(mod, sprintf("Qore::DatasourceProvider(%s)", mod), host);
+        if (!lp) {
+            return;
+        }
+        # a typed receiver: the call is resolved when the module is parsed
+        Program p = lp;
+        return p.callFunction("get_mod_ds_hash");
     }
 }

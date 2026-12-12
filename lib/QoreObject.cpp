@@ -326,6 +326,19 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_check_sandboxed_delete(con
     return -1;
 }
 
+// returns -1 and raises an exception if the current code is restricted from a functional domain that deleting an
+// object of the class needs (the qpp class property delete_dom, qore#9125); the class has such domains
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_check_delete_domain(const QoreObject& obj, int64 dom,
+        const char* action, ExceptionSink* xsink) {
+    int64 denied = qore_parse_options_denied_domains(runtime_get_parse_options(), dom);
+    if (!denied) {
+        return 0;
+    }
+    xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow code to %s an object of class '%s'; "
+        "functional domain: %s", action, obj.getClassName(), qore_describe_source_domains(denied).c_str());
+    return -1;
+}
+
 int qore_check_object_delete(const QoreObject& obj, const char* action, ExceptionSink* xsink) {
     // a system constant object is never deleted, as with the delete operator
     if (qore_object_private::get(obj)->system_object) {
@@ -338,7 +351,17 @@ int qore_check_object_delete(const QoreObject& obj, const char* action, Exceptio
     if (qore_object_private::get(obj)->checkSharedChange(nullptr, xsink, true)) {
         return -1;
     }
-    return qore_sandbox_owner_rules_active() ? qore_check_sandboxed_delete(obj, action, xsink, true) : 0;
+    if (qore_sandbox_owner_rules_active() && qore_check_sandboxed_delete(obj, action, xsink, true)) {
+        return -1;
+    }
+    // the functional domains that deleting the object needs (qore#9125)
+    int64 dom = qore_class_private::get(*obj.getClass())->delete_domain;
+    return dom ? qore_check_delete_domain(obj, dom, action, xsink) : 0;
+}
+
+int qore_check_object_delete_domain(const QoreObject& obj, const char* action, ExceptionSink* xsink) {
+    int64 dom = qore_class_private::get(*obj.getClass())->delete_domain;
+    return dom ? qore_check_delete_domain(obj, dom, action, xsink) : 0;
 }
 
 void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
@@ -348,6 +371,12 @@ void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink) {
     }
     if (qore_sandbox_owner_rules_active() && qore_check_sandboxed_delete(*o, "delete", xsink, false)) {
         return;
+    }
+    // the functional domains that deleting the object needs (qore#9125)
+    if (int64 dom = qore_class_private::get(*o->getClass())->delete_domain) {
+        if (qore_check_delete_domain(*o, dom, "delete", xsink)) {
+            return;
+        }
     }
     o->doDelete(xsink);
 }

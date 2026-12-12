@@ -70,7 +70,8 @@ public hashdecl MemberTarget {
     list<string> routes = ();
     #! domains that the member does not use for the arguments of the case: callers restricted from them succeed
     list<string> allowed = ();
-    #! the outcomes of callers restricted from a domain that differ from the refusal: domain -> outcome
+    #! the outcomes of callers restricted from a domain that differ from the refusal: domain -> outcome, or
+    #! <tt>domain|route</tt> -> outcome for one route
     hash<string, string> neg = {};
     #! False if the calls are not made by unrestricted callers and callers restricted from another domain
     bool positives = True;
@@ -278,7 +279,16 @@ public const Targets = (
         "params": "string fileName, *hash<auto> opts, list<auto> args, *string script",
         "pargs": "fileName, opts, args, script", "ctor_args": "\"refusal-test\"", "body": DpcBody,
         "make": "new HostDpc()", "domains": ("EMBEDDED_LOGIC",), "allowed": ("FILESYSTEM", "TERMINAL_IO"),
-        "debugger": True},
+        "debugger": True,
+        # the restricted code's subclass of the class, which inherits DebugProgram, is refused when it is parsed
+        # (qore#9125)
+        "neg": {
+            "EMBEDDED_LOGIC|reflection-method": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|reflection-variant": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|subclass-auto": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|subclass-super": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|interface": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other"
+        }},
     # the source of a script is read from a file or standard input by private members that declare the domains,
     # before the program is created
     <MemberTarget>{"id": "DebugProgramControl::createProgram from a file", "part": 3, "module": "DebugProgramControl",
@@ -349,27 +359,47 @@ public const Targets = (
         "rt": "hash<auto>", "params": "string script, *softlist<string> args, *hash<auto> opts",
         "pargs": "script, args, opts", "make": "new DebugMcpServer::DebugMcpLocalSession()",
         "clean": "on_exit $O.close();", "domains": ("DEBUGGER", "EMBEDDED_LOGIC"), "debugger": True,
-        "pos": "run:FILE-OPEN2-ERROR"},
+        "pos": "run:FILE-OPEN2-ERROR",
+        # the restricted code's subclass of the class, whose constructor declares the domains of a debugger, is
+        # refused when it is parsed (qore#9125)
+        "neg": {
+            "DEBUGGER|reflection-method": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "DEBUGGER|reflection-variant": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "DEBUGGER|subclass-auto": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "DEBUGGER|interface": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "EMBEDDED_LOGIC|reflection-method": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|reflection-variant": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|subclass-auto": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|interface": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+        }},
     <MemberTarget>{"id": "DebugMcpLocalSession::launch from a file", "part": 3, "module": "DebugMcpServer",
         "kind": "method", "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch", "args": ("h.qfile",),
         "clean": "on_exit $O.close();", "domains": ("FILESYSTEM",), "debugger": True, "refused": "readScriptFile",
         "refused_cls": "DebugProgramControl::DebugProgramControl", "own": True, "routes": OwnRoutes,
-        "side": "!$O.isProgramEnded() || $O.dpc.getOutputCapture()", "positives": False},
+        "side": "!$O.isProgramEnded() || $O.isCapturingOutput()", "positives": False},
     <MemberTarget>{"id": "DebugMcpLocalSession::launch from a missing file", "part": 3, "module": "DebugMcpServer",
         "kind": "method", "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch", "args": ("h.missing",),
         "clean": "on_exit $O.close();", "domains": ("FILESYSTEM",), "debugger": True, "refused": "readScriptFile",
         "refused_cls": "DebugProgramControl::DebugProgramControl", "own": True, "routes": OwnRoutes,
-        "side": "!$O.isProgramEnded() || $O.dpc.getOutputCapture()", "positives": False,
+        "side": "!$O.isProgramEnded() || $O.isCapturingOutput()", "positives": False,
         "twin": "DebugMcpLocalSession::launch from a file"},
     <MemberTarget>{"id": "DebugMcpLocalSession::launch from standard input", "part": 3, "module": "DebugMcpServer",
         "kind": "method", "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch",
         "args": ("\"/dev/stdin\"",), "clean": "on_exit $O.close();", "domains": ("TERMINAL_IO",), "debugger": True,
         "refused": "readScriptInput", "refused_cls": "DebugProgramControl::DebugProgramControl", "own": True,
-        "routes": OwnRoutes, "side": "!$O.isProgramEnded() || $O.dpc.getOutputCapture()", "positives": False},
+        "routes": OwnRoutes, "side": "!$O.isProgramEnded() || $O.isCapturingOutput()", "positives": False},
     <MemberTarget>{"id": "DebugMcpLocalSession::terminate", "part": 3, "module": "DebugMcpServer", "kind": "method",
         "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "terminate", "rt": "hash<auto>",
         "make": "new DebugMcpServer::DebugMcpLocalSession()", "clean": "on_exit $O.close();",
-        "domains": ("DEBUGGER", "THREAD_CONTROL"), "debugger": True, "pos": "run:DEBUG-MCP-ERROR"},
+        "domains": ("DEBUGGER", "THREAD_CONTROL"), "debugger": True, "pos": "run:DEBUG-MCP-ERROR",
+        # the restricted code's subclass of the class, whose constructor declares the domains of a debugger, is
+        # refused when it is parsed (qore#9125)
+        "neg": {
+            "DEBUGGER|reflection-method": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "DEBUGGER|reflection-variant": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "DEBUGGER|subclass-auto": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+            "DEBUGGER|interface": "parse:PARSE-EXCEPTION:DEBUGGER:other",
+        }},
     <MemberTarget>{"id": "DebugMcpRemoteSession::connect", "part": 3, "module": "DebugMcpServer", "kind": "method",
         "cls": "DebugMcpServer::DebugMcpRemoteSession", "member": "connect", "rt": "hash<auto>",
         "ctor_args": "h.url", "make": "new DebugMcpServer::DebugMcpRemoteSession(h.url)",
@@ -393,6 +423,15 @@ public const Targets = (
         "cls": "QoreRepl::QoreRepl", "member": "cancelThreads", "args": ("\"refusal-test\"",), "rt": "int",
         "params": "string reason", "pargs": "reason", "ctor_args": "h.replopts",
         "make": "new QoreRepl::QoreRepl(h.replopts)", "domains": ("THREAD_CONTROL", "EMBEDDED_LOGIC"),
+        # the restricted code's subclass of the class, whose constructor declares the domain, is refused when it is
+        # parsed (qore#9125)
+        "neg": {
+            "EMBEDDED_LOGIC|reflection-method": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|reflection-variant": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|subclass-auto": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|interface": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other",
+            "EMBEDDED_LOGIC|dispatch-cancel": "parse:PARSE-EXCEPTION:EMBEDDED_LOGIC:other"
+        },
         "dispatch": {"dispatch-cancel": "auto x = new X(h); auto r = x.eval(\"/cancel all\"); "
             "return r.error ? sprintf(\"%s (%s)\", r.error.desc, r.error.err) : NOTHING;"}},
     <MemberTarget>{"id": "QoreRepl::run", "part": 4, "module": "QoreRepl", "kind": "method",
@@ -513,6 +552,9 @@ public string sub expected(hash<MemberTarget> t, string restriction, string rout
     string dom = restriction.substr(3);
     if (inlist(dom, t.allowed)) {
         return t.pos;
+    }
+    if (t.neg{dom + "|" + route}) {
+        return t.neg{dom + "|" + route};
     }
     if (t.neg{dom}) {
         return t.neg{dom};

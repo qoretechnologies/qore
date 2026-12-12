@@ -42,6 +42,9 @@
 %requires json
 
 module Schema {
+    # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
+    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "EMBEDDED_LOGIC";
     version = "1.9.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
@@ -1047,6 +1050,9 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
       sandboxed code declares (\c DB-SANDBOX-ERROR), as their methods run in the library's SQL paths
       (see @ref sandbox_raw_sql;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
     - fixed @ref Schema::MigrationExecutor "MigrationExecutor" script migrations to commit parsed code via
       \c Program::parse(), and treated parse-option-restricted callers (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE,
       \c PO_NO_EXTERNAL_PROCESS, \c PO_NO_NETWORK) as @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" across the Schema

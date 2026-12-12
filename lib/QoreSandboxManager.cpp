@@ -4779,7 +4779,8 @@ int qore_check_caller_owns_object(const QoreObject& obj, const char* what, Excep
 
 int qore_check_caller_deletes_object(const QoreObject& obj, ExceptionSink* xsink) {
     assert(xsink);
-    // the order of the delete operator: system object, shared object (qore#6843), owner (qore#6842)
+    // the order of the delete operator: system object, shared object (qore#6843), owner (qore#6842), the functional
+    // domains of the class (qore#9125)
     if (obj.isSystemObject()) {
         xsink->raiseException("SYSTEM-OBJECT-ERROR", "cannot delete a system constant object (class '%s')",
             obj.getClassName());
@@ -4788,7 +4789,10 @@ int qore_check_caller_deletes_object(const QoreObject& obj, ExceptionSink* xsink
     if (qore_object_private::get(obj)->checkSharedChange(nullptr, xsink, true)) {
         return -1;
     }
-    return qore_check_caller_owns_object(obj, "delete", xsink);
+    if (qore_check_caller_owns_object(obj, "delete", xsink)) {
+        return -1;
+    }
+    return qore_check_object_delete_domain(obj, "delete", xsink);
 }
 
 int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsink) {

@@ -48,8 +48,11 @@ module QUnit {
     license = "MIT";
     # the module's own code uses process control: exit() for usage errors and the SIGUSR1 stack dump handler, only
     # when no caller restricts it (QUnit::Priv::callersMayControlProcess()); and thread control: the test case it
-    # keeps in thread data and gives to the threads a test starts (set_thread_init())
-    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    # keeps in thread data and gives to the threads a test starts (set_thread_init()); EMBEDDED_LOGIC: the Programs
+    # that the module creates for dependency injection (DependencyInjectedTest, whose constructors declare the
+    # domain); never a Program, Expression or ProgramControl that a caller gives, also through a member that a
+    # subclass sets (the proxy check of qore#9125 guards that)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
 }
 
 /** @mainpage QUnit Module
@@ -277,6 +280,12 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
     - the summary of the plain formats lists the test cases that failed or ended with an error, with the failed
       assertion or the exception and where it was raised (see @ref unittestformats;
       <a href="https://github.com/qoretechnologies/qore/issues/3134">issue 3134</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - @ref QUnit::DependencyInjectedTest "DependencyInjectedTest", which parses and runs a test script, cannot be
+      created by code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @section qunit_v0_4_3 Version 0.4.3
     - added constructors for use with languages that don't support lvalue references (ex: %Python)
@@ -3187,19 +3196,20 @@ public class DependencyInjectedTest inherits QUnit::Test {
     }
 
     #! creates the injected test object
-    /** reads the file that the subclass names (getScriptPathImpl()) and parses it: code restricted from the file
-        system cannot create the object (qore#6874)
+    /** reads the file that the subclass names (getScriptPathImpl()) and parses it into a Program that it runs:
+        code restricted from the file system (qore#6874) or from embedded logic (qore#9125) cannot create the object
     */
-    constructor(string name, string version, reference<list<string>> p_argv, *hash<auto> opts) [dom=FILESYSTEM]
+    constructor(string name, string version, reference<list<string>> p_argv, *hash<auto> opts)
+            [dom=FILESYSTEM,EMBEDDED_LOGIC]
             : QUnit::Test(name, version, \p_argv, opts) {
         init();
     }
 
     #! creates the injected test object
-    /** reads the file that the subclass names (getScriptPathImpl()) and parses it: code restricted from the file
-        system cannot create the object (qore#6874)
+    /** reads the file that the subclass names (getScriptPathImpl()) and parses it into a Program that it runs:
+        code restricted from the file system (qore#6874) or from embedded logic (qore#9125) cannot create the object
     */
-    constructor(string name, string version, *list<auto> p_argv, *hash<auto> opts) [dom=FILESYSTEM]
+    constructor(string name, string version, *list<auto> p_argv, *hash<auto> opts) [dom=FILESYSTEM,EMBEDDED_LOGIC]
             : QUnit::Test(name, version, \p_argv, opts) {
         init();
     }

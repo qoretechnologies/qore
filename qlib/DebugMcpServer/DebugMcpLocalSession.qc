@@ -67,13 +67,23 @@ public class DebugMcpProgramControl inherits DebugProgramControl::DebugProgramCo
 #! A debug session of a DebugMcpServer that launches a script in the process of the server
 /** One program is debugged at a time; its output is given in the reports of the session instead of being written to
     stdout and stderr, which are captured while the session exists (see DebugProgramControl::captureOutput())
+
+    A session is a debugger of every Program of the process: code restricted from embedded logic or not allowed the
+    debugger cannot create one (see constructor()), but a session that other code gives it is a full debugger
+    capability, as its public methods (doCommandImpl(), and DebugMcpSession::execute(), evaluate() and
+    getVariables()) reach every Program of the process with the rights of the session; do not give a session to code
+    that may not debug the Programs of the process (qore#9125)
 */
 public class DebugMcpLocalSession inherits DebugMcpSession {
     public {
-        #! the debugger
-        DebugMcpProgramControl dpc;
         #! delivers the answers of stopped threads to the commands that wait for them
         ResponseSync sync();
+    }
+
+    private:internal {
+        #! the debugger, which reaches every Program of the process; private:internal, as the session is a debugger
+        #! that only code allowed the domains of a debugger creates (see constructor(); qore#9125)
+        DebugMcpProgramControl dpc;
     }
 
     private {
@@ -84,7 +94,7 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
         #! counts the thread that runs the program
         Counter running();
         #! True if the output of the process is captured by the session
-        bool capturing;
+        bool capturing = False;
         #! the thread that runs the program
         int programTid;
         #! True when the thread that runs the program left it, so that the program ends
@@ -96,7 +106,13 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     }
 
     #! Creates the session
-    constructor(*Logger::LoggerInterface logger) : DebugMcpSession(logger) {
+    /** The session is a debugger of every Program of the process (its commands read and change their data, as
+        launch() runs a script), so code restricted from the \c DEBUGGER or \c EMBEDDED_LOGIC functional domain cannot
+        create it, directly, dynamically or as a subclass of the session; module code that creates a session for its
+        caller is refused to a caller restricted from \c EMBEDDED_LOGIC, but not to one that is only not allowed the
+        debugger (\c PO_ALLOW_DEBUGGER), which is not checked through module code (qore#9125)
+    */
+    constructor(*Logger::LoggerInterface logger) [dom=DEBUGGER,EMBEDDED_LOGIC] : DebugMcpSession(logger) {
         dpc = new DebugMcpProgramControl(self, logger);
     }
 
@@ -177,6 +193,11 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     #! Returns @ref True if no program runs
     public bool isProgramEnded() {
         return !running.getCount();
+    }
+
+    #! Returns @ref True if the session captures the output of the process (from launch() until close())
+    public bool isCapturingOutput() {
+        return capturing;
     }
 
     #! Launches a script in the debugger; it pauses at its start
@@ -267,7 +288,9 @@ public class DebugMcpLocalSession inherits DebugMcpSession {
     }
 
     #! Runs the program, and reports its end
-    private runProgram(Program pgm) {
+    /** private:internal: only launch(), which requires the domains of a debugger, gives it the program (qore#9125)
+    */
+    private:internal runProgram(Program pgm) {
         programTid = gettid();
         on_exit running.dec();
         # a command that waits for a thread to pause ends with the program

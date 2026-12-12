@@ -3,6 +3,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+# the Programs of the tests of the domains of a session have only the options that they are given
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -20,6 +22,9 @@
 %endtry
 
 %exec-class DebugMcpServerTest
+
+#! a global of this Program, which a session refused to a caller cannot read or change (see sessionDomainTest())
+our int SessionDomainGlobal;
 
 #! A session attached to a debug server whose callback for the end of the connection waits at a gate (qore#8542)
 /** The client releases its connection before it calls the callback, so while the callback waits, a command is sent
@@ -160,6 +165,9 @@ public class DebugMcpServerTest inherits QUnit::Test {
         addTestCase("an attached session: the connection ends before a command is sent",
             \remoteClosedBeforeSendTest());
         addTestCase("tools of the server", \toolListTest());
+        addTestCase("a subclass of a local session cannot run a Program", \runProgramTest());
+        addTestCase("a local session is refused to code restricted from the domains of a debugger",
+            \sessionDomainTest());
         addTestCase("a launched script: breakpoints, stack, variables and expressions", \launchTest());
         addTestCase("an exception that matches a common pitfall", \trapTest());
         addTestCase("the time that a tool waits for a thread to pause", \timeoutTest());
@@ -323,6 +331,98 @@ public class DebugMcpServerTest inherits QUnit::Test {
         assertThrows("DEBUG-MCP-ERROR", "the debug server at \"ws://127\\.0\\.0\\.1:[0-9]+\" closed the "
             "connection$", \remote.doCommandImpl(), {"cmd": "session/get"});
         assertTrue(server.finish(), "the session connected to the server");
+    }
+
+    #! runProgram() is private:internal: a subclass of DebugMcpLocalSession that code restricted with
+    #! PO_NO_EMBEDDED_LOGIC defines cannot have it run a Program that it gives; launch(), which declares the domains of
+    #! running a script, is its only caller (qore#9125)
+    runProgramTest() {
+        foreach int po in ((PO_NO_EMBEDDED_LOGIC, 0)) {
+            Program c(PO_NEW_STYLE | po);
+            assertThrows("PARSE-EXCEPTION", "function 'runProgram\\(\\)' cannot be found", \c.parse(),
+                ("%requires DebugMcpServer
+class S inherits DebugMcpLocalSession {
+    go(Program p) {
+        runProgram(p);
+    }
+}", "probe"), sprintf("po: %d", po));
+        }
+    }
+
+    #! a local session is a debugger of every Program of the process (qore#9125): code restricted from EMBEDDED_LOGIC
+    #! and code without PO_ALLOW_DEBUGGER cannot create one directly, dynamically or as a subclass of the session, and
+    #! code that is given one cannot read its debugger member
+    /** Not covered here, as it is not refused: code without PO_ALLOW_DEBUGGER (and not restricted from
+        EMBEDDED_LOGIC) still gets a session through module code that creates one for it, such as a subclass of
+        DebugMcpServer that calls launchTool(), since a caller's missing PO_ALLOW_DEBUGGER is not checked through module
+        code; code restricted from EMBEDDED_LOGIC is refused there too.  A session that other code gives is a full
+        debugger through its public methods (see DebugMcpLocalSession)
+    */
+    sessionDomainTest() {
+        const string Code = "%requires DebugMcpServer
+%requires Logger
+%requires HttpServerUtil
+class S inherits DebugMcpLocalSession {
+}
+Logger sub make_logger() {
+    Logger l();
+    l.setLevel(\"ERROR\");
+    return l;
+}
+class Srv inherits DebugMcpServer {
+    constructor() : DebugMcpServer(make_logger(), new PermissiveAuthenticator()) {
+    }
+    auto go() {
+        return launchTool({\"script\": \"none.q\"});
+    }
+}
+auto sub server() {
+    Srv s();
+    return s.go();
+}
+auto sub dynamic() {
+    object o = create_object(\"DebugMcpServer::DebugMcpLocalSession\");
+    return o.doCommandImpl({\"cmd\": \"program//list\"});
+}
+auto sub subclass() {
+    S s();
+    return s.doCommandImpl({\"cmd\": \"program//list\"});
+}
+";
+        # the domain that each caller is refused
+        hash<string, hash<auto>> callers = {
+            "embedded logic": {"po": PO_NO_EMBEDDED_LOGIC | PO_ALLOW_DEBUGGER, "dom": "EMBEDDED_LOGIC"},
+            "no debugger": {"po": 0, "dom": "DEBUGGER"},
+        };
+        SessionDomainGlobal = 7;
+        foreach hash<auto> i in (callers.pairIterator()) {
+            string err = sprintf("method .*DebugMcpLocalSession::constructor\\(.*functional domain: %s", i.value.dom);
+            Program typed(PO_NEW_STYLE | i.value.po);
+            assertThrows("PARSE-EXCEPTION", err, \typed.parse(), ("%requires DebugMcpServer
+auto sub t() {
+    DebugMcpLocalSession s();
+    return s.doCommandImpl({\"cmd\": \"program//list\"});
+}", "typed"), i.key);
+
+            Program c(PO_NEW_STYLE | i.value.po);
+            c.parse(Code, "dynamic");
+            assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("dynamic",), i.key + ": dynamic");
+            assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("subclass",), i.key + ": subclass");
+            if (i.value.dom == "EMBEDDED_LOGIC") {
+                # module code that creates a session for the caller: refused to code restricted from embedded logic
+                # (a caller's missing PO_ALLOW_DEBUGGER is not checked through module code; see above)
+                assertThrows("INVALID-FUNCTION-ACCESS", err, \c.callFunction(), ("server",), i.key + ": server");
+            }
+
+            # a session that other code gives it: its debugger is private
+            Program given(PO_NEW_STYLE | i.value.po);
+            assertThrows("PARSE-EXCEPTION", "illegal access to private member 'dpc'", \given.parse(),
+                ("%requires DebugMcpServer
+auto sub t(DebugMcpLocalSession s) {
+    return s.dpc.processCommand({\"id\": 1}, {\"cmd\": \"program//list\"});
+}", "given"), i.key + ": given");
+        }
+        assertEq(7, SessionDomainGlobal);
     }
 
 %ifdef NoProcess
