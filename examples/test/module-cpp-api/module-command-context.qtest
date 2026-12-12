@@ -98,6 +98,7 @@ class ModuleCommandContextTest inherits QUnit::Test {
             + "55 child of trusting sandbox:    ok | sandboxed=0\n"
             + "56 trusting sandbox, no-uncontrolled: ok | origin=1 po=restricted sandboxed=0 issuer_is_target=1 "
                 "target_is_handler=1\n"
+            + "57 no-embedded-logic, Program object: PARSE-EXCEPTION (Program::issueModuleCmd())\n"
             + "";
 
         #! the replay program: the helper that reads the history, and the output line
