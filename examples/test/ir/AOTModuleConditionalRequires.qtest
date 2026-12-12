@@ -31,18 +31,22 @@ class AOTModuleConditionalRequiresTest inherits QUnit::Test {
         const DepModules = ("CondDep", "CondDepNested", "CondDepElse", "CondDepNotDefined");
 
         #! the modules that the filtered module loads, as sources
-        const FilterModules = ("FiltMain", "FiltVer", "FiltInc", "FiltReexport", "FiltTry");
+        const FilterModules = ("FiltMain", "FiltVer", "FiltInc", "FiltReexport", "FiltTry", "FiltQc");
 
         #! the module whose directives are filtered: of the modules that its parse loads, only FiltMain and FiltVer,
         #! from plain %requires directives of its main file, are dependencies, FiltVer by its name without the version
         #! spec; not FiltInc (a %requires of a file that it includes), nor FiltReexport (reexported), nor FiltTry
-        #! (%try-module, which is not a %requires), nor qore (a version check, not a module); FiltCommented does not
-        #! exist, so a parse that read the directive in the comment would fail
+        #! (%try-module, which is not a %requires), nor sql (a builtin feature that a %try-module loads), nor qore (a
+        #! version check, not a module); FiltCommented and FiltString do not exist, so a parse that read the directive
+        #! in the comment or in the string would fail
         const FilterSource = "%modern
 %include FiltMod.ql
 %requires(reexport) FiltReexport
 %try-module FiltTry
 %define NoFiltTry
+%endtry
+%try-module sql
+%define NoSql
 %endtry
 %requires qore >= 1.0
 %requires FiltMain
@@ -55,7 +59,26 @@ module FiltMod { version = \"1.0\"; desc = \"filtered requires\"; author = \"Qor
 
 public namespace FiltMod {
     public string sub value() {
-        return FiltMain::tag();
+        string str = \"
+%requires FiltString
+\";
+        return FiltMain::tag() + (str =~ /FiltString/ ? \"\" : \"-\");
+    }
+}
+";
+
+        #! a module in a directory of its own, with a source file beside its main file: only the %requires of its
+        #! main file is a dependency; FiltQc, required by the other file, is not
+        const FilterSepSource = "%modern
+%requires FiltMain
+module FiltSep { version = \"1.0\"; desc = \"separated\"; author = \"Qore\"; license = \"MIT\"; }
+";
+
+        #! the other source file of the separated module
+        const FilterSepQc = "%requires FiltQc
+public namespace FiltSep {
+    public string sub value() {
+        return FiltMain::tag() + FiltQc::tag();
     }
 }
 ";
@@ -186,6 +209,23 @@ public namespace %s { public string sub tag() { return \"%s\"; } }
             env, art, dep, qore_bin), \rc));
         assertEq(0, rc, "load: " + res);
         assertEq("filtmain:True", res);
+
+        # a separated module: the file beside its main file is not its main file
+        mkdir(src + "/FiltSep");
+        write(src + "/FiltSep/FiltSep.qm", FilterSepSource);
+        write(src + "/FiltSep/Impl.qc", FilterSepQc);
+        string sep_qmod = art + "/FiltSep.qmod";
+        out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s 2>&1", env, src,
+            TestInterpreter::require_qcc_compiler(), sep_qmod, src + "/FiltSep"), \rc);
+        assertEq(0, rc, "qcc: " + out);
+        assertTrue(is_file(sep_qmod), "compiled: " + out);
+        assertEq(("FiltMain",), dependencies(sep_qmod));
+        # FiltQc is loaded with the module's imports
+        res = trim(backquote(sprintf("%s QORE_MODULE_DIR=%s:%s %s -ne '%%requires FiltSep\n"
+            "printf(\"%%s:%%y\\n\", FiltSep::value(), get_module_hash().FiltSep.filename =~ /\\.qmod$/);'",
+            env, art, dep, qore_bin), \rc));
+        assertEq(0, rc, "load: " + res);
+        assertEq("filtmainfiltqc:True", res);
     }
 
     conditionalTest() {

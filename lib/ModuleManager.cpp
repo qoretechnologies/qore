@@ -8761,8 +8761,9 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         // a variant of a build tree is compiled from the module's sources like the module itself, and is out of date
         // when one of them has changed since it was compiled, as the module is (see qore_build_aot_module_is_stale()):
         // it is not loaded then, and the module's source is loaded instead, if any (qore#9306); it is checked with
-        // the directory of the variant as the source directory, which only a linked variant without a dependency
-        // file uses, and which finds no source there
+        // the directory of the variant as the source directory, which only a variant without a dependency file uses:
+        // the directory where the variant was found, which holds the module's source when the variant is a link
+        // beside it, as the module's own .qmod is
         {
             std::string variant_dir = variant_path;
             const char* dsep = q_find_last_path_sep(variant_dir.c_str());

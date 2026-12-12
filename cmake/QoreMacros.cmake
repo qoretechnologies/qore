@@ -3444,7 +3444,9 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     list(REMOVE_DUPLICATES _qmod_compile_env_names)
     # the module's dependencies are what its current depfile names, not every
     # file it ever depended on (see _QORE_DEPFILE_FRESH_READ_COMMAND())
-    _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_depfile_fresh_read_command ${_name}-qmod)
+    _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_depfile_fresh_read_command ${_name}-qmod-main)
+    # the variants' compiles belong to the target of the variants (see QORE_QMOD_ADD_MODULE_DEPENDENCY())
+    _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_variant_depfile_fresh_read_command ${_name}-qmod-variants)
 
     # A module with %try-module directives is compiled without the modules that are not available then, which the
     # module loader refuses once one of them is (AOT-MODULE-STALE): the .qmod depends on a stamp that is rewritten
@@ -3921,6 +3923,7 @@ endif()"
                 # after the module's .qmod, which stages the files that the module needs beside it
                 add_custom_command(
                     OUTPUT ${_qmod_variant_out}
+                    ${_qmod_variant_depfile_fresh_read_command}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
                     COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                         ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root} ${_qmod_variant_flags}
@@ -4015,11 +4018,30 @@ ENDMACRO (QORE_USER_MODULE_AOT_RULES)
 # _mod's variants (<_mod>-qmod-variants), which load the variants of the modules that they require, and <_mod>-qmod
 # wait for everything that <_dep>-qmod builds, the variants of _dep and of the modules that _dep requires included
 # (qore#9306, qore#9005).
+# Sets _out to the target that compiles the module's own .qmod: <mod>-qmod-main where the module has one (the
+# modules of QORE_USER_MODULE_AOT_RULES()), otherwise <mod>-qmod (a module whose -qmod target an embedder or a test
+# declares itself), or to an empty string when the module has neither
+function(_QORE_QMOD_MAIN_TARGET _out _mod)
+    if (TARGET ${_mod}-qmod-main)
+        set(${_out} ${_mod}-qmod-main PARENT_SCOPE)
+    elseif (TARGET ${_mod}-qmod)
+        set(${_out} ${_mod}-qmod PARENT_SCOPE)
+    else()
+        set(${_out} "" PARENT_SCOPE)
+    endif()
+endfunction()
+
 function(QORE_QMOD_ADD_MODULE_DEPENDENCY _mod _dep)
     if (NOT TARGET ${_mod}-qmod OR NOT TARGET ${_dep}-qmod)
         return()
     endif()
-    add_dependencies(${_mod}-qmod-main ${_dep}-qmod-main)
+    # the module's own compile waits only for the dependency's own module; either can be a -qmod target that has
+    # no -qmod-main of its own
+    _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
+    _QORE_QMOD_MAIN_TARGET(_dep_main ${_dep})
+    if (NOT "${_mod_main}" STREQUAL "${_mod}-qmod" OR NOT "${_dep_main}" STREQUAL "${_dep}-qmod")
+        add_dependencies(${_mod_main} ${_dep_main})
+    endif()
     add_dependencies(${_mod}-qmod ${_dep}-qmod)
     if (TARGET ${_mod}-qmod-variants)
         add_dependencies(${_mod}-qmod-variants ${_dep}-qmod)
@@ -4749,7 +4771,9 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
                     # them apart.
                     get_target_property(_dep_src_dir ${_dep_name} SOURCE_DIR)
                     if (NOT _dep_src_dir MATCHES "/_deps/")
-                        add_dependencies(${_mod}-qmod-main ${_dep_name})
+                        _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
+                        add_dependencies(${_mod_main} ${_dep_name})
+                        unset(_mod_main)
                     endif()
                     unset(_dep_src_dir)
                 endif()
@@ -5003,7 +5027,9 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
         foreach(_dep ${_mod_deps})
             get_filename_component(_dep_name ${_dep} NAME_WE)
             if (TARGET ${_dep_name})
-                add_dependencies(${f}-qmod-main ${_dep_name})
+                _QORE_QMOD_MAIN_TARGET(_mod_main ${f})
+                add_dependencies(${_mod_main} ${_dep_name})
+                unset(_mod_main)
             endif()
             QORE_QMOD_ADD_MODULE_DEPENDENCY(${f} ${_dep_name})
         endforeach()
