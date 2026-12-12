@@ -173,12 +173,26 @@ public class OneRecordClient {
     }
 
     #! Closes the client connection
+    /** Closes the connections of the client's connection manager and of the manager of its requests to another
+        origin; both are closed also when closing the first one raises an exception, and the first exception is then
+        raised
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        managers (see
+        @ref HttpClientIo::HttpClientConnectionManager::closeAll() "HttpClientConnectionManager::closeAll()")
+    */
     close() {
-        mgr.closeAll();
-        AutoLock al(other_lck);
-        if (other_mgr) {
-            other_mgr.closeAll();
+        try {
+            mgr.closeAll();
+        } catch (hash<ExceptionInfo> ex) {
+            # the manager of the requests to another origin is closed too; the first error is raised (qore#9130)
+            try {
+                closeOtherManager();
+            } catch (hash<ExceptionInfo> ex1) {
+            }
+            rethrow;
         }
+        closeOtherManager();
     }
 
     # ========================================================================
@@ -570,6 +584,14 @@ public class OneRecordClient {
             other_mgr = mgr.copyForOtherOrigin({});
         }
         return other_mgr;
+    }
+
+    #! Closes the connections of the manager of the requests to another origin, if it was created (qore#9130)
+    private:internal closeOtherManager() {
+        AutoLock al(other_lck);
+        if (other_mgr) {
+            other_mgr.closeAll();
+        }
     }
 
     #! Returns authentication headers
