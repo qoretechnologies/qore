@@ -64,6 +64,18 @@
 - Entries are one-sentence summaries (at most four lines) that link (`@ref`) to the reference documentation, which
   holds the details; put any detail there first. Describe only changes relative to the last *release*: a fix to
   functionality that no release has shipped is not an entry.
+- **Security behaviour changes bump the owning module's version** (see `doxygen/lang/120_modules.dox.tmpl`,
+  `design/release-notes.md`):
+  - Bump the **minor** version of the owning `qlib/` user module or external binary module (e.g. `ConnectionProvider`
+    `3.2` -> `3.3`) so callers can floor on `%requires <Module> >= <version>`.
+  - Bump relative to `origin/develop`: a version already on `develop` counts as published and bumps again; only a
+    version bumped in a batch not yet merged to `develop` absorbs further changes — a later security or behaviour
+    change in the same cycle, before the merge, adds its release-note line to that same version section and does not
+    bump again.
+  - Bundled binary modules (`modules/*`) track Qore's top-level `VERSION` and are not bumped independently.
+  - Always add a module release-note entry; add a language `_updated_modules` entry only when released behaviour
+    changes.
+  - No automated checker enforces this rule (enforced in code review).
 - Never write a backslash before a double quote (`\\"`) in doxygen text: it breaks the markup that follows.
 - `python3 -I doxygen/check-release-notes.py` checks the structure (CI and the `docs-lang*` targets run it); check the
   rendered page with `cmake --build build --target docs-lang-final-fast`.
