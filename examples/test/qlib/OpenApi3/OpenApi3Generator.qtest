@@ -216,6 +216,7 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
         addTestCase("Test extended tags in generator output", \testExtendedTagsInGenerator());
         addTestCase("Test @content_type parsing", \testContentTypeParsing());
         addTestCase("Test @content_type generator output", \testContentTypeGeneratorOutput());
+        addTestCase("Error responses publish the declared media types and schemas", \testErrorContent());
         addTestCase("Test explicit success response status", \testSuccessStatus());
 
         set_return_value(main());
@@ -1309,6 +1310,35 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
         hash<OpenApi3::SchemaBlockInfo> binary_result =
             OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(binary_block);
         assertEq("application/x-bzip2", binary_result.content_type);
+    }
+
+    testErrorContent() {
+        string annotations = "@error_content (409 text/html): {\"type\":\"string\"}\n"
+            "@error (409): Conflict\n"
+            "@error_content (409 application/problem+json): {\"type\":\"object\",\"required\":[\"reason\"]}\n"
+            "@error (401): Unauthorized\n"
+            "@error (503): Unavailable\n@error_content (503 text/plain): {}";
+        OpenApi3::OpenApi3SchemaGenerator gen({"title": "Errors", "version": "1"});
+        gen.addMethod("/example", makeMethodInfo("POST", "/example",
+            OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(annotations)));
+        hash<auto> responses = gen.generate().paths."/example".post.responses;
+        assertEq("Conflict", responses."409".description);
+        assertEq({"text/html": {"schema": {"type": "string"}}, "application/problem+json": {
+            "schema": {"type": "object", "required": ("reason",)}}}, responses."409".content);
+        assertEq({"text/plain": {"schema": {}}}, responses."503".content);
+        assertEq({"error": {"type": "string"}, "message": {"type": "string"}},
+            responses."401".content."application/json".schema.properties);
+
+        foreach hash<auto> bad in ({
+            "@error_content (404 text/plain): {}": "has no @error",
+            "@error_content (409 TEXT/HTML): {}": "duplicate",
+            "@error_content (409 text/plain): {broken}": "invalid JSON",
+            "@error_content (409 text/plain): []": "expected a schema object",
+            "@error_content (409): {}": "expected @error_content",
+        }.pairIterator()) {
+            assertThrows("OPENAPI3-SCHEMA-ERROR", bad.value, \OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(),
+                (annotations + "\n" + bad.key,));
+        }
     }
 
     testSuccessStatus() {
