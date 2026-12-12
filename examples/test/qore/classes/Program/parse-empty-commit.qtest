@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class ParseEmptyCommitTest
+
+#! Program::parse() with empty code commits the code that Program::parsePending() added (qore#9230)
+/** A parse is complete: it commits the code that is pending with the code that it parses, also when it parses no
+    code.  Program::parse("") therefore commits pending code as Program::parseCommit() does, with the same errors.  If
+    no code is pending, it does nothing, as before, and the Program can still be parsed.
+*/
+public class ParseEmptyCommitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ParseEmptyCommitTest", "1.0", \ARGV) {
+        addTestCase("pending code committed", \committedTest());
+        addTestCase("top-level code committed", \topLevelTest());
+        addTestCase("with a warning mask, source and offset", \argumentsTest());
+        addTestCase("nothing pending", \nothingPendingTest());
+        addTestCase("nothing pending after a commit", \afterCommitTest());
+        addTestCase("commit errors as parseCommit()", \commitErrorTest());
+        addTestCase("PO_ALLOW_REPARSE", \reparseTest());
+        addTestCase("warnings of the commit", \warningTest());
+        addTestCase("nothing pending after a rollback", \rollbackTest());
+        addTestCase("nothing pending after a failed parsePending()", \failedPendingTest());
+        addTestCase("nothing pending after a failed parse()", \failedParseTest());
+        addTestCase("empty file", \emptyFileTest());
+        set_return_value(main());
+    }
+
+    committedTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("int sub f() { return 1; }", "a");
+        # the code is pending: the Program refuses entry
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \p.callFunction(), "f");
+        p.parse("", "b");
+        assertEq(1, p.callFunction("f"));
+        # the parse was complete: the Program is parsed once, as after parseCommit()
+        assertThrows("PARSE-ERROR", "parsing can only happen once", \p.parse(), ("int sub g() { return 2; }", "c"));
+    }
+
+    topLevelTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("our *int x; x = 5; *int sub getx() { return x; }", "a");
+        p.parse("", "b");
+        # the top-level code was committed with the functions: run() runs it
+        assertNothing(p.callFunction("getx"));
+        p.run();
+        assertEq(5, p.callFunction("getx"));
+    }
+
+    argumentsTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("int sub f() { return 3; }", "a");
+        # the overload with a source and an offset, and with a warning sink
+        *hash<ExceptionInfo> wh = p.parse("", "b", WARN_DEFAULT, "source.q", 10);
+        assertNothing(wh);
+        assertEq(3, p.callFunction("f"));
+    }
+
+    nothingPendingTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("", "a");
+        p.parse("", "b", WARN_DEFAULT, "source.q", 10);
+        # nothing was committed: the Program can still be parsed
+        p.parse("int sub f() { return 4; }", "c");
+        assertEq(4, p.callFunction("f"));
+    }
+
+    afterCommitTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("int sub f() { return 5; }", "a");
+        # nothing is pending: no parse action, so no "parsing can only happen once" error, as before
+        p.parse("", "b");
+        assertEq(5, p.callFunction("f"));
+    }
+
+    commitErrorTest() {
+        # the error that parseCommit() raises for the same pending code
+        string err;
+        string desc;
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parsePending("int sub f() { return no_such_function(); }", "a");
+            try {
+                p.parseCommit();
+                fail("parseCommit() raised no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                desc = ex.desc;
+            }
+        }
+        assertEq("PARSE-EXCEPTION", err);
+        assertRegex("no_such_function", desc);
+
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p.parsePending("int sub f() { return no_such_function(); }", "a");
+        string err2;
+        string desc2;
+        try {
+            p.parse("", "b");
+            fail("parse() raised no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            err2 = ex.err;
+            desc2 = ex.desc;
+        }
+        assertEq(err, err2);
+        assertEq(desc, desc2);
+        # the failed commit rolled the pending code back: nothing is pending, and the Program can be entered and
+        # parsed again
+        p.parse("", "c");
+        assertFalse(p.existsFunction("f"));
+        p.parse("int sub g() { return 6; }", "d");
+        assertEq(6, p.callFunction("g"));
+    }
+
+    warningTest() {
+        # the warning is raised when the code that parsePending() added with its mask is committed: parse() with empty
+        # code returns it as parse() with code does
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("sub f() { int x; }", "a", WARN_UNREFERENCED_VARIABLE);
+        *hash<ExceptionInfo> wh = p.parse("", "b", WARN_UNREFERENCED_VARIABLE);
+        assertEq("UNREFERENCED-VARIABLE", wh.err);
+        assertEq("a", wh.file);
+        assertTrue(p.existsFunction("f"));
+
+        # without a warning mask, parse() returns no warnings, also with empty code; the code is committed
+        Program p2(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p2.parsePending("sub f() { int x; }", "a", WARN_UNREFERENCED_VARIABLE);
+        assertNothing(p2.parse("", "b"));
+        assertTrue(p2.existsFunction("f"));
+    }
+
+    # in a Program without PO_ALLOW_REPARSE, a rollback leaves it in its parse state, without pending code
+    rollbackTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("int sub f() { return 1; }", "a");
+        p.parseRollback();
+        # nothing is pending: no parse action, and the Program can still be parsed
+        p.parse("", "b");
+        p.parse("int sub g() { return 2; }", "c");
+        assertEq(2, p.callFunction("g"));
+        assertFalse(p.existsFunction("f"));
+    }
+
+    failedPendingTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        assertThrows("PARSE-EXCEPTION", \p.parsePending(), ("int sub f( {", "a"));
+        p.parse("", "b");
+        p.parse("int sub g() { return 3; }", "c");
+        assertEq(3, p.callFunction("g"));
+    }
+
+    failedParseTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("int sub f() { return no_such_function(); }", "a"));
+        p.parse("", "b");
+        p.parse("int sub g() { return 4; }", "c");
+        assertEq(4, p.callFunction("g"));
+    }
+
+    # QoreProgram::parseFile() with an empty file, through a function of a debug build of the library
+    emptyFileTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        string fn = tmp_location() + DirSep + get_random_string() + ".q";
+        {
+            File f();
+            f.open2(fn, O_CREAT | O_TRUNC | O_WRONLY);
+        }
+        on_exit unlink(fn);
+
+        # the pending code is committed
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("int sub f() { return 1; }", "a");
+        call_function("dbg_program_parse_file", p, fn);
+        assertEq(1, p.callFunction("f"));
+        # the parse is complete: the Program cannot be parsed again
+        assertThrows("PARSE-ERROR", "parsing can only happen once", \p.parse(), ("int sub g() { return 2; }", "b"));
+
+        # nothing pending: no parse action
+        Program p2(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        call_function("dbg_program_parse_file", p2, fn);
+        p2.parse("int sub g() { return 2; }", "b");
+        assertEq(2, p2.callFunction("g"));
+
+        # nothing pending after a rollback
+        Program p3(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p3.parsePending("int sub f() { return 1; }", "a");
+        p3.parseRollback();
+        call_function("dbg_program_parse_file", p3, fn);
+        p3.parse("int sub g() { return 3; }", "b");
+        assertEq(3, p3.callFunction("g"));
+        assertFalse(p3.existsFunction("f"));
+
+        # with PO_ALLOW_REPARSE
+        Program p4(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p4.parsePending("int sub f() { return 4; }", "a");
+        call_function("dbg_program_parse_file", p4, fn);
+        assertEq(4, p4.callFunction("f"));
+        p4.parse("int sub g() { return 5; }", "b");
+        assertEq(5, p4.callFunction("g"));
+    }
+
+    reparseTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        p.parsePending("int sub f() { return 7; }", "a");
+        p.parse("", "b");
+        assertEq(7, p.callFunction("f"));
+        p.parsePending("int sub g() { return f() + 1; }", "c");
+        p.parse("", "d");
+        assertEq(8, p.callFunction("g"));
+        # nothing pending: still a no-op
+        p.parse("", "e");
+        assertEq(8, p.callFunction("g"));
+    }
+}
