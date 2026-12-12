@@ -29,7 +29,7 @@
 %requires qore >= 2.0
 
 %requires Util >= 3.2
-%requires(reexport) FtpPollerUtil
+%requires(reexport) FtpPollerUtil >= 1.1
 %requires ProducerClose
 %requires(reexport) DataProvider
 
@@ -262,6 +262,20 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_3 Version 2.3
+    - @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" now reads each file's size with
+      @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) instead of a raw \c SIZE
+      control command in ASCII mode, so servers that refuse \c SIZE in ASCII mode (RFC 3659) no longer cause
+      every file to be skipped; a \c 550 reply for a missing or non-regular entry still skips the entry while a
+      transfer-mode refusal fails the poll (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
+    - added the \c binary (\c bool, default @ref Qore::True "True", preserving the released binary-by-default
+      behaviour; note that \c SftpPoller defaults to @ref Qore::False "False") and \c encoding (\c *string, used
+      when \c binary is @ref Qore::False "False") options to @ref FtpPoller::FtpPoller "FtpPoller",
+      @ref FtpPoller::FtpPollerDataProvider "FtpPollerDataProvider", and
+      @ref FtpPoller::FtpDelayedPollerDataProvider "FtpDelayedPollerDataProvider"; when \c binary is
+      @ref Qore::True "True", polled file events deliver \c data as \c binary with the exact bytes from the server;
+      when \c binary is @ref Qore::False "False", \c data is delivered as a \c string in the given \c encoding (or
+      the default encoding); the data providers' event type info reflects \c binary or \c string accordingly
+      (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
     - glob masks now treat regex punctuation such as <tt>+</tt> and parentheses literally, and match the
       entire filename. Explicit regex masks retain their existing semantics (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
@@ -474,13 +488,15 @@ public class FtpPoller {
             "poll_interval": 10,
             "error_delay": ErrorDelaySeconds,
             "reopts": 0,
+            "binary": True,
             "tempfile_template": ".tmp.%s.part",
             "atomic_transfer": False,
         };
 
         #! optional constructor hash keys
         const OptionalKeys = (
-            "path", "user", "pass", "regex_mask", "minage", "log_error", "log_info", "log_detail", "log_debug",
+            "path", "user", "pass", "regex_mask", "minage", "encoding", "binary",
+            "log_error", "log_info", "log_detail", "log_debug",
             "local_dir", "delete_remote_file", "move_remote_file",
             "sleep", "sort_type", "sort_order",
             "start_thread",
@@ -625,6 +641,12 @@ public class FtpPoller {
         #! minimum file age
         *softint minage;
 
+        #! binary transfer flag (for singleFileEvent()); default True to preserve released FtpPoller behaviour
+        bool binary = True;
+
+        #! file encoding for text files (used when binary is False)
+        *string encoding;
+
         #! delay in seconds before retrying the poll after an FTP error
         int error_delay = ErrorDelaySeconds;
 
@@ -679,8 +701,13 @@ public class FtpPoller {
         @param nconf a hash with the following optional keys:
         - \c atomic_transfer: if @ref True and \c local_dir is set, then \c tempfile_template is used to write FTP
           files to a temporary filename during transfer
+        - \c binary: if @ref True (the default for @ref FtpPoller; note that \c SftpPoller defaults to @ref False),
+          polled file contents are delivered in the event \c data field as \c binary with the exact bytes from the
+          server; if @ref False, file contents are delivered as a \c string (tagged with \c encoding if set)
         - \c delete_remote_file: if @ref True then the remote file is deleted on the FTP server after processing.
           Cannot be set if \c move_remote_file is also set
+        - \c encoding: the character encoding for text files received when \c binary is @ref False (ignored when
+          \c binary is @ref True)
         - \c error_delay: the delay in seconds before the poll is retried after an FTP error or an error handling a
           polled file (see @ref ftppollererrors; default: 60
           seconds; must be > 0 if given)
@@ -794,6 +821,7 @@ public class FtpPoller {
         }
 
         checkSortOptions(conf);
+        validateBinaryEncodingOptions(nconf, \conf, "FTPPOLLER-CONSTRUCTOR-ARG-ERROR");
 
         # set options
         self += conf;
@@ -816,8 +844,13 @@ public class FtpPoller {
     /** @param nconf a hash with the following keys:
         - \c atomic_transfer: if @ref True and \c local_dir is set, then \c tempfile_template is used to write FTP
           files to a temporary filename during transfer
+        - \c binary: if @ref True (the default for @ref FtpPoller; note that \c SftpPoller defaults to @ref False),
+          polled file contents are delivered in the event \c data field as \c binary with the exact bytes from the
+          server; if @ref False, file contents are delivered as a \c string (tagged with \c encoding if set)
         - \c delete_remote_file: if @ref True then the remote file is deleted on the FTP server after processing.
           Cannot be set if \c move_remote_file is also set
+        - \c encoding: the character encoding for text files received when \c binary is @ref False (ignored when
+          \c binary is @ref True)
         - \c error_delay: the delay in seconds before the poll is retried after an FTP error or an error handling a
           polled file (see @ref ftppollererrors; default: 60
           seconds; must be > 0 if given)
@@ -868,8 +901,8 @@ public class FtpPoller {
         - \c user: the username to use for the connection
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
-        @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert option is not a boolean; the exception names the
-        option and the type of the value, but not the value
+        @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert or \c binary option is not a boolean, or the
+        \c encoding option is not a string; the exception names the option and the type of the value, but not the value
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
@@ -952,6 +985,7 @@ public class FtpPoller {
         }
 
         checkSortOptions(conf);
+        validateBinaryEncodingOptions(nconf, \conf, "FTPPOLLER-CONSTRUCTOR-ERROR");
 
         # set options
         self += conf;
@@ -1047,6 +1081,24 @@ public class FtpPoller {
         # remove any trailing "/", except from the root directory
         dir =~ s/(.)\/+$/$1/;
         return dir;
+    }
+
+    #! Checks the \c binary and \c encoding options of a constructor
+    private static validateBinaryEncodingOptions(hash<auto> nconf, reference<hash<auto>> conf, string err) {
+        if (exists nconf."binary" && nconf."binary".typeCode() != NT_BOOLEAN) {
+            throw err, sprintf("FtpPoller option \"binary\" was passed with a value of type %y, which is not a "
+                "boolean value; expecting True or False", nconf."binary".type());
+        }
+        if (!exists conf."binary") {
+            conf."binary" = Defaults."binary";
+        }
+        if (exists nconf.encoding && nconf.encoding.typeCode() != NT_STRING) {
+            throw err, sprintf("FtpPoller option \"encoding\" was passed with a value of type %y, which is not a "
+                "string value", nconf.encoding.type());
+        }
+        if (exists conf.encoding && !conf.encoding.val()) {
+            remove conf.encoding;
+        }
     }
 
     #! Checks the sort options of a constructor
@@ -1162,8 +1214,14 @@ public class FtpPoller {
     }
 
     #! retrieves a text file and returns the file's contents
-    string getTextFile(string path) {
-        return ftp.getAsString(path);
+    /** @param path the remote file path
+        @param n_encoding optional character encoding for the returned string (defaults to the poller's \c encoding
+        option if set, otherwise the default encoding)
+
+        @since FtpPoller 2.3 added the optional \a n_encoding parameter
+    */
+    string getTextFile(string path, *string n_encoding) {
+        return ftp.getAsString(path, n_encoding.val() ? n_encoding : (encoding.val() ? encoding : NOTHING));
     }
 
     #! retrieves a binary file and returns the file's contents
@@ -1265,15 +1323,24 @@ public class FtpPoller {
                 }
             }
 
-            mh = ftp.sendControlMessage("SIZE", fn);
-            if (mh.code == 550) {
-                skipEntry(fn, type, "SIZE", mh);
-                continue;
+            int size;
+            try {
+                # use FtpClient::size() so TYPE I (binary mode) is set before SIZE (RFC 3659 section 4; issue #9356)
+                size = ftp.size(fn);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "FTP-SIZE-ERROR" && ftp.isConnected()) {
+                    *list<*string> rm = (ex.desc =~ x/^cannot get the size of '.*': (\d{3})(?:\s+(.*))?$/);
+                    # a 550 for a file that disappeared or is not a regular file skips the entry;
+                    # a 550 refusal caused by transfer mode (ex: "550 SIZE not allowed in ASCII mode") is not a missing
+                    # file and must fail the poll rather than silently skipping every file (issue #9356)
+                    if (rm && rm[0] == "550"
+                            && (rm[1] ?? "") !~ /\b(?:in\s+ascii(?:\s+mode)?|ascii\s+mode|binary\s+mode|transfer\s+mode|not\s+allowed\s+in\s+ascii)\b/i) {
+                        skipEntry(fn, type, "SIZE", <FtpResponseInfo>{"code": 550, "msg": rm[1] ?? ""});
+                        continue;
+                    }
+                }
+                rethrow;
             }
-            if ((mh.code / 100) != 2) {
-                throw "FTP-ERROR", sprintf("SIZE %s failure; got from server: %d %y ", fn, mh.code, mh.msg);
-            }
-            int size = mh.msg.toInt();
             l += <FtpPollerFileEventInfo>{
                 "name": fn,
                 "size": size,
@@ -1816,18 +1883,21 @@ public class FtpPoller {
 
     #! Retrieves remote file data and adds it to the event data
     hash<FtpPollerFileEventInfo> getRemoteFileData(hash<FtpPollerFileEventInfo> event) {
-        # get file to binary stream
-        BinaryOutputStream binstream();
+        OutputStream outstream = self."binary"
+            ? new BinaryOutputStream()
+            : (encoding.val() ? new StringOutputStream(encoding) : new StringOutputStream());
 
         logInfo("retrieving %y (%d bytes) to memory", event.filepath, event.size);
         date start = now_us();
-        ftp.get(event.filepath, binstream);
+        ftp.get(event.filepath, outstream);
         event.transfer_time = now_us() - start;
         logInfo("retrieved %y in %y", event.filepath, event.transfer_time);
 
-        # write binary data to event hash
+        # write file data to event hash
         event += {
-            "data": binstream.getData(),
+            "data": self."binary"
+                ? cast<BinaryOutputStream>(outstream).getData()
+                : cast<StringOutputStream>(outstream).getData(),
         };
 
         return event;
@@ -2291,6 +2361,25 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
                 "default_value": True,
             },
 
+            "binary": <DataProviderOptionInfo>{
+                "display_name": "Binary mode",
+                "short_desc": "Deliver polled file contents as binary data",
+                "type": AbstractDataProviderTypeMap."bool",
+                "desc": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event "
+                    "`data` field as `binary` data with the exact bytes from the server; if `false`, file contents "
+                    "are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to "
+                    "`false`",
+                "default_value": True,
+            },
+
+            "encoding": <DataProviderOptionInfo>{
+                "display_name": "Text encoding",
+                "short_desc": "The character encoding for text files when binary mode is disabled",
+                "type": AbstractDataProviderTypeMap."string",
+                "desc": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored "
+                    "when `binary` is `true` (the default)",
+            },
+
             "local_dir": <DataProviderOptionInfo>{
                 "display_name": "Local directory",
                 "short_desc": "A local directory that will be used to retrieve files",
@@ -2458,11 +2547,15 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
     private {
         #! The file poller itself
         EmbeddedFtpPoller poller;
+
+        #! Whether file events deliver binary data (True, default) or text strings (False)
+        bool binary = True;
     }
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
+        self."binary" = copts."binary" ?? True;
         string url = remove copts.url;
         hash<UrlInfo> url_info = parse_url(url);
 
@@ -2575,9 +2668,50 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
             EVENT_FTP_FILE: <DataProviderMessageInfo>{
                 "desc": "Set remote_file_disposition to DELETE or MOVE to remove the remote file after processing. With NONE, "
                     "the handler must move, rename or delete the file, or it will be delivered again on the next poll.",
-                "type": FtpPollerFileEventInfoDataType,
+                "type": self."binary" ? FtpPollerBinaryFileEventInfoDataType : FtpPollerTextFileEventInfoDataType,
             },
         };
+    }
+
+    #! Resolves the effective \c binary setting from optional event-type query options
+    private bool resolveBinaryOption(*hash<auto> options) {
+        if (!options || !options.hasKey("binary")) {
+            return self."binary";
+        }
+        auto val = options."binary";
+        if (val.typeCode() == NT_HASH && val.hasKey("value")) {
+            val = val.value;
+        }
+        if (!exists val) {
+            return self."binary";
+        }
+        if (val.typeCode() != NT_BOOLEAN) {
+            throw "OPTION-ERROR", sprintf("FtpPoller option \"binary\" was passed with a value of type %y, which is "
+                "not a boolean value; expecting True or False", val.type());
+        }
+        return val;
+    }
+
+    #! Returns a hash of all supported event types in the context of the given options
+    private hash<string, hash<DataProviderMessageInfo>> getEventTypesWithOptionsImpl(*hash<auto> options) {
+        bool is_bin = resolveBinaryOption(options);
+        return {
+            EVENT_FTP_FILE: <DataProviderMessageInfo>{
+                "desc": "Set remote_file_disposition to DELETE or MOVE to remove the remote file after processing. With NONE, "
+                    "the handler must move, rename or delete the file, or it will be delivered again on the next poll.",
+                "type": is_bin ? FtpPollerBinaryFileEventInfoDataType : FtpPollerTextFileEventInfoDataType,
+            },
+        };
+    }
+
+    #! Returns the event info for the given event ID in the context of the given options
+    private hash<DataProviderMessageInfo> getEventInfoWithOptionsImpl(string event_id, *hash<auto> options) {
+        hash<string, hash<DataProviderMessageInfo>> h = getEventTypesWithOptionsImpl(options);
+        if (!h{event_id}) {
+            throw "INVALID-EVENT", sprintf("provider %y (type %y) does not support event %y; supported events: %y",
+                getName(), self.className(), event_id, keys h);
+        }
+        return h{event_id};
     }
 }
 

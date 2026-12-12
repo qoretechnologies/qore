@@ -129,6 +129,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         string list_format = "unix";
         #! the commands and names that are refused with 550, as command -> name -> True (see setRefused())
         hash<string, hash<string, bool>> refused;
+        #! if True, SIZE in ASCII mode (transfer_type != "I") is refused with 550 like stock pyftpdlib (qore#9356)
+        bool refuse_size_in_ascii = False;
+        #! if True, SIZE is always refused with 550 "SIZE not allowed in ASCII mode" to test mode-refusal handling
+        bool refuse_size_mode_error = False;
 
         const PollInterval = 250ms;
     }
@@ -226,6 +230,16 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
     #! Answers every command normally again (see setRefused())
     clearRefused() {
         refused = {};
+    }
+
+    #! Refuses SIZE with 550 when the session's transfer type is not binary (TYPE I), as stock pyftpdlib does (qore#9356)
+    setRefuseSizeInAscii(bool v = True) {
+        refuse_size_in_ascii = v;
+    }
+
+    #! Always answers SIZE with "550 SIZE not allowed in ASCII mode" regardless of transfer type (qore#9356)
+    setRefuseSizeModeError(bool v = True) {
+        refuse_size_mode_error = v;
     }
 
     *string getLocalDir() {
@@ -394,6 +408,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         # source path saved by RNFR for a following RNTO
         *string rename_from;
 
+        # per-connection transfer type: RFC 959 default is ASCII ("A")
+        string transfer_type = "A";
+
         while (True) {
             string cmd = ftpGetCommand(ns);
             if (quit || cmd == "")
@@ -445,12 +462,15 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
             if (cmd =~ /^TYPE /i) {
                 *string arg = (cmd =~ x/^TYPE (.*)$/i)[0];
-                if (arg == "A")
+                if (arg == "A") {
+                    transfer_type = "A";
                     ftpSend(ns, 200, "Switching to Text mode.");
-                else if (arg != "I")
+                } else if (arg != "I") {
                     ftpSend(ns, 500, "Unrecognised TYPE command %y.", arg);
-                else
+                } else {
+                    transfer_type = "I";
                     ftpSend(ns, 200, "Switching to Binary mode.");
+                }
                 continue;
             }
 
@@ -721,6 +741,10 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
 
             if (cmd =~ /^SIZE/i) {
+                if (refuse_size_mode_error || (refuse_size_in_ascii && transfer_type != "I")) {
+                    ftpSend(ns, 550, "SIZE not allowed in ASCII mode");
+                    continue;
+                }
                 string file_name = (cmd =~ x/^SIZE (.+)$/i)[0];
                 # printf("FILE_NAME: %y\n", file_name);
                 string path = getPath(file_name);

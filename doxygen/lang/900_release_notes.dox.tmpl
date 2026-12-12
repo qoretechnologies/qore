@@ -3468,7 +3468,21 @@
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref ftppollerv2_2 for all changes
+      - reads file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) so
+        servers that refuse \c SIZE in ASCII mode no longer skip every file
+        (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
+      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller which defaults to
+        @ref Qore::False "False") and \c encoding (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and
+        its data providers, with event type info reflecting \c binary vs \c string
+        (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
+
+    - @ref ftppollerutilintro "FtpPollerUtil" module
+      - added @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
+        @ref FtpPoller::FtpPollerTextFileEventInfoDataType and an optional \a data_type parameter to
+        @ref FtpPoller::FtpPollerFileEventInfoDataType::constructor()
+        (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - see @ref ftppollerutilv1_1 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message

@@ -51,6 +51,30 @@
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "Użyj mechanizmu transferu atomowego z `local_dir`, w którym pliki zdalne są najpierw przenoszone do lokalizacji tymczasowej (określonej przez `tempfile_template`), a następnie przenoszone do lokalizacji docelowej po całkowitym przesłaniu.\n\nZapewnia to, że pliki nie zostaną odczytane przed ich pełnym przesłaniem"
         },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "Tryb binarny"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "Dostarczanie zawartości odpytywanych plików jako danych binarnych"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "Jeśli `true` (domyślnie dla `FtpPoller`), zawartość odpytywanych plików jest dostarczana w polu `data` zdarzenia jako `binary` z dokładnymi bajtami z serwera; jeśli `false`, zawartość pliku jest dostarczana jako `string` (z użyciem `encoding`, jeśli ustawiono). Uwaga: `SftpPoller` ma domyślną wartość `false`"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "Kodowanie tekstu"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "Kodowanie znaków dla plików tekstowych przy wyłączonym trybie binarnym"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "Kodowanie znaków przypisywane łańcuchom `data`, gdy `binary` ma wartość `false`; ignorowane, gdy `binary` ma wartość `true` (domyślnie)"
+        },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",
           "message": "Lokalny katalog"
