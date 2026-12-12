@@ -285,6 +285,12 @@ class SqlUtilTableErrorsInvalidEncodingTest inherits QUnit::Test {
                 tt.getSelectSql({"join": join_inner("x", ut, "a") + join_inner(tt, s)});
             }, string sub (string v) { return d + ": can't join with unknown table/alias \"x\"; known "
                 "tables/aliases: [\"t\", \"a\", " + v + "]"; }, Name, NOTHING, True);
+        # a join given as a plain hash can have a table or alias that is not a string: written with "%y", as before
+        checkNonStrings("SELECT-ERROR", "join table alias", sub (auto v) {
+                hash<auto> join = {"u": ({} + join_inner(ut, "u").u) + {"ta": v}};
+                tt.getSelectSql({"join": join});
+            }, string sub (auto v) { return d + ": can't join with unknown table/alias " + sprintf("%y", v) + "; known "
+                "tables/aliases: [\"t\", \"u\"]"; });
         # the columns of a join (a UTF-16 column of the joined table raised ENCODING-CONVERSION-ERROR in the lookup)
         check("SELECT-ERROR", "join column of the table", sub (string s) {
                 tt.getSelectSql({"join": join_inner(ut, "u", {s: "id"})});

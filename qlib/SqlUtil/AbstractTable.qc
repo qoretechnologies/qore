@@ -2261,7 +2261,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
 
         @throw err the column name is not valid in its encoding
     */
-    private checkColumnNameEncoding(string err, auto cname, *string op, *string obj_name, string what = "column") {
+    private:internal checkColumnNameEncoding(string err, auto cname, *string op, *string obj_name, string what = "column") {
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname)) {
             throw err, sprintf("%s%s %s %s: the %s name is not valid in its encoding", getDesc(),
                 op ? sprintf(" %s %s", op, DataProvider::AbstractDataProvider::getErrorName(obj_name)) : "", what,
@@ -2279,7 +2279,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
 
         @throw err the name is not valid in its encoding
     */
-    private checkObjectNameEncoding(string err, string what, string name) {
+    private:internal checkObjectNameEncoding(string err, string what, string name) {
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(name)) {
             throw err, sprintf("%s: the %s name is not valid in its encoding", getDesc(), what);
         }
@@ -2291,7 +2291,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
         @return a string as @ref DataProvider::AbstractDataProvider::getErrorName() writes it, another value as
         @ref DataProvider::AbstractDataProvider::getErrorValue() writes it (ex: \c "null" for no value)
     */
-    private static string getErrorNameValue(auto name) {
+    private:internal static string getErrorNameValue(auto name) {
         return name.typeCode() == NT_STRING
             ? DataProvider::AbstractDataProvider::getErrorName(name)
             : DataProvider::AbstractDataProvider::getErrorValue(name);
@@ -2301,7 +2301,7 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
     /** Such a list cannot be compared with a list of another encoding: a UTF-16 string with a lone surrogate raises
         \c ENCODING-CONVERSION-ERROR
     */
-    private static bool hasEncodingInvalidString(auto value) {
+    private:internal static bool hasEncodingInvalidString(auto value) {
         if (value.typeCode() == NT_LIST) {
             foreach auto v in (value) {
                 if (DataProvider::AbstractDataProvider::isEncodingInvalid(v)) {
@@ -7179,7 +7179,7 @@ string sql = table.getSelectSql(sh, \args);
                 # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
                 if (DataProvider::AbstractDataProvider::isEncodingInvalid(jh.ta) || !info.join_map{jh.ta})
                     throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %s; known tables/aliases: "
-                        "%s", getDesc(), DataProvider::AbstractDataProvider::getErrorName(jh.ta),
+                        "%s", getDesc(), getErrorNameValue(jh.ta),
                         DataProvider::AbstractDataProvider::getErrorNames((getName(),) + keys info.join_map));
                 jt = info.join_map{jh.ta};
             } else {
