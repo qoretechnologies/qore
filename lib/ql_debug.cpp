@@ -29,6 +29,9 @@
 */
 
 #include <qore/Qore.h>
+#ifdef HAVE_VALGRIND_VALGRIND_H
+#include <valgrind/valgrind.h>
+#endif
 #include <qore/QoreEmbedding.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
@@ -4193,6 +4196,92 @@ int ut_wait_child(pid_t pid) {
 }
 }
 
+#ifndef _Q_WINDOWS
+bool qore_ut_running_on_valgrind() {
+#ifdef HAVE_VALGRIND_VALGRIND_H
+    if (RUNNING_ON_VALGRIND) {
+        return true;
+    }
+#endif
+#ifdef __linux__
+    QoreEnvironmentValue preload_holder("LD_PRELOAD");
+    const char* preload = preload_holder.c_str();
+    if (preload && std::strstr(preload, "vgpreload_core-")) {
+        return true;
+    }
+#endif
+    return false;
+}
+
+QoreUtForkPipe::QoreUtForkPipe() {
+    if (qore_pipe_cloexec(fds, false) != 0) {
+        fds[0] = -1;
+        fds[1] = -1;
+    }
+}
+
+QoreUtForkPipe::~QoreUtForkPipe() {
+    if (fds[0] >= 0) {
+        close(fds[0]);
+    }
+    if (fds[1] >= 0) {
+        close(fds[1]);
+    }
+}
+
+void QoreUtForkPipe::childExit(int rc) {
+    if (fds[0] >= 0) {
+        close(fds[0]);
+        fds[0] = -1;
+    }
+    if (fds[1] >= 0) {
+        uint8_t b = static_cast<uint8_t>(rc & 0xff);
+        ssize_t n;
+        do {
+            n = write(fds[1], &b, 1);
+        } while (n < 0 && errno == EINTR);
+        close(fds[1]);
+        fds[1] = -1;
+    }
+    _exit(rc);
+}
+
+int QoreUtForkPipe::waitChild(pid_t pid) {
+    if (fds[1] >= 0) {
+        close(fds[1]);
+        fds[1] = -1;
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            if (fds[0] >= 0) {
+                close(fds[0]);
+                fds[0] = -1;
+            }
+            return -2;
+        }
+    }
+    uint8_t b = 0;
+    bool got_byte = false;
+    if (fds[0] >= 0) {
+        ssize_t n;
+        do {
+            n = read(fds[0], &b, 1);
+        } while (n < 0 && errno == EINTR);
+        got_byte = (n == 1);
+        close(fds[0]);
+        fds[0] = -1;
+    }
+    if (!WIFEXITED(status)) {
+        return -1;
+    }
+    if (qore_ut_running_on_valgrind()) {
+        return got_byte ? static_cast<int>(b) : -1;
+    }
+    return WEXITSTATUS(status);
+}
+#endif
+
 //! fork() waits for a thread that holds a registered lock acquired before fork(), and the lock is free in the child
 /** Another thread holds each lock, as the prepare handler would; the prepare hook releases it when the prepare handler
     reaches the lock, so the prepare handler waits for the holder deterministically.  Before the fork handlers, the
@@ -4237,12 +4326,13 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         }
         fork_hold_test = &t;
         qore_fork_prepare_hook = fork_hold_hook;
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             // only this thread exists: the lock must be free
             h->prepare();
             h->parent();
-            _exit(0);
+            fpipe.childExit(0);
         }
         qore_fork_prepare_hook = nullptr;
         fork_hold_test = nullptr;
@@ -4255,7 +4345,7 @@ static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
         holder.join();
         UT_ASSERT(c, pid > 0, "fork() succeeds");
         if (pid > 0) {
-            UT_ASSERT(c, ut_wait_child(pid) == 0, *name);
+            UT_ASSERT(c, fpipe.waitChild(pid) == 0, *name);
             UT_ASSERT(c, t.hook_saw_held, "the prepare handler reached a lock that another thread held");
         }
     }
@@ -4334,6 +4424,7 @@ static void ut_fork_jit_compile_in_progress(UnitTestCounters& c) {
         std::unique_lock<std::mutex> ul(m);
         cv.wait(ul, [&] { return held; });
     }
+    QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
         int rc = 0;
@@ -4349,7 +4440,7 @@ static void ut_fork_jit_compile_in_progress(UnitTestCounters& c) {
         }
         // as at the exit of the child
         jit.stopBackgroundCompiler();
-        _exit(rc);
+        fpipe.childExit(rc);
     }
     {
         std::lock_guard<std::mutex> lg(m);
@@ -4359,7 +4450,7 @@ static void ut_fork_jit_compile_in_progress(UnitTestCounters& c) {
     holder.join();
     UT_ASSERT(c, pid > 0, "fork() succeeds");
     if (pid > 0) {
-        UT_ASSERT_EQ(c, 0, ut_wait_child(pid), "the JIT compile lock is free in the child, and the JIT is disabled");
+        UT_ASSERT_EQ(c, 0, fpipe.waitChild(pid), "the JIT compile lock is free in the child, and the JIT is disabled");
     }
     UT_ASSERT(c, !jit.isUnusableAfterFork(), "the JIT stays usable in the parent");
 }
@@ -4371,15 +4462,16 @@ static void ut_fork_jit_compile_in_progress(UnitTestCounters& c) {
 static void ut_fork_jit_background_compiler(UnitTestCounters& c) {
     QoreJIT& jit = QoreJIT::instance();
     UT_ASSERT(c, jit.startBackgroundCompilerForTest(), "the background compiler runs");
+    QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
         // as at the exit of the child
         jit.stopBackgroundCompiler();
-        _exit(0);
+        fpipe.childExit(0);
     }
     UT_ASSERT(c, pid > 0, "fork() succeeds");
     if (pid > 0) {
-        UT_ASSERT_EQ(c, 0, ut_wait_child(pid), "the child stopped the background compiler");
+        UT_ASSERT_EQ(c, 0, fpipe.waitChild(pid), "the child stopped the background compiler");
     }
 }
 
@@ -4416,9 +4508,10 @@ static void ut_fork_jit_sync_compile_waiter(UnitTestCounters& c) {
     });
     bool waiting = jit.dbgWaitSyncCompileWaiting(60000);
     UT_ASSERT(c, waiting, "a synchronous compile waits for the compile lock");
+    QoreUtForkPipe fpipe;
     pid_t pid = waiting ? fork() : -1;
     if (!pid) {
-        _exit(jit.syncCompileWaitersForTest() ? 1 : 0);
+        fpipe.childExit(jit.syncCompileWaitersForTest() ? 1 : 0);
     }
     {
         std::lock_guard<std::mutex> lg(m);
@@ -4430,7 +4523,7 @@ static void ut_fork_jit_sync_compile_waiter(UnitTestCounters& c) {
     UT_ASSERT(c, waiter_locked, "the synchronous compile gets the compile lock");
     UT_ASSERT_EQ(c, 0, jit.syncCompileWaitersForTest(), "no synchronous compile waits in the parent afterwards");
     if (pid > 0) {
-        UT_ASSERT_EQ(c, 0, ut_wait_child(pid), "no synchronous compile waits in the child");
+        UT_ASSERT_EQ(c, 0, fpipe.waitChild(pid), "no synchronous compile waits in the child");
     }
 }
 
@@ -4494,9 +4587,10 @@ static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
         std::unique_lock<std::mutex> ul(m);
         cv.wait(ul, [] { return computing; });
     }
+    QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
-        _exit(value.get() == 2 ? 0 : 1);
+        fpipe.childExit(value.get() == 2 ? 0 : 1);
     }
     {
         std::lock_guard<std::mutex> lg(m);
@@ -4506,7 +4600,7 @@ static void ut_fork_lazy_value_in_first_use(UnitTestCounters& c) {
     first.join();
     UT_ASSERT(c, pid > 0, "fork() succeeds");
     if (pid > 0) {
-        UT_ASSERT_EQ(c, 0, ut_wait_child(pid), "the child computes the value itself");
+        UT_ASSERT_EQ(c, 0, fpipe.waitChild(pid), "the child computes the value itself");
     }
     UT_ASSERT_EQ(c, 1, value.get(), "the parent keeps the value of the first computation");
 }
@@ -4548,6 +4642,7 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
             std::unique_lock<std::mutex> ul(m);
             cv.wait(ul, [&]() { return ready; });
         }
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             // a guard only: a child that waits forever is killed
@@ -4555,11 +4650,11 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
             if (use == CacheUse::Destroy) {
                 // the datasource is closed; its destruction must not release the inherited cache
                 ds.reset();
-                _exit(0);
+                fpipe.childExit(0);
             }
             ExceptionSink xsink;
             if (open && (ds->close(&xsink) || xsink)) {
-                _exit(1);
+                fpipe.childExit(1);
             }
             // the same shape: the child mints a hashdecl of its own instead of reading the inherited entry
             const TypedHashDecl* hd = priv->getTypedResultHashDecl("test", signature, {}, &xsink);
@@ -4568,7 +4663,7 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
             xsink.clear();
             // the child's own cache is released normally
             ds.reset();
-            _exit(ok ? 0 : 2);
+            fpipe.childExit(ok ? 0 : 2);
         }
         {
             std::lock_guard<std::mutex> lg(m);
@@ -4584,7 +4679,7 @@ static void ut_fork_dbi_typed_result_cache(UnitTestCounters& c) {
                 : (use == CacheUse::Lookup
                     ? "the child mints its own typed result hashdecl instead of reading the inherited cache"
                     : "the child destroys a closed datasource without releasing the inherited typed result cache");
-            UT_ASSERT_EQ(c, 0, ut_wait_child(pid), what);
+            UT_ASSERT_EQ(c, 0, fpipe.waitChild(pid), what);
         }
         UT_ASSERT(c, !priv->typed_result_hashdecl_cache.isInherited(), "the parent's cache is its own");
         const qore_ds_private::typed_result_hashdecl_cache_t* cache = priv->typed_result_hashdecl_cache.peek();
@@ -4656,11 +4751,12 @@ int ut_fork_with_faulting_containers(QoreThreadLock& lock, const std::function<v
         std::unique_lock<std::mutex> ul(m);
         cv.wait(ul, [&]() { return ready; });
     }
+    QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
         // a guard only: a child that waits forever is killed
         alarm(10);
-        _exit(in_child());
+        fpipe.childExit(in_child());
     }
     {
         std::lock_guard<std::mutex> lg(m);
@@ -4668,7 +4764,7 @@ int ut_fork_with_faulting_containers(QoreThreadLock& lock, const std::function<v
         cv.notify_all();
     }
     holder.join();
-    return pid > 0 ? ut_wait_child(pid) : -3;
+    return pid > 0 ? fpipe.waitChild(pid) : -3;
 }
 }
 
@@ -8702,11 +8798,15 @@ static void ut_deferred_scan_real_ref_taken(UnitTestCounters& c) {
         // the scan that the dereference did not make is recorded on the object, with the real reference that
         // deferred it (RObject::checkDeferScan()), so that the release of the last real reference makes it
         UT_ASSERT(c, priv->deferred_scan.load(), "the deferred scan is recorded on the object");
-        UT_ASSERT_EQ(c, 1, priv->rrefs.load(), "the object has the real reference that deferred the scan");
+        int rrefs = priv->rrefs.load();
+        UT_ASSERT_EQ(c, 1, rrefs, "the object has the real reference that deferred the scan");
         // the release of the last real reference makes the deferred scan, and collects the Queue that only holds
-        // itself; the hook counts the scan and does nothing else
-        obj->realDeref(&xsink);
-        UT_ASSERT_EQ(c, 2, ut_defer_scans, "the release of the real reference makes the deferred scan");
+        // itself; the hook counts the scan and does nothing else (guarded so a regression without a real reference
+        // reports and continues instead of tripping assert(rrefs > 0))
+        if (rrefs == 1) {
+            obj->realDeref(&xsink);
+            UT_ASSERT_EQ(c, 2, ut_defer_scans, "the release of the real reference makes the deferred scan");
+        }
     }
     RObject::dbg_before_deref_scan.store(nullptr);
     ut_defer_obj = nullptr;
@@ -8770,11 +8870,15 @@ static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
         UT_ASSERT(c, rs_after == rs && RSet::isValid(rs_after) && rs_after->isStale(),
             "stale-set: recursive set stays valid and stale after deferral");
         UT_ASSERT(c, priv->deferred_scan.load(), "stale-set: deferred scan is recorded on the object");
-        UT_ASSERT_EQ(c, 1, priv->rrefs.load(), "stale-set: object has the real reference that deferred the scan");
+        int rrefs = priv->rrefs.load();
+        UT_ASSERT_EQ(c, 1, rrefs, "stale-set: object has the real reference that deferred the scan");
         // releasing the last real reference must consume deferred_scan, rescan the stale valid set,
-        // update rcount to 2, and collect the Queue
-        obj->realDeref(&xsink);
-        UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-set: release of real reference makes the deferred scan");
+        // update rcount to 2, and collect the Queue (guarded so a regression without a real reference reports and
+        // continues instead of tripping assert(rrefs > 0))
+        if (rrefs == 1) {
+            obj->realDeref(&xsink);
+            UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-set: release of real reference makes the deferred scan");
+        }
     }
     RObject::dbg_before_deref_scan.store(nullptr);
     ut_defer_obj = nullptr;
@@ -8785,6 +8889,90 @@ static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
         obj->deref(&xsink);
     }
     UT_ASSERT(c, !xsink, "stale-set: releasing the Queue raises no exception");
+    xsink.clear();
+    obj->tDeref();
+}
+
+//! Tests that RSetHelper::commit() clears the stale mark when a deferred rescan confirms the same set in place (qore#8951)
+/** A temporary Queue object is pushed to the Queue and immediately popped back out so edge_gen/remove_gen change while
+    the graph still has 1 self-reference (rcount == 1).  Releasing the constructor reference triggers keepNeedsRescan()
+    and defers the scan via the hook, marking rs stale.  Releasing the real reference rescans and finds the exact same
+    set and counts while the other holder still keeps the Queue alive, taking the in-place confirmation path in
+    RSetHelper::commit() which must call rs->clearStale() so the subsequent release of the other holder's reference
+    collects the Queue without another rescan.
+*/
+static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    Queue* q = new Queue;
+    QoreObject* obj = new QoreObject(QC_QUEUE, getProgram(), q);
+    // weak reference so the test can observe collection
+    obj->tRef();
+    // one reference for ut_real_ref_before_scan() to convert into the real reference, and a second "other holder"
+    // reference that keeps obj alive (refs == 2 > rcount == 1) across obj->realDeref(&xsink) so the test can inspect
+    // !rs->isStale() after in-place confirmation before releasing the other holder's reference
+    obj->ref();
+    obj->ref();
+    // first self-reference: initial scan creates a valid RSet with rcount == 1
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "stale-confirm: the Queue takes the first value");
+    obj->ref();
+    obj->deref(&xsink);
+    qore_object_private* priv = qore_object_private::get(*obj);
+    RSet* rs = priv->rset.load(std::memory_order_acquire);
+    UT_ASSERT(c, rs != nullptr && RSet::isValid(rs), "stale-confirm: initial scan gives a valid recursive set");
+    // push and pop a temporary QoreObject (needs_scan() == true): edge_gen/remove_gen advance on obj so
+    // keepNeedsRescan() requests a rescan, while discarding the popped object does not deref obj and the graph still
+    // has 1 self-reference (rcount == 1)
+    q->push(&xsink, obj, new QoreObject(QC_QUEUE, getProgram(), new Queue));
+    UT_ASSERT(c, !xsink, "stale-confirm: the Queue takes the temporary object");
+    q->pop(&xsink, obj, 0).discard(&xsink);
+    UT_ASSERT(c, !xsink, "stale-confirm: the Queue pops the temporary object");
+    UT_ASSERT(c, RSet::isValid(rs), "stale-confirm: recursive set remains valid after push/pop");
+    UT_ASSERT(c, !rs->isStale(), "stale-confirm: recursive set is not stale before deferral");
+
+    ut_defer_scans = 0;
+    ut_defer_real_released = false;
+    ut_defer_obj = obj;
+    RObject::dbg_before_deref_scan.store(ut_real_ref_before_scan);
+    // release the constructor reference: triggers rescan, hook takes a real ref and defers it, marking rs stale
+    obj->deref(&xsink);
+
+    UT_ASSERT_EQ(c, 1, ut_defer_scans, "stale-confirm: dereference stops when its scan is deferred");
+    UT_ASSERT(c, obj->isValid() || ut_defer_real_released, "stale-confirm: object is held by the real reference");
+    if (!ut_defer_real_released) {
+        RSet* rs_after = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_after == rs && RSet::isValid(rs_after) && rs_after->isStale(),
+            "stale-confirm: recursive set stays valid and stale after deferral");
+        UT_ASSERT(c, priv->deferred_scan.load(), "stale-confirm: deferred scan is recorded on the object");
+        int rrefs = priv->rrefs.load();
+        UT_ASSERT_EQ(c, 1, rrefs, "stale-confirm: object has the real reference that deferred the scan");
+        if (rrefs == 1) {
+            // releasing the last real reference rescans and confirms rs in place (clearStale()) while the other holder
+            // still keeps the Queue alive
+            obj->realDeref(&xsink);
+            UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-confirm: release of real reference makes the deferred scan");
+            UT_ASSERT(c, obj->isValid(), "stale-confirm: object stays alive while the other holder holds its reference");
+            if (obj->isValid()) {
+                RSet* rs_confirmed = priv->rset.load(std::memory_order_acquire);
+                UT_ASSERT(c, rs_confirmed == rs && RSet::isValid(rs_confirmed),
+                    "stale-confirm: recursive set is confirmed in place");
+                UT_ASSERT(c, !rs_confirmed->isStale(),
+                    "stale-confirm: in-place confirmation clears the stale mark");
+            }
+        }
+    }
+    // release the other holder's reference: with rs confirmed and not stale, the Queue is collected without rescanning
+    obj->deref(&xsink);
+    UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-confirm: final deref collects without an extra rescan");
+    RObject::dbg_before_deref_scan.store(nullptr);
+    ut_defer_obj = nullptr;
+    UT_ASSERT(c, !obj->isValid(), "stale-confirm: Queue is collected after in-place confirmation clears stale");
+    if (obj->isValid()) {
+        obj->ref();
+        q->clear(&xsink, obj);
+        obj->deref(&xsink);
+    }
+    UT_ASSERT(c, !xsink, "stale-confirm: releasing the Queue raises no exception");
     xsink.clear();
     obj->tDeref();
 }
@@ -18975,6 +19163,7 @@ private:
         Ctrl* ctrl = newCtrl(xsink);
         CtrlRelease cr{ctrl, xsink};
         std::unique_ptr<Ctrl::CancelByProgramScope> scope(new Ctrl::CancelByProgramScope(ctrl));
+        QoreUtForkPipe fpipe;
         pid_t pid;
         {
             AutoLocker al(ctrl->m);
@@ -18983,17 +19172,12 @@ private:
                 // ended by the signal if the scope waits for the lock
                 alarm(10);
                 scope.reset();
-                _exit(0);
+                fpipe.childExit(0);
             }
         }
         UT_ASSERT(c, pid > 0, "fork() succeeds");
         if (pid > 0) {
-            int status = 0;
-            pid_t waited;
-            do {
-                waited = waitpid(pid, &status, 0);
-            } while (waited == -1 && errno == EINTR);
-            UT_ASSERT(c, waited == pid && WIFEXITED(status) && !WEXITSTATUS(status),
+            UT_ASSERT(c, fpipe.waitChild(pid) == 0,
                 "the child leaves the scope without the lock");
         }
     }
@@ -24287,6 +24471,7 @@ void ut_ds_fork_get_option(UnitTestCounters& c, ManagedDatasource& md, bool hook
     if (prc) {
         return;
     }
+    QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
         ::close(fds[0]);
@@ -24306,7 +24491,7 @@ void ut_ds_fork_get_option(UnitTestCounters& c, ManagedDatasource& md, bool hook
         r.calls = p.calls;
         r.busy = p.busy;
         ssize_t n = ::write(fds[1], &r, sizeof(r));
-        _exit(n == static_cast<ssize_t>(sizeof(r)) ? 0 : 1);
+        fpipe.childExit(n == static_cast<ssize_t>(sizeof(r)) ? 0 : 1);
     }
     ::close(fds[1]);
     UT_ASSERT(c, pid > 0, (std::string(msg) + ": fork()").c_str());
@@ -24317,9 +24502,9 @@ void ut_ds_fork_get_option(UnitTestCounters& c, ManagedDatasource& md, bool hook
     UtDsChildResult r;
     bool reported = ut_ds_read_child_result(fds[0], r);
     ::close(fds[0]);
-    int status = ut_ds_wait_status(pid);
+    int child_rc = fpipe.waitChild(pid);
     UT_ASSERT(c, reported, (std::string(msg) + ": the child reports its result").c_str());
-    UT_ASSERT(c, WIFEXITED(status) && !WEXITSTATUS(status), (std::string(msg) + ": the child exits with 0").c_str());
+    UT_ASSERT_EQ(c, 0, child_rc, (std::string(msg) + ": the child exits with 0").c_str());
     UT_ASSERT(c, r.ok, (std::string(msg) + ": the child opened a connection of its own").c_str());
     if (hook) {
         UT_ASSERT_EQ(c, 1, r.calls, (std::string(msg) + ": the number of sections on the pending values").c_str());
@@ -44235,6 +44420,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_superseded_snapshot_lock_free_release(c);
     ut_deferred_scan_real_ref_taken(c);
     ut_deferred_scan_real_ref_taken_stale_set(c);
+    ut_deferred_scan_stale_set_confirmed_in_place(c);
     ut_contended_queue_scan(c);
     ut_contended_queue_scan_window(c);
     ut_fast_release_during_member_scan(c);

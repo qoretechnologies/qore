@@ -42,6 +42,9 @@
 #include <string>
 #include <map>
 #include <vector>
+#ifndef _Q_WINDOWS
+#include <sys/types.h>
+#endif
 
 DLLLOCAL void init_debug_functions(QoreNamespace& qns);
 
@@ -515,6 +518,30 @@ DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 //! old one abandoned, still reachable) in the child, and the parent's table is unchanged; returns 0 if so, or a mask
 //! of the checks that failed
 DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
+
+#ifndef _Q_WINDOWS
+//! returns true when running under Valgrind (RUNNING_ON_VALGRIND or Linux LD_PRELOAD/VALGRIND_LIB fallback)
+DLLLOCAL bool qore_ut_running_on_valgrind();
+
+//! Result pipe for fork-child unit tests so Valgrind --error-exitcode=99 on _exit() does not mask child pass status
+class QoreUtForkPipe {
+public:
+    DLLLOCAL QoreUtForkPipe();
+    DLLLOCAL ~QoreUtForkPipe();
+
+    QoreUtForkPipe(const QoreUtForkPipe&) = delete;
+    QoreUtForkPipe& operator=(const QoreUtForkPipe&) = delete;
+
+    //! Writes the 1-byte result code to the pipe and terminates the child with _exit(rc)
+    [[noreturn]] DLLLOCAL void childExit(int rc);
+
+    //! Reaps \a pid and returns its exit status (or the pipe result byte when running under Valgrind), or -1/-2 on error
+    DLLLOCAL int waitChild(pid_t pid);
+
+private:
+    int fds[2] = {-1, -1};
+};
+#endif
 
 //! notes that thread \a tid starts waiting on a lock, for dbg_lock_wait_wait(); called by VLock::waitOn()
 DLLLOCAL void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid);

@@ -42,6 +42,9 @@
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreAOT.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/QoreAOTBinary.h"
@@ -11405,17 +11408,6 @@ public:
 QoreNeverDestroyed<AotModuleStateForkHandler> aot_module_state_fork_handler;
 
 #ifdef DEBUG
-//! returns the exit status of a child process, or -1 if it did not exit normally
-int aot_ut_wait_child(pid_t pid) {
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            return -2;
-        }
-    }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
 //! a thread that holds a lock until it is released; for the fork unit tests
 class AotUtLockHolder {
 public:
@@ -11479,6 +11471,7 @@ int qore_aot_ut_fork_module_state(QoreProgram* pgm) {
     {
         // another thread builds the initialization contexts of the module whose initialization it claimed
         AotUtLockHolder holder([build_lock]() { build_lock->lock(); }, [build_lock]() { build_lock->unlock(); });
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             int crc = 0;
@@ -11507,9 +11500,9 @@ int qore_aot_ut_fork_module_state(QoreProgram* pgm) {
             } else {
                 build_lock->unlock();
             }
-            _exit(crc);
+            fpipe.childExit(crc);
         }
-        rc = pid > 0 ? aot_ut_wait_child(pid) : -1;
+        rc = pid > 0 ? fpipe.waitChild(pid) : -1;
     }
     {
         AutoLocker al(get_aot_module_state_lock());
@@ -14452,15 +14445,16 @@ int qore_aot_ut_fork_lazy_constant_lock() {
         // another thread runs an initializer
         AotUtLockHolder holder([]() { aotLazyConstantInitLock().lock(); },
             []() { aotLazyConstantInitLock().unlock(); });
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             // the lock is free: the thread that held it does not exist
             {
                 AotLazyConstantInitLockHelper lazy_al;
             }
-            _exit(0);
+            fpipe.childExit(0);
         }
-        if (pid < 0 || aot_ut_wait_child(pid)) {
+        if (pid < 0 || fpipe.waitChild(pid)) {
             rc |= 1;
         }
     }
@@ -14468,6 +14462,7 @@ int qore_aot_ut_fork_lazy_constant_lock() {
         // the forking thread runs an initializer that runs a nested one
         std::unique_ptr<AotLazyConstantInitLockHelper> outer(new AotLazyConstantInitLockHelper);
         std::unique_ptr<AotLazyConstantInitLockHelper> inner(new AotLazyConstantInitLockHelper);
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             int crc = 0;
@@ -14495,9 +14490,9 @@ int qore_aot_ut_fork_lazy_constant_lock() {
             if (!other_thread_gets_lock()) {
                 crc |= 4;
             }
-            _exit(crc);
+            fpipe.childExit(crc);
         }
-        int crc = pid > 0 ? aot_ut_wait_child(pid) : -1;
+        int crc = pid > 0 ? fpipe.waitChild(pid) : -1;
         if (crc) {
             rc |= crc < 0 ? 0x80 : (crc << 1);
         }
