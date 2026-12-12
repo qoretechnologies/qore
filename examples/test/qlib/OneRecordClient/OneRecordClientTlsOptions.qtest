@@ -111,6 +111,7 @@ public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
         addTestCase("other origins", \otherOrigins());
         addTestCase("option value types", \valueTypes());
         addTestCase("close", \closeTest());
+        addTestCase("lent to sandboxed code", \lentToSandbox());
         set_return_value(main());
     }
 
@@ -254,6 +255,54 @@ public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
             ManagerClient c(m);
             assertThrows("TEST-CLOSE-ERROR", "the client's manager", \c.close());
             assertFalse(exists m.other, "no other manager");
+        }
+    }
+
+    #! A client with origin-bound TLS options that trusted code lends to sandboxed code fails closed on a token or
+    #! notification endpoint of another origin: the borrower cannot copy the client's connection manager (qore#9130)
+    lentToSandbox() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires OneRecordClient
+# the error of a call, or ok
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+string sub notify(OneRecordClient c, string url) {
+    return run(sub () { c.sendNotification(url, {\"n\": 1}); });
+}
+string sub info(OneRecordClient c) {
+    return run(sub () { c.getServerInfo(); });
+}
+", "borrower");
+        string refusal = "^PERMISSION-DENIED: code that a sandbox restricts cannot copy a connection manager that it "
+            "does not own$";
+        list<hash<auto>> optl = ({"accept_all_certs": True}, {"ssl_verify_cert": False});
+        if (s) {
+            optl += ({"ssl_pinned_cert": s.pki.localhost_cert}, {"ssl_cert_data": s.client_cert,
+                "ssl_key_data": s.client_key});
+        }
+        foreach hash<auto> tls in (optl) {
+            string what = tls.firstKey();
+            # short timeouts, so that a request that is wrongly made fails soon
+            hash<auto!> opts = {"connect_timeout": 1000, "timeout": 1000};
+            opts += tls;
+            # no connection is made: the request is refused before the manager is copied
+            OneRecordClient c("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>(opts));
+            assertRegex(refusal, p.callFunction("notify", c, "https://127.0.0.2:1/notify"), what + ": notification");
+            c = new OneRecordClient("https://127.0.0.1:1", cast<hash<OneRecordClientOptions>>({
+                "tokenEndpoint": "https://127.0.0.2:1/token", "clientId": "id", "clientSecret": "secret",
+            } + opts));
+            assertRegex(refusal, p.callFunction("info", c), what + ": token");
         }
     }
 

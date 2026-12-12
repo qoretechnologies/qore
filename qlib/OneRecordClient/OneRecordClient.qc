@@ -133,6 +133,13 @@ public class OneRecordClient {
         fixed target to restricted code, lend a connection object of the ConnectionProvider module, or a RestClientIo (that
         is not given a shared connection manager), WebSocketClient, JsonRpcClientIo, YamlRpcClientIo, McpClient or A2aClient client, whose managers stay bound to
         the target of the client for the borrower
+        @note A client with TLS options that apply to the origin of its URL only (a verification opt-out, a pinned
+        certificate or a client certificate) makes its requests to another origin (an OAuth 2.0 token endpoint, a
+        notification endpoint) with a copy of its connection manager, which it makes at the first such request.  Code
+        that a sandbox restricts and that does not own the manager cannot copy it, so such a client that trusted code
+        lends to sandboxed code fails closed: a token or notification request of the borrower to another origin
+        raises \c PERMISSION-DENIED, unless the client already made a request to another origin for its owner, whose
+        copy is then used (qore#9130)
     */
     constructor(string url, *hash<OneRecordClientOptions> opts) {
         self.url = url;
