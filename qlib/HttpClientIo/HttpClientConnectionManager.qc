@@ -1249,6 +1249,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! for a place of the limit of connections per host (see dbgSetSingleCreationHook(); qore#8933)
         static *code<nothing(string, string)> dbg_single_creation_hook;
 
+        #! The bound of the wait for a place of the limit of connections per host, in milliseconds, in place of the one
+        #! that the connect timeout gives (see dbgSetSingleSlotWaitMs(); qore#8933)
+        static *int dbg_single_slot_wait_ms;
+
         #! The test hook called at the points of a step of an async happy-eyeballs race where a failure ends the race
         #! (see dbgSetAsyncRaceStepHook(); qore#8891)
         static *code<nothing(string, string)> dbg_async_race_step_hook;
@@ -4045,9 +4049,12 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         @param hook the hook, called with the pool key and the point in the thread of the request, with none of the
         manager's locks held, or @ref nothing to remove it: \c "create" (the request holds its place of the limit of
         connections per host, if the manager has one, and is about to create its connection; an exception of the
-        hook ends the creation with that error, as an error of the creation of the connection does) and \c "wait"
+        hook ends the creation with that error, as an error of the creation of the connection does), \c "wait"
         (the request is queued for a place of the limit held by the creations in progress, and is about to wait for
-        it; an exception of the hook ends the request with that error, and the request leaves the queue)
+        it; an exception of the hook ends the request with that error, and the request leaves the queue) and
+        \c "timed-out" (the bound of the request's wait for a place ran out, and the request is still in the queue,
+        where a creation that ends can still give it a place until it leaves the queue under the lock of the pool; an
+        exception of the hook ends the request with that error, and the request leaves the queue)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
     */
@@ -4055,6 +4062,23 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         SandboxManager::checkProcessWideRegistrationOf("set the single-creation hook of HTTP client connection "
             "managers", hook);
         dbg_single_creation_hook = hook;
+    }
+
+    #! Sets the bound of the wait of a request for a place of the limit of connections per host; a debug build of
+    #! the library only (qore#8933)
+    /** For tests: the bound is process-wide (it applies to every manager in the process), so only trusted code with
+        process control can set it, and the method exists only in a debug build of the library
+
+        @param ms the bound in milliseconds, in place of the one that the connect timeout gives (the connect timeout
+        and @ref AsyncQueueSafetyGraceMs), or @ref nothing for that one; the deadline of a request still bounds its
+        wait
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+    */
+    static dbgSetSingleSlotWaitMs(*int ms) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the bound of the wait for a place of the limit of "
+            "connections per host of HTTP client connection managers", ms);
+        dbg_single_slot_wait_ms = ms;
     }
 
     #! Sets the test hook called in a step of an async happy-eyeballs race; a debug build of the library only
@@ -4914,6 +4938,90 @@ printf("%d connection(s) migrated\n", migrated);
             return pinned;
         }
 
+        # the request takes a pooled connection that can take it; only a request that finds none sets up the waits,
+        # the claim and the place of the limit of the creation of a connection, in createOrWaitForConnection(), so
+        # that the frame of the call that hands out a pooled connection holds none of their locals (qore#8933)
+        bool single;
+        *HttpClientConnection live_conn = scanPool(url_info, key, \single);
+        if (live_conn) {
+            from_pool = True;
+            return live_conn;
+        }
+        return createOrWaitForConnection(url_info, key, single, \from_pool, \unreserved, deadline,
+            \expired_before_wait);
+    }
+
+    #! Scans the pool for a connection that can take a request, and reserves a stream of it
+    /** Dead connections that the scan finds are evicted after the pool's read lock is released (the eviction takes
+        the write lock), which keeps stale entries from accumulating in the pool
+
+        @param url_info the parsed URL of the request
+        @param key the pool key of the request's origin
+        @param single set to @ref True if no connection is found and the request creates an HTTP/1.1 connection (see
+        createsSingleStreamConnectionLocked()), @ref False otherwise
+
+        @return the connection with a stream reserved for the request, or nothing if none can take it
+
+        @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
+
+        @since HttpClientIo 1.0
+    */
+    private *HttpClientConnection scanPool(hash<auto> url_info, string key, reference<bool> single) {
+        single = False;
+        list<HttpClientConnection> dead_conns = ();
+        *HttpClientConnection live_conn;
+        {
+            RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+            # the unlock passes the messages logged under the lock on, and raises no exception of the logger
+            on_exit HttpClientDeferredLog::readUnlock(al);
+            if (shutdown) {
+                throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+            }
+            # the decision that acquireConnectionAsync() makes too, so that a poll operation is never given a
+            # connection that this scan does not use (qore#8896); a stream of the connection is reserved
+            live_conn = pickPooledConnectionLocked(key, \dead_conns, True);
+            if (!live_conn) {
+                single = createsSingleStreamConnectionLocked(url_info, key);
+            }
+        }
+        # Evict dead connections outside the read lock (evictConnections
+        # acquires a write lock — doing it under the read lock would deadlock)
+        if (dead_conns) {
+            # a connection that another request reserved since it was found idle for too long is kept: it
+            # is not closed under that request (#6194); with a connection found, an error of the eviction is
+            # handled as one after the acquisition of a connection that is handed out (qore#9128)
+            evictFirstScanDeadConnections(key, dead_conns, live_conn);
+        }
+        # the pooled path makes no try frame of its own: see logHandOut() (qore#9128)
+        if (live_conn && logger) {
+            logHandOut(live_conn, "reusing %s connection %d to %s", key);
+        }
+        return live_conn;
+    }
+
+    #! Creates the connection of a request that found no pooled connection that can take it, or waits for one
+    /** Called by getConnection() after its first scan of the pool; the loop scans the pool again after each wait and
+        each claim that ends (see getConnection() for the claim, the limit of connections per host and the places of
+        the limit of HTTP/1.1 creations)
+
+        @param url_info the parsed URL of the request
+        @param key the pool key of the request's origin
+        @param single the result of the first scan: @ref True if the request creates an HTTP/1.1 connection (see
+        createsSingleStreamConnectionLocked())
+        @param from_pool set to @ref True if a pooled connection is returned
+        @param unreserved set to @ref True if the new connection refused its first reservation (see getConnection())
+        @param deadline the request's deadline on the monotonic clock in microseconds, if any
+        @param expired_before_wait set to @ref True if the deadline ran out before a wait (see getAcquireWaitMs())
+
+        @return the connection, with a stream reserved for the request (see getConnection())
+
+        @since HttpClientIo 1.0
+    */
+    private HttpClientConnection createOrWaitForConnection(hash<auto> url_info, string key, bool single,
+            reference<bool> from_pool, *reference<bool> unreserved, *int deadline,
+            *reference<bool> expired_before_wait) {
+        # False for the first iteration, whose scan of the pool getConnection() made
+        bool scan = False;
         # Tracks whether this acquisition has waited for a concurrent creator (qore#8309)
         bool waited = False;
         int waited_claim = 0;
@@ -4931,45 +5039,15 @@ printf("%d connection(s) migrated\n", migrated);
             releaseSingleSlot(key);
         }
         while (True) {
-            # the protocol of the connection that the request creates is HTTP/1.1 (see the claim below)
-            bool single = False;
-            # Try to find an existing connection with capacity.
-            # Dead connections discovered here are collected and evicted
-            # after releasing the read lock — this prevents stale entries
-            # from accumulating in the pool.
-            {
-                list<HttpClientConnection> dead_conns = ();
-                *HttpClientConnection live_conn;
-                {
-                    RWLock al = HttpClientDeferredLog::readLock(pool_lock);
-                    # the unlock passes the messages logged under the lock on, and raises no exception of the logger
-                    on_exit HttpClientDeferredLog::readUnlock(al);
-                    if (shutdown) {
-                        throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
-                    }
-                    # the decision that acquireConnectionAsync() makes too, so that a poll operation is never given a
-                    # connection that this scan does not use (qore#8896); a stream of the connection is reserved
-                    live_conn = pickPooledConnectionLocked(key, \dead_conns, True);
-                    if (!live_conn) {
-                        single = createsSingleStreamConnectionLocked(url_info, key);
-                    }
-                }
-                # Evict dead connections outside the read lock (evictConnections
-                # acquires a write lock — doing it under the read lock would deadlock)
-                if (dead_conns) {
-                    # a connection that another request reserved since it was found idle for too long is kept: it
-                    # is not closed under that request (#6194); with a connection found, an error of the eviction is
-                    # handled as one after the acquisition of a connection that is handed out (qore#9128)
-                    evictFirstScanDeadConnections(key, dead_conns, live_conn);
-                }
+            # the first scan of the pool was made by getConnection(); each further iteration scans it again
+            if (scan) {
+                *HttpClientConnection live_conn = scanPool(url_info, key, \single);
                 if (live_conn) {
                     from_pool = True;
-                    # the pooled path makes no try frame of its own: see logHandOut() (qore#9128)
-                    if (logger) {
-                        logHandOut(live_conn, "reusing %s connection %d to %s", key);
-                    }
                     return live_conn;
                 }
+            } else {
+                scan = True;
             }
 
             # Serialize connection creation per key to avoid redundant QUIC handshakes.
@@ -6548,7 +6626,9 @@ printf("%d connection(s) migrated\n", migrated);
     /** The request was queued in @ref single_waiters under the write lock of the pool, as the places of the limit
         are held by the creations in progress (qore#8933).  The wait is bounded as the wait for a claim of the
         creation: by the connect timeout and @ref AsyncQueueSafetyGraceMs (none for a negative connect timeout), and by
-        the deadline of the request.
+        the deadline of the request.  The bound is that of this wait: a request that queues again, after it was woken
+        with no creation left in progress, waits again for up to that time, behind the requests that wait then; only
+        its deadline bounds its waits together.
 
         @param key the pool key
         @param w the request's place in the queue
@@ -6577,6 +6657,9 @@ printf("%d connection(s) migrated\n", migrated);
         if (wait_ms > 0) {
             wait_ms = min(wait_ms, MAXINT - AsyncQueueSafetyGraceMs) + AsyncQueueSafetyGraceMs;
         }
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_single_slot_wait_ms) {
+            wait_ms = dbg_single_slot_wait_ms;
+        }
         bool deadline_bound = False;
         if (deadline) {
             int remaining = getAcquireWaitMs(deadline, key, waited, \expired_before_wait);
@@ -6591,6 +6674,9 @@ printf("%d connection(s) migrated\n", migrated);
         int state = w.wait(wait_ms > 0 ? wait_ms : 0);
         if (state == HttpClientSlotWaiter::Waiting) {
             # the time ran out; the request can be given a place, or woken, until it leaves the queue under the lock
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_single_creation_hook) {
+                dbg_single_creation_hook(key, "timed-out");
+            }
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
             state = removeSlotWaiterLocked(key, w);

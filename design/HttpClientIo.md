@@ -644,12 +644,19 @@ limit, and a request that finds requests waiting queues behind them.  A creation
 free then to the first requests that wait (`grantSingleSlotsLocked()`), counting each place for its request at once, so
 a request that arrives meanwhile cannot take it; the request is woken and creates its connection.  When no creation is
 left, the requests that still wait are woken, and each takes a pooled connection or gets `HTTPCLIENT-CAPACITY-ERROR`, as
-at the limit.  A request is woken only for these events and the shutdown of the manager, and scans the pool only after
-them.  Its wait is bounded like the wait for a claim (the connect timeout with its grace, and the request's time, which
-raises `HTTPCLIENT-TIMEOUT`); when the connect timeout ends it, the request takes a pooled connection or gets the error
-of a full pool.  A request that leaves the queue with an error, also a cancellation, gives back a place that it was
-given meanwhile, and a creation that ends with an error, also a cancellation, gives back its place, both with the
-cancellation of the thread deferred, as for the release of a claim.
+at the limit; these requests keep no place in the order: one that finds the places held again by creations that started
+meanwhile queues again, behind the requests that wait then.  A request is woken only for these events and the shutdown
+of the manager, and scans the pool only after them.  Its wait is bounded like the wait for a claim (the connect timeout
+with its grace, and the request's time, which raises `HTTPCLIENT-TIMEOUT`); the bound of the connect timeout applies to
+each wait, so a request that queues again waits again for up to that time, and only the request's time bounds its waits
+together.  When the connect timeout ends a wait, the request leaves the queue under `pool_lock`, and takes a place that
+it was given before it left (`removeSlotWaiterLocked()` returns its state); otherwise it takes a pooled connection or
+gets the error of a full pool.  `HttpClientSlotWaiter::wait()` checks the state of the request under its own mutex
+before each wait, so a place given before the request waits is not missed.  A request that leaves the queue with an
+error, also a cancellation, gives back a place that it was given meanwhile, and a creation that ends with an error, also
+a cancellation, gives back its place, both with the cancellation of the thread deferred, as for the release of a claim.
+A request that was given a place and finds at its checkout that the origin no longer takes HTTP/1.1 gives the place back
+before it goes for the claim.
 
 ## Module Registration
 
