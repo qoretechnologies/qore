@@ -876,8 +876,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       code declares, gets copies of the description objects of a table, restores no table or database object from
       serialized data, the methods and members whose SQL the library builds and runs are final or
       \c private:internal (such as \c getSqlName() of the drivers' table classes), and the description objects of a
-      table reach a subclass only as @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" gives them
-      (see @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      table reach a subclass only as @ref SqlUtil::AbstractTable::describe() "AbstractTable::describe()" gives them;
+      the drivers read the description of the table themselves, so a subclass that overrides a public method that
+      gives description objects, such as @ref SqlUtil::AbstractTable::getIndexes() "AbstractTable::getIndexes()",
+      no longer changes the SQL that the library writes or the checks that it makes (for example, of the index of an
+      Oracle constraint) (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
       well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
       "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
