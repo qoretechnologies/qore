@@ -552,8 +552,10 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   class of the domain (a definition that gives the value of one of those counts, as a caller's missing
   `PO_ALLOW_DEBUGGER` is not checked through module code and the class domain of an object that the module creates is
   checked against the module; `DOMAIN_OBJECT_ALLOWED`: empty).  A call's value that is only the receiver of a call,
-  member access or index does not count; `Class::name()` is the method of that class and a bare `name()` in a method
-  is the class's own or inherited method before a function.  It does not follow values through other files, closures,
+  member access or index does not count; `Class::name()` walks `Class` and its base classes (nearest first) for a
+  visible static method, and a bare `name()` in a method resolves to a visible own or inherited method (nearest first,
+  skipping non-static methods in a static caller and skipping base `private:internal` methods in a subclass) before a
+  function.  It does not follow values through other files, closures,
   globals, containers read back (also a local container that the definition returns), parameters passed on to other
   definitions, calls through an object or a call reference, or `create_object()` with a class name that is not a
   literal.

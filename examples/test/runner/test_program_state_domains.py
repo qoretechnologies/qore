@@ -1157,13 +1157,13 @@ def domain_object_sites(code, path, bases, ctor_classes):
         # checked through module code, and the class domain of an object that module code creates is checked against
         # the module
         defs = []
-        # the methods that each class of the file defines: {class: {method}}
+        # the methods that each class of the file defines: {class: {method: [header, ...]}}
         methods = {}
         for dstart, dend, name in spans:
             header = header_before(code, dstart)
             cls = name.split("::")[0] if "::" in name else None
             if cls:
-                methods.setdefault(cls, set()).add(name.split("::")[-1])
+                methods.setdefault(cls, {}).setdefault(name.split("::")[-1], []).append(header)
                 if name.split("::")[-1] in ("constructor", "destructor", "copy"):
                     continue
             dbody = re.sub(r"(?:\bself\.|\$\.)(?=\w)", lambda m: " " * len(m.group(0)), code[dstart:dend])
@@ -1173,21 +1173,38 @@ def domain_object_sites(code, path, bases, ctor_classes):
         # through the calls of the file's own functions and methods to a fixed point
         producers = {}
 
-        def resolve(callee, cls):
+        def method_visible(c, mname, caller_cls, static_only):
+            """True if class c defines a method mname visible from caller_cls (skipping base private:internal methods
+            when c != caller_cls, and skipping non-static methods when static_only is True)"""
+            hdrs = methods.get(c, {}).get(mname)
+            if not hdrs:
+                return False
+            for h in hdrs:
+                if c != caller_cls and INTERNAL_BLOCK.search(h):
+                    continue
+                if static_only and not re.search(r"\bstatic\b", h):
+                    continue
+                return True
+            return False
+
+        def resolve(callee, cls, caller_static=False):
             """the name in producers of the definition that a call of callee in a method of cls (None in a function)
-            calls, or None: Class::name() is the method of that class (a qualifier that is not a class is a
-            namespace, so the call is of the function), and a bare name() in a method is the method of the class or
-            of a base class that defines it, if any, before a function"""
+            calls, or None: Class::name() walks Class and its base classes (nearest first) for a visible static
+            method (a qualifier that is not a class is a namespace, so the call is of the function), and a bare
+            name() in a method walks cls and its base classes (nearest first, skipping non-static methods when the
+            caller is static and skipping base private:internal methods in a subclass) before a function"""
             parts = callee.split("::")
             if len(parts) > 1:
-                key = "::".join(parts[-2:])
-                if key in producers:
-                    return key
-                if parts[-2] in bases or parts[-2] in methods:
+                qual, mname = parts[-2], parts[-1]
+                if qual in bases or qual in methods:
+                    for c in ancestors(qual):
+                        if method_visible(c, mname, cls, True):
+                            key = "%s::%s" % (c, mname)
+                            return key if key in producers else None
                     return None
-                return parts[-1] if parts[-1] in producers else None
+                return mname if mname in producers else None
             for c in ancestors(cls) if cls else ():
-                if callee in methods.get(c, ()):
+                if method_visible(c, callee, cls, caller_static):
                     key = "%s::%s" % (c, callee)
                     return key if key in producers else None
             return callee if callee in producers else None
@@ -1197,14 +1214,14 @@ def domain_object_sites(code, path, bases, ctor_classes):
             index"""
             return aend > 0 and bool(re.match(r"\s*(?:[.\[{]|::)", text[aend:]))
 
-        def produced(expr, cls):
+        def produced(expr, cls, caller_static=False):
             """(class, callee, whole) for a call in the expression of a definition in producers whose value is not
             the receiver of a call, member access or index (whole: the call is the whole expression), or (None, None,
             False)"""
             for c in CALLEE.finditer(expr):
                 if re.search(r"\bnew\s*$", expr[:c.start()]):
                     continue
-                key = resolve(c.group(1), cls)
+                key = resolve(c.group(1), cls, caller_static)
                 if not key:
                     continue
                 aend = close_paren(expr, c.end())
@@ -1213,19 +1230,19 @@ def domain_object_sites(code, path, bases, ctor_classes):
                 return producers[key], key, not expr[:c.start()].strip() and aend > 0 and not expr[aend:].strip()
             return None, None, False
 
-        def created_for(cls, dbody):
+        def created_for(cls, dbody, caller_static=False):
             """{name: class} of the names that hold a domain object in the body: those of created_in(), the members
             that the class creates, and the names assigned the value of a definition in producers"""
             created = dict(created_by.get(cls, {})) if cls else {}
             created.update(created_in(dbody))
             for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*((?:\w+::)*\w+)\s*\(",
                                  dbody):
-                key = resolve(m.group(2), cls)
+                key = resolve(m.group(2), cls, caller_static)
                 if key and m.group(2) != "new" and not receiver(dbody, close_paren(dbody, m.end())):
                     created.setdefault(m.group(1), producers[key])
             return created
 
-        def contained(expr, created, cls):
+        def contained(expr, created, cls, caller_static=False):
             """(class, kind) of the domain object that the expression is ("is") or contains ("contains"), or that a
             definition in producers that it calls returns ("call:<name>" for the whole expression, "callin:<name>" in
             it), or (None, None)"""
@@ -1238,16 +1255,16 @@ def domain_object_sites(code, path, bases, ctor_classes):
             what = holds(expr, created)
             if what:
                 return what, "contains"
-            what, key, whole = produced(expr, cls)
+            what, key, whole = produced(expr, cls, caller_static)
             if what:
                 return what, ("call:" if whole else "callin:") + key
             return None, None
 
-        def returned(cls, dbody, created):
+        def returned(cls, dbody, created, caller_static=False):
             """(class, kind) of contained() for the first return statement of the body that gives a domain object
             (every return statement counts), or (None, None)"""
             for r in re.finditer(r"\breturn\b([^;]*);", dbody):
-                what, kind = contained(r.group(1), created, cls)
+                what, kind = contained(r.group(1), created, cls, caller_static)
                 if what:
                     return what, kind
             return None, None
@@ -1258,7 +1275,8 @@ def domain_object_sites(code, path, bases, ctor_classes):
             for dstart, name, header, cls, dbody in defs:
                 if name in producers:
                     continue
-                what = returned(cls, dbody, created_for(cls, dbody))[0]
+                caller_static = bool(cls and re.search(r"\bstatic\b", header))
+                what = returned(cls, dbody, created_for(cls, dbody, caller_static), caller_static)[0]
                 if what:
                     producers[name] = what
                     changed = True
@@ -1266,16 +1284,18 @@ def domain_object_sites(code, path, bases, ctor_classes):
         for dstart, name, header, cls, dbody in defs:
             if INTERNAL_BLOCK.search(header) or header_declares_domain(header):
                 continue
+            caller_static = False
             if cls:
                 static = re.search(r"\bstatic\b", header)
+                caller_static = bool(static)
                 if cls not in public_classes or domain_class(cls) \
                         or (not static and inv.inherits(cls, ctor_classes)):
                     continue
             elif not (re.search(r"\bpublic\b", header) and re.search(r"\bsub\b", header)):
                 continue
-            created = created_for(cls, dbody)
+            created = created_for(cls, dbody, caller_static)
             line = code.count("\n", 0, dstart) + 1
-            what, kind = returned(cls, dbody, created)
+            what, kind = returned(cls, dbody, created, caller_static)
             if what:
                 rv.append((path, line, name, "return",
                            "returns an object of %s" % what if kind == "is"
@@ -1300,7 +1320,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
                     continue
                 what = None
                 for a in split_top(args):
-                    what = contained(a, created, cls)[0]
+                    what = contained(a, created, cls, caller_static)[0]
                     if what:
                         break
                 if what:
@@ -1314,7 +1334,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
                     continue
                 pname = words[-1].lstrip("$")
                 for a in re.finditer(r"(?<![\w.$:])%s\s*=(?!=)([^;]*);" % re.escape(pname), dbody):
-                    what = contained(a.group(1), created, cls)[0]
+                    what = contained(a.group(1), created, cls, caller_static)[0]
                     if what:
                         rv.append((path, line, name, "ref:" + pname,
                                    "assigns an object of %s to the reference parameter %s" % (what, pname)))
@@ -1328,7 +1348,7 @@ def domain_object_sites(code, path, bases, ctor_classes):
                     args = dbody[c.end():aend - 1 if aend > 0 else len(dbody)]
                     what = None
                     for a in split_top(args) or [args]:
-                        what = contained(a, created, cls)[0]
+                        what = contained(a, created, cls, caller_static)[0]
                         if what:
                             break
                     if what:
@@ -2610,16 +2630,22 @@ public class PubSub inherits Pub {
                          [s[4] for s in sites])
 
     def test_domain_object_call_resolution(self):
-        # rule 6: a static method of a class of the domain is followed but not reported, call_function_args() and
-        # optional reference parameters count, and a comparison with a reference parameter, a local assigned through
-        # the receiver of a call, Class::name() of a class that has no such producer and a bare name() of a method of
-        # the class or a base class do not (qore#9125)
+        # rule 6: methods of a domain class (static and non-static) are followed as producers and not reported,
+        # call_function_args() and optional reference parameters count, a comparison with a reference parameter,
+        # a local assigned through the receiver of a call, Class::name() and Ns::Class::name() of a class with no
+        # such producer do not; a bare name() in a method resolves to a visible own or inherited method (nearest
+        # first, skipping non-static methods in a static caller and base private:internal methods in a subclass)
+        # before a function, and Sub::smk() follows inherited static methods (qore#9125)
         # Ext: a class of another file
         bases = {"Dbg": {"DebugProgram"}, "Other": set(), "Own": set(), "OwnSub": {"Own"}, "NotOwn": set(),
-                 "Ext": set()}
+                 "Ext": set(), "S": set(), "SStatic": set(), "B": set(), "BSub": {"B"},
+                 "Fac": set(), "FacSub": {"Fac"}, "Pub": set(), "PubSub": {"Pub"}}
         code = rule6_code("""
 public class Dbg inherits DebugProgram {
     static Dbg make() {
+        return new Dbg();
+    }
+    Dbg twin() {
         return new Dbg();
     }
 }
@@ -2628,12 +2654,22 @@ class Other {
         return 1;
     }
 }
+class Fac {
+    static object mk() {
+        return new Dbg();
+    }
+}
+class FacSub inherits Fac {
+}
 public namespace N {
     object sub priv_make() {
         return new Dbg();
     }
     public object sub via_domain_static() {
         return Dbg::make();
+    }
+    public object sub via_inherited_static() {
+        return FacSub::mk();
     }
     public sub with_call_function_args(code cb) {
         call_function_args(cb, (priv_make(),));
@@ -2653,6 +2689,9 @@ public namespace N {
     }
     public auto sub other_static() {
         return Other::priv_make();
+    }
+    public auto sub ns_other_static() {
+        return N::Other::priv_make();
     }
     public auto sub ext_static() {
         return Ext::priv_make();
@@ -2679,14 +2718,58 @@ public class NotOwn {
         return priv_make();
     }
 }
+public class S {
+    int priv_make() {
+        return 1;
+    }
+    static object p1_static_calls_function() {
+        return priv_make();
+    }
+}
+public class SStatic {
+    static int priv_make() {
+        return 1;
+    }
+    static auto static_calls_static() {
+        return priv_make();
+    }
+}
+class B {
+    private:internal int priv_make() {
+        return 1;
+    }
+}
+public class BSub inherits B {
+    object p3_base_internal() {
+        return priv_make();
+    }
+}
+class Pub {
+    Dbg helper() {
+        return new Dbg();
+    }
+}
+public class PubSub inherits Pub {
+    int helper() {
+        return 1;
+    }
+    auto sub_override() {
+        return helper();
+    }
+}
 """)
         sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
-        self.assertEqual([("via_domain_static", "return"), ("with_call_function_args", "callback:cb"),
-                          ("with_opt_ref", "ref:r"), ("ns_call", "return"), ("NotOwn::fn", "return")],
+        self.assertEqual([("via_domain_static", "return"), ("via_inherited_static", "return"),
+                          ("with_call_function_args", "callback:cb"), ("with_opt_ref", "ref:r"),
+                          ("ns_call", "return"), ("NotOwn::fn", "return"),
+                          ("S::p1_static_calls_function", "return"), ("BSub::p3_base_internal", "return")],
                          [(s[2], s[3]) for s in sites])
         self.assertEqual(["returns an object of Dbg that Dbg::make() returns",
+                          "returns an object of Dbg that Fac::mk() returns",
                           "passes an object of Dbg to cb, a callable that the caller gives",
                           "assigns an object of Dbg to the reference parameter r",
+                          "returns an object of Dbg that priv_make() returns",
+                          "returns an object of Dbg that priv_make() returns",
                           "returns an object of Dbg that priv_make() returns",
                           "returns an object of Dbg that priv_make() returns"],
                          [s[4] for s in sites])
