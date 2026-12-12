@@ -741,6 +741,12 @@
     wrapper and a Tables cache, and \c rename(), \c setInDb() and \c setTempScope() raise \c PERMISSION-DENIED for
     the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
 
+    @par A SqlUtil Table That Shares Description Objects Keeps Its Connection and Owner
+    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED, for all code, while
+    a table cache of one connection and owner links it with another table by a foreign constraint, or it and its
+    \c copy() share a key, index or constraint; a target read without a cache shares nothing (see
+    @ref sqlutil_sandbox_object_changes; issue #8947).
+
     @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
     The members that hold their table, database object or statement are \c private:internal; \c getTable() of
     AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of

@@ -835,7 +835,9 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         @return @ref True if the owner was changed, @ref False if the calling code does not own the object
 
         @throw PERMISSION-DENIED the object is a table that shares description objects with another table (a table of
-        its table cache, or a copy of it) (since %SqlUtil 3.11.0)
+        the same connection and owner in a table cache that recorded a foreign constraint between them, or a copy of
+        a table with a primary key, indexes or constraints; see @ref sqlutil_sandbox_object_changes) (since %SqlUtil
+        3.12.0)
 
         @since %SqlUtil 3.11.0
     */

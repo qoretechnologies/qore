@@ -794,28 +794,45 @@ public class AbstractTable inherits AbstractSqlUtilBase {
     }
 
     #! copies the object
-    /** @note The copy shares the targets of the foreign constraints and the source constraints with the table that was
-        copied, so neither changes its owner or its connection afterwards (see
+    /** @note The copy shares the description objects of the table that was copied that are not columns (its primary
+        key, indexes, constraints and foreign constraints, with the targets of the foreign constraints and the source
+        constraints), so neither changes its owner or its connection afterwards if the table had any of them (see
         @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and setDatasource(); since
-        %SqlUtil 3.11.0)
+        %SqlUtil 3.12.0); a table that has only its columns, which are copied, is not affected.  A copy made by code
+        that may not change the table without the database (see @ref sqlutil_sandbox_object_changes) shares no
+        description object with it, and the table is not changed (since %SqlUtil 3.12.0)
     */
     copy(AbstractTable old) {
         # a copy of an object that was created for code without access of its own to the application's data, or a copy
         # made for such code, is such an object as well (qore#8947)
         created_for_confined = old.created_for_confined || sqlutil_caller_lacks_host_data_access();
-        # copy container objects
+        # the copy would share the description objects of the old table that are not columns (the containers copy
+        # them, but the copies keep the objects that they hold, see AbstractIndex::copy()) (qore#8947): the library's
+        # own working copy (getAlignSql()), which no other code reaches, shares them freely; a copy that code makes
+        # that may not change the old table without the database shares none, as marking the old table as sharing
+        # would change it (its owner could not move it any more); otherwise both tables are marked as sharing, so
+        # neither changes its owner or its connection (see ownerChanging())
+        bool working_copy = AbstractTable::isWorkingCopyOf(old);
+        bool shares = !sqlutil_description_copy() && (exists primaryKey || exists indexes
+            || exists foreignConstraints || exists constraints);
+        bool isolated = shares && !working_copy && !old.callerMayUseConnection();
+        # copy container objects; an isolated copy copies the description objects that they hold as well
         if (columns)
-            columns @= columns.copy();
+            columns @= isolated ? cast<Columns>(AbstractTable::copyDescription(columns)) : columns.copy();
         if (primaryKey)
-            primaryKey @= primaryKey.copy();
+            primaryKey @= isolated ? cast<AbstractPrimaryKey>(AbstractTable::copyDescription(primaryKey))
+                : primaryKey.copy();
         if (indexes)
-            indexes @= indexes.copy();
+            indexes @= isolated ? cast<Indexes>(AbstractTable::copyDescription(indexes)) : indexes.copy();
         if (foreignConstraints)
-            foreignConstraints @= foreignConstraints.copy();
+            foreignConstraints @= isolated
+                ? cast<ForeignConstraints>(AbstractTable::copyDescription(foreignConstraints))
+                : foreignConstraints.copy();
         if (constraints)
-            constraints @= constraints.copy();
+            constraints @= isolated ? cast<Constraints>(AbstractTable::copyDescription(constraints))
+                : constraints.copy();
         if (triggers)
-            triggers @= triggers.copy();
+            triggers @= isolated ? cast<Triggers>(AbstractTable::copyDescription(triggers)) : triggers.copy();
         if (partitionStrategy) {
             hash<PartitionStrategy> ps(partitionStrategy);
             partitionStrategy = ps;
@@ -827,18 +844,26 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         partitionStrategyLoaded = old.partitionStrategyLoaded;
         partitionsLoaded = old.partitionsLoaded;
 
-        # the copy shares the targets of the foreign constraints and the source constraints with the table that was
-        # copied, so neither changes its owner or its connection (qore#8947; see ownerChanging())
-        if (hasDescriptionObjects()) {
+        if (isolated) {
+            # the copy holds description copies only
+            shares_descriptions = False;
+        } else if (shares && !working_copy) {
             shares_descriptions = True;
             old.shares_descriptions = True;
         }
 
         # the copied indexes support the copied constraints, not those of the table that was copied, so that a
-        # constraint renamed or dropped with its index in the copy is the one that the index supports
+        # constraint renamed or dropped with its index in the copy is the one that the index supports; the constraint
+        # of each index is found from the index of the table that was copied, as an isolated copy's index holds a copy
+        # of it
         if (indexes) {
-            foreach AbstractIndex ix in (indexes.iterator()) {
-                *AbstractColumnSupportingConstraint c = ix.getSupportingConstraint();
+            foreach hash<auto> ii in (indexes.getHash().pairIterator()) {
+                AbstractIndex ix = ii.value;
+                *AbstractIndex oix = old.indexes{ii.key};
+                if (!oix) {
+                    continue;
+                }
+                *AbstractColumnSupportingConstraint c = oix.getSupportingConstraint();
                 if (c) {
                     if (old.primaryKey && c == old.primaryKey) {
                         ix.setSupportingConstraint(primaryKey);
@@ -852,7 +877,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
                         }
                     }
                 }
-                *AbstractForeignConstraint fk = ix.getForeignConstraint();
+                *AbstractForeignConstraint fk = oix.getForeignConstraint();
                 if (fk && old.foreignConstraints) {
                     foreach hash<auto> i in (old.foreignConstraints.getHash().pairIterator()) {
                         if (i.value == fk) {
@@ -865,6 +890,25 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         }
 
         copyImpl(old);
+    }
+
+    # makes the library's own working copy of this table, which no other code reaches (qore#8947): the copy shares
+    # the description objects of this table but does not mark it as sharing them (see copy())
+    private:internal AbstractTable workingCopy() {
+        *AbstractTable old = sqlutil_working_copy_of;
+        sqlutil_working_copy_of = self;
+        on_exit sqlutil_working_copy_of = old;
+        return self.copy();
+    }
+
+    # if the copy of the given table is the library's own working copy (see workingCopy()); only the first copy of the
+    # table is (qore#8947)
+    private:internal static bool isWorkingCopyOf(AbstractTable old) {
+        if (sqlutil_working_copy_of !== old) {
+            return False;
+        }
+        remove sqlutil_working_copy_of;
+        return True;
     }
 
     #! changes the datasource for the table; if the \c inDb flag is @ref True "True", then it is set to @ref False "False" by calling this method
@@ -882,12 +926,14 @@ table.create();
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
         is not library code: code that was only lent the table does not move it, and the data that its owner writes and
-        reads with it, to another connection; or the table shares description objects with another table (a table of
-        its table cache, or a copy of it), which would be reached through it on the other connection
-        (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        reads with it, to another connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the table shares description objects with another table, which would be reached
+        through it on the other connection: a table of the same connection and owner in a table cache that recorded a
+        foreign constraint between them, or a copy of a table with a primary key, indexes or constraints (see
+        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
 
         @note A table that has description objects shares none of them with another table after its connection
-        changed (since %SqlUtil 3.11.0)
+        changed (since %SqlUtil 3.12.0)
     */
     setDatasource(AbstractDatasource nds) {
         # code that was lent the table would move the owner's queries to a connection of its own (qore#8977): only code
@@ -3761,10 +3807,13 @@ printf("%s;\n", sql);
             Table t(ds, table, {"datasource_of": self}
                 + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
             target = t.getTable();
-            if (cache) {
-                #printf("*** adding %s to cache\n", name);
-                cache.add(table, target);
+            if (!cache) {
+                # a new table object that no cache and no other table holds, so no code reaches it: its columns are
+                # held by this table alone, and the two tables share nothing (qore#8947)
+                return target.describeIntern();
             }
+            #printf("*** adding %s to cache\n", name);
+            cache.add(table, target);
         }
         # the columns are stored in the targets of the foreign constraints of this table (the drivers keep them with
         # Columns::subset()): this table holds the target table's own column objects only if the two tables share
@@ -15066,7 +15115,8 @@ list<auto> l = table.getAlignSql(table2);
             columns @= new Columns();
         }
 
-        AbstractTable this = opt.sql_callback_executed ? self : self.copy();
+        # the copy that the SQL is made from without the executed option is the library's own (qore#8947)
+        AbstractTable this = opt.sql_callback_executed ? self : workingCopy();
         this.validatePartitionStrategyAlignmentUnlocked(t);
 
         return this.getAlignSqlUnlocked(t, opt, prepared);

@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.11.0";
+    version = "3.12.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -440,18 +440,33 @@ module SqlUtil {
     constraints), and a foreign constraint holds the columns of its target table.  A table holds such a description
     object of another table (the constraint object of the source table, the column objects of the target table) only
     if both tables have the same connection and owner, so that the code that may change one may change the other;
-    otherwise it holds a description copy.  A table that shares description objects with another table (a table of
-    its cache, or a copy of it made with \c copy()) keeps its owner and its connection:
+    otherwise it holds a description copy.
+
+    A table that shares description objects with another table keeps its owner and its connection:
     @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
-    @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for it;
-    and a table whose owner or connection changed after it had description objects, which code may hold from before,
-    shares none with another table afterwards.  So a table holds only copies of the description objects of a table of
-    another connection or owner, and no code changes the constraints or the SQL of another table through the
-    description objects of a table that it may change: a table that the host lent keeps its constraints and its SQL
-    when the host records them in a table of the calling code's own (\c getForeignConstraints() with a cache of the
-    calling code), whatever the calling code does with that table and its description objects (it sets their members,
-    renames the table or its columns, or gives the table another owner), and a constraint of the calling code that a
-    lent table records is not shared with it (since %SqlUtil 3.11.0).
+    @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for it
+    (since %SqlUtil 3.12.0).  Two tables share description objects only when:
+    - a table cache (the \c "table_cache" option) holds both, they have the same connection and owner, and one of them
+      recorded a foreign constraint of the other or took the columns of the other as the target of a foreign constraint
+      (ex: \c getForeignConstraints(), \c addForeignConstraint() or \c setupTable() with the cache); or
+    - one is a copy of the other made with \c copy() while the table had a primary key, indexes, constraints or
+      foreign constraints (a copy of a table that has only its columns shares nothing, as the columns are copied)
+
+    A table whose target table is not in a cache (no \c "table_cache" option) shares nothing with it, as no other code
+    reaches that target table object, and neither do the working copies that the library makes itself (ex:
+    \c getAlignSql() without the @ref sql_callback_executed "sql_callback_executed option").  A copy made by code that
+    may not change the table without the database (see above) gets description copies and shares nothing with the
+    table, which is not changed.  A table whose owner or connection changed after it had description objects, which
+    code may hold from before, shares none with another table afterwards.
+
+    So a table of the library's classes holds only copies of the description objects of a table of another connection
+    or owner: a table that the host lent keeps its constraints and its SQL when the host records them in a table of the
+    calling code's own (\c getForeignConstraints() with a cache of the calling code), whatever the calling code does
+    with that table and its description objects through the library's API (it sets their members, renames the table or
+    its columns, or gives the table another owner), and a constraint of the calling code that a lent table records is
+    not shared with it (since %SqlUtil 3.11.0).  This does not cover a subclass of a table class that sandboxed code
+    declares (see @ref sqlutil_sandbox_subclasses): its own code reaches the description members of its objects and the
+    library's methods that it overrides directly; that is handled in a separate issue.
 
     The decision is about the code that the library acts for, so a wrapper, a table cache or another module of the
     library that forwards such a call for that code does not pass it.  The methods that change the table in the
@@ -751,6 +766,18 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
+    @section sqlutilv3_12_0 SqlUtil v3.12.0
+    - the target columns of a foreign constraint are description copies when the target table has another connection
+      or owner, and a table that shares description objects with another table keeps its owner and its connection:
+      @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
+      @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for a
+      table of the same connection and owner in a table cache that recorded a foreign constraint between them, and for
+      a table and its \c copy() made while the table had a primary key, indexes, constraints or foreign constraints;
+      a foreign constraint target that is not in a cache, the library's own working copies (\c getAlignSql()) and a
+      copy of a table with only its columns share nothing, and a copy made by code that may not change the table
+      without the database shares nothing and does not change the table (see @ref sqlutil_sandbox_object_changes;
+      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - code that may not use the connection of a table that it was only lent does not change the table object without
       the database: the @ref sql_callback_executed "sql_callback_executed option" of the table's \c get*Sql() methods
@@ -759,10 +786,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       \c PERMISSION-DENIED for it; added @ref SqlUtil::Tables::checkCallerMayRename() "Tables::checkCallerMayRename()"
       (see @ref sqlutil_sandbox_object_changes;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
-    - a table holds only copies of the description objects of a table of another connection or owner (the foreign
-      constraints that a cached table records, the target columns of a foreign constraint), and a table that shares
-      description objects with another table keeps its owner and its connection, so that no code changes the
-      constraints of another table through a table that it may change (see @ref sqlutil_sandbox_object_changes;
+    - a cached table records a foreign constraint of a table of another connection or owner as a description copy,
+      not as the other table's own object, so that no code changes a table's constraints through another table (see
+      @ref sqlutil_sandbox_object_changes;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed @ref SqlUtil::AbstractTable::rename() "AbstractTable::rename()" with a table cache,
       @ref SqlUtil::Tables::tableRenamed() "Tables::tableRenamed()" and an alignment that renames a cached table
@@ -10201,6 +10227,11 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
                 obj.className());
         }
     }
+
+    # the table of which the library is making its own working copy, which no other code reaches (qore#8947; see
+    # AbstractTable::workingCopy()): a thread_local variable of the module that code outside the module cannot reach
+    # and that needs no functional domain
+    thread_local *AbstractTable sqlutil_working_copy_of;
 
     #! The kinds of the SQL fragments of a structured description that the library writes into the DDL as they are (for the library)
     /** The value of a kind is @ref True "True" if the kind has a structured form, which code whose sandbox refuses SQL

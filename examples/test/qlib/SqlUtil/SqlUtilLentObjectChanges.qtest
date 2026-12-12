@@ -882,6 +882,12 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             "sqlite");
         addTestCase("PostgreSQL: the owner and the connection of a table with description objects",
             \ownerChangeTest(), "pgsql");
+        addTestCase("SQLite: the host moves its tables that share no description objects", \hostMoveTest(),
+            "sqlite");
+        addTestCase("PostgreSQL: the host moves its tables that share no description objects", \hostMoveTest(),
+            "pgsql");
+        addTestCase("SQLite: a borrower copies a lent table", \borrowerCopyTest(), "sqlite");
+        addTestCase("PostgreSQL: a borrower copies a lent table", \borrowerCopyTest(), "pgsql");
         addTestCase("PostgreSQL: call references that call_function() runs (qore#9172)", \callFunctionTest(),
             "pgsql");
         set_return_value(main());
@@ -1613,6 +1619,181 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             assertEq("t_data", t.getName(), "refused rename: the name of the object");
             assertEq(("t_data",), rt.keys(), "refused rename: the cache");
         }
+    }
+
+    #! seat 1 S1/S3 and seat 2 S1 of the review of qore#8947 fu16: host code without a sandbox moves a table to another
+    #! connection after the calls that share no description object with another table (a target table that no cache
+    #! holds, the library's own working copy, a copy of a table with only its columns); seat 2 S3 M3/M8: a table with
+    #! only its columns, and a copy of a moved table, share nothing after the move
+    hostMoveTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+
+        # moves the table to ds2 and back
+        code move = sub (AbstractTable t, string label) {
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+            assertTrue(t.usesDatasource(ds2), label + ": the connection");
+            assertEq("ok", err(sub () { t.setDatasource(ds); }), label + ": setDatasource back");
+            assertTrue(t.usesDatasource(ds), label + ": the connection back");
+        };
+
+        # the foreign constraints without a cache: the target table is a new object that nothing else holds
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            assertEq(("t_data",), targets(t), "no cache: the target");
+            move(t, "getForeignConstraints() without a cache");
+        }
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            assertRegex("t_data", t.getCreateSqlString(), "getCreateSqlString(): the SQL");
+            move(t, "getCreateSqlString()");
+        }
+        {
+            Table t(ds, "t_ref");
+            assertEq(("t_data",), (map $1.target.table, t.getForeignConstraints().iterator()), "wrapper: the target");
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), "wrapper: setDatasource");
+            assertTrue(t.getTable().usesDatasource(ds2), "wrapper: the connection");
+        }
+        {
+            Database adb(ds);
+            AbstractTable t = adb.getTable("t_ref");
+            assertEq(("t_data",), targets(t), "Database::getTable(): the target");
+            move(t, "Database::getTable()");
+        }
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            t.cache();
+            AbstractTable tmpl = (new Table(ds, "t_ref")).getTable();
+            tmpl.cache();
+            # SQL only: the library's own working copy of the table makes it
+            assertEq("ok", err(sub () { t.getAlignSql(tmpl, {"sql_callback": sub (string sql) {}}); }),
+                "getAlignSql()");
+            move(t, "getAlignSql()");
+        }
+        if (name == "pgsql") {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            assertRegex("t_data", t.getAddForeignConstraintSql("fk_x", "id", "t_data", "code"),
+                "getAddForeignConstraintSql(): the SQL");
+            move(t, "getAddForeignConstraintSql() without a cache");
+        }
+
+        # a copy of a table with only its columns shares nothing (the columns are copied): both move
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            Columns cols = t.describe();
+            AbstractTable c = t.copy();
+            assertFalse(c.describe().code == cols.code, "columns copy: the columns are copies");
+            move(c, "columns copy: the copy");
+            move(t, "columns copy: the table");
+        }
+        # a copy of a table with its other description objects shares them: neither moves (as before)
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            t.getForeignConstraints();
+            AbstractTable c = t.copy();
+            assertTrue(firstFk(c).target == firstFk(t).target, "full copy: the copy shares the target");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "full copy: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "full copy: the table");
+        }
+
+        # seat 2 S3 M3: a table whose only description objects are its columns, which code holds, changes its
+        # connection and shares nothing afterwards
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            Columns cols = t.describe();
+            move(t, "columns only");
+            t.setDatasource(ds2);
+            AbstractTable r = (new Table(ds2, "t_ref")).getTable();
+            Tables tc();
+            tc.add("t_data", t);
+            tc.add("t_ref", r);
+            r.getForeignConstraints({"table_cache": tc});
+            assertFalse(firstFk(r).target.columns.code == cols.code,
+                "columns only: the target columns are copies of the columns that code holds");
+            assertFalse(firstFk(r).target.columns.code == t.describe().code,
+                "columns only: the target columns are copies");
+        }
+        # seat 2 S3 M8: a copy of a table whose connection changed after it had description objects shares nothing
+        # either
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), "moved copy: setDatasource");
+            AbstractTable c = t.copy();
+            AbstractTable r = (new Table(ds2, "t_ref")).getTable();
+            Tables tc();
+            tc.add("t_data", c);
+            tc.add("t_ref", r);
+            r.getForeignConstraints({"table_cache": tc});
+            assertFalse(recorded(c) == firstFk(r), "moved copy: the cache records a copy");
+            assertFalse(firstFk(r).target.columns.code == c.describe().code,
+                "moved copy: the target columns are copies");
+        }
+    }
+
+    #! seat 1 S2 of the review of qore#8947 fu16: code that was lent a table copies it; the copy shares no description
+    #! object with the table, and the table is not changed: its owner still moves it
+    borrowerCopyTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+        foreach string kind in (Kinds) {
+            Program p = program(name, kind, "AbstractTable sub copy_lent(AbstractTable t) { return t.copy(); }");
+            foreach string table in ("t_data", "t_ref") {
+                string label = kind + ": " + table;
+                AbstractTable t = (new Table(ds, table)).getTable();
+                t.cache();
+                AbstractTable c = p.callFunction("copy_lent", t);
+                # the copy holds copies of every description object of the table
+                foreach hash<auto> i in (t.describe().pairIterator()) {
+                    assertFalse(c.describe(){i.key} == i.value, label + ": column " + i.key);
+                }
+                foreach hash<auto> i in (t.getIndexes().pairIterator()) {
+                    AbstractIndex ix = c.getIndexes(){i.key};
+                    assertFalse(ix == i.value, label + ": index " + i.key);
+                    foreach hash<auto> j in (i.value.columns.pairIterator()) {
+                        assertFalse(ix.columns{j.key} == j.value, label + ": index " + i.key + " column " + j.key);
+                    }
+                    *AbstractColumnSupportingConstraint sc = ix.getSupportingConstraint();
+                    if (sc) {
+                        assertTrue(sc == c.getConstraints(){sc.getName()},
+                            label + ": index " + i.key + ": the constraint of the copy");
+                    }
+                }
+                foreach hash<auto> i in (t.getConstraints().pairIterator()) {
+                    assertFalse(c.getConstraints(){i.key} == i.value, label + ": constraint " + i.key);
+                    foreach hash<auto> j in (i.value.getHash().pairIterator()) {
+                        assertFalse(c.getConstraints(){i.key}{j.key} == j.value,
+                            label + ": constraint " + i.key + " column " + j.key);
+                    }
+                }
+                foreach hash<auto> i in (t.getForeignConstraints().pairIterator()) {
+                    AbstractForeignConstraint fk = c.getForeignConstraints(){i.key};
+                    assertFalse(fk.target == i.value.target, label + ": the target of " + i.key);
+                    assertFalse(fk.target.columns.code == i.value.target.columns.code,
+                        label + ": the target columns of " + i.key);
+                }
+                # the table is not changed: its owner moves it
+                assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                assertTrue(t.usesDatasource(ds2), label + ": the connection");
+            }
+        }
+        # the host's own copy of the same table shares its description objects, and neither moves
+        AbstractTable t = (new Table(ds, "t_data")).getTable();
+        t.cache();
+        AbstractTable c = t.copy();
+        assertTrue(c.getIndexes().ix_data_name.columns.name == t.getIndexes().ix_data_name.columns.name,
+            "host: the copy shares the index columns");
+        assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "host: setDatasource");
     }
 
     noOwnerDriverTest(string name) {
