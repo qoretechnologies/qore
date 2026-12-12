@@ -8625,7 +8625,8 @@ static void ut_superseded_snapshot_lock_free_release(UnitTestCounters& c) {
 }
 
 namespace {
-//! the object of ut_deferred_scan_real_ref_taken(), while its dereference is tested
+//! the object of ut_deferred_scan_real_ref_taken() and ut_deferred_scan_real_ref_taken_stale_set(), while its
+//! dereference is tested
 QoreObject* ut_defer_obj = nullptr;
 //! the number of scans that the dereference of ut_defer_obj was about to make
 int ut_defer_scans = 0;
@@ -8721,12 +8722,15 @@ static void ut_deferred_scan_real_ref_taken(UnitTestCounters& c) {
     obj->tDeref();
 }
 
-//! Stale-set variant of ut_deferred_scan_real_ref_taken() (qore#8951 fu1)
-/** Unlike ut_deferred_scan_real_ref_taken(), the object's recursive set is kept valid (not invalidated) and made stale
-    by a graph change (a second self-reference pushed to the Queue, leaving rcount == 1 while the Queue holds 2
-    references) and by the deferral itself.  When the real reference is released, only the deferred-scan check
-    (rs->isStale() && qodh.deferredScan()) triggers the rescan that updates rcount and collects the cycle; dropping the
-    "release makes the deferred scan" half leaves ut_defer_scans == 1 and leaks the Queue.
+//! Stale-set variant of ut_deferred_scan_real_ref_taken() (qore#8951)
+/** Unlike ut_deferred_scan_real_ref_taken(), the object's recursive set is kept valid (not invalidated).  A second
+    self-reference is pushed to the Queue so the edges change while the set still records rcount == 1 (before the
+    dereference, the object holds the constructor reference, the other holder's reference, and 2 self-references, so
+    after releasing the constructor reference ref_copy == 3 > rcount == 1 and keepNeedsRescan() asks for a rescan).
+    The second push does not mark the set stale; the deferral (RObject::checkDeferScan()) marks it stale.  When the
+    real reference is released, only the deferred-scan check (rs->isStale() && qodh.deferredScan()) triggers the
+    rescan that updates rcount to 2 and collects the cycle; dropping the "release makes the deferred scan" half leaves
+    ut_defer_scans == 1 and leaks the Queue.
 */
 static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
     ExceptionSink xsink;
@@ -8744,11 +8748,13 @@ static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
     qore_object_private* priv = qore_object_private::get(*obj);
     RSet* rs = priv->rset.load(std::memory_order_acquire);
     UT_ASSERT(c, rs != nullptr && RSet::isValid(rs), "stale-set: initial scan gives a valid recursive set");
-    // second self-reference: graph now has 2 internal references while rs still records rcount == 1;
-    // rs stays valid (not invalidated) and is marked stale with a deferred scan due
+    // second self-reference: graph now has 2 internal references plus the other holder's reference (ref_copy == 3 on
+    // the deref below) while rs still records rcount == 1; the push does not invalidate or mark rs stale, it changes
+    // the edges so keepNeedsRescan() requests a rescan, and the deferral marks rs stale
     q->push(&xsink, obj, obj->refSelf());
     UT_ASSERT(c, !xsink, "stale-set: the Queue takes the second value");
     UT_ASSERT(c, RSet::isValid(rs), "stale-set: recursive set remains valid after second push");
+    UT_ASSERT(c, !rs->isStale(), "stale-set: recursive set is not stale before deferral");
 
     ut_defer_scans = 0;
     ut_defer_real_released = false;
