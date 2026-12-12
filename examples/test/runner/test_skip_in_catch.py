@@ -5,19 +5,34 @@ failures into skips (qore#9103).
 QUnit reports a skipped test case by throwing ``TEST-SKIPPED-EXCEPTION`` and a failed assertion by throwing
 ``TEST-EXCEPTION`` (or ``TEST-FAILED-EXCEPTION``).  Two try/catch patterns silently corrupt test outcomes:
 
-1. ``testSkip()``, a skip helper such as ``TestRun::failOrSkipConnect()`` / ``TestRun::skipOrFail()``, or a
-   same-file helper that transitively calls one, inside a ``try`` block whose ``catch`` does not rethrow
-   ``TEST-SKIPPED-EXCEPTION``: the ``catch`` intercepts the skip and either silently swallows it or calls
-   ``testSkip()`` again with a misleading reason (for example ``TEST-SKIPPED-EXCEPTION``).  Move ``testSkip()``
-   outside the ``try`` block, or rethrow ``TEST-SKIPPED-EXCEPTION`` before handling any other exception in ``catch``.
+1. ``testSkip()``, a direct ``throw "TEST-SKIPPED-EXCEPTION", ...``, a known cross-file skip helper
+   (``TestRun::failOrSkipConnect()``, ``TestRun::skipOrFail()``, ``LiveProvider::require()``,
+   ``require_qcc_compiler()``), or a same-file helper that transitively calls one, inside a ``try`` block whose
+   ``catch`` does not rethrow ``TEST-SKIPPED-EXCEPTION``: the ``catch`` intercepts the skip and either silently
+   swallows it or calls ``testSkip()`` again with a misleading reason (for example ``TEST-SKIPPED-EXCEPTION``).
+   Move ``testSkip()`` outside the ``try`` block, or rethrow ``TEST-SKIPPED-EXCEPTION`` before handling any other
+   exception in ``catch``.
 
 2. A ``try`` block containing QUnit assertions (``assert*()``, ``fail()``, ``testAssertion*()``) paired with
    a ``catch`` block that can reach ``testSkip()`` on an assertion failure (a catch-all with no ``rethrow``
    and no assertion on ``ex.err``, an unguarded top-level or ``else`` ``testSkip()``, a condition that does
    not filter ``ex`` at all, a negated ``ex.err != ...`` / ``ex.err !== ...`` / ``ex.err !~ ...`` /
-   ``!(ex.err == ...)`` check, or an ``ex.desc``-only filter before ``testSkip()``).  Narrow the ``try`` block
-   to the operation that checks the environment condition, or skip only on exact, named error conditions and
-   ``rethrow`` everything else.
+   ``!(ex.err == ...)`` check, an ``ex.desc``-only filter, a ``get_exception_string(ex)`` filter, or a
+   concatenated ``ex.err + ex.desc`` match before ``testSkip()``).  Narrow the ``try`` block to the operation that
+   checks the environment condition, or skip only on exact, named error conditions and ``rethrow`` everything else.
+
+Known static-analysis limitations (not currently present in the repository):
+- Cross-file skip helpers beyond the named list above (resolving arbitrary ``%requires``/``%include`` modules
+  requires cross-file parsing).
+- Qualified same-file static helper calls (``T::helper()``): matching ``\\w+::`` collides with unrelated
+  identically named static methods on other classes (e.g., ``TestRunPrecondition.qtest``).
+- Closures stored in ``code`` variables and invoked inside ``try`` (``code c = sub () { testSkip(...); };
+  try { c(); }``), which require aliasing/dataflow analysis.
+- Rule 2 does not follow helpers across call boundaries (neither assertions inside a helper called from ``try``,
+  nor a local skip helper called from ``catch``).
+- Truthiness-only ``ex.arg`` conjuncts combined with ``ex.desc`` (e.g., ``ex.desc =~ /x/ && ex.arg``) or
+  ``sprintf(...)``-formatted exception strings: QUnit assertion exceptions populate ``ex.arg``, so truthiness
+  alone does not exclude ``TEST-EXCEPTION``.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -35,14 +50,20 @@ ROOT = Path(__file__).resolve().parents[3]
 QUNIT = ROOT / "qlib/QUnit.qm"
 
 #: helper calls that skip (or fail-or-skip) the current test case
-SKIP_HELPER_NAMES = ("testSkip", "failOrSkipConnect", "skipOrFail")
+SKIP_HELPER_NAMES = ("testSkip", "failOrSkipConnect", "skipOrFail", "require_qcc_compiler")
+
+#: fast substring pre-filter tokens for files that may contain skip calls or direct TEST-SKIPPED-EXCEPTION throws
+SKIP_FAST_TOKENS = SKIP_HELPER_NAMES + ("LiveProvider", "TEST-SKIPPED-EXCEPTION")
 
 #: optional receiver qualifier (self., t., TestRun::, ...) matching test_qunit_assert_results.py
 QUALIFIER = r"(?<![\w.:\\])(?:(?:self|[A-Za-z_]\w*)\s*(?:\.|::)\s*)?"
 
 SKIP_CALL_RE = re.compile(
-    QUALIFIER + r"\b(?:" + "|".join(SKIP_HELPER_NAMES) + r")\s*\("
+    r"(?:"
+    + QUALIFIER + r"\b(?:" + "|".join(SKIP_HELPER_NAMES) + r")\s*\("
+    + r"|(?<![\w.:\\])(?:(?:[A-Za-z_]\w*\s*::\s*)|::)?\bLiveProvider\s*::\s*require\s*\()"
 )
+DIRECT_SKIP_THROW_RE = re.compile(r"(?<![\w.:\\])\bthrow\s+(['\"])TEST-SKIPPED-EXCEPTION\1")
 RETHROW_RE = re.compile(r"(?<![\w.])\brethrow\b")
 EARLY_EXIT_RE = re.compile(r"(?<![\w.])\b(?:return|continue|break)\b")
 RETURN_RE = re.compile(r"(?<![\w.])\breturn\b")
@@ -491,6 +512,24 @@ def _find_local_defs(text, mask):
     return defs
 
 
+def _has_direct_skip_throw(raw_text, local_mask):
+    """True when raw_text contains an active `throw "TEST-SKIPPED-EXCEPTION"` statement (not in comments/strings/closures)."""
+    if "TEST-SKIPPED-EXCEPTION" not in raw_text:
+        return False
+    cleaned = _strip_comments_only(raw_text, local_mask, 0, len(raw_text))
+    for m in DIRECT_SKIP_THROW_RE.finditer(cleaned):
+        if local_mask[m.start()]:
+            return True
+    return False
+
+
+def _has_skip_action(raw_text, local_mask, code=None):
+    """True when raw_text/local_mask performs a skip call or direct `throw "TEST-SKIPPED-EXCEPTION"`."""
+    if code is None:
+        code = _masked_slice(raw_text, local_mask, 0, len(raw_text))
+    return bool(SKIP_CALL_RE.search(code)) or _has_direct_skip_throw(raw_text, local_mask)
+
+
 def _find_local_skip_helpers(text, mask):
     """Returns (skip_helper_names, defs) for local functions/methods that transitively call testSkip()."""
     defs = _find_local_defs(text, mask)
@@ -500,13 +539,13 @@ def _find_local_skip_helpers(text, mask):
     for name, a, b, _ in defs:
         by_name.setdefault(name, []).append((a, b))
 
-    # Cache closure-stripped body code only for definitions that might reference a skip or helper name
+    # Cache closure-stripped (mask, code) only for definitions that might reference a skip or helper name
     body_cache = {}
     skip_helpers = set()
     changed = True
     while changed:
         changed = False
-        candidates = tuple(SKIP_HELPER_NAMES) + tuple(sorted(skip_helpers))
+        candidates = SKIP_FAST_TOKENS + tuple(sorted(skip_helpers))
         helper_re = None
         if skip_helpers:
             helper_re = re.compile(
@@ -522,12 +561,18 @@ def _find_local_skip_helpers(text, mask):
                 raw_body = text[a:b]
                 if not any(tok in raw_body for tok in candidates):
                     continue
-                code = body_cache.get(span)
-                if code is None:
+                cached = body_cache.get(span)
+                if cached is None:
                     bmask = _strip_uninvoked_closures(text, mask, a, b)
                     code = _masked_slice(raw_body, bmask, 0, b - a)
-                    body_cache[span] = code
-                if SKIP_CALL_RE.search(code) or (helper_re and helper_re.search(code)):
+                    cached = (bmask, code)
+                    body_cache[span] = cached
+                bmask, code = cached
+                if (
+                    SKIP_CALL_RE.search(code)
+                    or _has_direct_skip_throw(raw_body, bmask)
+                    or (helper_re and helper_re.search(code))
+                ):
                     skip_helpers.add(name)
                     changed = True
                     break
@@ -658,15 +703,21 @@ def _cond_is_exact_other_err(sub, local_mask, cond_span, catch_var, target_err):
 
 
 def _is_desc_only_filter(code, catch_var):
-    """True when `code` inspects `catch_var.desc` without filtering `catch_var.err`, `catch_var.arg`, or `catch_var`."""
+    """True when `code` filters only on `catch_var.desc`, `get_exception_string(catch_var)`, or concatenated err+desc."""
     if not catch_var:
         return False
     v = re.escape(catch_var)
+    # Concatenating ex.err and ex.desc (e.g. `(ex.err + ": " + ex.desc) =~ /timeout/`) matches TEST-EXCEPTION text;
+    # strip such concatenations alongside ex.desc and get_exception_string(ex) so other ex guards still protect.
+    err_desc_re = re.compile(
+        rf"(?<![\w.])(?:\b{v}\.err\s*\+[^&|,?:;=!~()]*\b{v}\.desc\b|\b{v}\.desc\s*\+[^&|,?:;=!~()]*\b{v}\.err\b)"
+    )
     desc_re = re.compile(rf"(?<![\w.])\b{v}\.desc\b")
-    if not desc_re.search(code):
+    ex_str_re = re.compile(rf"(?<![\w.])\bget_exception_string\s*\(\s*{v}\s*\)")
+    if not err_desc_re.search(code) and not desc_re.search(code) and not ex_str_re.search(code):
         return False
-    without_desc = desc_re.sub("", code)
-    return not re.search(rf"(?<![\w.])\b{v}\b", without_desc)
+    without_text = ex_str_re.sub("", desc_re.sub("", err_desc_re.sub("", code)))
+    return not re.search(rf"(?<![\w.])\b{v}\b", without_text)
 
 
 def _cond_allows_test_exception_skip(sub, local_mask, cond_span, catch_var):
@@ -732,15 +783,19 @@ def _body_unconditionally_rethrows(sub, local_mask, body_span, catch_var=None):
     body_mask = local_mask[b_start:b_end]
     for kind, data in _parse_top_level_statements(body_sub, body_mask):
         if kind == "stmt":
-            code = _masked_slice(body_sub, body_mask, data[0], data[1])
-            if SKIP_CALL_RE.search(code) or _stmt_has_catch_exit(body_sub, body_mask, data):
+            raw_s = body_sub[data[0]:data[1]]
+            mask_s = body_mask[data[0]:data[1]]
+            code = _masked_slice(raw_s, mask_s, 0, len(raw_s))
+            if _has_skip_action(raw_s, mask_s, code) or _stmt_has_catch_exit(body_sub, body_mask, data):
                 return False
             if _is_rethrow_stmt(code, catch_var):
                 return True
         else:
             for _, br_span in data:
-                code = _masked_slice(body_sub, body_mask, br_span[0], br_span[1])
-                if SKIP_CALL_RE.search(code) or EARLY_EXIT_RE.search(code):
+                raw_b = body_sub[br_span[0]:br_span[1]]
+                mask_b = body_mask[br_span[0]:br_span[1]]
+                code = _masked_slice(raw_b, mask_b, 0, len(raw_b))
+                if _has_skip_action(raw_b, mask_b, code) or EARLY_EXIT_RE.search(code):
                     return False
     return False
 
@@ -748,6 +803,27 @@ def _body_unconditionally_rethrows(sub, local_mask, body_span, catch_var=None):
 def _stmt_is_unconditional_rethrow(sub, local_mask, span, catch_var=None):
     code = _masked_slice(sub, local_mask, span[0], span[1])
     return _is_rethrow_stmt(code, catch_var)
+
+
+def _stmt_asserts_skip_exception(sub, local_mask, span, catch_var):
+    """True when a statement explicitly asserts `catch_var.err` equals `TEST-SKIPPED-EXCEPTION` (unit-testing a skip helper)."""
+    if not catch_var:
+        return False
+    raw = _strip_comments_only(sub, local_mask, span[0], span[1])
+    if "TEST-SKIPPED-EXCEPTION" not in raw:
+        return False
+    v = re.escape(catch_var)
+    pat = (
+        QUALIFIER
+        + r"\bassertEq\s*\(\s*(?:"
+        + r"(['\"])TEST-SKIPPED-EXCEPTION\1\s*,\s*"
+        + rf"{v}\.err\s*[,)]"
+        + r"|"
+        + rf"{v}\.err\s*,\s*"
+        + r"(['\"])TEST-SKIPPED-EXCEPTION\2\s*[,)]"
+        + r")"
+    )
+    return any(local_mask[span[0] + m.start()] for m in re.finditer(pat, raw))
 
 
 def _stmt_asserts_catch_err(sub, local_mask, span, catch_var, assert_re):
@@ -783,34 +859,48 @@ def _catch_has_meaningful_assert(catch_sub, local_mask, catch_var, assert_re):
 def check_skip_in_try(text, mask, tc, local_helper_re=None, defs=()):
     """Rule 1: flags testSkip()/skip-helper (direct or local) inside try whose catch does not rethrow TEST-SKIPPED-EXCEPTION."""
     tb_start, tb_end = tc["try_span"]
+    try_raw = text[tb_start:tb_end]
     try_mask = _strip_uninvoked_closures(text, mask, tb_start, tb_end)
-    try_code = _masked_slice(text[tb_start:tb_end], try_mask, 0, tb_end - tb_start)
+    try_code = _masked_slice(try_raw, try_mask, 0, tb_end - tb_start)
 
     called_helper = None
+    direct_throw = False
     if not SKIP_CALL_RE.search(try_code):
-        if not local_helper_re:
-            return None
-        params = _enclosing_param_names(defs, tb_start) if defs else set()
-        for hm in local_helper_re.finditer(try_code):
-            if hm.group(1) not in params:
-                called_helper = hm.group(1)
-                break
-        if not called_helper:
-            return None
+        if _has_direct_skip_throw(try_raw, try_mask):
+            direct_throw = True
+        else:
+            if not local_helper_re:
+                return None
+            params = _enclosing_param_names(defs, tb_start) if defs else set()
+            for hm in local_helper_re.finditer(try_code):
+                if hm.group(1) not in params:
+                    called_helper = hm.group(1)
+                    break
+            if not called_helper:
+                return None
 
     cb_start, cb_end = tc["catch_span"]
     catch_sub = text[cb_start:cb_end]
     local_mask = _strip_nested_try_catches(text, mask, cb_start, cb_end)
     catch_var = tc["catch_var"]
 
-    subject = f"skip helper {called_helper}()" if called_helper else "testSkip()"
+    if direct_throw:
+        subject = 'throw "TEST-SKIPPED-EXCEPTION"'
+    elif called_helper:
+        subject = f"skip helper {called_helper}()"
+    else:
+        subject = "testSkip()"
 
     for kind, data in _parse_top_level_statements(catch_sub, local_mask):
         if kind == "stmt":
             if _stmt_is_unconditional_rethrow(catch_sub, local_mask, data, catch_var):
                 return None
-            code = _masked_slice(catch_sub, local_mask, data[0], data[1])
-            if SKIP_CALL_RE.search(code) or _stmt_has_catch_exit(catch_sub, local_mask, data):
+            if _stmt_asserts_skip_exception(catch_sub, local_mask, data, catch_var):
+                return None
+            raw_s = catch_sub[data[0]:data[1]]
+            mask_s = local_mask[data[0]:data[1]]
+            code = _masked_slice(raw_s, mask_s, 0, len(raw_s))
+            if _has_skip_action(raw_s, mask_s, code) or _stmt_has_catch_exit(catch_sub, local_mask, data):
                 return (
                     tc["line"],
                     "testSkip-in-try",
@@ -829,12 +919,14 @@ def check_skip_in_try(text, mask, tc, local_helper_re=None, defs=()):
                     )
                 ) and _body_unconditionally_rethrows(catch_sub, local_mask, br_span, catch_var):
                     return None
-                br_code = _masked_slice(catch_sub, local_mask, br_span[0], br_span[1])
+                raw_b = catch_sub[br_span[0]:br_span[1]]
+                mask_b = local_mask[br_span[0]:br_span[1]]
+                br_code = _masked_slice(raw_b, mask_b, 0, len(raw_b))
                 if not _cond_is_exact_other_err(
                     catch_sub, local_mask, cond_span, catch_var, "TEST-SKIPPED-EXCEPTION"
                 ):
                     can_reach_later = False
-                    if SKIP_CALL_RE.search(br_code) or EARLY_EXIT_RE.search(br_code):
+                    if _has_skip_action(raw_b, mask_b, br_code) or EARLY_EXIT_RE.search(br_code):
                         return (
                             tc["line"],
                             "testSkip-in-try",
@@ -857,8 +949,10 @@ def _check_assert_catch_stmts(sub, local_mask, catch_var, assert_re, line):
                 return None
             if _stmt_asserts_catch_err(sub, local_mask, data, catch_var, assert_re):
                 return None
-            code = _masked_slice(sub, local_mask, data[0], data[1])
-            if SKIP_CALL_RE.search(code):
+            raw_s = sub[data[0]:data[1]]
+            mask_s = local_mask[data[0]:data[1]]
+            code = _masked_slice(raw_s, mask_s, 0, len(raw_s))
+            if _has_skip_action(raw_s, mask_s, code):
                 return (
                     line,
                     "assert-to-skip",
@@ -877,7 +971,7 @@ def _check_assert_catch_stmts(sub, local_mask, catch_var, assert_re, line):
                 br_sub = sub[br_span[0]:br_span[1]]
                 br_mask = local_mask[br_span[0]:br_span[1]]
                 br_code = _masked_slice(br_sub, br_mask, 0, len(br_sub))
-                if SKIP_CALL_RE.search(br_code):
+                if _has_skip_action(br_sub, br_mask, br_code):
                     if cond_span is None:
                         return (
                             line,
@@ -915,7 +1009,7 @@ def check_assert_to_skip(text, mask, tc, assert_re):
     catch_sub = text[cb_start:cb_end]
     local_mask = _strip_nested_try_catches(text, mask, cb_start, cb_end)
     outer_catch_code = _masked_slice(catch_sub, local_mask, 0, len(catch_sub))
-    if not SKIP_CALL_RE.search(outer_catch_code):
+    if not _has_skip_action(catch_sub, local_mask, outer_catch_code):
         return None
 
     catch_var = tc["catch_var"]
@@ -937,7 +1031,7 @@ def find_violations(text, assert_re):
     """Returns a list of (line, kind, message) violations found in Qore source text."""
     if "try" not in text:
         return []
-    if not any(name in text for name in SKIP_HELPER_NAMES):
+    if not any(tok in text for tok in SKIP_FAST_TOKENS):
         return []
     mask = qar.code_mask(text)
     local_helpers, defs = _find_local_skip_helpers(text, mask)
@@ -1917,6 +2011,309 @@ class SkipInCatchTest(unittest.TestCase):
         }
         """
         self.assertEqual([], self.check(src))
+
+    # --- Unit tests: fu2 S1 (killing RM2, RM3, RM5, RM7) & S2 (cross-file skip helpers, direct throw, err+desc) ---
+
+    def test_flags_test_skip_in_try_when_rethrow_guard_excludes_skip(self):
+        # Kills RM7: _cond_guarantees_err() allow-list `!=` must check literal != target_err
+        src = """
+        try {
+            testSkip("real");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
+            testSkip("wrong: " + ex.err);
+        }
+        """
+        v = self.check(src)
+        self.assertEqual(1, len(v))
+        self.assertEqual("testSkip-in-try", v[0][1])
+
+    def test_allows_helper_call_taking_err_and_desc_around_assertions(self):
+        # Kills RM3: _is_desc_only_filter() must not reject conditions that also pass ex.err
+        src = """
+        try {
+            assertEq(1, val);
+        } catch (hash<ExceptionInfo> ex) {
+            if (checkErr(ex.err, ex.desc)) {
+                testSkip("t");
+            }
+            rethrow;
+        }
+        """
+        self.assertEqual([], self.check(src))
+
+    def test_flags_local_skip_helper_with_returns_clause_inside_try(self):
+        # Kills RM5: _find_local_defs() must handle `returns Type` between params and `{`
+        src = """
+        class T {
+            constructor() {
+                try {
+                    ds = getDs();
+                } catch (hash<ExceptionInfo> ex) {
+                    printf("%s\\n", ex.err);
+                }
+            }
+            private getDs() returns Datasource {
+                testSkip("no DB");
+            }
+        }
+        """
+        v = self.check(src)
+        self.assertEqual(1, len(v))
+        self.assertEqual("testSkip-in-try", v[0][1])
+        self.assertIn("getDs()", v[0][2])
+
+    def test_allows_local_helper_registering_deferred_skip_closure_inside_try(self):
+        # Kills RM2: _find_local_skip_helpers() must strip uninvoked closures from helper bodies
+        src = """
+        class T {
+            constructor() {
+                try {
+                    registerCases();
+                } catch (hash<ExceptionInfo> ex) {
+                    printf("%s\\n", ex.err);
+                }
+            }
+            private registerCases() {
+                addTestCase("x", sub () { testSkip("later"); });
+            }
+        }
+        """
+        self.assertEqual([], self.check(src))
+
+    def test_flags_cross_file_skip_helpers_inside_try(self):
+        for src in (
+            """
+            try {
+                LiveProvider::require("openai");
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip("wrong: " + ex.err);
+            }
+            """,
+            """
+            try {
+                LiveProvider :: require("openai", "KEY");
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s\\n", ex.err);
+            }
+            """,
+            """
+            try {
+                LiveProviderTest::LiveProvider::require("openai", "KEY");
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s\\n", ex.err);
+            }
+            """,
+            """
+            try {
+                ::LiveProvider::require("openai", "KEY");
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s\\n", ex.err);
+            }
+            """,
+            """
+            try {
+                require_qcc_compiler();
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s\\n", ex.err);
+            }
+            """,
+        ):
+            v = self.check(src)
+            self.assertEqual(1, len(v), src)
+            self.assertEqual("testSkip-in-try", v[0][1])
+
+        # Call reference is not an invocation
+        src_ref = """
+        try {
+            code c = \\LiveProvider::require();
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s\\n", ex.err);
+        }
+        """
+        self.assertEqual([], self.check(src_ref))
+
+    def test_allows_unit_test_asserting_test_skipped_exception_in_catch(self):
+        for src in (
+            """
+            try {
+                LiveProvider::require("mistral", ("A", "B"));
+                assertTrue(False, "require() skips");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                assertEq(reason, ex.desc);
+            }
+            """,
+            """
+            try {
+                testSkip("expected");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(ex.err, 'TEST-SKIPPED-EXCEPTION');
+            }
+            """,
+        ):
+            self.assertEqual([], self.check(src), src)
+
+        # Negative cases: asserting a different error or vacuous assertTrue(True, ...) must still be flagged
+        for bad in (
+            """
+            try {
+                LiveProvider::require("mistral", ("A",));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OTHER-ERROR", ex.err);
+            }
+            """,
+            """
+            try {
+                testSkip("real");
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(True, ex.err);
+            }
+            """,
+        ):
+            v = self.check(bad)
+            self.assertEqual(1, len(v), bad)
+            self.assertEqual("testSkip-in-try", v[0][1])
+
+    def test_flags_direct_throw_test_skipped_exception_in_try_and_catch(self):
+        for src in (
+            """
+            try {
+                throw "TEST-SKIPPED-EXCEPTION", "real reason";
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip("wrong: " + ex.err);
+            }
+            """,
+            """
+            try {
+                throw /* skip */ 'TEST-SKIPPED-EXCEPTION', "real reason";
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s\\n", ex.err);
+            }
+            """,
+            """
+            try {
+                throw
+                    "TEST-SKIPPED-EXCEPTION", "multi-line";
+            } catch (hash<ExceptionInfo> ex) {
+                printf("%s\\n", ex.err);
+            }
+            """,
+            """
+            try {
+                testSkip("real");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc =~ /503/) {
+                    throw "TEST-SKIPPED-EXCEPTION", "rewritten";
+                }
+                rethrow;
+            }
+            """,
+        ):
+            v = self.check(src)
+            self.assertEqual(1, len(v), src)
+            self.assertEqual("testSkip-in-try", v[0][1])
+
+        src_rule2_catch_throw = """
+        try {
+            assertEq(1, val);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "TEST-SKIPPED-EXCEPTION", "bad: " + ex.err;
+        }
+        """
+        vr2 = self.check(src_rule2_catch_throw)
+        self.assertEqual(1, len(vr2))
+        self.assertEqual("assert-to-skip", vr2[0][1])
+
+        src_helper = """
+        class T {
+            run() {
+                try {
+                    skipNow();
+                } catch (hash<ExceptionInfo> ex) {
+                    printf("%s\\n", ex.err);
+                }
+            }
+            private skipNow() {
+                throw "TEST-SKIPPED-EXCEPTION", "real reason";
+            }
+        }
+        """
+        src_string = """
+        try {
+            string s = 'throw "TEST-SKIPPED-EXCEPTION", "not code"';
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s\\n", ex.err);
+        }
+        """
+        vh = self.check(src_helper)
+        self.assertEqual(1, len(vh))
+        self.assertEqual("testSkip-in-try", vh[0][1])
+        self.assertIn("skipNow()", vh[0][2])
+        self.assertEqual([], self.check(src_string))
+
+    def test_flags_concatenated_err_desc_and_get_exception_string_around_assertions(self):
+        for bad in (
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((ex.err + ": " + ex.desc) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (get_exception_string(ex) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+        ):
+            v = self.check(bad)
+            self.assertEqual(1, len(v), bad)
+            self.assertEqual("assert-to-skip", v[0][1])
+
+        for good in (
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT" && get_exception_string(ex) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (checkErr(ex.err + suffix, ex.desc)) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "FOO" ? (ex.err + ": " + ex.desc) =~ /bar/ : False) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+        ):
+            self.assertEqual([], self.check(good), good)
 
     # --- Live repository scan ---
 
