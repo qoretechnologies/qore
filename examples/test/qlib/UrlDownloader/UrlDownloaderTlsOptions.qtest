@@ -11,6 +11,7 @@
 */
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires json
@@ -18,9 +19,46 @@
 %requires HttpServer
 %requires Mime
 %requires UrlDownloader
+%requires OneRecordClient
 %requires ../../TlsClientOptionsFixture.qm
+%requires ./UrlDownloaderLentMaker.qm
 
 %exec-class UrlDownloaderTlsOptionsTest
+
+#! The code of the callers restricted from the file system and of the unrestricted callers
+const CallerSource = "%modern
+%requires UrlDownloader
+%requires OneRecordClient
+# the error of the creation of a downloader, or ok
+hash<auto> sub dl(hash<auto> opts) {
+    try {
+        new UrlDownloader(cast<hash<UrlDownloadOptions>>(opts));
+        return {\"err\": \"ok\"};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+# the error of the creation of a ONE Record client, or ok
+hash<auto> sub onerecord(hash<auto> opts) {
+    try {
+        new OneRecordClient(\"https://127.0.0.1:1\", cast<hash<OneRecordClientOptions>>(opts));
+        return {\"err\": \"ok\"};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+# the data of a download
+string sub get(hash<auto> opts, string url) {
+    UrlDownloader d(cast<hash<UrlDownloadOptions>>({\"output\": \"-\", \"env_proxy\": False} + opts));
+    BinaryOutputStream out();
+    d.download(url + \"/file\", NOTHING, out);
+    return out.getData().toString();
+}
+# the error of the creation of a downloader or a ONE Record client by an object that the host lent
+hash<auto> sub lent(object maker, string what, hash<auto> opts) {
+    return maker.make(what, opts);
+}
+";
 
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -38,6 +76,8 @@ public class UrlDownloaderTlsOptionsTest inherits QUnit::Test {
         addTestCase("downloads", \downloads());
         addTestCase("the options of the same purpose", \conflicts());
         addTestCase("option value types", \valueTypes());
+        addTestCase("the client certificate files of a restricted caller", \restrictedCertFiles());
+        addTestCase("the CA certificate locations of a restricted caller", \restrictedCaLocations());
         set_return_value(main());
     }
 
@@ -154,6 +194,110 @@ public class UrlDownloaderTlsOptionsTest inherits QUnit::Test {
         dl = new UrlDownloader(<UrlDownloadOptions>{"output": "-", "env_proxy": False, "ca_file": s.pki.ca_file,
             "ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file});
         UrlDownloaderTlsOptionsTest::download(dl, s.mtls_url);
+    }
+
+    #! Returns a Program with the given parse options that runs CallerSource
+    static Program getCaller(int po) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse(CallerSource, "caller");
+        return p;
+    }
+
+    #! The ssl_cert_path and ssl_key_path options of a caller restricted from the file system are refused by the
+    #! downloader itself with PERMISSION-DENIED before anything is read, and the path is not shown; without the
+    #! downloader's own check, the reading of the file would refuse it with a DOWNLOAD-IO-ERROR (qore#9130)
+    restrictedCertFiles() {
+        checkPki();
+        Program nofs = UrlDownloaderTlsOptionsTest::getCaller(PO_NO_FILESYSTEM);
+        string missing = s.client_cert_file + "-missing-9130";
+        foreach hash<auto> opts in ({"ssl_cert_path": s.client_cert_file, "ssl_key_path": s.client_key_file},
+                {"ssl_cert_path": s.client_cert_file},
+                # the key file alone, with a certificate given as data
+                {"ssl_cert_data": s.client_cert, "ssl_key_path": s.client_key_file},
+                # a file that does not exist is refused the same way: nothing is read
+                {"ssl_cert_path": missing}) {
+            string what = opts.keys().join(", ");
+            hash<auto> rv = nofs.callFunction("dl", opts);
+            assertEq("PERMISSION-DENIED", rv.err, what);
+            assertRegex("the ssl_cert_path and ssl_key_path options cannot be used: the calling code is restricted "
+                "from the FILESYSTEM functional domain", rv.desc ?? "", what);
+            foreach string path in (s.client_cert_file, s.client_key_file, missing) {
+                assertFalse((rv.desc ?? "").find(path) >= 0, what + ": the path is not shown");
+            }
+        }
+        # the options without a file are not refused
+        assertEq("ok", nofs.callFunction("dl", {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key}).err,
+            "restricted: data");
+        # the files are the creator's: the method of an object of a module's class that the host lent to the
+        # restricted caller creates the downloader with the file-system access that the host lends, so it reads them
+        # (check_creator_file_access())
+        UrlDownloaderLentMaker maker();
+        assertEq("ok", nofs.callFunction("lent", maker, "dl", {"ssl_cert_path": s.client_cert_file,
+            "ssl_key_path": s.client_key_file}).err, "lent: the files are read");
+        # an unrestricted caller reads the files
+        Program unr = UrlDownloaderTlsOptionsTest::getCaller(0);
+        assertEq("ok", unr.callFunction("dl", {"ssl_cert_path": s.client_cert_file,
+            "ssl_key_path": s.client_key_file}).err, "unrestricted");
+        assertEq("DOWNLOAD-IO-ERROR", unr.callFunction("dl", {"ssl_cert_path": missing}).err,
+            "unrestricted: a file that does not exist");
+    }
+
+    #! The CA certificate locations of a caller restricted from the file system are refused when the downloader is
+    #! created, with the error and the check of a connection manager created with them, as when a OneRecordClient is
+    #! created; an unrestricted caller and the legacy options still work (qore#9130)
+    restrictedCaLocations() {
+        checkPki();
+        Program nofs = UrlDownloaderTlsOptionsTest::getCaller(PO_NO_FILESYSTEM);
+        string missing = s.pki.ca_file + "-missing-9130";
+        hash<string, string> locs = {
+            "ca_file": s.pki.ca_file,
+            "ssl_ca_file": s.pki.ca_file,
+            "ca_path": s.pki.ca_path,
+            "ssl_ca_path": s.pki.ca_path,
+        };
+        foreach hash<auto> i in (locs.pairIterator()) {
+            foreach string loc in (i.value, missing) {
+                hash<auto> rv = nofs.callFunction("dl", {i.key: loc});
+                assertEq("PERMISSION-DENIED", rv.err, i.key);
+                assertRegex("^the " + i.key + " option cannot be used: the calling code may not give an HTTP client "
+                    "connection manager CA certificate locations, as it is restricted from the FILESYSTEM "
+                    "functional domain$", rv.desc ?? "", i.key);
+                assertFalse((rv.desc ?? "").find(loc) >= 0, i.key + ": the location is not shown");
+                # the same error as OneRecordClient's, for its option of the same purpose
+                if (i.key =~ /^ssl_/) {
+                    hash<auto> orc = nofs.callFunction("onerecord", {i.key: loc});
+                    assertEq(rv.err, orc.err, i.key + ": OneRecordClient");
+                    assertEq(rv.desc, "the " + i.key + " option cannot be used: " + orc.desc,
+                        i.key + ": OneRecordClient's error");
+                }
+            }
+        }
+        # the method of an object of a module's class that the host lent to the restricted caller judges the caller, as
+        # a connection manager does
+        UrlDownloaderLentMaker maker();
+        foreach hash<auto> i in (locs.pairIterator()) {
+            hash<auto> rv = nofs.callFunction("lent", maker, "dl", {i.key: i.value});
+            assertEq("PERMISSION-DENIED", rv.err, "lent: " + i.key);
+            if (i.key =~ /^ssl_/) {
+                hash<auto> orc = nofs.callFunction("lent", maker, "onerecord", {i.key: i.value});
+                assertEq("PERMISSION-DENIED", orc.err, "lent: " + i.key + ": OneRecordClient");
+                assertEq(rv.desc, "the " + i.key + " option cannot be used: " + orc.desc,
+                    "lent: " + i.key + ": OneRecordClient's error");
+            }
+        }
+        # the other TLS options of a restricted caller are not refused
+        assertEq("ok", nofs.callFunction("dl", {"ssl_verify_cert": True, "ssl_trust_store": s.pki.trustStore(),
+            "ca_file": NOTHING, "ssl_ca_file": NOTHING}).err, "restricted: no location");
+
+        # an unrestricted caller downloads with the CA certificate locations, also with the legacy ca_file alone
+        Program unr = UrlDownloaderTlsOptionsTest::getCaller(0);
+        foreach hash<auto> i in (locs.pairIterator()) {
+            assertEq("ok", unr.callFunction("dl", {i.key: i.value}).err, "unrestricted " + i.key);
+        }
+        assertEq("downloaded-9130", unr.callFunction("get", {"ca_file": s.pki.ca_file}, s.url),
+            "unrestricted: ca_file alone");
+        assertEq("downloaded-9130", unr.callFunction("get", {"ssl_ca_file": s.pki.ca_file}, s.url),
+            "unrestricted: ssl_ca_file");
     }
 
     #! The other options still work, and TLS options of the wrong type are refused with the option's name, without

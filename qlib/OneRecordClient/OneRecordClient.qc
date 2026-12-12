@@ -133,6 +133,13 @@ public class OneRecordClient {
         fixed target to restricted code, lend a connection object of the ConnectionProvider module, or a RestClientIo (that
         is not given a shared connection manager), WebSocketClient, JsonRpcClientIo, YamlRpcClientIo, McpClient or A2aClient client, whose managers stay bound to
         the target of the client for the borrower
+        @note A client with TLS options that apply to the origin of its URL only (a verification opt-out, a pinned
+        certificate or a client certificate) makes its requests to another origin (an OAuth 2.0 token endpoint, a
+        notification endpoint) with a copy of its connection manager, which it makes at the first such request.  Code
+        that a sandbox restricts and that does not own the manager cannot copy it, so such a client that trusted code
+        lends to sandboxed code fails closed: a token or notification request of the borrower to another origin
+        raises \c PERMISSION-DENIED, unless the client already made a request to another origin for its owner, whose
+        copy is then used (qore#9130)
     */
     constructor(string url, *hash<OneRecordClientOptions> opts) {
         self.url = url;
@@ -173,12 +180,26 @@ public class OneRecordClient {
     }
 
     #! Closes the client connection
+    /** Closes the connections of the client's connection manager and of the manager of its requests to another
+        origin; both are closed also when closing the first one raises an exception, and the first exception is then
+        raised
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the client's connection
+        managers (see
+        @ref HttpClientIo::HttpClientConnectionManager::closeAll() "HttpClientConnectionManager::closeAll()")
+    */
     close() {
-        mgr.closeAll();
-        AutoLock al(other_lck);
-        if (other_mgr) {
-            other_mgr.closeAll();
+        try {
+            mgr.closeAll();
+        } catch (hash<ExceptionInfo> ex) {
+            # the manager of the requests to another origin is closed too; the first error is raised (qore#9130)
+            try {
+                closeOtherManager();
+            } catch (hash<ExceptionInfo> ex1) {
+            }
+            rethrow;
         }
+        closeOtherManager();
     }
 
     # ========================================================================
@@ -570,6 +591,14 @@ public class OneRecordClient {
             other_mgr = mgr.copyForOtherOrigin({});
         }
         return other_mgr;
+    }
+
+    #! Closes the connections of the manager of the requests to another origin, if it was created (qore#9130)
+    private:internal closeOtherManager() {
+        AutoLock al(other_lck);
+        if (other_mgr) {
+            other_mgr.closeAll();
+        }
     }
 
     #! Returns authentication headers

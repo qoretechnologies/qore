@@ -95,6 +95,16 @@ module UrlDownloader {
     of the options that it is given instead of raises \c DOWNLOAD-ERROR.  The client certificate and key are read
     when the downloader is created.
 
+    Code restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain that creates a downloader with
+    a file location (\c ca_file, \c ca_path, \c ssl_ca_file, \c ssl_ca_path, \c client_cert, \c client_key,
+    \c ssl_cert_path or \c ssl_key_path) is refused with \c PERMISSION-DENIED when the downloader is created, before
+    anything is read; the CA certificate locations are refused as by an
+    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" that is created with them.  This
+    applies to code restricted by its parse options (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"); code
+    that a @ref Qore::SandboxManager "SandboxManager" governs without such a restriction is refused by the
+    sandbox's file-system policy when the file is used instead: a client certificate or key when the downloader is
+    created (\c DOWNLOAD-IO-ERROR), and a CA certificate location when a download uses it (\c DOWNLOAD-ERROR).
+
     The options apply to the servers of the URLs given to UrlDownloader::download(): the server of a redirect to
     another origin is verified with the trust options only (the CA certificates and the trust store), without the
     verification opt-out, the pinned certificate and the client certificate (qore#9124).

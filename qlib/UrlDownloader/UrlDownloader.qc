@@ -92,7 +92,12 @@ public class UrlDownloader {
         @throw DOWNLOAD-IO-ERROR the client certificate or key cannot be read
         @throw PERMISSION-DENIED the \c client_cert, \c ssl_cert_path or \c ssl_key_path option is given and the
         calling code is restricted from the
-        @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access())
+        @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access()), or
+        the \c ca_file, \c ca_path, \c ssl_ca_file or \c ssl_ca_path option is given and the calling code is
+        restricted from it (see @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()"), as an
+        @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" that is created with CA
+        certificate locations refuses it
         @note The paths of the options are the creator's: a downloader whose creator is restricted from the file system
         writes no files (only the \c "-" output to a stream), also for the code that it is lent to, and the
         downloader of a creator that may use the file system writes its files for any code that it is lent to
@@ -133,6 +138,16 @@ public class UrlDownloader {
                 if (exists tls{opt}) {
                     throw "DOWNLOAD-ERROR", sprintf("the %y and %y options cannot be given together", i.key, opt);
                 }
+            }
+        }
+        # the CA certificate locations are refused to code restricted from the file system when the downloader is
+        # created, with the check that a connection manager makes when it is created (as for OneRecordClient), not
+        # only when the first download creates one (qore#9130)
+        foreach string opt in (("ca_file", "ca_path", "ssl_ca_file", "ssl_ca_path")) {
+            if (self.opts{opt} && SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+                throw "PERMISSION-DENIED", sprintf("the %s option cannot be used: the calling code may not give an "
+                    "HTTP client connection manager CA certificate locations, as it is restricted from the "
+                    "FILESYSTEM functional domain", opt);
             }
         }
         if (tls.ssl_cert_path || tls.ssl_key_path) {
