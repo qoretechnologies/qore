@@ -3126,7 +3126,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         last is served
 
         @throw INVALID-LISTENER-ERROR there is no listener with the given ID, or the listener was stopped while its
-        files were read
+        files were read (for the QUIC listener of a pair: the QUIC listener or its TCP listener; neither then gets the
+        certificate)
         @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
 
         @since HttpServer 1.1
@@ -3150,7 +3151,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         The files are read without holding the server's listener lock, as with reloadListenerCertificate()
 
         @throw INVALID-LISTENER-ERROR invalid listener name or bind address, or the listener was stopped while its
-        files were read
+        files were read (for the QUIC listener of a pair: the QUIC listener or its TCP listener; neither then gets the
+        certificate)
         @throw REFRESH-CERTIFICATE-ERROR not an HTTPS listener or certificate location information not present
 
         @since HttpServer 1.1
@@ -3175,6 +3177,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         HttpListener l;
         string lid;
+        # the ID and name of the listener whose ID or name was given, and of the listener that is reloaded (the TCP
+        # listener of a QUIC listener of a pair, see getReloadListenerUnlocked()), by listener ID; the names are taken
+        # here, as a stopped listener may be deleted
+        hash<string, hash<auto>> checked;
         int gen;
         {
             AutoGate ag(lm_pin);
@@ -3183,6 +3189,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
             l = getReloadListenerUnlocked(id);
             lid = string(l.getId());
+            HttpListener requested = listeners{id};
+            checked{id} = {"listener": requested, "name": requested.getName()};
+            checked{lid} = {"listener": l, "name": l.getName()};
             gen = cert_reload_started{lid} = (cert_reload_started{lid} ?? 0) + 1;
         }
 
@@ -3190,10 +3199,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         hash<HttpCertInfo> info = l.loadCertificate();
 
         AutoGate ag(lm_pin);
-        # the listener may have stopped while its files were read
-        if (listeners{lid} !== l) {
-            throw "INVALID-LISTENER-ERROR", sprintf("listener %y (id %s) was stopped while its certificate was "
-                "reloaded", l.getName(), lid);
+        # the listener may have stopped while its files were read, also the QUIC listener whose ID or name was given
+        # when its TCP listener reloads it
+        foreach hash<auto> i in (checked.pairIterator()) {
+            if (listeners{i.key} !== i.value.listener) {
+                throw "INVALID-LISTENER-ERROR", sprintf("listener %y (id %s) was stopped while its certificate was "
+                    "reloaded", i.value.name, i.key);
+            }
         }
         # a reload of the listener that started later has given its certificate already
         if (gen < (cert_reload_applied{lid} ?? 0)) {

@@ -220,6 +220,7 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         addTestCase("the certificate objects of the listeners after a reload", \certificateObjectTest());
         addTestCase("the files of a reload are read without the listener lock", \outsideLockTest());
         addTestCase("a listener stopped while its files are read", \stoppedDuringReadTest());
+        addTestCase("a QUIC listener stopped while the files of its reload are read", \quicStoppedDuringReadTest());
         addTestCase("overlapping reloads", \overlappingReloadTest());
         addTestCase("a pair started from certificate locations only", \locationsOnlyPairTest());
         addTestCase("a reload whose certificate is refused", \failedApplyTest());
@@ -534,6 +535,35 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
             "was reloaded", p.tcp_name, p.tcp_id), errs[0] ?? "");
     }
 
+    #! A reload by the QUIC listener's ID whose QUIC listener alone is stopped while its files are read raises an error
+    /** The reload runs on the TCP listener, which still runs: it does not get the certificate either
+    */
+    quicStoppedDuringReadTest() {
+        ListenerPair p = makePair(True, True);
+        on_exit p.server.stop();
+        writeCert(p, cert_b, key_b);
+
+        Counter release(1);
+        Counter done();
+        Queue errors();
+        on_exit assertEq(0, done.waitForZero(120s), "the reload returns");
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        startHeldReload(p, release, done, errors, p.quic_id);
+
+        p.server.stopListenerID(p.quic_id);
+        release.dec();
+        assertEq(0, done.waitForZero(120s), "the reload returns");
+        list<string> errs = map errors.get(), xrange(errors.size());
+        assertEq(1, errs.size());
+        assertRegex(sprintf("^INVALID-LISTENER-ERROR: listener \"%s\" \\(id %d\\) was stopped while its certificate "
+            "was reloaded", p.quic_name, p.quic_id), errs[0] ?? "");
+        # the TCP listener, which still runs, keeps its certificate
+        assertNothing(h1Error(p.port, cert_a), "the TCP listener keeps its certificate");
+        assertRegex("pinned certificate", h1Error(p.port, cert_b) ?? "", "the TCP listener did not get the new one");
+    }
+
     #! When reloads of a listener overlap, the certificate of the reload that started last is served
     overlappingReloadTest() {
         ListenerPair p = makePair(True, True);
@@ -793,19 +823,20 @@ class HttpServerQuicCertReloadTest inherits QUnit::Test {
         @param release the read returns when it is zero
         @param done decremented when the reload has returned
         @param errors the error of the reload, if any, is pushed on it
+        @param id the ID of the listener reloaded, by default the TCP listener's
     */
-    private startHeldReload(ListenerPair p, Counter release, Counter done, Queue errors) {
+    private startHeldReload(ListenerPair p, Counter release, Counter done, Queue errors, *int id) {
         Counter read(1);
         blocking_handler.hold(p.key_file, read, release);
         done.inc();
-        background heldReload(p, done, errors);
+        background heldReload(p, id ?? p.tcp_id, done, errors);
         assertEq(0, read.waitForZero(60s), "the reload reads the certificate and private key files");
     }
 
-    private heldReload(ListenerPair p, Counter done, Queue errors) {
+    private heldReload(ListenerPair p, int id, Counter done, Queue errors) {
         on_exit done.dec();
         try {
-            p.server.reloadListenerCertificate(p.tcp_id);
+            p.server.reloadListenerCertificate(id);
         } catch (hash<ExceptionInfo> ex) {
             errors.push(sprintf("%s: %s", ex.err, ex.desc));
         }
