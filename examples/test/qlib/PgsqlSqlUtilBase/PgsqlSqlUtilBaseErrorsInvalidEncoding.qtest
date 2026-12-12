@@ -280,6 +280,13 @@ class PgsqlSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
         checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid number", getError(sub () {
             t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 99},)});
         }), "Not allowed format argument: 99: allowed: list: \\(");
+        # a date is written with "%n", as before: "%y" would not give its day name and time zone name
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid date", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 2026-01-02T03:04:05Z},)});
+        }), "Not allowed format argument: 2026-01-02 03:04:05\\.000000 Fri \\+00:00 \\(UTC\\): allowed: list: \\(");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid float", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 1.5},)});
+        }), "Not allowed format argument: 1\\.5: allowed: list: \\(");
     }
 
     #! an insert operator: a UTF-16 string that is not valid raised ENCODING-CONVERSION-ERROR in the lookup

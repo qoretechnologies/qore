@@ -296,8 +296,9 @@ hash<auto> desc = {
       bound the error of a bound that is not contiguous (a UTF-16 string raised \c ENCODING-CONVERSION-ERROR); also a
       valid partition bound that cannot be converted to the encoding of an existing bound (a bound with a character
       that ISO-8859-1 cannot hold, beside an ISO-8859-1 bound) is no longer compared with an error: it is not one of
-      the existing boundaries, so a split at it raises that \c PARTITION-ERROR instead of
-      \c ENCODING-CONVERSION-ERROR
+      the existing boundaries, so where both raised \c ENCODING-CONVERSION-ERROR, a new partition with it raises that
+      \c PARTITION-ERROR when its other bound is not an existing boundary either, and is split at it when its other
+      bound is one
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection MssqlSqlUtilBasev10 MssqlSqlUtilBase v1.0

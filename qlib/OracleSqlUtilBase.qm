@@ -7015,19 +7015,22 @@ group by p.index_name", schema.upr(), name.upr());
             return;
         }
 
+        # the name as the errors write it: a spec without a name, which only a direct call of a subclass gives, is
+        # written "null", as before (qore#9006)
+        string pname = exists spec.name ? DataProvider::AbstractDataProvider::getErrorName(spec.name) : "null";
+
         hash<string, PartitionInfo> ph = getPartitionsUnlocked();
         if (!ph) {
             # Oracle's first RANGE partition starts at MINVALUE.  A finite typed lower bound would describe a
             # logical range that Oracle does not physically create.
             if (exists spec.bound_from) {
                 throw err, sprintf("%s: first Oracle range partition %s cannot declare finite lower bound %s; "
-                    "use a native %y expression so its physical lower bound is MINVALUE", getDesc(),
-                    DataProvider::AbstractDataProvider::getErrorName(spec.name),
+                    "use a native %y expression so its physical lower bound is MINVALUE", getDesc(), pname,
                     DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from), "bound_sql");
             }
             if (exists spec.bound_from_sql && !(spec.bound_from_sql =~ /^\s*minvalue(?:\s*,\s*minvalue)*\s*$/i)) {
                 throw err, sprintf("%s: first Oracle range partition %s must start at MINVALUE, got %y", getDesc(),
-                    DataProvider::AbstractDataProvider::getErrorName(spec.name), spec.bound_from_sql);
+                    pname, spec.bound_from_sql);
             }
             return;
         }
@@ -7045,11 +7048,11 @@ group by p.index_name", schema.upr(), name.upr());
             }
             if (!exists preceding) {
                 throw err, sprintf("%s: cannot compare lower bound for Oracle partition %s with existing partition "
-                    "metadata", getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name));
+                    "metadata", getDesc(), pname);
             }
             if (spec.bound_from != preceding) {
                 throw err, sprintf("%s: Oracle partition %s must start at the preceding upper bound %y; got %s",
-                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name), preceding,
+                    getDesc(), pname, preceding,
                     DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from));
             }
             return;
@@ -7060,21 +7063,20 @@ group by p.index_name", schema.upr(), name.upr());
             string requested_sql = spec.bound_from_sql;
             if (!preceding_sql) {
                 throw err, sprintf("%s: cannot resolve the preceding Oracle partition upper SQL bound for %s",
-                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name));
+                    getDesc(), pname);
             }
             trim preceding_sql;
             trim requested_sql;
             if (requested_sql != preceding_sql) {
                 throw err, sprintf("%s: Oracle partition %s must start at preceding upper SQL bound %y; got %y",
-                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(spec.name), preceding_sql,
+                    getDesc(), pname, preceding_sql,
                     requested_sql);
             }
             return;
         }
 
         throw err, sprintf("%s: cannot add Oracle partition %s with %y after existing partitions because the "
-            "logical lower bound cannot be verified", getDesc(),
-            DataProvider::AbstractDataProvider::getErrorName(spec.name), "bound_sql");
+            "logical lower bound cannot be verified", getDesc(), pname, "bound_sql");
     }
 
     private *auto getOraclePartitionTypedUpperBoundUnlocked(hash<PartitionInfo> pi) {

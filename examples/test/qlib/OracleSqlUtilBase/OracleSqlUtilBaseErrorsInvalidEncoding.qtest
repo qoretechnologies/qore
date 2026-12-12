@@ -192,6 +192,13 @@ class OracleSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
         checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid", getError(sub () {
             t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": "zz"},)});
         }), "Not allowed format argument: \"zz\": allowed: \\[");
+        # a date and a float are written with "%y", as before
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid date", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 2026-01-02T03:04:05Z},)});
+        }), "Not allowed format argument: 2026-01-02 03:04:05\\.000000 \\+00:00: allowed: \\[");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid float", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 1.5},)});
+        }), "Not allowed format argument: 1\\.5: allowed: \\[");
     }
 
     #! the index option of a constraint: a UTF-16 string that is not valid raised ENCODING-CONVERSION-ERROR in the
@@ -257,6 +264,32 @@ class OracleSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
         checkException("PARTITION-ERROR", "lower bound valid", getError(sub () {
             t.validatePartition(<PartitionSpec>{"name": "zz", "method": "range", "bound_from": "x"});
         }), ": Oracle partition \"zz\" must start at the preceding upper bound 10; got \"x\"$");
+        # a specification without a name, which only a direct call gives, is written "null", as before
+        checkException("PARTITION-ERROR", "lower bound without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range", "bound_from": "x"});
+        }), ": Oracle partition null must start at the preceding upper bound 10; got \"x\"$");
+        checkException("PARTITION-ERROR", "SQL lower bound without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range", "bound_from_sql": "5"});
+        }), ": Oracle partition null must start at preceding upper SQL bound \"10\"; got \"5\"$");
+        checkException("PARTITION-ERROR", "no lower bound without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range"});
+        }), ": cannot add Oracle partition null with \"bound_sql\" after existing partitions because the logical "
+            "lower bound cannot be verified$");
+        t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0}};
+        checkException("PARTITION-ERROR", "lower bound not compared without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range", "bound_from": 5});
+        }), ": cannot compare lower bound for Oracle partition null with existing partition metadata$");
+        checkException("PARTITION-ERROR", "SQL lower bound not resolved without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range", "bound_from_sql": "5"});
+        }), ": cannot resolve the preceding Oracle partition upper SQL bound for null$");
+        t.test_partitions = {};
+        checkException("PARTITION-ERROR", "first partition lower bound without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range", "bound_from": 5});
+        }), ": first Oracle range partition null cannot declare finite lower bound 5; use a native \"bound_sql\" "
+            "expression");
+        checkException("PARTITION-ERROR", "first partition SQL lower bound without a name", getError(sub () {
+            t.validatePartition(<PartitionSpec>{"method": "range", "bound_from_sql": "5"});
+        }), ": first Oracle range partition null must start at MINVALUE, got \"5\"$");
         # the name of a catch-all partition: it can come from a table description
         foreach string str in (invalidStrings()) {
             string e = str.encoding();

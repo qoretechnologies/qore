@@ -588,7 +588,8 @@ $function$
       \c include option of an index) describe an index name that is not valid in its encoding, and raise
       \c INDEX-OPTION-ERROR for a storage parameter name, an access method, an operator class or an \c include
       column that is not valid in its encoding and describe it, where they gave its invalid bytes or raised
-      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; a string storage parameter value that is not valid in
+      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR (or accepted a UTF-8 \c include column that is not valid
+      in its encoding); a string storage parameter value that is not valid in
       its encoding is accepted there and still raises \c VALUE-ERROR or \c ENCODING-CONVERSION-ERROR when the SQL
       is made
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
