@@ -108,7 +108,8 @@ module CohereRestClient {
     @subsection CohereRestClientv1_1 CohereRestClient v1.1
     - @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider" extracts text from
       @ref QoreLlmUtils::ChatMessage::content_parts "ChatMessage::content_parts" and falls back to
-      @ref QoreLlmUtils::ChatMessage::content "ChatMessage::content" when \c content_parts yields no text
+      @ref QoreLlmUtils::ChatMessage::content "ChatMessage::content" when \c content_parts yields no text, and
+      serializes assistant \c tool_calls without type-narrowing errors
       (<a href="https://github.com/qoretechnologies/qore/issues/9075">issue 9075</a>)
 
     @subsection CohereRestClientv1_0 CohereRestClient v1.0
@@ -523,7 +524,7 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             list<hash<QoreLlmUtils::ChatMessage>> messages) {
         list<hash<auto>> rv = ();
         foreach hash<QoreLlmUtils::ChatMessage> m in (messages) {
-            hash<auto> wire = {"role": m.role};
+            hash<auto!> wire = {"role": m.role};
             if (m.content_parts) {
                 list<string> text_parts = ();
                 foreach hash<QoreLlmUtils::ContentPart> part in (m.content_parts) {

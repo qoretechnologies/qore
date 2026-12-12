@@ -9,12 +9,58 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
 %requires QoreLlmTypes
 %requires QoreLlmUtils
 %requires AnthropicRestClient
 %requires OpenAiRestClient
 %requires CohereRestClient
+%requires json
 %exec-class LlmContentFallbackTest
+
+class RecordingCohereChatHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path !~ /\/v2\/chat$/) {
+            return makeResponse(404, "unknown path: " + cx.raw_path);
+        }
+        hash<auto> parsed = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+        push requests, parsed;
+        if (requests.size() == 1) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "id": "resp-1",
+                "finish_reason": "TOOL_CALL",
+                "message": {
+                    "role": "assistant",
+                    "tool_calls": ({
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_weather",
+                            "arguments": "{\"city\":\"Prague\"}",
+                        },
+                    },),
+                },
+                "usage": {"tokens": {"input_tokens": 5, "output_tokens": 3}},
+            }));
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "id": "resp-2",
+            "finish_reason": "COMPLETE",
+            "message": {
+                "role": "assistant",
+                "content": ({"type": "text", "text": "Sunny in Prague"},),
+            },
+            "usage": {"tokens": {"input_tokens": 12, "output_tokens": 4}},
+        }));
+    }
+}
 
 class AnthropicFallbackProbe inherits AnthropicRestClient::AnthropicLlmProvider {
     constructor() : AnthropicLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
@@ -88,6 +134,8 @@ public class LlmContentFallbackTest inherits QUnit::Test {
         addTestCase("CallbackLlmProvider preserves text when content_parts gives no block", \callbackFallbackTest());
         addTestCase("Cohere uses content_parts and falls back to content when parts yield no text",
             \cohereFallbackTest());
+        addTestCase("Cohere 2-turn tool loop serializes assistant tool_calls and tool content_parts",
+            \cohereToolLoopTest());
         set_return_value(main());
     }
 
@@ -316,6 +364,16 @@ public class LlmContentFallbackTest inherits QUnit::Test {
         ));
         assertEq("file fallback", msgs[0].content);
 
+        # empty text part with content falls back to content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "empty text fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": ""},),
+            },
+        ));
+        assertEq("empty text fallback", msgs[0].content);
+
         # unsupported content_parts with no content omits content
         msgs = cohere_probe.messages((
             <QoreLlmUtils::ChatMessage>{
@@ -324,5 +382,62 @@ public class LlmContentFallbackTest inherits QUnit::Test {
             },
         ));
         assertFalse(exists msgs[0].content);
+    }
+
+    cohereToolLoopTest() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        RecordingCohereChatHandler handler();
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        http.setHandler("cohere", "", MimeTypeJson, handler);
+        http.setDefaultHandler("cohere", handler);
+        int port = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit http.stop();
+
+        CohereRestClient::CohereLlmProvider provider(<QoreLlmUtils::LlmBackendConfig>{
+            "mode": "cohere",
+            "url": "http://127.0.0.1:" + port,
+            "model": "command-a-03-2025",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+
+        list<hash<QoreLlmUtils::ChatMessage>> history = (
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "Weather in Prague?"},
+        );
+        hash<QoreLlmUtils::ChatResponse> r1 = provider.chat(history);
+        assertEq("tool_use", r1.stop_reason);
+        assertEq(1, r1.tool_calls.size());
+        assertEq("call-1", r1.tool_calls[0].id);
+        assertEq("get_weather", r1.tool_calls[0].name);
+        assertEq({"city": "Prague"}, r1.tool_calls[0].arguments);
+
+        # Turn 2: send assistant message with tool_calls and tool message with content_parts
+        push history, <QoreLlmUtils::ChatMessage>{
+            "role": "assistant",
+            "tool_calls": r1.tool_calls,
+        };
+        push history, <QoreLlmUtils::ChatMessage>{
+            "role": "tool",
+            "tool_call_id": r1.tool_calls[0].id,
+            "content_parts": (
+                <QoreLlmUtils::ContentPart>{"type": "text", "text": "20C"},
+                <QoreLlmUtils::ContentPart>{"type": "text", "text": "sunny"},
+            ),
+        };
+        hash<QoreLlmUtils::ChatResponse> r2 = provider.chat(history);
+        assertEq("end_turn", r2.stop_reason);
+        assertEq("Sunny in Prague", r2.content);
+        assertEq(2, handler.requests.size());
+        hash<auto> turn2 = handler.requests[1];
+        assertEq(3, turn2.messages.size());
+        assertEq("assistant", turn2.messages[1].role);
+        assertEq(1, turn2.messages[1].tool_calls.size());
+        assertEq("call-1", turn2.messages[1].tool_calls[0].id);
+        assertEq("function", turn2.messages[1].tool_calls[0].type);
+        assertEq("get_weather", turn2.messages[1].tool_calls[0].function.name);
+        assertEq({"city": "Prague"}, parse_json(turn2.messages[1].tool_calls[0].function.arguments));
+        assertEq("tool", turn2.messages[2].role);
+        assertEq("call-1", turn2.messages[2].tool_call_id);
+        assertEq("20C\nsunny", turn2.messages[2].content);
     }
 }
