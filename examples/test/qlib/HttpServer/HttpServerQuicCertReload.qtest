@@ -40,7 +40,6 @@
 #! The location scheme of BlockingFileHandler
 const BlockingScheme = "quiccertreloadtest";
 
-#! A server that keeps its listener objects, so that a test can check them
 #! A listener whose applyCertificate() can be made to fail
 class TestHttpListener inherits HttpListener {
     public {
@@ -60,6 +59,7 @@ class TestHttpListener inherits HttpListener {
     }
 }
 
+#! A server that keeps its listener objects, so that a test can check them, and can create TestHttpListener objects
 class TestHttpServer inherits HttpServer {
     public {
         #! the listeners that the server created, by ID
