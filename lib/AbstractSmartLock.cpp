@@ -196,25 +196,17 @@ int qore_dbg_ut_fork_smart_lock_sites() {
     if (!qore_smart_lock_site_has(key)) {
         return 256;
     }
-    auto wait_child = [](pid_t pid) -> int {
-        int status = 0;
-        while (waitpid(pid, &status, 0) < 0) {
-            if (errno != EINTR) {
-                return -1;
-            }
-        }
-        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    };
     // no other thread holds the table's lock: the child keeps the table, with the sites recorded in the parent
     {
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
-            _exit(qore_smart_lock_site_has(key) && !qore_smart_lock_sites_abandoned ? 0 : 1);
+            fpipe.childExit(qore_smart_lock_site_has(key) && !qore_smart_lock_sites_abandoned ? 0 : 1);
         }
         if (pid < 0) {
             return 128;
         }
-        if (wait_child(pid)) {
+        if (fpipe.waitChild(pid)) {
             return 512;
         }
     }
@@ -235,12 +227,13 @@ int qore_dbg_ut_fork_smart_lock_sites() {
         cv.wait(ul, [&] { return held; });
     }
     // fork() does not wait for the holder (the prepare handler does not take the lock)
+    QoreUtForkPipe fpipe;
     pid_t pid = fork();
     if (!pid) {
         int crc = 0;
         // the lock is free in the child
         if (!qore_smart_lock_sites_lock.m.try_lock()) {
-            _exit(2);
+            fpipe.childExit(2);
         }
         qore_smart_lock_sites_lock.m.unlock();
         // the table is abandoned: the site recorded in the parent is gone, and the table stays reachable
@@ -255,7 +248,7 @@ int qore_dbg_ut_fork_smart_lock_sites() {
         if (!qore_smart_lock_site_has(key)) {
             crc |= 8;
         }
-        _exit(crc);
+        fpipe.childExit(crc);
     }
     {
         std::lock_guard<std::mutex> lg(m);
@@ -267,7 +260,7 @@ int qore_dbg_ut_fork_smart_lock_sites() {
     if (pid < 0) {
         rc = 16;
     } else {
-        int status = wait_child(pid);
+        int status = fpipe.waitChild(pid);
         rc = status >= 0 ? status : 32;
     }
     // the parent's table is unchanged
