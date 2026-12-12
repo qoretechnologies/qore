@@ -280,7 +280,8 @@ class UdpDropProxy {
             }
             list<hash<SocketPollInfo>> ready;
             try {
-                ready = Socket::poll(poll_list, 100);
+                # stop() wakes client_sock immediately with a 1-byte UDP datagram
+                ready = Socket::poll(poll_list, 10000);
             } catch () {
                 return;
             }
@@ -431,18 +432,20 @@ class HttpServerH3StopDrainTest inherits QUnit::Test {
         proxy.setDrop(True);
         handler.releaseAll();
 
-        # stop() must return once drain_timeout (2s) elapses, not hang forever (kills mutant M4)
+        # stop() must return once drain_timeout (2s) elapses, not hang or wait multiples of drain_timeout
         assertEq(0, stopped.waitForZero(10s),
-            "stop() must return bounded by drain_timeout when response is never acknowledged (kills M4)");
+            "stop() returns without hanging when an HTTP/3 response is never acknowledged");
         int elapsed_ms = (clock_get_monotonic_us() - stop_start_us) / 1000;
         assertGt(0, proxy.getDroppedFromServer(),
-            "premise: server transmitted response datagrams that were dropped and never acknowledged");
+            "premise: server-to-client UDP datagrams (GOAWAY, response, and loss probes) were dropped after drain started");
         assertTrue(appender.seen("did not finish"),
-            sprintf("drain must time out waiting for unacknowledged response (elapsed=%d ms)", elapsed_ms));
+            sprintf("drain logs timeout when an HTTP/3 response is never acknowledged (elapsed=%d ms)", elapsed_ms));
         assertGe(1500, elapsed_ms,
-            sprintf("stop() must wait for drain_timeout before force-closing (elapsed=%d ms)", elapsed_ms));
-        assertEq(0, server.getListenerCount(), "all listeners/sessions are closed after stop() returns");
-        assertTrue(server.getListeners().empty(), "getListeners() is empty after stop() returns");
+            sprintf("stop() waits for drain_timeout before closing (elapsed=%d ms)", elapsed_ms));
+        assertLt(5000, elapsed_ms,
+            sprintf("stop() finishes within drain_timeout + 3000 ms (elapsed=%d ms)", elapsed_ms));
+        assertEq(0, server.getListenerCount(), "listener count is 0 after stop() returns");
+        assertTrue(server.getListeners().empty(), "listener list is empty after stop() returns");
     }
 
     #! Runs a request that is in progress when stop() starts its drain, releases it, and returns its response
