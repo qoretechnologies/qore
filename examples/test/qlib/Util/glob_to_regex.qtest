@@ -12,7 +12,18 @@
 public class ShellGlobToRegexTest inherits QUnit::Test {
     constructor() : Test ("ShellGlobToRegexTest", "1.0") {
         addTestCase ("Tests for glob_to_regex() function", \test_glob_to_regex());
+        addTestCase("filename glob quotes regex punctuation and matches exact boundaries", \filenameGlob());
         set_return_value(main());
+    }
+
+    filenameGlob() {
+        string literal = 'a+b(1){2}^$|\\.csv';
+        assertTrue(regex(literal, filename_glob_to_regex(literal)));
+        assertFalse(regex("pre" + literal, filename_glob_to_regex(literal)));
+        assertFalse(regex(literal + "\n", filename_glob_to_regex(literal)));
+        assertTrue(regex("a\nb.csv", filename_glob_to_regex("a?b.csv")));
+        assertTrue(regex("open[1.csv", filename_glob_to_regex("open[?.csv")));
+        assertTrue(regex("X.CSV", filename_glob_to_regex("*.csv"), RE_Caseless));
     }
 
     test_glob_to_regex() {
