@@ -55,6 +55,7 @@ public:
     //! Destructor
     DLLLOCAL virtual ~QoreMongoCollection() {
         if (collection) {
+            QoreMongoDriverCall driver_call(driverLock(), nullptr);
             QoreMongoLogScope log_scope(logMask());
             mongoc_collection_destroy(collection);
         }
@@ -120,6 +121,11 @@ public:
     //! Returns the mask of the driver's error texts of the collection's client
     DLLLOCAL const qore_mongo_error_mask_t& getErrorMask() const {
         return client->getErrorMask();
+    }
+
+    //! Returns the lock of the driver calls of the client, or nullptr if there is no client
+    DLLLOCAL QoreMongoClientLock* driverLock() const {
+        return client ? &client->getDriverLock() : nullptr;
     }
 
     //! Returns the mask of the client, for a QoreMongoLogScope, or nullptr if there is no client

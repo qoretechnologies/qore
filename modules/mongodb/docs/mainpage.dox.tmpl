@@ -193,6 +193,26 @@ list<hash<auto>> docs = users.aggregate((
     module does not know (such as one of a later driver, which could be a credential) is left out; so the
     credentials cannot be retrieved from a client.
 
+    @section mongodbthreads Threads
+
+    A @ref mongodb::MongoClient "MongoClient" and the databases, collections and cursors taken from it can be used
+    from several threads: the calls of the MongoDB C driver made through a client, or through an object taken from
+    it, are made one at a time (the driver's client may be used by one thread at a time), as each holds a lock of the
+    client for the call.  A call that waits for the lock while another thread's call is in progress (which can be
+    waiting for the server) can be cancelled or interrupted like any other blocking call, and then ends with the
+    exception without making its call; a call that holds the lock and waits for the server ends at a cancellation or
+    interrupt too, and releases the lock.  @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call
+    of the cursor in another thread to end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
+    @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
+    \c MONGODB-CURSOR-ERROR exception.  An object exists as long as a call of it is in progress, and a cursor,
+    collection or database keeps its client (see @ref mongodb::MongoCursor "MongoCursor").
+
+    The calls on one client do not run in parallel: for parallel work, use a client per thread.  The module does not
+    use the driver's client pool, which runs background threads of its own whose log messages and connections would
+    not be made in the module's calls for a client (see @ref mongodberrors and @ref mongodbsandbox).  The constant
+    \c mongodb::HAVE_THREAD_SAFE_CLIENT is @ref True in a module whose clients are safe to use from several threads
+    in this way.
+
     @section mongodbsandbox Sandboxed Code
 
     Each connection that the module makes for code that a sandbox governs is checked against the sandbox's network

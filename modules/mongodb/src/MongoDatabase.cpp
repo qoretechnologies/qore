@@ -37,6 +37,11 @@ QoreHashNode* QoreMongoDatabase::runCommand(const QoreHashNode* command, Excepti
         xsink->raiseException("MONGODB-DATABASE-ERROR", "database not initialized");
         return nullptr;
     }
+    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return nullptr;
+    }
 
     bson_t* cmd = qore_hash_to_bson(command, xsink);
     if (*xsink) {

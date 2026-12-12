@@ -69,6 +69,8 @@ public:
     //! released
     DLLLOCAL virtual ~QoreMongoCursor() {
         if (cursor) {
+            // the lock of the client (qoretechnologies/qore#9298); the wait cannot be interrupted here
+            QoreMongoDriverCall driver_call(driverLock(), nullptr);
             QoreMongoLogScope log_scope(mask.get());
             mongoc_cursor_destroy(cursor);
         }
@@ -89,13 +91,25 @@ public:
     //! Get all remaining documents as a list
     DLLLOCAL QoreListNode* toList(ExceptionSink* xsink);
 
-    //! Close the cursor
-    DLLLOCAL void close() {
+    //! Close the cursor: it waits for a call of the cursor in another thread to end, as it holds the client's lock
+    //! (qoretechnologies/qore#9298); a later call raises an exception
+    /** @param xsink for the exception of a cancelled or interrupted wait for the lock (the cursor stays open then)
+    */
+    DLLLOCAL void close(ExceptionSink* xsink) {
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return;
+        }
         if (cursor) {
             QoreMongoLogScope log_scope(mask.get());
             mongoc_cursor_destroy(cursor);
             cursor = nullptr;
         }
+    }
+
+    //! Returns the lock of the driver calls of the cursor's client
+    DLLLOCAL QoreMongoClientLock* driverLock() const {
+        return collection->driverLock();
     }
 
 private:

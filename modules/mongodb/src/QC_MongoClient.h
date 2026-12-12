@@ -45,6 +45,101 @@ DLLLOCAL extern QoreClass* QC_MONGOCLIENT;
 DLLLOCAL void preinitMongoClientClass();
 DLLLOCAL QoreClass* initMongoClientClass(QoreNamespace& ns);
 
+//! The lock of the driver calls of a client (qoretechnologies/qore#9298)
+/** libmongoc's \c mongoc_client_t may be used by one thread at a time, and so may the databases, collections and
+    cursors taken from it: every call of the driver made through a client, or through an object taken from it, holds
+    the client's lock (QoreMongoDriverCall), so that the calls of several threads on one client are made one after the
+    other, and a cursor is never destroyed under a call that uses it.
+
+    A thread that holds the lock can take it again (a destructor that runs in a call, for example).  A thread that
+    waits for it can be cancelled or interrupted (QoreCondition::waitWithInterrupt()): the wait ends with the
+    exception, and the lock is not taken.  The holder of the lock can be blocked in the driver's network I/O, which
+    a cancellation or interrupt ends (the module's streams wait with qore_cancellable_poll()), and the call releases
+    the lock when it returns, also with an exception.  No Qore code is called while the lock is held, and no other lock
+    is held while it is taken (the driver's log handlers take the error-mask registry's lock in a call, not the
+    other way round), so there is no lock-order inversion.
+*/
+class QoreMongoClientLock {
+public:
+    //! Takes the lock: 0 if taken, -1 with an exception in \a xsink if the wait was cancelled or interrupted
+    /** @param xsink for the exception of a cancelled or interrupted wait; nullptr: the wait cannot be interrupted
+        (for a destructor)
+    */
+    DLLLOCAL int acquire(ExceptionSink* xsink) {
+        int tid = q_gettid();
+        AutoLocker al(m);
+        if (owner == tid) {
+            ++depth;
+            return 0;
+        }
+        while (owner != -1) {
+            if (xsink) {
+                if (cond.waitWithInterrupt(&m, xsink) == QORE_COND_RESULT_INTERRUPTED || *xsink) {
+                    return -1;
+                }
+            } else {
+                cond.wait(&m);
+            }
+        }
+        owner = tid;
+        depth = 1;
+        return 0;
+    }
+
+    //! Releases the lock
+    DLLLOCAL void release() {
+        AutoLocker al(m);
+        assert(owner == q_gettid() && depth);
+        if (!--depth) {
+            owner = -1;
+            cond.signal();
+        }
+    }
+
+private:
+    QoreThreadLock m;
+    QoreCondition cond;
+    //! the thread that holds the lock, or -1
+    int owner = -1;
+    //! the number of times that the holder took it
+    unsigned depth = 0;
+};
+
+//! Holds the lock of a client (QoreMongoClientLock) for a call of the driver, while it exists
+class QoreMongoDriverCall {
+public:
+    //! Takes the lock; false (operator bool()) with an exception in \a xsink if the wait was cancelled or interrupted
+    /** @param lock the lock, or nullptr (nothing is taken)
+        @param xsink for the exception of a cancelled or interrupted wait; nullptr: the wait cannot be interrupted
+        (for a destructor)
+    */
+    DLLLOCAL QoreMongoDriverCall(QoreMongoClientLock* lock, ExceptionSink* xsink) : lock(lock) {
+        if (lock && lock->acquire(xsink)) {
+            this->lock = nullptr;
+            failed = true;
+        }
+    }
+
+    //! Releases the lock
+    DLLLOCAL ~QoreMongoDriverCall() {
+        if (lock) {
+            lock->release();
+        }
+    }
+
+    QoreMongoDriverCall(const QoreMongoDriverCall&) = delete;
+    QoreMongoDriverCall& operator=(const QoreMongoDriverCall&) = delete;
+
+    //! True if the lock was taken (or there is none)
+    DLLLOCAL explicit operator bool() const {
+        return !failed;
+    }
+
+private:
+    QoreMongoClientLock* lock;
+    bool failed = false;
+};
+
 //! MongoDB client wrapper class
 class QoreMongoClient : public AbstractPrivateData {
 public:
@@ -60,6 +155,9 @@ public:
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoClient() {
+        // no object taken from the client exists any more (each holds a reference to it), but the lock is taken as for
+        // every call of the driver
+        QoreMongoDriverCall driver_call(&driver_lock, nullptr);
         // the driver's log messages while it ends the client's sessions are about this client
         QoreMongoLogScope log_scope(mask.get());
         if (client) {
@@ -75,15 +173,31 @@ public:
         return client;
     }
 
+    //! Returns the lock of the driver calls of the client and of the objects taken from it
+    DLLLOCAL QoreMongoClientLock& getDriverLock() const {
+        return driver_lock;
+    }
+
     //! Get a database handle
-    DLLLOCAL mongoc_database_t* getDatabase(const char* name) const {
-        return client ? mongoc_client_get_database(client, name) : nullptr;
+    DLLLOCAL mongoc_database_t* getDatabase(const char* name, ExceptionSink* xsink) const {
+        if (!client) {
+            return nullptr;
+        }
+        QoreMongoDriverCall driver_call(&driver_lock, xsink);
+        if (!driver_call) {
+            return nullptr;
+        }
+        return mongoc_client_get_database(client, name);
     }
 
     //! List database names
     DLLLOCAL QoreListNode* listDatabaseNames(ExceptionSink* xsink) const {
         if (!client) {
             xsink->raiseException("MONGODB-CLIENT-ERROR", "client not connected");
+            return nullptr;
+        }
+        QoreMongoDriverCall driver_call(&driver_lock, xsink);
+        if (!driver_call) {
             return nullptr;
         }
         QoreMongoLogScope log_scope(mask.get());
@@ -104,6 +218,10 @@ public:
     DLLLOCAL bool ping(ExceptionSink* xsink) const {
         if (!client) {
             xsink->raiseException("MONGODB-CLIENT-ERROR", "client not connected");
+            return false;
+        }
+        QoreMongoDriverCall driver_call(&driver_lock, xsink);
+        if (!driver_call) {
             return false;
         }
         QoreMongoLogScope log_scope(mask.get());
@@ -232,6 +350,8 @@ private:
     mongoc_uri_t* uri = nullptr;
     //! the mask of the driver's error texts, shared with the client's databases, collections and cursors
     qore_mongo_error_mask_t mask;
+    //! the lock of the driver calls of the client and of the objects taken from it (qoretechnologies/qore#9298)
+    mutable QoreMongoClientLock driver_lock;
 };
 
 #endif // _QORE_MODULE_MONGODB_QC_MONGOCLIENT_H

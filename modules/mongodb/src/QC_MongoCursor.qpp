@@ -40,6 +40,7 @@ QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* curs
         c = new QoreMongoCursor(cursor, ref);
     } catch (...) {
         {
+            QoreMongoDriverCall driver_call(collection->driverLock(), nullptr);
             QoreMongoLogScope log_scope(collection->getErrorMask().get());
             mongoc_cursor_destroy(cursor);
         }
@@ -83,7 +84,9 @@ while (*hash<auto> doc = cursor.next()) {
 }
     @endcode
 
-    @throw MONGODB-CURSOR-ERROR cursor error
+    @throw MONGODB-CURSOR-ERROR cursor error, or the cursor is closed
+
+    @note see @ref mongodbthreads
 */
 *DocT MongoCursor::next() {
     return cursor->next(xsink);
@@ -101,7 +104,7 @@ while (cursor.more()) {
     @endcode
 
     @note This method may not be 100% accurate for all cursor types.
-    It's generally better to use next() and check for @ref nothing.
+    It's generally better to use next() and check for @ref nothing.  A closed cursor has no more documents.
 */
 bool MongoCursor::more() {
     return cursor->more(xsink);
@@ -120,6 +123,8 @@ foreach hash<auto> doc in (docs) {
 
     @throw MONGODB-CURSOR-ERROR cursor error
 
+    @throw MONGODB-CURSOR-ERROR the cursor is closed
+
     @note This method exhausts the cursor. After calling toList(),
     subsequent calls to next() will return @ref nothing.
 */
@@ -135,8 +140,9 @@ cursor.close();
 
     @note Cursors are automatically closed when garbage collected,
     but calling close() explicitly is recommended for long-lived
-    cursor objects.
+    cursor objects.  A call of the cursor in another thread (such as next()) ends before the cursor is closed (see
+    @ref mongodbthreads); next() and toList() on a closed cursor raise a \c MONGODB-CURSOR-ERROR exception.
 */
 nothing MongoCursor::close() {
-    cursor->close();
+    cursor->close(xsink);
 }

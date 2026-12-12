@@ -31,9 +31,16 @@
 // CID_MONGOCURSOR and QC_MONGOCURSOR are defined in QC_MongoCursor.cpp (generated from .qpp)
 
 QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
+    // every call of the driver holds the client's lock, also against close() in another thread
+    // (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return nullptr;
+    }
     // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
     QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
+        xsink->raiseException("MONGODB-CURSOR-ERROR", "the cursor is closed");
         return nullptr;
     }
 
@@ -50,6 +57,11 @@ QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
 }
 
 bool QoreMongoCursor::more(ExceptionSink* xsink) const {
+    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return false;
+    }
     // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
     QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
@@ -60,10 +72,16 @@ bool QoreMongoCursor::more(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
+    // every call of the driver holds the client's lock, also against close() in another thread
+    // (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return nullptr;
+    }
     // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
     QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
-        xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor not initialized");
+        xsink->raiseException("MONGODB-CURSOR-ERROR", "the cursor is closed");
         return nullptr;
     }
 

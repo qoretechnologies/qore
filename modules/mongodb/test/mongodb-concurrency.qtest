@@ -1,0 +1,419 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that use one MongoDB client at once, a cursor closed under a call that waits on a socket, and cancellation of a thread that waits for the client's lock
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires mongodb
+
+%exec-class MongoConcurrencyTest
+
+#! The calls of the MongoDB C driver made through a client, or through an object taken from it, are made one at a time
+/** libmongoc's client may be used by one thread at a time: every call of the module holds a lock of the client
+    (qoretechnologies/qore#9298).  The servers are local listeners, so no MongoDB server is needed: SilentServer
+    reads the client's handshake and never answers (a call waits on its socket, holding the lock, until it is
+    cancelled), and ErrorMongoServer answers the handshake and fails every command at once.  The threads are sequenced
+    by the server's accept and Queue handshakes, with no sleeps or polling.
+*/
+class MongoConcurrencyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MongoConcurrencyTest", "1.0") {
+        addTestCase("close() waits for a call of the cursor in another thread", \closeAgainstNextTest());
+        addTestCase("close() waits for toList() in another thread", \closeAgainstToListTest());
+        addTestCase("threads that use one client at once", \concurrentOpsTest());
+        addTestCase("a thread that waits for the client's lock can be cancelled", \cancelWaiterTest());
+        addTestCase("the last reference of the client dropped while another thread is in a call", \lastReferenceTest());
+        set_return_value(main());
+    }
+
+    #! a cursor closed in one thread while another thread is in its next(), which waits on the server
+    closeAgainstNextTest() {
+        closeAgainstCall(False);
+    }
+
+    #! a cursor closed in one thread while another thread is in its toList(), which waits on the server
+    closeAgainstToListTest() {
+        closeAgainstCall(True);
+    }
+
+    #! the call is toList() if \a to_list, else next()
+    private closeAgainstCall(bool to_list) {
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        MongoCursor<hash<auto>> cursor = client.getDatabase("d").getCollection("c").find();
+        # the order in which the calls end
+        Queue events();
+        int caller = background sub () {
+            try {
+                if (to_list) {
+                    cursor.toList();
+                } else {
+                    cursor.next();
+                }
+                events.push("call returned");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push("call raised " + ex.err);
+            }
+        }();
+        # the call holds the client's lock while it waits for the server's reply
+        server.waitHandshake();
+        Queue closing();
+        background sub () {
+            closing.push(True);
+            cursor.close();
+            events.push("closed");
+        }();
+        closing.get();
+        # the call ends at the cancellation, and releases the client's lock: close() can only destroy the driver's
+        # cursor then (without the lock, it destroys it under the call, which then crashes or reads freed memory when
+        # it ends); the two events are pushed after the lock is released, so their order is not checked
+        cancel_thread(caller, "mongodb concurrency test");
+        hash<string, bool> ended;
+        ended{events.get()} = True;
+        ended{events.get()} = True;
+        assertTrue(ended.closed, "close() did not end");
+        assertTrue((map $1, keys ended, $1.substr(0, 11) == "call raised").size() == 1,
+            "the call did not end with an exception");
+        # a closed cursor
+        assertThrows("MONGODB-CURSOR-ERROR", "the cursor is closed", \cursor.next());
+        assertThrows("MONGODB-CURSOR-ERROR", "the cursor is closed", \cursor.toList());
+        assertFalse(cursor.more(), "a closed cursor has more documents");
+        cursor.close();
+    }
+
+    #! several threads use one client, and the databases, collections and cursors taken from it, at once
+    concurrentOpsTest() {
+        ErrorMongoServer server("concurrency test error");
+        on_exit server.stop();
+        MongoClient client(sprintf("mongodb://127.0.0.1:%d/?serverSelectionTimeoutMS=3000&connectTimeoutMS=3000"
+            "&socketTimeoutMS=3000", server.getPort()));
+        MongoDatabase db = client.getDatabase("d");
+        MongoCollection coll = db.getCollection("c");
+        int threads = 8;
+        int calls = 60;
+        Counter start(1);
+        Queue results();
+        for (int t = 0; t < threads; ++t) {
+            background sub () {
+                start.waitForZero();
+                int errors = 0;
+                for (int i = 0; i < calls; ++i) {
+                    try {
+                        switch (i % 5) {
+                            case 0: client.ping(); break;
+                            case 1: coll.countDocuments({"a": i}); break;
+                            case 2: coll.find({"a": i}).next(); break;
+                            case 3: db.listCollectionNames(); break;
+                            # objects taken from the client and the database in the threads, and destroyed there
+                            case 4: client.getDatabase("d").getCollection("c" + i).countDocuments(); break;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err =~ /^MONGODB-(CLIENT|DATABASE|COLLECTION|CURSOR)-ERROR$/) {
+                            ++errors;
+                        }
+                    }
+                }
+                results.push(errors);
+            }();
+        }
+        # every thread starts at once
+        start.dec();
+        int errors = 0;
+        for (int t = 0; t < threads; ++t) {
+            errors += results.get();
+        }
+        # the server fails every command
+        assertEq(threads * calls, errors, "a call did not end with the server's error");
+    }
+
+    #! a thread that waits for the client's lock while another thread's call waits on the server is cancelled: it
+    #! ends with an exception and without the lock, and the call that holds the lock is still in progress
+    cancelWaiterTest() {
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        Queue holder_done();
+        int holder = background sub () {
+            try {
+                client.ping();
+                holder_done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                holder_done.push(ex.err);
+            }
+        }();
+        server.waitHandshake();
+        Queue waiter_done();
+        int waiter = background sub () {
+            try {
+                client.ping();
+                waiter_done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                waiter_done.push(ex.err);
+            }
+        }();
+        cancel_thread(waiter, "mongodb concurrency test");
+        string rv = waiter_done.get();
+        assertNeq("returned", rv, "the cancelled waiter returned");
+        # the holder still waits on the server: its call did not end
+        assertEq(0, holder_done.size(), "the call that holds the lock ended");
+        cancel_thread(holder, "mongodb concurrency test");
+        assertNeq("returned", holder_done.get(), "the cancelled call returned");
+        # the lock is free: a call of the client is made (and fails: the server is gone)
+        server.close();
+        assertThrows("MONGODB-CLIENT-ERROR", \client.ping());
+    }
+
+    #! every other reference of the client and its objects is dropped while a thread is in a call of a cursor: the
+    #! objects stay until the call ends, and are destroyed in that thread after it
+    lastReferenceTest() {
+        SilentServer server();
+        on_exit server.close();
+        Queue cursors();
+        Queue done();
+        int tid = background sub () {
+            MongoCursor<hash<auto>> cursor = cursors.get();
+            try {
+                cursor.next();
+                done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        {
+            MongoClient client(server.uri(60000));
+            MongoCollection coll = client.getDatabase("d").getCollection("c");
+            cursors.push(coll.find());
+        }
+        # the thread holds the only reference, and is in the call
+        server.waitHandshake();
+        cancel_thread(tid, "mongodb concurrency test");
+        assertNeq("returned", done.get(), "the cancelled call returned");
+    }
+}
+
+#! A MongoDB server that reads the client's handshake and never answers
+class SilentServer {
+    private {
+        Socket listener();
+        Queue handshake();
+        Counter running(1);
+        Socket conn;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        background sub () {
+            on_exit running.dec();
+            try {
+                conn = listener.accept(30s);
+                conn.recvBinary(16, 30s);
+                handshake.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                handshake.push(ex);
+            }
+        }();
+    }
+
+    string uri(int timeout_ms) {
+        return sprintf("mongodb://127.0.0.1:%d/?connectTimeoutMS=%d&socketTimeoutMS=%d&serverSelectionTimeoutMS=%d",
+            listener.getSocketInfo().port, timeout_ms, timeout_ms, timeout_ms);
+    }
+
+    waitHandshake() {
+        auto v = handshake.get(30s);
+        if (v.typeCode() == NT_HASH) {
+            throw v.err, v.desc;
+        }
+    }
+
+    close() {
+        if (listener.isOpen()) {
+            listener.close();
+        }
+        running.waitForZero();
+        if (conn) {
+            conn.close();
+        }
+    }
+}
+
+#! A MongoDB server that answers the handshake and fails every other command with an error text of the test's choice,
+#! or answers it with a note of the test's choice
+class ErrorMongoServer {
+    private {
+        Socket listener();
+        int port;
+        string errmsg;
+        *string note;
+        Mutex em();
+        Mutex m();
+        bool stopping;
+        Counter running();
+        list<Socket> clients = ();
+    }
+
+    constructor(string errmsg) {
+        self.errmsg = errmsg;
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    #! sets the error text of the replies that follow
+    setError(string errmsg) {
+        AutoLock al(em);
+        self.errmsg = errmsg;
+    }
+
+    #! the commands that follow succeed, with the given note in the reply; @ref nothing: they fail again
+    setNote(*string note) {
+        AutoLock al(em);
+        self.note = note;
+    }
+
+    private hash<auto> getReply() {
+        AutoLock al(em);
+        return note ? {"ok": 1, "note": note} : {"ok": 0, "errmsg": errmsg, "code": 59};
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+            map $1.shutdown(), clients;
+        }
+        running.waitForZero();
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    break;
+                }
+            }
+            # the timeout only lets the loop see a stop
+            *Socket s = listener.accept(100ms);
+            if (!s) {
+                continue;
+            }
+            {
+                AutoLock al(m);
+                clients += s;
+            }
+            running.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit running.dec();
+        try {
+            while (True) {
+                binary header = s.recvBinary(16, 10s);
+                StreamReader hr(new BinaryInputStream(header));
+                int len = hr.readi4LSB();
+                int request_id = hr.readi4LSB();
+                hr.readi4LSB();
+                int opcode = hr.readi4LSB();
+                binary body = s.recvBinary(len - 16, 10s);
+                bool hello = binary_to_string(body, "ISO-8859-1") =~ /hello|isMaster|ismaster/;
+                binary doc = hello ? Bson::doc({
+                    "helloOk": True,
+                    "isWritablePrimary": True,
+                    "ismaster": True,
+                    "maxBsonObjectSize": 16777216,
+                    "maxMessageSizeBytes": 48000000,
+                    "maxWriteBatchSize": 100000,
+                    "logicalSessionTimeoutMinutes": 30,
+                    "connectionId": 1,
+                    "minWireVersion": 0,
+                    "maxWireVersion": 21,
+                    "readOnly": False,
+                    "ok": 1,
+                }) : Bson::doc(getReply());
+                BinaryOutputStream out();
+                StreamWriter w(out);
+                if (opcode == 2004) {
+                    # OP_QUERY: OP_REPLY
+                    w.writei4LSB(16 + 20 + doc.size());
+                    w.writei4LSB(request_id + 1);
+                    w.writei4LSB(request_id);
+                    w.writei4LSB(1);
+                    w.writei4LSB(0);
+                    w.writei8LSB(0);
+                    w.writei4LSB(0);
+                    w.writei4LSB(1);
+                } else {
+                    # OP_MSG
+                    w.writei4LSB(16 + 5 + doc.size());
+                    w.writei4LSB(request_id + 1);
+                    w.writei4LSB(request_id);
+                    w.writei4LSB(2013);
+                    w.writei4LSB(0);
+                    w.writei1(0);
+                }
+                w.write(doc);
+                s.send(out.getData());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection, or the server stops
+        }
+    }
+}
+
+#! A minimal BSON encoder for the test server's replies
+class Bson {
+    static binary doc(hash<auto> h) {
+        BinaryOutputStream out();
+        StreamWriter w(out);
+        foreach hash<auto> i in (h.pairIterator()) {
+            switch (i.value.typeCode()) {
+                case NT_INT:
+                    w.writei1(0x10);
+                    Bson::cstring(w, i.key);
+                    w.writei4LSB(i.value);
+                    break;
+                case NT_BOOLEAN:
+                    w.writei1(0x08);
+                    Bson::cstring(w, i.key);
+                    w.writei1(i.value ? 1 : 0);
+                    break;
+                case NT_STRING:
+                    w.writei1(0x02);
+                    Bson::cstring(w, i.key);
+                    binary b = binary(i.value);
+                    w.writei4LSB(b.size() + 1);
+                    w.write(b);
+                    w.writei1(0);
+                    break;
+            }
+        }
+        binary body = out.getData();
+        BinaryOutputStream rv();
+        StreamWriter rw(rv);
+        rw.writei4LSB(body.size() + 5);
+        rw.write(body);
+        rw.writei1(0);
+        return rv.getData();
+    }
+
+    private static cstring(StreamWriter w, string s) {
+        w.write(binary(s));
+        w.writei1(0);
+    }
+}

@@ -104,7 +104,10 @@ MongoCollection MongoDatabase::getCollection(string name) {
             "MONGODB-DATABASE-ERROR", xsink)) {
         return QoreValue();
     }
-    mongoc_collection_t* coll = database->getCollection(utf8_name->c_str());
+    mongoc_collection_t* coll = database->getCollection(utf8_name->c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     if (!coll) {
         // the message is UTF-8, as the name given to the driver is
         QoreStringNode* desc = new QoreStringNode(QCS_UTF8);

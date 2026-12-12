@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the lifetime of the MongoDB C driver's client against its cursors, collections and databases, whose use after free shows as a crash or a memory error of the native library
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

@@ -170,7 +170,10 @@ MongoDatabase MongoClient::getDatabase(string name) {
             "MONGODB-CLIENT-ERROR", xsink)) {
         return QoreValue();
     }
-    mongoc_database_t* db = client->getDatabase(utf8_name->c_str());
+    mongoc_database_t* db = client->getDatabase(utf8_name->c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     if (!db) {
         // the message is UTF-8, as the name given to the driver is
         QoreStringNode* desc = new QoreStringNode(QCS_UTF8);
