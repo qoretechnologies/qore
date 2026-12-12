@@ -8,18 +8,22 @@ QUnit reports a skipped test case by throwing ``TEST-SKIPPED-EXCEPTION`` and a f
 1. ``testSkip()``, a direct ``throw "TEST-SKIPPED-EXCEPTION", ...``, a known cross-file skip helper
    (``TestRun::failOrSkipConnect()``, ``TestRun::skipOrFail()``, ``LiveProvider::require()``,
    ``require_qcc_compiler()``), or a same-file helper that transitively calls one, inside a ``try`` block whose
-   ``catch`` does not rethrow ``TEST-SKIPPED-EXCEPTION``: the ``catch`` intercepts the skip and either silently
-   swallows it or calls ``testSkip()`` again with a misleading reason (for example ``TEST-SKIPPED-EXCEPTION``).
-   Move ``testSkip()`` outside the ``try`` block, or rethrow ``TEST-SKIPPED-EXCEPTION`` before handling any other
-   exception in ``catch``.
+   ``catch`` does not rethrow ``TEST-SKIPPED-EXCEPTION`` (unless the ``catch`` is a unit test with a top-level
+   ``assertEq("TEST-SKIPPED-EXCEPTION", ex.err)`` statement and no skip or early exit reachable for
+   ``TEST-SKIPPED-EXCEPTION``):
+   the ``catch`` intercepts the skip and either silently swallows it or calls ``testSkip()`` again with a
+   misleading reason (for example ``TEST-SKIPPED-EXCEPTION``).  Move ``testSkip()`` outside the ``try`` block,
+   or rethrow ``TEST-SKIPPED-EXCEPTION`` before handling any other exception in ``catch``.
 
 2. A ``try`` block containing QUnit assertions (``assert*()``, ``fail()``, ``testAssertion*()``) paired with
    a ``catch`` block that can reach ``testSkip()`` on an assertion failure (a catch-all with no ``rethrow``
    and no assertion on ``ex.err``, an unguarded top-level or ``else`` ``testSkip()``, a condition that does
    not filter ``ex`` at all, a negated ``ex.err != ...`` / ``ex.err !== ...`` / ``ex.err !~ ...`` /
    ``!(ex.err == ...)`` check, an ``ex.desc``-only filter, a ``get_exception_string(ex)`` filter, or a
-   concatenated ``ex.err + ex.desc`` match before ``testSkip()``).  Narrow the ``try`` block to the operation that
-   checks the environment condition, or skip only on exact, named error conditions and ``rethrow`` everything else.
+   concatenated ``ex.err + ex.desc`` match—including single-argument function or zero-argument method wrappers
+   such as ``trim(ex.desc)`` or ``ex.err.lwr()``—before ``testSkip()``).  Narrow the ``try`` block to the
+   operation that checks the environment condition, or skip only on exact, named error conditions and
+   ``rethrow`` everything else.
 
 Known static-analysis limitations (not currently present in the repository):
 - Cross-file skip helpers beyond the named list above (resolving arbitrary ``%requires``/``%include`` modules
@@ -28,11 +32,14 @@ Known static-analysis limitations (not currently present in the repository):
   identically named static methods on other classes (e.g., ``TestRunPrecondition.qtest``).
 - Closures stored in ``code`` variables and invoked inside ``try`` (``code c = sub () { testSkip(...); };
   try { c(); }``), which require aliasing/dataflow analysis.
-- Rule 2 does not follow helpers across call boundaries (neither assertions inside a helper called from ``try``,
-  nor a local skip helper called from ``catch``).
+- Indirect ``throw`` through a variable, constant, or expression (``string e = "TEST-SKIPPED-EXCEPTION";
+  throw e, ...``), which requires constant propagation / dataflow analysis.
+- Local skip helpers called from ``catch`` (neither Rule 1 nor Rule 2 follows local helpers inside ``catch``),
+  and assertions inside a helper called from ``try`` (Rule 2).
 - Truthiness-only ``ex.arg`` conjuncts combined with ``ex.desc`` (e.g., ``ex.desc =~ /x/ && ex.arg``) or
-  ``sprintf(...)``-formatted exception strings: QUnit assertion exceptions populate ``ex.arg``, so truthiness
-  alone does not exclude ``TEST-EXCEPTION``.
+  multi-argument formatting/slicing calls combining ``ex.err`` and ``ex.desc`` (e.g., ``sprintf(...)``,
+  ``substr(ex.desc, ...)``): QUnit assertion exceptions populate ``ex.arg``, so truthiness alone does not
+  exclude ``TEST-EXCEPTION``.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -702,15 +709,28 @@ def _cond_is_exact_other_err(sub, local_mask, cond_span, catch_var, target_err):
     return False
 
 
+def _field_term_pat(v, field):
+    """Regex matching `ex.<field>` with optional zero-arg method calls and up to two single-arg function wrappers."""
+    meth = r"(?:\s*\.\s*[A-Za-z_]\w*\s*\(\s*\))*"
+    core = rf"(?<![\w.])\b{v}\.{field}\b{meth}"
+    fn = r"(?<![\w.:])(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*\s*\(\s*"
+    w1 = rf"{fn}{core}\s*\){meth}"
+    w2 = rf"{fn}{w1}\s*\){meth}"
+    return rf"(?:{w2}|{w1}|{core})"
+
+
 def _is_desc_only_filter(code, catch_var):
     """True when `code` filters only on `catch_var.desc`, `get_exception_string(catch_var)`, or concatenated err+desc."""
     if not catch_var:
         return False
     v = re.escape(catch_var)
-    # Concatenating ex.err and ex.desc (e.g. `(ex.err + ": " + ex.desc) =~ /timeout/`) matches TEST-EXCEPTION text;
-    # strip such concatenations alongside ex.desc and get_exception_string(ex) so other ex guards still protect.
+    err_term = _field_term_pat(v, "err")
+    desc_term = _field_term_pat(v, "desc")
+    # Concatenating ex.err and ex.desc (including single-arg function or zero-arg method wrappers such as
+    # `(ex.err + ": " + trim(ex.desc)) =~ /timeout/`) matches TEST-EXCEPTION text; strip such concatenations
+    # alongside ex.desc and get_exception_string(ex) so separate ex.err guards still protect.
     err_desc_re = re.compile(
-        rf"(?<![\w.])(?:\b{v}\.err\s*\+[^&|,?:;=!~()]*\b{v}\.desc\b|\b{v}\.desc\s*\+[^&|,?:;=!~()]*\b{v}\.err\b)"
+        rf"(?:{err_term}\s*\+[^&|,?:;=!~()]*{desc_term}|{desc_term}\s*\+[^&|,?:;=!~()]*{err_term})"
     )
     desc_re = re.compile(rf"(?<![\w.])\b{v}\.desc\b")
     ex_str_re = re.compile(rf"(?<![\w.])\bget_exception_string\s*\(\s*{v}\s*\)")
@@ -806,7 +826,7 @@ def _stmt_is_unconditional_rethrow(sub, local_mask, span, catch_var=None):
 
 
 def _stmt_asserts_skip_exception(sub, local_mask, span, catch_var):
-    """True when a statement explicitly asserts `catch_var.err` equals `TEST-SKIPPED-EXCEPTION` (unit-testing a skip helper)."""
+    """True when a top-level statement is a direct `assertEq` asserting `catch_var.err == "TEST-SKIPPED-EXCEPTION"`."""
     if not catch_var:
         return False
     raw = _strip_comments_only(sub, local_mask, span[0], span[1])
@@ -814,16 +834,18 @@ def _stmt_asserts_skip_exception(sub, local_mask, span, catch_var):
         return False
     v = re.escape(catch_var)
     pat = (
-        QUALIFIER
+        r"^\s*("
+        + QUALIFIER
         + r"\bassertEq\s*\(\s*(?:"
-        + r"(['\"])TEST-SKIPPED-EXCEPTION\1\s*,\s*"
+        + r"(['\"])TEST-SKIPPED-EXCEPTION\2\s*,\s*"
         + rf"{v}\.err\s*[,)]"
         + r"|"
         + rf"{v}\.err\s*,\s*"
-        + r"(['\"])TEST-SKIPPED-EXCEPTION\2\s*[,)]"
-        + r")"
+        + r"(['\"])TEST-SKIPPED-EXCEPTION\3\s*[,)]"
+        + r"))"
     )
-    return any(local_mask[span[0] + m.start()] for m in re.finditer(pat, raw))
+    m = re.match(pat, raw)
+    return bool(m and local_mask[span[0] + m.start(1)])
 
 
 def _stmt_asserts_catch_err(sub, local_mask, span, catch_var, assert_re):
@@ -891,11 +913,10 @@ def check_skip_in_try(text, mask, tc, local_helper_re=None, defs=()):
     else:
         subject = "testSkip()"
 
+    asserted_skip = False
     for kind, data in _parse_top_level_statements(catch_sub, local_mask):
         if kind == "stmt":
             if _stmt_is_unconditional_rethrow(catch_sub, local_mask, data, catch_var):
-                return None
-            if _stmt_asserts_skip_exception(catch_sub, local_mask, data, catch_var):
                 return None
             raw_s = catch_sub[data[0]:data[1]]
             mask_s = local_mask[data[0]:data[1]]
@@ -906,6 +927,8 @@ def check_skip_in_try(text, mask, tc, local_helper_re=None, defs=()):
                     "testSkip-in-try",
                     f"{subject} inside try block is intercepted by catch before rethrowing TEST-SKIPPED-EXCEPTION",
                 )
+            if _stmt_asserts_skip_exception(catch_sub, local_mask, data, catch_var):
+                asserted_skip = True
         else:
             # Walk if / else-if / else branches in order: if every earlier branch provably does not match
             # TEST-SKIPPED-EXCEPTION, a later `else if (ex.err == "TEST-SKIPPED-EXCEPTION") { rethrow; }`
@@ -934,6 +957,8 @@ def check_skip_in_try(text, mask, tc, local_helper_re=None, defs=()):
                             "TEST-SKIPPED-EXCEPTION",
                         )
 
+    if asserted_skip:
+        return None
     return (
         tc["line"],
         "testSkip-in-try",
@@ -2314,6 +2339,256 @@ class SkipInCatchTest(unittest.TestCase):
             """,
         ):
             self.assertEqual([], self.check(good), good)
+
+    # --- Unit tests: fu3 (B1 assertEq-then-skip hole, S1 wrapped err+desc, S2 documented variable throw) ---
+
+    def test_flags_assert_skip_exception_followed_by_skip_or_exit(self):
+        # B1: asserting TEST-SKIPPED-EXCEPTION must not stop scanning later statements in catch
+        for bad in (
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                testSkip("wrong reason");
+            }
+            """,
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                throw "TEST-SKIPPED-EXCEPTION", "wrong reason";
+            }
+            """,
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                if (ex.desc =~ /real/) {
+                    testSkip("wrong reason");
+                }
+            }
+            """,
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                return;
+            }
+            """,
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err, testSkip("wrong reason"));
+            }
+            """,
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                while (False) {
+                    assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                }
+            }
+            """,
+            """
+            try {
+                testSkip("real reason");
+            } catch (hash<ExceptionInfo> ex) {
+                cond && assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+            }
+            """,
+        ):
+            v = self.check(bad)
+            self.assertEqual(1, len(v), bad)
+            self.assertEqual("testSkip-in-try", v[0][1])
+
+        # Positive control: clean unit test asserting TEST-SKIPPED-EXCEPTION and inspecting ex.desc stays allowed
+        for good in (
+            """
+            try {
+                LiveProvider::require("mistral", ("A",));
+                fail("expected skip");
+            } catch (hash<ExceptionInfo> ex) {
+                /* comment */ self.assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+                assertRegex("mistral", ex.desc);
+            }
+            """,
+            """
+            try {
+                testSkip("expected");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "OTHER-ERR") {
+                    testSkip("other");
+                }
+                assertEq("TEST-SKIPPED-EXCEPTION", ex.err);
+            }
+            """,
+        ):
+            self.assertEqual([], self.check(good), good)
+
+        # Direct helper check with leading comment inside span (verifies m.start(1) mask offset)
+        raw_stmt = '/* lead */ assertEq("TEST-SKIPPED-EXCEPTION", ex.err);'
+        self.assertTrue(_stmt_asserts_skip_exception(raw_stmt, qar.code_mask(raw_stmt), (0, len(raw_stmt)), "ex"))
+
+    def test_flags_wrapped_err_desc_concatenation_around_assertions(self):
+        # S1: function or zero-arg method wrappers around either side of err+desc concatenation must be flagged
+        for bad in (
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((ex.err + ": " + trim(ex.desc)) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((ex.err + ": " + ::trim(ex.desc)) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((Qore::tolower(ex.err) + ": " + Qore::trim(ex.desc)) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((tolower(ex.err) + ": " + ex.desc) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((trim(ex.err).lwr() + ": " + ex.desc) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((tolower(trim(ex.err)).lwr() + ": " + trim(ex.desc).lwr()) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((trim(ex.desc) + ": " + tolower(ex.err)) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if ((ex.err.trim().lwr() + ": " + ex.desc.trim().lwr()) =~ /timeout/i) {
+                    testSkip("timed out");
+                }
+                rethrow;
+            }
+            """,
+        ):
+            v = self.check(bad)
+            self.assertEqual(1, len(v), bad)
+            self.assertEqual("assert-to-skip", v[0][1])
+
+        # Negative controls: separate arguments, method on unrelated object, unbalanced outer call, ternary or && guard
+        for good in (
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (checkErr(ex.err + suffix, trim(ex.desc))) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (obj.checkErr(ex.err) + trim(ex.desc)) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (checkErr(x, ex.err) + trim(ex.desc)) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "FOO" ? (ex.err + ": " + trim(ex.desc)) =~ /bar/ : False) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+            """
+            try {
+                assertEq(1, val);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT" && (ex.err + ": " + trim(ex.desc)) =~ /timeout/i) {
+                    testSkip("ok");
+                }
+                rethrow;
+            }
+            """,
+        ):
+            self.assertEqual([], self.check(good), good)
+
+    def test_indirect_variable_throw_is_documented_limitation(self):
+        # S2: indirect `throw e, ...` through a variable requires dataflow analysis and is documented as a limit
+        src = """
+        try {
+            string e = "TEST-SKIPPED-EXCEPTION";
+            throw e, "real reason";
+        } catch (hash<ExceptionInfo> ex) {
+            printf("%s\\n", ex.err);
+        }
+        """
+        self.assertEqual([], self.check(src))
 
     # --- Live repository scan ---
 
