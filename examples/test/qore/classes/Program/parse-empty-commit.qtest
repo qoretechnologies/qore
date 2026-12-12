@@ -16,6 +16,11 @@
     no code is pending, it does nothing, as before, and the Program can still be parsed.
 */
 public class ParseEmptyCommitTest inherits QUnit::Test {
+    public {
+        #! the number of rounds of the race of an empty parse and a rollback
+        const Iterations = 300;
+    }
+
     constructor() : QUnit::Test("ParseEmptyCommitTest", "1.0", \ARGV) {
         addTestCase("pending code committed", \committedTest());
         addTestCase("top-level code committed", \topLevelTest());
@@ -29,6 +34,9 @@ public class ParseEmptyCommitTest inherits QUnit::Test {
         addTestCase("nothing pending after a failed parsePending()", \failedPendingTest());
         addTestCase("nothing pending after a failed parse()", \failedParseTest());
         addTestCase("empty file", \emptyFileTest());
+        addTestCase("nothing pending after an expression", \expressionTest());
+        addTestCase("the 2.x pattern parsePending(), parse(\"\"), parseCommit()", \compatTest());
+        addTestCase("an empty parse racing a rollback", \rollbackRaceTest());
         set_return_value(main());
     }
 
@@ -205,6 +213,100 @@ public class ParseEmptyCommitTest inherits QUnit::Test {
         assertEq(4, p4.callFunction("f"));
         p4.parse("int sub g() { return 5; }", "b");
         assertEq(5, p4.callFunction("g"));
+    }
+
+    # an expression is parsed without being pending code of the Program
+    expressionTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        Expression e(p, "1 + 2", "expr");
+        assertEq(3, e.eval());
+        # nothing is pending: no parse action, and the Program can still be parsed
+        p.parse("", "a");
+        p.parse("int sub f() { return 4; }", "b");
+        assertEq(4, p.callFunction("f"));
+    }
+
+    # parse("") did nothing in 2.x; now it commits, so a later parseCommit() or parsePending() is a second parse
+    compatTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parsePending("int sub f() { return 1; }", "a");
+        p.parse("", "b");
+        assertThrows("PARSE-ERROR", "parsing can only happen once", \p.parseCommit());
+        assertThrows("PARSE-ERROR", "parsing can only happen once", \p.parsePending(), ("int sub g() { return 2; }",
+            "c"));
+        # the code committed by the empty parse is unaffected
+        assertEq(1, p.callFunction("f"));
+        assertFalse(p.existsFunction("g"));
+    }
+
+    # the empty parse decides with the parse lock held whether code is pending: a rollback that takes the lock first
+    # leaves nothing to commit, and the Program can still be parsed; a commit that takes it first leaves the code
+    # committed, and the Program cannot be parsed again
+    rollbackRaceTest() {
+        # pending code large enough that the commit and the rollback take some time
+        string code = foldl $1 + $2, (map sprintf("int sub f%d() { return %d; }\n", $1, $1), xrange(80));
+        hash<string, int> outcomes = {"committed": 0, "rolled back": 0};
+        for (int i = 0; i < Iterations; ++i) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parsePending(code, "a");
+            Counter start(1);
+            # the threads that have started
+            Counter done();
+            # if a thread cannot be started, the one that has started is released and joined
+            on_exit {
+                if (start.getCount()) {
+                    start.dec();
+                }
+                done.waitForZero();
+            }
+            list<string> errors = ();
+            Mutex m();
+            code<nothing(code<nothing()>)> run = sub (code<nothing()> action) {
+                on_exit done.dec();
+                start.waitForZero();
+                try {
+                    action();
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    errors += sprintf("%s: %s", ex.err, ex.desc);
+                }
+            };
+            foreach code<nothing()> action in ((sub () { p.parse("", "b"); }, sub () { p.parseRollback(); })) {
+                done.inc();
+                try {
+                    background run(action);
+                } catch (hash<ExceptionInfo> ex) {
+                    done.dec();
+                    rethrow;
+                }
+            }
+            start.dec();
+            done.waitForZero();
+            assertEq((), errors);
+            *hash<ExceptionInfo> parse_ex;
+            try {
+                p.parse("int sub g() { return 2; }", "c");
+            } catch (hash<ExceptionInfo> ex) {
+                parse_ex = ex;
+            }
+            if (!parse_ex) {
+                # rolled back: the empty parse committed nothing
+                assertFalse(p.existsFunction("f0"));
+                assertEq(2, p.callFunction("g"));
+                ++outcomes."rolled back";
+            } else {
+                # committed: the pending code was committed by the empty parse
+                assertEq("PARSE-ERROR", parse_ex.err);
+                assertRegex("parsing can only happen once", parse_ex.desc);
+                assertEq(79, p.callFunction("f79"));
+                ++outcomes.committed;
+            }
+        }
+        # which outcome a round has depends on the scheduler, so the counts are only shown
+        if (m_options.verbose) {
+            printf("outcomes of the race: %y\n", outcomes);
+        }
     }
 
     reparseTest() {
