@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.15";
+    version = "3.16";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1871,6 +1871,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_16 DataProvider v3.16
+    - @ref DataProvider::DataProviderActionCatalog::registerAction() "DataProviderActionCatalog::registerAction()"
+      now runs its unregistered-application, scheme/class conflict, and duplicate-action checks before removing any
+      pending action entry from \c initactionmap or updating application capability flags, so a refused registration
+      leaves catalog state unchanged (<a href="https://github.com/qoretechnologies/qore/issues/9050">issue 9050</a>)
 
     @section dataprovider_v3_15 DataProvider v3.15
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
