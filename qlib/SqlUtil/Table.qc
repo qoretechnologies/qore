@@ -42,8 +42,10 @@ public namespace SqlUtil {
     @note Objects of Table class can hold AbstractTable pointing to a view in Oracle.
 */
 public class Table {
-    private {
-        #! the embedded AbstractTable object that actually provides the functionality for this class
+    private:internal {
+        # the embedded AbstractTable object that actually provides the functionality for this class; private:internal,
+        # as a subclass that replaced it would act on another object's connection with the checks of this one
+        # (qore#8977)
         AbstractTable t;
     }
 
@@ -122,22 +124,137 @@ Table table("pgsql:user/pass@db%host", "table");
         @throw DESCRIPTION-ERROR invalid or unsupported description hash value passed
         @note The calling code gives the datasource, so the table caches of the foreign constraints of the table get
         their target tables also for code without access of its own to the application's data, which reaches every
-        table of the connection by its name with the datasource (see @ref sqlutil_sandbox_table_names)
+        table of the connection by its name with the datasource; only for the code of the %Program that creates the
+        table, not for other code that it gives the table to (see @ref sqlutil_sandbox_table_names)
     */
     constructor(AbstractDatasource ds, hash<auto> desc, string name, *hash<auto> opts) {
+        # the SQL source of the description of code whose sandbox refuses SQL text is refused by
+        # AbstractTable::setupTable(), which this constructor calls for the same caller (qore#9135)
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
         # which it shares through the template cache (issue #5584); it is created with the datasource that the
         # calling code gave (qore#8947)
         if (!opts.table_cache) {
             opts.table_cache = new Tables();
         }
-        t = AbstractTable::getTable(ds, name, {"template": opts.table_cache, "caller_datasource": True});
+        hash<auto> topts = {"template": opts.table_cache, "caller_datasource": True};
+        # the internal option of AbstractTable::getTable() with which the library gives the table the owner of the
+        # object on whose connection it creates it, before the target tables of its foreign constraints are created
+        # (qore#8977); it is not an option of the table
+        if (exists opts.datasource_of) {
+            topts.datasource_of = remove opts.datasource_of;
+        }
+        t = AbstractTable::getTable(ds, name, topts);
         t.setupTable(desc, opts);
     }
 
     #! returns the AbstractTable object contained by this object
     AbstractTable getTable() {
         return t;
+    }
+
+    #! returns the datasource of the contained AbstractTable object
+    /** The method is declared rather than reached through methodGate(), whose call of the contained object's
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" is a call of the library's own code: it
+        gives the connection to the code that AbstractTable::getDatasource() gives it to (qore#8977)
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, owns
+        neither the contained object nor its datasource (see
+        @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "AbstractSqlUtilBase::getCallerConnectionOwner()")
+        and is not library code
+
+        @since %SqlUtil 3.11.0 the restriction
+    */
+    Qore::SQL::AbstractDatasource getDatasource() {
+        # the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = t.getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "datasource");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return t.getDatasource();
+    }
+
+    public {
+        #! The methods of the contained AbstractTable object that methodGate() forwards for any caller
+        /** methodGate() forwards these methods for any code that holds the wrapper: they neither give the connection
+            of the contained object nor run SQL or prepare a statement that the caller gives on it, take no SQL text
+            and give no description object of a table (see @ref sqlutil_sandbox_connection_sql_text).  methodGate()
+            forwards any other method (the methods that give the connection or run SQL that the caller gives, such as
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()", the \c tryExec*(), \c getStatement*()
+            and \c getRowIterator*() methods and @ref SqlUtil::AbstractTable::setDatasource() "setDatasource()", and the
+            public methods of a driver's subclass) only for code that may take the connection: the check fails closed
+            for a method that is not in this list (qore#8977; see getDatasource())
+
+            @since %SqlUtil 3.11.0
+        */
+        const ForwardedMethods = {
+            "beginBoundedMaintenanceTransaction": True, "beginBoundedOfflineMaintenanceTransaction": True,
+            "beginBoundedTransaction": True, "beginOfflineRewriteTransaction": True, "beginTransaction": True,
+            "bindEmptyStringsAsNull": True, "bulkInsert": True, "bulkLoadBegin": True, "bulkLoadEnd": True,
+            "bulkLoadRows": True, "cache": True, "callerMayUseConnection": True, "checkAlignmentRecovery": True,
+            "checkExistence": True, "clear": True, "commit": True, "create": True, "createAsSelect": True,
+            "createAsSelectCommit": True, "createAsSelectWithInfo": True, "createCommit": True, "createNoCommit": True,
+            "del": True, "delCommit": True, "delDpql": True, "delDpqlCommit": True, "delDpqlWithInfo": True,
+            "delNoCommit": True, "delWithInfo": True, "detachPartition": True, "detachPartitionCommit": True,
+            "detachPartitionConcurrently": True, "drop": True, "dropCommit": True, "dropEmptyPartition": True,
+            "dropEmptyPartitionCommit": True, "dropNoCommit": True, "dropPartition": True, "dropPartitionCommit": True,
+            "empty": True, "emptyData": True, "exchangePartition": True, "exchangePartitionCommit": True,
+            "finalizePartitionDetach": True, "find": True, "findAll": True, "findPartitionBySpec": True,
+            "findSingle": True, "getAddForeignConstraintSql": True, "getAddPrimaryKeySql": True,
+            "getAddUniqueConstraintSql": True, "getAliasSqlName": True, "getBaseType": True,
+            "getBulkUpdateClosure": True, "getBulkUpsertClosure": True, "getCallerConnectionOwner": True,
+            "getColumnByteSizes": True, "getColumnDataField": True, "getColumnDataType": True,
+            "getColumnMigrationInfo": True, "getColumnSqlName": True, "getColumnSqlNames": True, "getComment": True,
+            "getCreateAsSelectSql": True, "getCreateAsSelectSqlWithInfo": True, "getCreateConstraintsSql": True,
+            "getCreateForeignConstraintsSql": True, "getCreateIndexesSql": True, "getCreateMiscSql": True,
+            "getCreatePrimaryKeySql": True, "getCreateSql": True, "getCreateSqlString": True, "getCreateTableSql": True,
+            "getCreateTriggersSql": True, "getDatasourceDesc": True, "getDatasourceOwner": True, "getDbType": True,
+            "getDelimitedAliasName": True, "getDesc": True, "getDescriptionHash": True,
+            "getDetachPartitionConcurrentlySql": True, "getDetachPartitionSql": True, "getDriverName": True,
+            "getDriverOptionKeys": True, "getDropAllConstraintsAndIndexesOnColumnSql": True, "getDropColumnSql": True,
+            "getDropConstraintIfExistsSql": True, "getDropConstraintSql": True, "getDropIndexSql": True,
+            "getDropPartitionSql": True, "getDropPrimaryKeySql": True, "getDropSql": True, "getDropTriggerSql": True,
+            "getExchangePartitionSql": True, "getExpressionArg": True, "getExpressionMap": True,
+            "getFinalizePartitionDetachSql": True, "getInsertArgs": True, "getInsertFromSelectSql": True,
+            "getInsertFromSelectSqlWithInfo": True, "getMessageName": True, "getName": True, "getNumericType": True,
+            "getOrClause": True, "getPartition": True, "getPartitionStrategy": True, "getRecordType": True,
+            "getRecursiveQueryRecordType": True, "getRenameColumnSql": True, "getRenameSql": True,
+            "getSavepointHelper": True, "getSelectDpqlSql": True, "getSelectSql": True, "getSetLoggingSql": True,
+            "getSetStatsPreferencesSql": True, "getSqlFromList": True, "getSqlIdentifier": True, "getSqlName": True,
+            "getSqlValue": True, "getSubtableFromObject": True, "getSubtableFromString": True, "getTempScope": True,
+            "getTruncatePartitionSql": True, "getTruncateSql": True, "getUpdateSql": True, "getUpsertClosure": True,
+            "getUpsertClosureWithValidation": True, "getWhereOperatorMap": True, "hasArrayBind": True,
+            "hasBulkLoad": True, "hasReturning": True, "inDb": True, "insert": True, "insertCommit": True,
+            "insertFromIterator": True, "insertFromIteratorCommit": True, "insertFromIteratorNoCommit": True,
+            "insertFromSelect": True, "insertFromSelectCommit": True, "insertFromSelectNoCommit": True,
+            "insertFromSelectWithInfo": True, "insertNoCommit": True, "insertWithInfo": True,
+            "isDuplicateRowError": True, "isLockNotAvailable": True, "isOwnTableName": True,
+            "isPreCreatedTempTable": True, "isTempTable": True, "listPartitionCatalogPage": True,
+            "listPartitions": True, "lockNotAvailableReleasesLocks": True, "parseDpqlFieldExpression": True,
+            "parseDpqlSearchExpression": True, "parseDpqlSelectColumns": True, "parseDpqlUpdateSet": True,
+            "prepareDpqlSelectHash": True, "rename": True,
+            "requireUniqueOrderByWithOffsetLimit": True, "rollback": True, "rowCount": True, "select": True,
+            "selectDpql": True, "selectDpqlWithInfo": True, "selectRow": True, "selectRowDpql": True,
+            "selectRowDpqlWithInfo": True, "selectRowWithInfo": True, "selectRows": True, "selectRowsDpql": True,
+            "selectRowsDpqlWithInfo": True, "selectRowsWithInfo": True, "selectWithInfo": True, "setInDb": True,
+            "setLogging": True, "setLoggingCommit": True, "setStatsPreferences": True,
+            "setStatsPreferencesCommit": True, "setTempScope": True, "supportsAutoPartitioning": True,
+            "supportsBoundedMaintenanceTransactions": True, "supportsBoundedTransactions": True,
+            "supportsColumnByteSizes": True, "supportsConcurrentPartitionDetach": True,
+            "supportsDeferrableForeignConstraints": True, "supportsEmptyPartitionDrop": True, "supportsLockWait": True,
+            "supportsNonKeyUpdateLocks": True, "supportsPartitionCatalogPaging": True, "supportsPartitionDetach": True,
+            "supportsPartitionExchange": True, "supportsPartitionMethod": True, "supportsPartitionRead": True,
+            "supportsPartitions": True, "supportsRecursiveQueries": True, "supportsTableComments": True,
+            "supportsTableLogging": True, "supportsTargetedPartitionLookup": True, "testMatchAnyUnique": True,
+            "transformBulkBindArgs": True, "truncate": True, "truncateCommit": True, "truncateNoCommit": True,
+            "truncatePartition": True, "truncatePartitionCommit": True, "update": True, "updateCommit": True,
+            "updateDpql": True, "updateDpqlCommit": True, "updateDpqlWithInfo": True, "updateNoCommit": True,
+            "updatePhysicalPlacement": True, "updateWithInfo": True, "upsert": True, "upsertCommit": True,
+            "upsertFromIterator": True, "upsertFromIteratorCommit": True, "upsertFromIteratorNoCommit": True,
+            "upsertFromSelect": True, "upsertFromSelectCommit": True, "upsertFromSelectNoCommit": True,
+            "upsertNoCommit": True, "usesDatasource": True, "validateTableShape": True,
+        };
     }
 
     #! executes a method on the contained AbstractTable object
@@ -148,6 +265,29 @@ Table table("pgsql:user/pass@db%host", "table");
         @ref SqlUtil::AbstractTable::insertFromSelect() "AbstractTable::insertFromSelect()")
         */
     auto methodGate(string meth) {
+        # methodGate() is library code that calls the method that the caller names: the methods of the contained
+        # object that give the connection, or run SQL that the caller gives on it, check the frame of their caller,
+        # which is this method then, so methodGate() makes the check itself for every method that is not in the
+        # allow-list ForwardedMethods (qore#8977): it fails closed for a method that the list does not name; the
+        # check is in this method itself, as it reads the frame of the method that calls it
+        if (!ForwardedMethods{meth}) {
+            *int owner = t.getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
+            # a method of a driver that takes SQL text, for code whose sandbox refuses SQL text: the driver's method
+            # sees this method, which is the code of another library module, as its caller, so the check is made here;
+            # a method that SqlUtil defines refuses the caller of this method itself, as calls within a module are not
+            # frames (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                *string what = sqlutil_method_sql_text(meth, argv);
+                if (what) {
+                    sqlutil_check_caller_sql_text(owner, NOTHING, SandboxManager::getImmediateCaller(), what);
+                }
+            }
+        }
         # issue #6321: the methods of AbstractTable take an AbstractTable, which a Table is not
         for (int i = 0; i < argv.size(); ++i) {
             if (argv[i] instanceof Table) {

@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%exec-class LibraryCallReferenceSqlTest
+
+#! library code that runs a call reference to Datasource::exec() that code whose sandbox refuses SQL text created runs
+#! no SQL text (qore#9135)
+/** The core marks the frame of a builtin method that library code calls for a call reference that other code created
+    as that code's own call, so the library exemption of the SQL text check does not apply, whatever the form of the
+    library's call: a direct call, foldl, map, or a thread that background starts; nor does it through
+    call_object_method() with arguments that such code chose.  Library code that runs SQL of its own still runs it, also
+    after it calls a call reference of such code to a builtin method, normally or with an error.  The host, and
+    borrowers whose sandbox allows SQL text, run every case.  The checks are in
+    library-call-reference-sql/library-call-reference-sql-worker.q, which is run in each execution mode and as a
+    program compiled with qcc; its library module is in a trusted module directory.
+*/
+class LibraryCallReferenceSqlTest inherits QUnit::Test {
+    public {
+        #! the borrowers of the worker, in its order
+        const Borrowers = (
+            "host",
+            "restricted-sql-text-refused",
+            "restricted-sql-text-allowed",
+            "tenant-sql-text-refused",
+            "tenant-sql-text-allowed",
+        );
+
+        #! the cases of the worker, in its order: True if a borrower whose sandbox refuses SQL text is refused
+        const Kinds = {
+            "own-call-reference": True,
+            "library-callback": True,
+            "library-foldl": True,
+            "library-map": True,
+            "library-background": True,
+            "library-call-object-method": True,
+            "library-own-sql": False,
+            "library-own-sql-after-call-reference": False,
+            "library-own-sql-after-error": False,
+        };
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + DirSep + "library-call-reference-sql";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("LibraryCallReferenceSqlTest", "1.0", \ARGV) {
+        # library-call-reference-sql/lib is a trusted module directory: the modules there are library code
+        prefix = makePrefix(dir + DirSep + "lib");
+        addTestCase("each execution mode", \testModes());
+        addTestCase("qcc executables", \testCompiled());
+        set_return_value(main());
+    }
+
+    #! the output that the worker must give: a refused case raises DB-SANDBOX-ERROR and inserts no row
+    static string expectedOutput() {
+        string rv;
+        foreach string b in (Borrowers) {
+            bool refusing = b =~ /-refused$/;
+            foreach hash<auto> k in (Kinds.pairIterator()) {
+                rv += sprintf("%s-%s %s\n", b, k.key, refusing && k.value ? "DB-SANDBOX-ERROR 0" : "ok 1");
+            }
+        }
+        return rv;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the environment of a run, with \a lib as a trusted module directory
+    private string makePrefix(string lib) {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " QORE_MODULE_DIR=" + quote(lib) + ":$QORE_MODULE_DIR ";
+    }
+
+    private checkSqlite() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+    }
+
+    testModes() {
+        checkSqlite();
+        # the expected output has a line for each borrower and case
+        assertEq(Borrowers.size() * Kinds.size(), expectedOutput().split("\n").size());
+        string worker = quote(dir + DirSep + "library-call-reference-sql-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expectedOutput(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expectedOutput(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker), ExecModeHarness::IRTierName);
+    }
+
+    #! the worker compiled with qcc
+    testCompiled() {
+        checkSqlite();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-library-call-reference-sql-exe-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "library-call-reference-sql" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " "
+                + quote(dir + DirSep + "library-call-reference-sql-worker.q"));
+            assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
+            assertEq(expectedOutput(), ExecModeHarness::run_any(prefix + quote(exe) + " -b"), "qcc " + opt);
+        }
+    }
+}

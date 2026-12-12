@@ -105,6 +105,27 @@ public class DataSchema inherits AbstractVersionedSchema {
         initDataSchema(ds, opts);
     }
 
+    #! Returns the SQL source of the schema, if any (qore#9135)
+    /** The schema is checked as a schema at the untrusted access level (see @ref schema_upgrade_access); the sections
+        and tables that a subclass gives in place of the schema data are checked as SqlUtil descriptions
+    */
+    final private *string getDataSchemaSqlTextImpl() {
+        try {
+            SchemaAccessCheck::checkUntrustedDescription(schema_data);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SCHEMA-ACCESS-ERROR") {
+                rethrow;
+            }
+            return ex.desc;
+        }
+        hash<auto> rest = schema - ("tables", "table_map");
+        # the tables of a subclass that does not give the expanded tables of the schema data
+        if (schema.tables != expanded_tables) {
+            rest.tables = schema.tables;
+        }
+        return SqlUtil::sqlutil_description_sql_text(rest, True);
+    }
+
     #! Refuses a schema at the untrusted access level (or from a parse-option-restricted caller) that gives SQL text, before it does anything (qore#6578, qore#9216)
     private checkAccess() {
         if (SchemaAccessCheck::effectiveAccessLevel(access_level) == AL_UNTRUSTED) {

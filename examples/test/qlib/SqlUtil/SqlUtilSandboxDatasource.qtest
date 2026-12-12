@@ -1,0 +1,638 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Restricted code (that a restricting sandbox governs, also trusted code that acts for it) that was only lent a SqlUtil
+# object (a table, a database, a mapper, a bulk operation, a schema) gets no connection from it: with the connection it
+# would run any SQL, whether the policy of the sandbox for a raw datasource is on or off, so the confinement of the
+# table names and objects (qore#8947) would be void.  Code that created the object, code that no sandbox restricts and
+# the library's own code get it as before (qore#8977).
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires DbDataProvider
+%requires Schema
+%requires SchemaReverse
+
+%exec-class SqlUtilSandboxDatasourceTest
+
+# a schema that holds the connection
+class TestSchema inherits Schema::AbstractSchema {
+    constructor(AbstractDatasource ds) : AbstractSchema(ds) {
+    }
+
+    private string getNameImpl() {
+        return "SqlUtilSandboxDatasourceSchema";
+    }
+
+    private string getVersionImpl() {
+        return "1.0";
+    }
+}
+
+class SqlUtilSandboxDatasourceTest inherits QUnit::Test {
+    public {
+        #! the code of the Program that a sandbox governs
+        const TenantSource = "%requires SqlUtil
+
+# the code of the error that the call of the method raises, or \"ok\"
+string sub get_err(object o, string method = \"getDatasource\") {
+    try {
+        call_object_method(o, method);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the attack: reads a table that was not lent to the code through the connection of the object that it was lent
+auto sub attack(object o, string name) {
+    try {
+        AbstractDatasource ds = call_object_method(o, \"getDatasource\");
+        return map $1.id.toInt(), (new Table(ds, name)).getTable().selectRows({\"orderby\": \"id\"});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the code of the error of the creation of an object on the connection that the code was lent
+auto sub create_table(AbstractDatasource ds, string name) {
+    try {
+        AbstractTable t = (new Table(ds, name)).getTable();
+        return get_err(t);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the code that is restricted by the library's own code that acts for it
+auto sub call_code(code c, auto a) {
+    return c(a);
+}
+
+# a closure of this code that takes the connection of the object that it is called with
+code sub make_getter() {
+    return auto sub (object o) {
+        return o.getDatasource();
+    };
+}
+
+# makes the given object, which this code does not own, its own: returns whether the owner was changed
+bool sub set_owner(AbstractSqlUtilBase o) {
+    return o.setDatasourceOwner(SandboxManager::getCallerProgramId());
+}
+
+# gives a table that this code creates with the given datasource another owner: returns whether the owner was changed
+# and the table then gives this code no connection
+bool sub set_owner_of_own(AbstractDatasource ds) {
+    AbstractTable t = (new Table(ds, \"pub_t\")).getTable();
+    return t.setDatasourceOwner(-1) && get_err(t) == \"PERMISSION-DENIED\";
+}
+
+# a table object of the given name that this code creates with the given datasource
+AbstractTable sub own_table_of(AbstractDatasource ds, string name) {
+    return (new Table(ds, name)).getTable();
+}
+
+# a query of the table that it was lent, which the library runs on the connection of the table
+auto sub use_select(AbstractTable t) {
+    return map $1.id.toInt(), t.selectRows({\"orderby\": \"id\"});
+}
+";
+
+        #! the functions of the code that uses the objects that the library creates on the connection of an object (the
+        #! host loads the modules that it uses: a module that restricted code loads itself is its own code)
+        const DerivedSource = "
+# the code of the error of getDatasource() of the object that the given code creates, or \"ok\"; the code of the error
+# prefixed with \"create: \" if the code raised one
+string sub ds_err(code make) {
+    *object o;
+    try {
+        o = make();
+    } catch (hash<ExceptionInfo> ex) {
+        return \"create: \" + ex.err;
+    }
+    return o ? get_err(o) : \"none\";
+}
+
+# the code of the error of getDatasource() of each object that the library creates for this code on the connection of
+# the given objects, or \"ok\" (see ds_err()): a table of a database object, a template table of it, the tables of its
+# schema alignment, the target tables that the table cache of a foreign-constraint description of a table gets,
+# mappers and a bulk operation of a table, an iterator of a mapper and the database object of a reversed schema object
+hash<auto> sub derived(AbstractDatabase db, AbstractTable self_t, AbstractTable pub,
+        TableMapper::InboundTableMapper mapper, SchemaReverse::AbstractReverseObject reverse) {
+    hash<auto> rv = {
+        \"makeTable\": ds_err(auto sub () {
+            return db.makeTable(\"x_t\", {\"columns\": {\"id\": {\"native_type\": \"integer\"}}});
+        }),
+        \"getTable\": ds_err(auto sub () { return db.getTable(\"secret_t\"); }),
+        \"inbound mapper\": ds_err(auto sub () { return new TableMapper::InboundTableMapper(pub, {\"id\": \"id\"}); }),
+        \"statement outbound mapper\": ds_err(auto sub () { return new TableMapper::SqlStatementOutboundMapper(pub,
+            {\"columns\": \"id\"}, {\"id\": \"id\"}); }),
+        \"bulk operation\": ds_err(auto sub () { return new BulkSqlUtil::BulkInsertOperation(pub); }),
+        \"inbound mapper iterator of a table\": ds_err(auto sub () { return new TableMapper::InboundTableMapperIterator(
+            new ListIterator(({\"id\": 1},)), pub, {\"id\": \"id\"}); }),
+        \"inbound mapper iterator of a mapper\": ds_err(auto sub () {
+            return new TableMapper::InboundTableMapperIterator(new ListIterator(({\"id\": 1},)), mapper);
+        }),
+        \"reversed database\": ds_err(auto sub () { return reverse.database().getDatabase(); }),
+        \"reversed database wrapper\": ds_err(auto sub () { return reverse.database(); }),
+    };
+    # the alignment of a schema with a table with a foreign constraint fills the table cache; its tables belong to the
+    # database object's owner already while the callbacks of the code run (qore#8977)
+    Tables tc();
+    code during = sub (string which) {
+        foreach hash<auto> i in (tc.getHash().pairIterator()) {
+            rv{\"alignment during \" + which + \" \" + i.key} = ds_err(auto sub () { return i.value; });
+        }
+    };
+    try {
+        db.getAlignSql({
+            \"tables\": {
+                \"new_t\": {
+                    \"columns\": {
+                        \"id\": {\"native_type\": \"integer\"},
+                        \"self_id\": {\"native_type\": \"integer\"},
+                    },
+                    \"foreign_constraints\": {
+                        \"fk_new_self\": {\"columns\": \"self_id\", \"table\": \"self_t\", \"target_columns\": \"id\"},
+                    },
+                },
+            },
+        }, {
+            \"sql_callback\": sub (string sql) { during(\"sql_callback\"); },
+            \"info_callback\": sub (string str, int ac, *string type, *string name, *string table, *string new_name,
+                    *string info) { during(\"info_callback\"); },
+        }, tc);
+    } catch (hash<ExceptionInfo> ex) {
+        # the alignment takes SQL text: code that may not take the connection is refused before any table is created
+        # (qore#8977)
+        if (ex.err == \"PERMISSION-DENIED\") {
+            map rv{\"alignment \" + $1} = \"create: \" + ex.err, (\"during sql_callback new_t\",
+                \"during sql_callback self_t\", \"during info_callback new_t\", \"during info_callback self_t\",
+                \"new_t\", \"self_t\");
+        } else {
+            rv.alignment = ex.err;
+        }
+    }
+    foreach hash<auto> i in (tc.getHash().pairIterator()) {
+        rv{\"alignment \" + i.key} = ds_err(auto sub () { return i.value; });
+    }
+    # the description of the foreign constraint of the table on itself fills the table cache after the driver
+    Tables c();
+    rv.\"foreign-constraint target\" = ds_err(auto sub () {
+        self_t.getForeignConstraints({\"table_cache\": c});
+        return c.getHash().self_t;
+    });
+    # a foreign constraint on the table's own name, which the driver describes for the table cache (SQLite then refuses
+    # to add it)
+    Tables c2();
+    try {
+        self_t.getAddForeignConstraintSql(\"fk_x\", \"parent_id\", \"SELF_T\", \"id\", {\"table_cache\": c2});
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    rv.\"referenced table\" = ds_err(auto sub () { return c2.getHash().SELF_T; });
+    return rv;
+}
+
+# the same for objects that this code created with the given datasource
+hash<auto> sub derived_own(AbstractDatasource ds) {
+    AbstractTable pub = (new Table(ds, \"pub_t\")).getTable();
+    return derived(AbstractDatabase::getDatabase(ds), (new Table(ds, \"self_t\")).getTable(), pub,
+        new TableMapper::InboundTableMapper(pub, {\"id\": \"id\"}), new SchemaReverse::SequencesReverse(ds, \"x\"));
+}
+";
+
+        #! the functions of the code that opens a connection of its own
+        const OwnSource = "
+# the code of the error of getDatasource() of the tables of the table cache that the code gives to the schema
+# alignment of the given database object, which the host lent it, with the given schema description: a table that it
+# created with the datasource that it was lent and a table of a connection of its own, which an alignment without
+# tables keeps in the cache, and the templates of the alignment, which replace them
+hash<auto> sub align_keeps_own(AbstractDatabase db, AbstractDatasource lent_ds, string connstr, hash<auto> schema) {
+    Tables tc();
+    tc.add(\"pub_t\", (new Table(lent_ds, \"pub_t\")).getTable());
+    tc.add(\"own_t\", (new Table(new Datasource(connstr), \"pub_t\")).getTable());
+    try {
+        db.getAlignSql(schema, NOTHING, tc);
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"alignment\": ex.err};
+    }
+    return map {$1.key: get_err($1.value)}, tc.getHash().pairIterator();
+}
+
+# the result of derived() for objects of a connection of its own
+hash<auto> sub derived_own_connection(string connstr) {
+    return derived_own(new Datasource(connstr));
+}
+
+# makes a table object of the connection of its own and tells what the connection gives back
+auto sub own_table(string connstr, string name) {
+    try {
+        AbstractTable t = (new Table(new Datasource(connstr), name)).getTable();
+        AbstractDatasource ds = t.getDatasource();
+        return map $1.id.toInt(), (new Table(ds, name)).getTable().selectRows({\"orderby\": \"id\"});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    private {
+        *Datasource ds;
+        string dir;
+        string own_dir;
+        string own_connstr;
+        *AbstractTable pub;
+        *AbstractDatabase db;
+        *Table table_wrapper;
+        *Database database_wrapper;
+        *TableMapper::InboundTableMapper mapper;
+        *TableMapper::InboundTableMapperIterator mapper_iter;
+        *TableMapper::SqlStatementOutboundMapper out_mapper;
+        *TableMapper::RawSqlStatementOutboundMapper raw_mapper;
+        *BulkSqlUtil::BulkInsertOperation bulk;
+        *TestSchema schema;
+        *SchemaReverse::SequencesReverse reverse;
+    }
+
+    constructor() : Test("SqlUtil connection of lent objects", "1.0") {
+        addTestCase("trusted code gets the connection", \trustedTest());
+        addTestCase("restricted code is lent a table: no connection, so no read of another table", \tableTest());
+        addTestCase("restricted code is lent a table: the same with the raw datasource policy off",
+            \tableRawPolicyOffTest());
+        addTestCase("restricted code is lent a database", \databaseTest());
+        addTestCase("restricted code is lent mappers and a bulk operation", \wrapperTest());
+        addTestCase("restricted code is lent a reversed schema object", \reverseTest());
+        addTestCase("restricted code gets the connection of an object that it created", \ownedTest());
+        addTestCase("restricted code created an object on the connection that it was lent", \lentConnectionTest());
+        addTestCase("code restricted from database access", \noDatabaseTest());
+        addTestCase("objects that the library creates on the connection of a lent object", \derivedTest());
+        addTestCase("a copy and a deserialized object", \copyDeserializeTest());
+        addTestCase("trusted code that acts for restricted code", \actsForTest());
+        addTestCase("the library's own code uses the connection for restricted code", \libraryUseTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite
+        dir = make_tmp_dir();
+        own_dir = dir + DirSep + "own";
+        mkdir(own_dir);
+        ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        ds.exec("create table pub_t (id integer, parent_id integer)");
+        ds.exec("insert into pub_t values (1, null)");
+        ds.exec("create table secret_t (id integer, parent_id integer)");
+        ds.exec("insert into secret_t values (1, null)");
+        ds.exec("insert into secret_t values (2, null)");
+        ds.exec("create table self_t (id integer primary key, parent_id integer references self_t(id))");
+        ds.commit();
+        pub = (new Table(ds, "pub_t")).getTable();
+        db = AbstractDatabase::getDatabase(ds);
+        table_wrapper = new Table(ds, "pub_t");
+        database_wrapper = new Database(ds);
+        mapper = new TableMapper::InboundTableMapper(pub, {"id": "id"});
+        out_mapper = new TableMapper::SqlStatementOutboundMapper(pub, {"columns": "id"}, {"id": "id"});
+        raw_mapper = new TableMapper::RawSqlStatementOutboundMapper(ds, "select id from pub_t", NOTHING,
+            {"id": "id"});
+        bulk = new BulkSqlUtil::BulkInsertOperation(pub);
+        mapper_iter = new TableMapper::InboundTableMapperIterator(new ListIterator(({"id": 1},)), mapper);
+        schema = new TestSchema(ds);
+        reverse = new SchemaReverse::SequencesReverse(ds, "x");
+
+        own_connstr = sprintf("sqlite3:x/x@%s", own_dir + DirSep + "own.db");
+        Datasource own(own_connstr);
+        own.exec("create table pub_t (id integer, parent_id integer)");
+        own.exec("insert into pub_t values (5, null)");
+        own.exec("create table secret_t (id integer, parent_id integer)");
+        own.exec("create table self_t (id integer primary key, parent_id integer references self_t(id))");
+        own.commit();
+        own.close();
+%endif
+    }
+
+    globalTearDown() {
+        delete mapper_iter;
+        delete reverse;
+        delete schema;
+        delete bulk;
+        delete raw_mapper;
+        delete out_mapper;
+        delete mapper;
+        delete database_wrapper;
+        delete table_wrapper;
+        delete db;
+        delete pub;
+        if (ds) {
+            ds.close();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private skipNoDb() {
+        if (!ds) {
+            testSkip("the sqlite3 module is not available");
+        }
+    }
+
+    #! a Program that a restricting sandbox governs
+    private Program tenant(bool raw_policy = True) {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(raw_policy);
+        sm.setFilesystemSandboxRoot(own_dir);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        loadDerivedModules(p);
+        p.parse(TenantSource + OwnSource + DerivedSource, "tenant");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! loads the modules of the served code in the given Program, as the host
+    private static loadDerivedModules(Program p) {
+        map p.loadModule($1), ("Sqlite3SqlUtil", "TableMapper", "BulkSqlUtil", "SchemaReverse");
+    }
+
+    #! a Program that no sandbox governs, as the host's own code
+    private static Program host() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        loadDerivedModules(p);
+        p.parse(TenantSource + OwnSource + DerivedSource, "host");
+        return p;
+    }
+
+    #! the objects that give a connection, by name
+    private hash<string, object> objects() {
+        return {
+            "table": pub,
+            "database": db,
+            # the wrappers declare the method: methodGate() would call it as the library's code
+            "table wrapper": table_wrapper,
+            "database wrapper": database_wrapper,
+            "inbound mapper": mapper,
+            "inbound mapper iterator": mapper_iter,
+            "statement outbound mapper": out_mapper,
+            "raw statement outbound mapper": raw_mapper,
+            "bulk operation": bulk,
+            "schema": schema,
+        };
+    }
+
+    trustedTest() {
+        skipNoDb();
+        Program h = host();
+        foreach hash<auto> i in (objects().pairIterator()) {
+            assertEq("ok", h.callFunction("get_err", i.value), i.key);
+        }
+        assertEq((1, 2), h.callFunction("attack", pub, "secret_t"));
+        assertEq((1, 2), (map $1.id.toInt(), pub.getDatasource().selectRows("select id from secret_t order by id")));
+    }
+
+    tableTest() {
+        skipNoDb();
+        Program p = tenant();
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", pub));
+        # the attack: a table that was not lent to it is not read
+        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "secret_t"));
+        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "pub_t"));
+    }
+
+    tableRawPolicyOffTest() {
+        skipNoDb();
+        Program p = tenant(False);
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", pub));
+        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "secret_t"));
+    }
+
+    databaseTest() {
+        skipNoDb();
+        Program p = tenant();
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", db));
+        assertEq("PERMISSION-DENIED", p.callFunction("attack", db, "secret_t"));
+    }
+
+    wrapperTest() {
+        skipNoDb();
+        Program p = tenant();
+        foreach hash<auto> i in (objects().pairIterator()) {
+            assertEq("PERMISSION-DENIED", p.callFunction("get_err", i.value), i.key);
+            assertEq("PERMISSION-DENIED", p.callFunction("attack", i.value, "secret_t"), i.key);
+        }
+    }
+
+    reverseTest() {
+        skipNoDb();
+        # its method has another name
+        assertEq("ok", host().callFunction("get_err", reverse, "datasource"));
+        assertEq("PERMISSION-DENIED", tenant().callFunction("get_err", reverse, "datasource"));
+    }
+
+    ownedTest() {
+        skipNoDb();
+        Program p = tenant();
+        # the connection that the code opened itself, which it has anyway
+        assertEq((5,), p.callFunction("own_table", own_connstr, "pub_t"));
+    }
+
+    lentConnectionTest() {
+        skipNoDb();
+        Program p = tenant();
+        # an object that the code created on the connection that the host lent it: it owns it, and has the connection
+        assertEq("ok", p.callFunction("create_table", ds, "secret_t"));
+    }
+
+    noDatabaseTest() {
+        skipNoDb();
+        # code restricted from database access without a sandbox
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_DATABASE, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(TenantSource, "no-database");
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", pub));
+        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "secret_t"));
+        # nor any other object that gives the connection
+        foreach hash<auto> i in (objects().pairIterator()) {
+            assertEq("PERMISSION-DENIED", p.callFunction("get_err", i.value), i.key);
+        }
+    }
+
+    #! the keys of the result of the derived() function of the served code
+    const DerivedKeys = ("makeTable", "getTable", "inbound mapper", "statement outbound mapper", "bulk operation",
+        "inbound mapper iterator of a table", "inbound mapper iterator of a mapper", "reversed database",
+        "reversed database wrapper", "alignment during sql_callback new_t", "alignment during sql_callback self_t",
+        "alignment during info_callback new_t", "alignment during info_callback self_t", "alignment new_t",
+        "alignment self_t", "foreign-constraint target", "referenced table");
+
+    #! the keys of the result of the derived() function whose objects are made by a method that takes SQL text
+    #! (makeTable(), getAlignSql()) or gives the description objects of a table (getForeignConstraints())
+    const GatedDerivedKeys = ("makeTable", "alignment during sql_callback new_t",
+        "alignment during sql_callback self_t", "alignment during info_callback new_t",
+        "alignment during info_callback self_t", "alignment new_t", "alignment self_t", "foreign-constraint target");
+
+    #! the result of the derived() function of the served code of the given Program for new objects of the host
+    private hash<auto> derivedOfHost(Program p) {
+        return p.callFunction("derived", AbstractDatabase::getDatabase(ds), (new Table(ds, "self_t")).getTable(), pub,
+            mapper, new SchemaReverse::SequencesReverse(ds, "x"));
+    }
+
+    #! asserts that each object of the result of derived() gives the given result
+    private assertDerived(string expected, hash<auto> res, string what) {
+        assertEq(sort(DerivedKeys), sort(keys res), what);
+        foreach hash<auto> i in (res.pairIterator()) {
+            # the constructor of a statement outbound mapper reads the transaction state of the table's connection,
+            # which the table gives the code's own mapper only where the module is library code (a module of a
+            # directory that the host trusts, such as the module path of run_tests.sh, not a directory that the test
+            # prepends): elsewhere the mapper is not created, and gives no connection either
+            if (expected == "PERMISSION-DENIED" && i.key == "statement outbound mapper"
+                    && i.value == "create: PERMISSION-DENIED") {
+                continue;
+            }
+            # the methods that take SQL text or give the description objects of a table refuse the code before they
+            # create an object (qore#8977)
+            if (expected == "PERMISSION-DENIED" && GatedDerivedKeys.contains(i.key)) {
+                assertEq("create: PERMISSION-DENIED", i.value, what + ": " + i.key);
+                continue;
+            }
+            assertEq(expected, i.value, what + ": " + i.key);
+        }
+    }
+
+    private static Program nodbP() {
+        Program nodb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_DATABASE, True);
+        loadDerivedModules(nodb);
+        nodb.parse(TenantSource + DerivedSource, "no-database");
+        return nodb;
+    }
+
+    #! a Program restricted from database access that imports the host's modules
+    private static Program nodbImporting() {
+        Program nodb(PO_NEW_STYLE | PO_NO_DATABASE);
+        loadDerivedModules(nodb);
+        nodb.parse(TenantSource + DerivedSource, "no-database-importing");
+        return nodb;
+    }
+
+    derivedTest() {
+        skipNoDb();
+        # an object that the library creates for restricted code on the connection of an object that the code was lent
+        # belongs to the owner of that object: it gives the code no connection either
+        assertDerived("PERMISSION-DENIED", derivedOfHost(tenant()), "restricted");
+        assertDerived("PERMISSION-DENIED", derivedOfHost(tenant(False)), "restricted, raw datasource policy off");
+        assertDerived("PERMISSION-DENIED", derivedOfHost(nodbP()), "no database");
+        assertDerived("PERMISSION-DENIED", derivedOfHost(nodbImporting()), "no database, importing the host's modules");
+        # code that no sandbox restricts gets the connection of the objects of the host's objects
+        assertDerived("ok", derivedOfHost(host()), "host");
+        # restricted code gets the connection of the objects of the objects that it created itself, with the datasource
+        # that it was lent or with a connection of its own
+        assertDerived("ok", tenant().callFunction("derived_own", ds),
+            "restricted with the datasource that it was lent");
+        assertDerived("ok", tenant().callFunction("derived_own_connection", own_connstr),
+            "restricted with a connection of its own");
+
+        # the mappers, iterators and bulk operations of a table give its connection to the table's owner, also when
+        # other code created them
+        Program p = tenant();
+        AbstractTable own_pub = p.callFunction("own_table_of", ds, "pub_t");
+        TableMapper::InboundTableMapper own_mapper_obj(own_pub, {"id": "id"});
+        hash<string, object> of_own = {
+            "inbound mapper": own_mapper_obj,
+            "bulk operation": new BulkSqlUtil::BulkInsertOperation(own_pub),
+            "inbound mapper iterator": new TableMapper::InboundTableMapperIterator(new ListIterator(({"id": 1},)),
+                own_mapper_obj),
+        };
+        # a table that the host gives the restricted code as its owner
+        AbstractTable given = (new Table(ds, "pub_t")).getTable();
+        assertTrue(given.setDatasourceOwner(p.getProgramId()));
+        of_own."statement outbound mapper" = new TableMapper::SqlStatementOutboundMapper(given, {"columns": "id"},
+            {"id": "id"});
+        foreach hash<auto> i in (of_own.pairIterator()) {
+            assertEq("ok", p.callFunction("get_err", i.value), "the owner of the table: " + i.key);
+            assertEq("PERMISSION-DENIED", tenant().callFunction("get_err", i.value), "other code: " + i.key);
+        }
+        assertEq("ok", p.callFunction("get_err", given));
+
+        # the alignment takes SQL text: the code that was lent the database object does not align it (qore#8977)
+        assertEq({"alignment": "PERMISSION-DENIED"},
+            p.callFunction("align_keeps_own", AbstractDatabase::getDatabase(ds), ds, own_connstr, {}));
+        assertEq({"alignment": "PERMISSION-DENIED"}, p.callFunction("align_keeps_own",
+            AbstractDatabase::getDatabase(ds), ds, own_connstr,
+            {"tables": {"new_t": {"columns": {"id": {"native_type": "integer"}}}}}));
+
+        # the owner of an object that the calling code does not own is not changed
+        AbstractTable t = (new Table(ds, "pub_t")).getTable();
+        assertFalse(p.callFunction("set_owner", t));
+        assertEq("ok", get_err_host(t));
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", t));
+        # the owner of an object that it owns is
+        assertTrue(p.callFunction("set_owner_of_own", ds));
+    }
+
+    copyDeserializeTest() {
+        skipNoDb();
+        Program p = tenant();
+        # a copy of a table that the host created is the host's: the code that copies it does not own the copy
+        AbstractTable c = pub.copy();
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", c));
+        assertEq("ok", host().callFunction("get_err", c));
+        # a deserialized object is owned by the code that deserialized it, here the host
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string conf) { return ds; });
+        on_exit sqlutil_register_ds_deserializer();
+        AbstractTable d = Serializable::deserialize(Serializable::serializeToData(pub));
+        assertEq("PERMISSION-DENIED", p.callFunction("get_err", d));
+        assertEq("ok", host().callFunction("get_err", d));
+    }
+
+    actsForTest() {
+        skipNoDb();
+        Program p = tenant();
+        # a closure that restricted code created, which the host calls (it acts for the restricted code): no connection
+        code getter = p.callFunction("make_getter");
+        assertEq("PERMISSION-DENIED", closure_err(getter, pub));
+        # a closure of the host's own code is the host's decision: its code is not confined
+        code own = auto sub (object o) {
+            return o.getDatasource();
+        };
+        assertEq("ok", closure_err(own, pub));
+        # the host's closure that the restricted code calls is the host's code too, which the host chose to give it
+        assertEq("ok", closure_err(sub (object o) { p.callFunction("call_code", own, o); }, pub));
+    }
+
+    private static string closure_err(code c, object o) {
+        try {
+            c(o);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    libraryUseTest() {
+        skipNoDb();
+        Program p = tenant();
+        # the table that the library resolves for restricted code works: a name of its own table
+        assertEq("ok", get_err_host(pub));
+        # a query that uses the connection inside the library, called by restricted code
+        assertEq((1,), p.callFunction("use_select", pub));
+    }
+
+    private static string get_err_host(object o) {
+        try {
+            o.getDatasource();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

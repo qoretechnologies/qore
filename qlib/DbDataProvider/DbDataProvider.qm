@@ -509,6 +509,20 @@ mv.doRequest({"concurrent": True});
     A view is not opened as a top-level child of a database data provider; the top-level fallback for a name that is
     not a child of the provider opens a table only, as before.
 
+    @subsection dbdataprovider_sandbox_lending Lending Data Providers to Restricted Code and Tenants
+
+    A @ref DbDataProvider::DbDataProvider "DbDataProvider" over a database (a datasource or a database object) gives
+    every table, view and materialized view of its connection as a child provider
+    (@ref DataProvider::AbstractDataProvider::getChildProvider() "getChildProvider()"): lending one to restricted
+    code, to code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") or to a tenant lends
+    it structured read and write access to every table of that connection, also to tables that it gets by name and
+    that it would not get from a lent table (see @ref sqlutil_sandbox_table_names).  A host that gives such code only
+    some tables lends it a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" for each of them instead.
+    The provider gives such code no connection (see @ref sqlutil_sandbox_connection_owner) and runs no SQL text of a
+    tenant on a connection that the tenant was not given and does not own (see @ref sqlutil_sandbox_sql_text).
+    Lending the provider, not the datasource, is what keeps SQL text from a tenant: a datasource that the host gives a
+    tenant gives it the connection, including SQL text through a provider that the tenant creates on it.
+
     The following classes are provided by this module:
     - @ref DbDataProvider::AbstractDbTableBulkOperation "AbstractDbTableBulkOperation"
     - @ref DbDataProvider::DatasourceConnection "DatasourceConnection"
@@ -529,6 +543,27 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
+    - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
+      providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
+      (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - the statement of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator", the database object
+      of @ref DbDataProvider::DbDataProviderBase "DbDataProviderBase" (subclasses use \c getDatabaseObject() and
+      \c setDatabaseObject()), and the tables of @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider",
+      @ref DbDataProvider::DbTableRecordIterator "DbTableRecordIterator" and
+      @ref DbDataProvider::DbViewDataProvider "DbViewDataProvider" are \c private:internal, as are the private
+      methods of DbTableDataProvider that run DDL; DbTableDataProvider keeps the database object of its table's
+      connection, which belongs to the table's owner, in a \c private:internal member instead of the member \c db of
+      its base class; code that was only lent a database object gives no SQL text on its connection
+      (\c DB-SANDBOX-ERROR for a tenant, see @ref sqlutil_sandbox_sql_text; \c PERMISSION-DENIED for host code that
+      serves a tenant and uses the tenant's object, see @ref sqlutil_sandbox_connection_owner), and the methods that
+      run SQL text are final, so that restricted code and
+      tenants that were lent a table or a database object get no statement and run no SQL of their own on its
+      connection, also through their own subclasses (see @ref sqlutil_sandbox_subclasses); the table of a view that
+      @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider" gives belongs to the database object's owner; the
+      sequence keys of a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" no longer fail when they are
+      called before @ref DbDataProvider::DbTableDataProvider::getMapperRuntimeKeys() "getMapperRuntimeKeys()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
     - added @ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()",
       which gives a subclass the snapshot of the code that created the connection, bound to its target, for the
       @ref Qore::SQL::DatasourcePool "DatasourcePool" and @ref Qore::SQL::Datasource "Datasource" constructors that
@@ -539,8 +574,14 @@ mv.doRequest({"concurrent": True});
       @ref datasource_mask_options hold: the driver is loaded, registers the option with option flags without
       declaring it sensitive, the option name names no credential, and the value is a plain string, number or boolean
       that a datasource string can show (issue #7017, issue #7070)
-    - code that a sandbox governs cannot give SQL text: the \c exec-sql child provider, the \c sql search option and
-      an index column that is not a field (an expression) raise \c DB-SANDBOX-ERROR (issue #6578)
+    - SQL text (the \c exec-sql child provider, the \c sql search option and an index column that is not a field, an
+      expression) follows the owner rule of the connection: code of a tenant gives it through a provider whose
+      connection it may use (one that it created on a datasource that it was given or owns), not through one that the
+      host only lent it; other code that a sandbox restricts gives none, and every such refusal raises
+      \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; issue #6578,
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>); code whose sandbox refuses SQL
+      text gives neither the predicate (\c where) nor the driver block (\c driver) of an index of a table description
+      (see @ref sqlutil_sandbox_sql_fragments)
     - code that is restricted or that may not access a database (\c PO_NO_DATABASE) names
       no other table of the connection in a search, update or delete: a table name in an \c in_select sub-select
       (also in the expression form) or a

@@ -96,6 +96,12 @@
     reading credentials, tokens, headers, or OAuth2 options from an unowned @ref RestClient::RestClient "RestClient"
     or @ref RestClient::RestConnection "RestConnection" (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
 
+    @par Subclasses Cannot Change the SQL That the Library Builds
+    Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
+    creates no object of its own subclass of a library class that runs SQL and changes only copies of a table's
+    description (see @ref sandbox_raw_sql;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
     Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
     uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,
@@ -732,10 +738,32 @@
     first argument of the Oracle \c in expression is bound (issue #6574).
 
     @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
-    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
-    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
-    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
-    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
+    In @ref sqlutilintro "SqlUtil", restricted code, tenants and code that may not access a database
+    (\c PO_NO_DATABASE) get only the tables that they were given or created in a query (else \c TABLE-ACCESS-DENIED)
+    and give a lent table no \c "tablecode" option (see @ref sqlutil_sandbox_table_names; issues #8947 and #8977).
+
+    @par A Lent SqlUtil Object Gives No Connection to Code That Does Not Own It
+    The \c getDatasource(), \c tryExec*(), \c getStatement*(), \c getRowIterator*() and \c setDatasource() methods
+    of SqlUtil, TableMapper, BulkSqlUtil and Schema objects, also through \c methodGate() of the wrappers, raise
+    \c PERMISSION-DENIED for restricted code, tenants and \c PO_NO_DATABASE code that owns neither the object nor its
+    datasource (see @ref sqlutil_sandbox_connection_owner; issue #8977).
+
+    @par A Lent SqlUtil Object Runs No SQL Text of Code That Does Not Own It
+    The SqlUtil table and database methods that take SQL text (ex: \c addTrigger(), \c addCustomCopOperator(),
+    \c addColumn(), \c makeFunction(), \c doDrop(), \c getAlignSql()) or give a table's description objects (ex:
+    \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
+    @ref sqlutil_sandbox_connection_sql_text; issue #8977).
+
+    @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
+    The members that hold their table, database object or statement are \c private:internal; \c getTable() of
+    AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
+    Tables that take a datasource and those of the DbDataProvider classes that run SQL text are final (see
+    @ref sqlutil_sandbox_subclasses; issue #8977).
+
+    @par A Tenant Uses Its Own and Provided Datasources Only
+    A tenant's SqlUtil and DbDataProvider objects give it the connection and run its SQL on a datasource that it
+    created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
+    another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
@@ -1990,6 +2018,12 @@
     <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par A Sandbox Can Refuse SQL Text
+    @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
+    that a sandbox governs, also on datasources that it owns and in the SQL fragments and names of structured
+    requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
+    @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
@@ -2865,6 +2899,12 @@
     create, setters check @ref Qore::SandboxManager::checkObjectOwnedByCaller(), and trusted code hands objects over
     with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
+
+    @par The Host Hands Objects to a Sandboxed Program
+    @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
+    sandboxed %Program, such as a datasource provisioned for a tenant; a datasource given to a tenant gives it the
+    connection, including SQL text, while lent objects give neither (see @ref sqlutil_sandbox_sql_text;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
     At tenant isolation, the code of a class that sandboxed code declared cannot read a non-public member of an object

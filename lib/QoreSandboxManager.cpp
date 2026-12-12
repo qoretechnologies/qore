@@ -39,6 +39,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
@@ -521,6 +522,9 @@ struct DLLLOCAL qore_fs_security_private {
     //! the raw datasource policy of the QoreSandboxManager (see QoreSandboxManager::setRawDatasourcePolicy()); kept
     //! here for the same reason (qore#8320)
     std::atomic<bool> raw_datasource_allowed{false};
+    //! the raw SQL policy of the QoreSandboxManager (see QoreSandboxManager::setRawSqlPolicy()); kept here for the
+    //! same reason (qore#9135)
+    std::atomic<bool> raw_sql_allowed{true};
     //! the enforcement level of the QoreSandboxManager (see QoreSandboxManager::setEnforcementLevel()); kept here for
     //! the same reason
     std::atomic<int> enforcement_level{QSEL_TENANT_ISOLATION};
@@ -2627,6 +2631,33 @@ bool QoreSandboxManager::getRawDatasourcePolicySetting() const {
     return fs_mgr.priv->raw_datasource_allowed.load(std::memory_order_acquire);
 }
 
+//! true once any manager denied raw SQL: until then every caller may give it, and the check costs nothing (qore#9135)
+std::atomic<bool> qore_raw_sql_denied{false};
+
+void QoreSandboxManager::setRawSqlPolicy(bool allow) {
+    if (!allow) {
+        qore_raw_sql_denied.store(true, std::memory_order_release);
+    }
+    fs_mgr.priv->raw_sql_allowed.store(allow, std::memory_order_release);
+}
+
+bool QoreSandboxManager::getRawSqlPolicy() const {
+    // the manager's own setting (also a composition's: trusted code can refuse it for a composition)
+    if (!fs_mgr.priv->raw_sql_allowed.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // a composition allows it only if every member does, and an empty one denies
+    if (const auto* members = QoreSandboxComposition::members(this)) {
+        for (const auto* member : *members) {
+            if (!member->getRawSqlPolicy()) {
+                return false;
+            }
+        }
+        return !members->empty();
+    }
+    return true;
+}
+
 bool QoreSandboxManager::getRawDatasourcePolicy() const {
     // the effective policy: the stored setting (of every member of a composition; an empty one denies), or the use of
     // uncontrolled APIs, which reach any database (JDBC, Python), by the sandbox as a whole: it allows them only if it
@@ -3353,6 +3384,7 @@ QoreHashNode* QoreSandboxManager::getConfiguration(ExceptionSink* xsink) const {
     config->setKeyValue("uncontrolled_api_policy", getUncontrolledApiPolicy(), xsink);
     // the stored setting, not the effective policy (qore#8320)
     config->setKeyValue("raw_datasource_policy", getRawDatasourcePolicySetting(), xsink);
+    config->setKeyValue("raw_sql_policy", getRawSqlPolicy(), xsink);
     config->setKeyValue("enforcement_level", static_cast<int64>(getEnforcementLevel()), xsink);
 
     return config.release();
@@ -3468,6 +3500,8 @@ QoreSandboxManager* QoreSandboxManager::copy() const {
     // the stored setting, never the effective policy: a manager that allows uncontrolled APIs and denies raw
     // datasources copies as denying them (qore#8320)
     result->setRawDatasourcePolicy(getRawDatasourcePolicySetting());
+    // the raw SQL policy: a copy of a composition allows it only if every member does (qore#9135)
+    result->setRawSqlPolicy(getRawSqlPolicy());
     // the effective enforcement level, fixed if this manager's is: a copy is never looser
     result->fs_mgr.priv->enforcement_level.store(getEnforcementLevel(), std::memory_order_release);
     result->fs_mgr.priv->enforcement_level_fixed.store(isEnforcementLevelFixed(), std::memory_order_release);
@@ -4784,6 +4818,199 @@ int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsink) {
         xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' can only be transferred to sandboxed "
             "code at the enforcement level of tenant isolation, and only while the code that it was created for is "
             "served", obj.getClassName());
+        return -1;
+    }
+    QoreSandboxContext* expected = nullptr;
+    if (!priv->sandbox_owner.compare_exchange_strong(expected, owner, std::memory_order_acq_rel)) {
+        owner->deref();
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that a sandbox owns already cannot be "
+            "transferred", obj.getClassName());
+        return -1;
+    }
+    return 0;
+}
+
+std::string qore_caller_program_isolation_domain() {
+    std::string domain;
+    try {
+        // code that restricted code created or declared, which runs in another Program as restricted code does
+        // (qore#7202): decided as the code that it acts for, as for SandboxManager::checkSecretAccess()
+        const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
+            || qore_calling_class_is_restricted();
+        QoreProgram* pgm = from_restricted ? nullptr : qore_get_caller_program();
+        if (!pgm) {
+            return qore_caller_isolation_domain();
+        }
+        // the sandbox that governs the Program's code (referenced); its domain, or mixed for a composition of the
+        // sandboxes of different domains
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*pgm)->getSandboxManagerRef(), nullptr);
+        if (*sm) {
+            QoreSandboxComposition::foldIsolationDomain(*sm, domain);
+        }
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: fails closed
+        domain = QoreSandboxComposition::MixedIsolationDomain;
+    }
+    return domain;
+}
+
+bool qore_caller_program_allows_raw_sql() {
+    // no manager has denied it: every caller may give it
+    if (!qore_raw_sql_denied.load(std::memory_order_acquire)) {
+        return true;
+    }
+    try {
+        // the code is decided as for qore_caller_program_isolation_domain(): code that restricted code created or
+        // declared, which runs in another Program, as the code that it acts for
+        const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
+            || qore_calling_class_is_restricted();
+        QoreProgram* pgm = from_restricted ? nullptr : qore_get_caller_program();
+        if (!pgm) {
+            // every sandbox that governs the code that runs must allow it
+            return qore_thread_sandbox_allows_raw_sql();
+        }
+        // the sandbox that governs the Program's code (referenced); a composition allows it only if every member does
+        ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*pgm)->getSandboxManagerRef(), nullptr);
+        return !*sm || sm->getRawSqlPolicy();
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: fails closed
+        return false;
+    }
+}
+
+int qore_check_caller_raw_sql_intern(ExceptionSink* xsink) {
+    // the sandboxes of the calling code allow it SQL text
+    if (qore_caller_program_allows_raw_sql()) {
+        return 0;
+    }
+    // the code of a library module (of a trusted module path, not a module that a tenant or restricted code chose) runs
+    // the SQL that it writes itself or that it decided to take from its caller
+    if (qore_builtin_caller_is_library_code()) {
+        return 0;
+    }
+    xsink->raiseException("DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give SQL text to run on a "
+        "connection: it is SQL text, which the database runs as it is (SandboxManager::setRawSqlAllowed())");
+    return -1;
+}
+
+bool qore_is_plain_sql_name(const char* p, size_t len) {
+    if (!p || !len || len > 256) {
+        return false;
+    }
+    // true at the start of the name and of the name after the schema
+    bool start = true;
+    bool schema = false;
+    for (size_t i = 0; i < len; ++i) {
+        const unsigned char c = static_cast<unsigned char>(p[i]);
+        if (c == '.') {
+            // one schema, which is not empty
+            if (start || schema) {
+                return false;
+            }
+            schema = true;
+            start = true;
+            continue;
+        }
+        // the C locale's classes, whatever the locale of the process
+        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+        if (start) {
+            if (!letter) {
+                return false;
+            }
+            start = false;
+            continue;
+        }
+        if (!letter && !(c >= '0' && c <= '9') && c != '$') {
+            return false;
+        }
+    }
+    // a name after the schema
+    return !start;
+}
+
+int qore_check_caller_sql_names_intern(const QoreString* table, const QoreListNode* columns,
+        ExceptionSink* xsink) {
+    assert(xsink);
+    // the sandboxes of the calling code allow it SQL text, or the code of a library module writes or decides the names
+    if (qore_caller_program_allows_raw_sql() || qore_builtin_caller_is_library_code()) {
+        return 0;
+    }
+    // the names are not given in the message: they are not names, and can be in any encoding
+    if (!table || !qore_is_plain_sql_name(table->c_str(), table->size())) {
+        xsink->raiseException("DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give a table name of a "
+            "native bulk load that is not only a name, with an optional schema: the driver writes it into the SQL as "
+            "it is (SandboxManager::setRawSqlAllowed())");
+        return -1;
+    }
+    if (columns) {
+        ConstListIterator li(columns);
+        while (li.next()) {
+            QoreStringDataHelper name(li.getValue());
+            if (!name || !qore_is_plain_sql_name(name.c_str(), name.size())) {
+                xsink->raiseException("DB-SANDBOX-ERROR", "code whose sandbox refuses SQL text cannot give a column "
+                    "name of a native bulk load (column %d) that is not only a name, with an optional schema: the "
+                    "driver writes it into the SQL as it is (SandboxManager::setRawSqlAllowed())",
+                    static_cast<int>(li.index() + 1));
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+int qore_transfer_object_to_program(QoreObject& obj, QoreProgram& pgm, ExceptionSink* xsink) {
+    assert(xsink);
+    // the code that transfers: trusted code that serves no sandboxed code (the host provisions the object for the
+    // Program, not for a caller; an object for a sandboxed caller that it serves is transferred with
+    // qore_transfer_object_to_caller())
+    const QoreProgram* cur = getProgram();
+    const qore_class_private* class_ctx = runtime_get_class();
+    if ((cur && qore_program_is_sandboxed(cur)) || (class_ctx && class_ctx->isSandboxedCode())
+            || qore_caller_is_sandboxed()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "code that is sandboxed or acts for sandboxed code cannot "
+            "transfer an object to a Program");
+        return -1;
+    }
+    // a process-wide object is never given to one tenant
+    if (obj.isSystemObject()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "a system constant object (class '%s') cannot be transferred",
+            obj.getClassName());
+        return -1;
+    }
+    qore_object_private* priv = qore_object_private::get(obj);
+    if (priv->isShared()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "a shared object (class '%s') cannot be transferred",
+            obj.getClassName());
+        return -1;
+    }
+    if (priv->getSandboxOwner()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that a sandbox owns already cannot be "
+            "transferred", obj.getClassName());
+        return -1;
+    }
+    QoreSandboxProgramOwnerError err;
+    QoreSandboxContext* owner = qore_sandbox_program_owner_context(pgm, priv->sandbox_provenance, err);
+    if (!owner) {
+        switch (err) {
+            case QoreSandboxProgramOwnerError::OtherSandbox:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' that was created for the code "
+                    "of another sandbox cannot be transferred to the Program", obj.getClassName());
+                break;
+            case QoreSandboxProgramOwnerError::MixedTenants:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' cannot be transferred to a "
+                    "Program that the sandboxes of several tenants govern", obj.getClassName());
+                break;
+            case QoreSandboxProgramOwnerError::NoMemory:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "the sandboxes of an object of class '%s' and of the "
+                    "Program could not be compared (out of memory); the object is not transferred",
+                    obj.getClassName());
+                break;
+            default:
+                xsink->raiseException("SANDBOX-ACCESS-ERROR", "an object of class '%s' can only be transferred to a "
+                    "Program whose code a sandbox at the enforcement level of tenant isolation governs",
+                    obj.getClassName());
+                break;
+        }
         return -1;
     }
     QoreSandboxContext* expected = nullptr;

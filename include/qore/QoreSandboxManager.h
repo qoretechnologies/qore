@@ -856,6 +856,27 @@ public:
     */
     DLLEXPORT bool getRawDatasourcePolicySetting() const;
 
+    //! Sets whether code that the sandbox governs may give SQL text (an SQL statement or query that the code gives,
+    //! which the database runs as it is) to the library's SQL text paths
+    /** @param allow true (the default) if the code may give SQL text where the rules of the library allow it (on a
+        connection that it was given or owns), false if it may give none, also on a connection that it owns; the
+        library's own SQL (the SQL that it writes for a structured operation) is not affected
+
+        The library decides with qore_caller_program_allows_raw_sql(); only code that no sandbox governs allows it
+        (see qore_sandbox_manager_check_change())
+
+        @since %Qore 3.0 (qore#9135)
+    */
+    DLLEXPORT void setRawSqlPolicy(bool allow);
+
+    //! Returns the raw SQL policy (setRawSqlPolicy()); for a composition, true only if every member's is true (an
+    //! empty composition denies)
+    /** copy() and getConfiguration() carry it
+
+        @since %Qore 3.0 (qore#9135)
+    */
+    DLLEXPORT bool getRawSqlPolicy() const;
+
     //! @name Enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL)
     //@{
     //! Sets the enforcement level of the sandbox
@@ -1283,6 +1304,16 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
     @since %Qore 3.0 (qore#8320)
 */
 DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns true if the code that the library acts for may give SQL text, as the sandboxes that govern its %Program
+//! decide (QoreSandboxManager::getRawSqlPolicy())
+/** The code is decided as for the isolation domain of the caller's %Program (host code that sandboxed code calls is
+    the host's); a %Program that several sandboxes govern may give SQL text only if every one of them allows it, and
+    fails closed
+
+    @since %Qore 3.0 (qore#9135)
+*/
+DLLEXPORT bool qore_caller_program_allows_raw_sql();
 
 //! Returns true if the code that calls into library code on the current thread is restricted from a functional domain
 /** A module is a capability: its code runs with its own Program's options, whatever the restrictions of the code that
@@ -1858,6 +1889,14 @@ DLLEXPORT bool qore_sandbox_refuses_uncontrolled_api_classes(int64 enforced,
     @since %Qore 3.0
 */
 #define _QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY 1
+
+//! defined if the raw SQL policy of sandboxes is available (qore#9135)
+/** QoreSandboxManager::setRawSqlPolicy(), QoreSandboxManager::getRawSqlPolicy() and
+    qore_caller_program_allows_raw_sql()
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_SANDBOX_RAW_SQL_POLICY 1
 
 // ---- sandbox enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL): caller query ----
 //! Returns true if the owner rules apply to the code running on the current thread

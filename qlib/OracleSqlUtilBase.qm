@@ -412,6 +412,10 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle17 OracleSqlUtilBase v1.7
+    - @ref OracleSqlUtilBase::OracleDatabase "OracleDatabase" reimplements the private method \c getTableImpl() of
+      @ref SqlUtil::AbstractDatabase "AbstractDatabase" instead of
+      @ref SqlUtil::AbstractDatabase::getTable() "getTable()", which is final, so that a table that it gives belongs to
+      the database object's owner (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
       as Oracle does not have a shared row lock clause (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
@@ -2373,15 +2377,12 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return OracleDatabaseOptions;
     }
 
-    #! Returns the named table, honoring the database's base_tables_only option
-    /** @copydetails SqlUtil::AbstractDatabase::getTable()
+    #! Returns an object of the named table for getTable(), honoring the database's base_tables_only option
+    /** @since OracleSqlUtilBase 1.7
     */
-    *AbstractTable getTable(string name) {
-        if (!opts.base_tables_only) {
-            return AbstractDatabase::getTable(name);
-        }
-        AbstractTable t = AbstractTable::getTable(ds, name, {"base_tables_only": True});
-        return t.checkExistence() ? t : NOTHING;
+    private AbstractTable getTableImpl(string name) {
+        return AbstractTable::getTable(ds, name, {"datasource_of": self}
+            + (opts.base_tables_only ? {"base_tables_only": True} : NOTHING));
     }
 
     #! returns a name as an SQL identifier for Oracle
@@ -4503,7 +4504,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         @since OracleSqlUtilBase 1.7 a schema or table name that is not an ordinary name is quoted in upper case
     */
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return oracle_get_sql_identifier(name);
@@ -5541,7 +5542,8 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
     */
     private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
         if (lockedPage(info.query_hash)) {
-            sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias, getColumnSqlName(describe().keys()[0]));
+            sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias,
+                getColumnSqlName(describeForLibrary().keys()[0]));
             return;
         }
         doForUpdate(\sql);
@@ -6139,7 +6141,7 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private OracleIndex getConstraintIndex(string cname, hash<auto> ch, string iname, *string requested_scope) {
-        Indexes all_indexes = getIndexes();
+        Indexes all_indexes = getIndexesForLibrary();
         if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !all_indexes.hasKey(iname)) {
             throw "CONSTRAINT-OPTION-ERROR", sprintf("Oracle constraint %y references unknown index %s", cname,
                 DataProvider::AbstractDataProvider::getErrorName(iname));

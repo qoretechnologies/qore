@@ -114,6 +114,8 @@ public namespace Schema {
             @param opts options for @ref SqlUtil::Database::constructor()
         */
         constructor(Qore::SQL::AbstractDatasource ds, *string dts, *string its, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             init(ds, <SchemaOptionInfo>{
                 "data_ts": dts,
                 "index_ts": its,
@@ -126,6 +128,8 @@ public namespace Schema {
             @param opts options for @ref SqlUtil::Database::constructor()
         */
         constructor(Qore::SQL::AbstractDatasource ds, *hash<SchemaOptionInfo> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             init(ds, opts);
         }
 
@@ -133,6 +137,8 @@ public namespace Schema {
         /** @since Schema 1.1
         */
         private constructor() {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
         }
 
         #! returns the name of the schema
@@ -145,8 +151,24 @@ public namespace Schema {
             return getVersionImpl();
         }
 
+        private:internal {
+            # the ID of the Program whose code created the object, which getDatasource() needs (qore#8977)
+            transient *int ds_owner = SandboxManager::getCallerProgramId();
+        }
+
         #! returns the datasource used for the schema
+        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
+            datasource and is not library code: the connection is not given to code that was only lent the object (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, ds);
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return ds;
         }
 
@@ -210,6 +232,10 @@ public namespace Schema {
             however
         */
         int align(bool force = False, int verbose = 0, bool do_msgs = True) {
+            # the SQL source of the schema of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                checkCallerSqlText(SandboxManager::getImmediateCaller());
+            }
             SchemaCallbackHelper sch = alignIntern(force, verbose, do_msgs);
             return sch.change_count + (foldl $1 + $2, sch.data_change_map.iterator());
         }
@@ -233,6 +259,10 @@ public namespace Schema {
             however
         */
         hash<SchemaAlignmentInfo> alignWithInfo(bool force = False, int verbose = 0, bool do_msgs = True) {
+            # the SQL source of the schema of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                checkCallerSqlText(SandboxManager::getImmediateCaller());
+            }
             return alignIntern(force, verbose, do_msgs).getInfo();
         }
 
@@ -263,7 +293,36 @@ public namespace Schema {
         */
         hash<SchemaAlignmentInfo> alignWithInfoInTransaction(bool force = False,
                 int verbose = 0, bool do_msgs = True) {
+            # the SQL source of the schema of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                checkCallerSqlText(SandboxManager::getImmediateCaller());
+            }
             return alignIntern(force, verbose, do_msgs, False).getInfo();
+        }
+
+        #! Refuses the SQL source of the schema to code whose sandbox refuses SQL text (qore#9135)
+        /** Called by the public alignment methods with their immediate caller, which they read themselves: the source
+            of database objects (views, functions, procedures, packages, types, materialized views, triggers and check
+            constraints) is SQL text of the code that gives the schema, which the alignment runs as it is; the code of a
+            library module that aligns a schema decides itself.  A @ref Schema::DataSchema "DataSchema" is checked as
+            a schema at the untrusted access level (see @ref schema_upgrade_access), as its tables with
+            \c auto_triggers get triggers that the library writes
+
+            @throw DB-SANDBOX-ERROR the schema gives SQL source and the calling code's sandbox refuses SQL text
+        */
+        final private:internal checkCallerSqlText(*hash<ImmediateCallerInfo> caller) {
+            *string what = (self instanceof DataSchema)
+                ? getDataSchemaSqlTextImpl()
+                : SqlUtil::sqlutil_description_sql_text(schema, True);
+            if (what) {
+                SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller, what);
+            }
+        }
+
+        #! Returns the SQL source of a DataSchema, if any; see checkCallerSqlText()
+        private *string getDataSchemaSqlTextImpl() {
+            # only a DataSchema, which implements it
+            return "a schema";
         }
 
         #! executes a schema alignment action on the database with the current schema template

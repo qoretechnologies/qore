@@ -86,10 +86,14 @@ public class DbViewDataProvider inherits DbDataProviderBase {
         const SearchOptions = DbTableDataProvider::SearchOptions - ("forupdate", "partition");
     }
 
-    private {
-        #! the table object used to read the view
+    private:internal {
+        # the table object used to read the view; private:internal, as a subclass that put a table that it was lent
+        # in place of a table of a class of its own would have the library act on the lent table's connection with
+        # what the class of its own gives it, such as the statements of its searches (qore#8977)
         AbstractTable table;
+    }
 
+    private {
         #! the name of the view as the database lists it
         string relation_name;
     }
@@ -109,6 +113,13 @@ public class DbViewDataProvider inherits DbDataProviderBase {
         relation_name = name ?? table.getName();
     }
 
+    #! Returns the table object used to read the view (for subclasses)
+    /** @since DbDataProvider 2.5
+    */
+    final private AbstractTable getViewTable() {
+        return table;
+    }
+
     #! Creates the object from constructor options
     /** @throw CONSTRUCTOR-ERROR missing or invalid options
         @throw VIEW-ERROR the view does not exist
@@ -118,10 +129,10 @@ public class DbViewDataProvider inherits DbDataProviderBase {
         AbstractDatasource ds = copts.datasource instanceof AbstractDatasource
             ? copts.datasource
             : DbDataProviderBase::getDatasource(copts.datasource);
-        db = AbstractDatabase::getDatabase(ds);
+        setDatabaseObject(AbstractDatabase::getDatabase(ds));
         if (!inlist(copts.view, getRelationNames())) {
             throw "VIEW-ERROR", sprintf("%s %y does not exist in %y", getRelationKind(), copts.view,
-                db.getDatasourceDesc());
+                getDatabaseObject().getDatasourceDesc());
         }
         table = AbstractTable::getTable(ds, copts.view);
         relation_name = copts.view;
@@ -165,7 +176,7 @@ public class DbViewDataProvider inherits DbDataProviderBase {
         @ref SqlUtil::AbstractDatabase::listViews() "AbstractDatabase::listViews()" lists them
     */
     list<string> getRelationNames() {
-        return db.listViews();
+        return getDatabaseObject().listViews();
     }
 
     #! Returns the kind of relation read by this provider
@@ -313,7 +324,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
         them; empty if the database does not support materialized views
     */
     list<string> getRelationNames() {
-        return db.supportsMaterializedViews() ? db.listMaterializedViews() : ();
+        return getDatabaseObject().supportsMaterializedViews() ? getDatabaseObject().listMaterializedViews() : ();
     }
 
     #! Returns the kind of relation read by this provider
@@ -325,7 +336,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
     *string getDesc() {
         return sprintf("Record-based data provider for db materialized view `%s`; supports read/search and bulk "
             "read operations on its stored data, which is read-only, and refreshing it with a request",
-            table.getSqlName());
+            getViewTable().getSqlName());
     }
 
     #! Refreshes the materialized view
@@ -341,7 +352,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # the request is validated against the request type, a hash of the database's refresh options
         *hash<auto> opts = req.typeCode() == NT_HASH ? req : NOTHING;
-        db.refreshMaterializedView(relation_name, opts);
+        getDatabaseObject().refreshMaterializedView(relation_name, opts);
         return {
             "materialized_view": relation_name,
             "options": opts ?? {},
@@ -350,7 +361,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
 
     #! Returns the request type: the refresh options of the database
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new DbMaterializedViewRefreshRequestType(keys db.getMaterializedViewRefreshOptions());
+        return new DbMaterializedViewRefreshRequestType(keys getDatabaseObject().getMaterializedViewRefreshOptions());
     }
 
     #! Returns the response type
@@ -371,7 +382,7 @@ public class DbMaterializedViewDataProvider inherits DbViewDataProvider {
             hash<DataProviderActionInfo> action, *hash<auto> options) {
         *hash<string, hash<ActionOptionInfo>> rv = DbViewDataProvider::tryGetActionOptionsForRequestWithOptionsImpl(
             action, options);
-        hash<string, bool> db_opts = map {$1: True}, keys db.getMaterializedViewRefreshOptions();
+        hash<string, bool> db_opts = map {$1: True}, keys getDatabaseObject().getMaterializedViewRefreshOptions();
         return map {$1.key: $1.value}, rv.pairIterator(),
             db_opts{$1.key} || !DbMaterializedViewRefreshRequestType::Fields.hasKey($1.key);
     }

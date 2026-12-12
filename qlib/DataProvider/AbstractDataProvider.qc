@@ -2672,7 +2672,9 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider
 
         @throw INVALID-OPERATION the data provider does not support record creation
-        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        is raised with its own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -2689,14 +2691,19 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider
 
         @throw INVALID-OPERATION the data provider does not support record creation
-        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        is raised with its own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
     */
     *hash<auto> createRecord(hash<auto> rec, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2767,7 +2774,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(hash<auto> recs, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2790,7 +2800,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(auto recs, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2811,7 +2824,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsShape(auto recs, DataProviderShape shape, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2859,7 +2875,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(AbstractDataProviderBulkRecordInterface stream, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2889,7 +2908,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(HashListIterator i, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }

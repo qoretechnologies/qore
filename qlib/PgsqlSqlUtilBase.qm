@@ -292,6 +292,10 @@ $function$
 
 
     @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
+    - the public static helpers \c PgsqlDatabase::tryExecArgs() and \c PgsqlDatabase::tryExecRaw() refuse the SQL
+      text of code whose sandbox refuses it with \c DB-SANDBOX-ERROR unless their immediate caller is library code,
+      and \c getSqlName() of @ref PgsqlSqlUtilBase::PgsqlTable "PgsqlTable" is final (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
       emitting <tt>FOR SHARE</tt> (and combining with @ref select_option_lock_wait "lock_wait")
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
@@ -4100,7 +4104,17 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! tries to execute a command so that if an error occurs the current transaction status is not lost
+    /** @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and the immediate caller
+        is not library code (see @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()")
+    */
     static auto tryExecArgs(AbstractDatasource ds, string sql, *softlist<auto> args) {
+        # the SQL text of the caller: refused to code whose sandbox refuses SQL text, as by the core, unless the
+        # immediate caller is library code (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(NOTHING, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         ds.exec("savepoint " + PGSQL_TempSavepoint);
 
         auto rv;
@@ -4115,7 +4129,17 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! tries to execute a command so that if an error occurs the current transaction status is not lost
+    /** @throw DB-SANDBOX-ERROR a sandbox of the calling code refuses it SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and the immediate caller
+        is not library code (see @ref SqlUtil::sqlutil_check_caller_sql_text() "sqlutil_check_caller_sql_text()")
+    */
     static auto tryExecRaw(AbstractDatasource ds, string sql) {
+        # the SQL text of the caller: refused to code whose sandbox refuses SQL text, as by the core, unless the
+        # immediate caller is library code (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(NOTHING, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         ds.exec("savepoint " + PGSQL_TempSavepoint);
 
         auto rv;
@@ -5078,6 +5102,21 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     PgsqlFunction addTriggerFunction(string tfname, string src, string trigger) {
+        # the method takes SQL text from the caller (the source of a trigger function, which the table writes when it is
+        # created or aligned), which runs on the connection: only code that may take the connection (getDatasource())
+        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a trigger function");
+        }
         l.lock();
         on_exit l.unlock();
 
@@ -5290,6 +5329,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 string iop = iop_val."_iop";
                 hash<auto> cmd = im{iop};
                 auto arg = iop_val.arg;
+                # the name of a sequence: code whose sandbox refuses SQL text gives only a name, as for
+                # AbstractTable::insert() (qore#9135)
+                if ((iop == IOP_SEQ || iop == IOP_SEQ_CURRVAL) && !SandboxManager::isCallerRawSqlAllowed()) {
+                    sqlutil_check_caller_sql_fragment(NOTHING, "sql_name", arg, NOTHING,
+                        sprintf("the sequence name %y of insert operator %y for column %y", arg, iop, i.key));
+                }
                 if (cmd.immediate) {
                     # only an identifier is given to the operator's code, as the SQL that it returns is inserted
                     # directly into the query, as for AbstractTable::insert(); the value must match the allowed
@@ -5777,7 +5822,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (v.typeCode() != NT_LIST) {
             return False;
         }
-        Columns cols = describe();
+        Columns cols = describeForLibrary();
         foreach hash<auto> i in (row.pairIterator()) {
             *AbstractColumn col = cols{i.key} ?? cols{i.key.lwr()};
             if (!col || col.native_type != "ARRAY") {
@@ -5805,7 +5850,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         }
         *hash<auto> bound;
         foreach hash<auto> i in (row.pairIterator()) {
-            if (i.value.typeCode() == NT_LIST && isArrayColumn(describe(), i.key)) {
+            if (i.value.typeCode() == NT_LIST && isArrayColumn(describeForLibrary(), i.key)) {
                 if (!exists bound) {
                     # A caller's hash can have a narrower value type (for example, hash<string, list>).
                     bound = {};
@@ -5846,7 +5891,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! returns @ref True "True" if the row has a value of an array column (issue #6695)
     private bool hasArrayColumnValue(hash<auto> row) {
-        Columns cols = describe();
+        Columns cols = describeForLibrary();
         foreach string k in (keys row) {
             if (isArrayColumn(cols, k)) {
                 return True;
@@ -5877,7 +5922,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 continue;
             }
             if (!cols) {
-                cols = describe();
+                cols = describeForLibrary();
             }
             if (!isArrayColumn(cols, i.key) || (i.value && i.value[0].typeCode() == NT_LIST)) {
                 return True;
@@ -6091,7 +6136,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
     /** the schema is given as the name of the table gives it, or quoted if it needs quotes
     */
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return pgsql_get_sql_identifier(name);
@@ -8636,7 +8681,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     private softlist getDropSqlImpl(*hash<auto> opt) {
-        getTriggers();
+        getTriggersForLibrary();
         list l = ();
         if (opt.cascade_constraints) {
             throw "OPTION-ERROR", sprintf("%s: table drop option %y is not supported by database driver %y",

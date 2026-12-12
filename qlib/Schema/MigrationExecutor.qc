@@ -74,6 +74,26 @@ public const RestrictedActions = {
     "script": True,
 };
 
+# refuses the SQL text of migration steps to code whose sandbox refuses it (qore#9135): the steps are checked as at
+# the untrusted access level (see schema_upgrade_access); a step that gives SQL text (sql, script, add_trigger, a check
+# constraint, an index expression, a native type) raises DB-SANDBOX-ERROR unless the immediate caller of the public
+# method, which the method reads itself, is the code of a library module
+sub schema_check_caller_steps(Qore::SQL::AbstractDatasource ds, *hash<ImmediateCallerInfo> caller,
+        auto steps) {
+    try {
+        if (steps.typeCode() == NT_HASH && exists steps.action) {
+            SchemaAccessCheck::checkUntrustedStep("step", steps);
+        } else {
+            SchemaAccessCheck::checkUntrustedDescription({"migrations": steps});
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "SCHEMA-ACCESS-ERROR") {
+            rethrow;
+        }
+        SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller, ex.desc);
+    }
+}
+
 #! Executes one DataSchema migration action
 /** This convenience function provides the same access checks, DDL cache
     callback, and bounded action result as @ref MigrationExecutor while
@@ -125,6 +145,8 @@ public *hash<auto> sub execute_migration_action(
         string access_level = AL_TRUSTED, int verbose = 0,
         *code<nothing(Qore::SQL::AbstractDatasource, list<string>)>
             ddl_callback = NOTHING) {
+    # the SQL text of a step of code whose sandbox refuses SQL text is refused by MigrationExecutor::executeStep(),
+    # which this function calls for the same caller (qore#9135)
     MigrationExecutor executor(ds, access_level, verbose, NOTHING,
         ddl_callback);
     return executor.executeStep(step, NOTHING);
@@ -179,6 +201,8 @@ public class MigrationExecutor {
             *code<nothing(string)> log,
             *code<nothing(Qore::SQL::AbstractDatasource, list<string>)>
                 ddl_callback) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         ds = n_ds;
         access_level = SchemaAccessCheck::checkAccessLevel(al);
         verbose = v;
@@ -201,6 +225,10 @@ public class MigrationExecutor {
             string phase, *SqlUtil::Tables table_cache, *hash<auto> n_schema_info) {
         if (!migrations) {
             return;
+        }
+        # the SQL text of the steps of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), migrations);
         }
 
         schema_info = n_schema_info;
@@ -329,6 +357,10 @@ public class MigrationExecutor {
     */
     *hash<auto> executeStep(hash<auto> step,
             *SqlUtil::Tables table_cache) {
+        # the SQL text of a step of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), step);
+        }
         string action = step.action;
 
         # Access level check: compute one effective access level so parse-option-restricted callers are treated as

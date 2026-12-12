@@ -1069,6 +1069,68 @@ authenticate();
     (see the DatasourceProvider module); otherwise a host that wants such code to use its datasources lends it a
     datasource or pool.
 
+    @subsection sandbox_raw_sql SQL Text: Owning a Connection Is Not Giving SQL Text
+
+    A sandbox decides separately whether the code that it governs may give SQL text, an SQL statement or query that
+    the database runs as it is (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()",
+    default @ref Qore::True "True"; qore#9135).  A host whose tenants own their datasources, so that they own the
+    credentials (a datasource that the host transferred to them with
+    @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()", for example),
+    but must use them only through the structured operations of the library, refuses it:
+    - every SQL text entry point of the core raises \c DB-SANDBOX-ERROR for such code: the \c exec(), \c vexec(),
+      \c execRaw(), \c select*(), \c vselect*() and \c describe() methods of @ref Qore::SQL::Datasource "Datasource"
+      and @ref Qore::SQL::DatasourcePool "DatasourcePool", and \c prepare() and \c prepareRaw() of
+      @ref Qore::SQL::SQLStatement "SQLStatement", also when a subclass of @ref Qore::SQL::AbstractDatasource
+      "AbstractDatasource" or a binary module's method (such as \c DataFrame::fromQuery()) calls them for it; a
+      statement that was prepared before still runs
+    - the table and column names given to \c bulkLoadBegin() of @ref Qore::SQL::Datasource "Datasource" and
+      @ref Qore::SQL::DatasourcePool "DatasourcePool", which the driver writes into the SQL of the bulk load as they
+      are, must be only names, each with an optional schema (letters, digits, underscores and dollar signs, not
+      starting with a digit or a dollar sign, as in \c "app.t_1"); any other name raises \c DB-SANDBOX-ERROR for
+      such code (the \c bulkLoadBegin() method of a table of the library gives the names of its table)
+    - the SQL that the code of a library module runs is not refused: the library writes it itself, or decides itself
+      what SQL text it takes from its caller (it refuses SQL text of such code with the same rule, see
+      @ref sqlutil_sandbox_raw_sql_policy, and takes the SQL fragments of a table description, such as a native
+      column type or default value, and the sequence names of insert operators only in a structured form, see
+      @ref sqlutil_sandbox_sql_fragments).  A library module is a module of the trusted module path; a module that
+      the code, or other restricted code, loaded from a path of its own is not, and its SQL text is refused as the
+      code's own
+    - the code is decided as for the isolation domain of the caller's %Program (see
+      @ref Qore::SandboxManager::getCallerProgramIsolationDomain() "SandboxManager::getCallerProgramIsolationDomain()"):
+      host code that such code calls decides itself; code that several sandboxes govern may give SQL text only if
+      every one of them allows it, and a child %Program of such code is governed by its sandbox as well
+    - only code that no sandbox governs allows SQL text for a sandbox: sandboxed code cannot allow it for the sandbox
+      that governs it, for another sandbox or for a composition (\c SANDBOX-ACCESS-ERROR); a copy that it makes of
+      its sandbox is its own, but a child %Program that such a copy governs is governed by the code's sandbox as well,
+      so it still gives no SQL text.  \c copy() and @ref Qore::SandboxManager::getConfiguration() "getConfiguration()"
+      carry the setting
+    - a subclass of a class of the library that the code declares is the code's own code, also where the library
+      calls its methods: the code creates no object of a class that it declares and that inherits a class of the
+      library that runs SQL (\c DB-SANDBOX-ERROR when the object is created): the table, database and description
+      classes of @ref sqlutil_sandbox_subclasses "SqlUtil", the schemas and the migration executor of the Schema
+      module, the mappers and iterators of the TableMapper module, the data providers, iterators and bulk interfaces
+      of the DbDataProvider module, the bulk operations of the BulkSqlUtil module and \c PgVectorRagProvider of the
+      QoreRagUtils module; it uses the classes of the library themselves, and the objects of classes that the host
+      declares
+    - library code that runs code of such code (a closure, a call reference or a method of its subclass) does not
+      make the SQL text that the code gives its own: the core refuses it as the code's own, and the methods of the
+      library that take SQL text refuse a caller that is such code or that such a callback reached.  A call reference
+      that such code creates to a method of a connection (\c \\ds.exec(), \c \\stmt.prepare()) is the code's own
+      call also when library code calls it, as a @ref Mapper::Mapper "Mapper" \c "code" field or the
+      \c sql_callback option of SqlUtil do: the core refuses the SQL text that it runs (to run the SQL that the
+      library writes for such code, use the methods of the library that run it themselves)
+
+    A trusted module of its own that runs SQL for code that a sandbox governs follows the same rules: a method that
+    takes SQL text from its caller and runs it calls @ref SqlUtil::sqlutil_check_caller_sql_text()
+    "sqlutil_check_caller_sql_text()" with its immediate caller, and a class whose objects run SQL that its subclasses
+    write or decide calls @ref SqlUtil::sqlutil_check_sql_object_class() "sqlutil_check_sql_object_class()" in its
+    constructors; the core exempts the SQL of the code of every library module, so it does not refuse such SQL itself.
+
+    Until a sandbox refuses SQL text, the check costs a single atomic read per statement.  The setting that a sandbox
+    refuses SQL text is process-wide and is never cleared, and any code can set it, also sandboxed code, by creating a
+    sandbox of its own that refuses SQL text: from then on every SQL text check of the process takes the full path,
+    which walks the sandboxes of the calling code.
+
     @subsection sandbox_module_state Module State
 
     The public variables of a module and the static members of its classes are shared by every Program that imports
@@ -1413,7 +1475,14 @@ authenticate();
     it serves hands it over with
     @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" (in C++:
     \c qore_transfer_object_to_caller()); the transfer is one-way, and only to sandboxed code at the enforcement level
-    of tenant isolation.  The bound of the rule: an object that the code of a trusted class creates directly in a
+    of tenant isolation.  Trusted code that serves no sandboxed code (the host when it sets a sandboxed %Program up, or
+    a helper %Program of its own) hands an object that it created to the code of a %Program with
+    @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()": the sandbox that
+    governs that %Program's code (at the enforcement level of tenant isolation) then owns it, for every %Program that it
+    governs; the transfer is one-way, and refused for a system or shared object, an object that a sandbox owns
+    already, an object that trusted code created while it served another sandbox, and a %Program that the sandboxes of
+    several tenants govern (qore#9135).
+    The bound of the rule: an object that the code of a trusted class creates directly in a
     method of an object that a sandbox owns, while it serves that sandbox, is that sandbox's, also if the method stores
     it in a static member or a global variable, where other code can reach it.  A copy (\c copy()) keeps the
     provenance and the owner of the object that it copies, also when trusted code makes it for the sandboxed code that

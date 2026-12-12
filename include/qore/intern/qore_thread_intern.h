@@ -866,6 +866,17 @@ DLLLOCAL QoreProgram* qore_builtin_caller_program();
 */
 DLLLOCAL bool qore_caller_of_builtin_caller_is_library_code();
 
+//! Returns true if the code that is calling this builtin is the code of a library module (qore#9135)
+/** For a check that a builtin makes for its own caller: the innermost frame is the builtin's, whose Program is that of
+    the code that called it, which must be a library module's (qore_program_is_library_module(): a module of a trusted
+    module path; a module that a tenant or restricted code loaded from a path of its own is not); fails closed: false
+    if the innermost frame is not a builtin's, if library code called the builtin for a call reference that other code
+    created (the frame of qore_enter_foreign_call_reference_frame(): a reference to a builtin method, such as one to
+    Datasource::exec(), that a borrower gave the library), or the code is code that restricted code created or
+    declared
+*/
+DLLLOCAL bool qore_builtin_caller_is_library_code();
+
 //! Returns true if the innermost frame of the thread is the frame of a builtin function or method (qore#7146)
 /** In such a frame, the class context of the code that called the builtin is runtime_get_caller_class()
 */
@@ -1807,6 +1818,8 @@ DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* fo
 //! (qore_thread_sandbox_uncontrolled_api_state()) or by its parse options and those of the code that it acts for
 //! (qore_get_caller_restricted_domains()) (qore#7832); see qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
+//! returns true if every sandbox that governs the code that runs on the current thread allows raw SQL (qore#9135)
+DLLLOCAL bool qore_thread_sandbox_allows_raw_sql();
 
 //! Applies the fail-closed rule of the policy lookup to \a sm, a policy manager (referenced) that a walk resolved
 /** Returns \a sm if it is set; otherwise, for the code of a Program that a policy governs (not during library
@@ -4360,7 +4373,8 @@ DLLLOCAL bool qore_program_is_library_module(const QoreProgram* pgm);
 //! Makes \a frame the innermost frame of the thread of a call that library code made for a call reference that the
 //! code of a library module did not create; returns the previous one, which qore_leave_foreign_call_reference_frame()
 //! restores when the frame is popped (qore#9172)
-/** qore_caller_of_builtin_caller_is_library_code() does not count such a call as one that library code made
+/** The frame of Qore code or of a builtin; qore_caller_of_builtin_caller_is_library_code() and
+    qore_builtin_caller_is_library_code() do not count such a call as one that library code made (qore#9135)
 */
 DLLLOCAL const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame);
 
