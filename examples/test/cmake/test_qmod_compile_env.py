@@ -306,6 +306,40 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         # the variants' target still builds them by name
         self.assertEqual({}, self.build_all("Probe-qmod-variants"))
 
+    def build_targets(self, *targets):
+        """Builds @p targets alone and returns the module files that the build compiled, in the order of the
+        compiles"""
+        before = len(self.compiles())
+        result = subprocess.run([CMAKE, "--build", str(self.build), "--target", *targets],
+                                capture_output=True, text=True, timeout=120, env=clean_environment())
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return [c["module"] for c in self.compiles()[before:]]
+
+    def test_module_of_a_dependent_does_not_wait_for_variants(self):
+        """The .qmod of a module that requires another waits for the other module's .qmod only, not for its
+        --without-module variants (<name>-qmod-main), while the variants of the module wait for those of the module
+        that it requires, and the module's target builds all of them (qore#9306, qore#9005)"""
+        (self.source / "qlib" / "Probe.qm").write_text("%modern\n%try-module xml\n")
+        (self.source / "qlib" / "Other.qm").write_text("%modern\n%requires Probe\n%try-module xml\n")
+        result = self.configure()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        # the module alone: the module that it requires, and no variant of either
+        self.assertEqual(["Probe.qmod", "Other.qmod"], self.build_targets("Other-qmod-main"))
+        # its variants: the variant of the module that it requires comes first
+        self.assertEqual(["Probe.without-xml.qmod", "Other.without-xml.qmod"],
+                         self.build_targets("Other-qmod-variants"))
+        self.assertEqual([], self.build_targets("Other-qmod"))
+        # the module's target builds the module, its variants and those of the module that it requires
+        for name in ("Probe", "Other"):
+            (self.source / "qlib" / f"{name}.qm").write_text(
+                (self.source / "qlib" / f"{name}.qm").read_text() + "# changed\n")
+        compiles = self.build_targets("Other-qmod")
+        self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod", "Other.qmod", "Other.without-xml.qmod"},
+                         set(compiles))
+        self.assertLess(compiles.index("Probe.qmod"), compiles.index("Other.qmod"))
+        self.assertLess(compiles.index("Probe.without-xml.qmod"), compiles.index("Other.without-xml.qmod"))
+        self.assertEqual([], self.build_targets("Other-qmod"))
+
     def test_target_and_its_file(self):
         """A target in the dependencies is built before the compile, and the file it writes, listed too, compiles the
         module again when it changes"""
