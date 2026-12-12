@@ -47,6 +47,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         Logger logger;
         #! the directory of the run's own database file, if the connection is to a file
         *string tmp_dir;
+        *string skip_reason;
     }
 
     constructor() : Test("Sqlite3ExpressionTest", "1.0", \ARGV, MyOpts) {
@@ -69,6 +70,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
             if (m_options.verbose) {
                 printf("%s: %s\n", ex.err, ex.desc);
             }
+            skip_reason = sprintf("no DB connection: %s: %s", ex.err, ex.desc);
         }
 
         if (ds) {
@@ -128,7 +130,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
 
     testTempTable() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
         ds.commit();
         Database db(ds);
@@ -265,13 +267,15 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         }
     }
 
-    private Datasource getDatasource() {
+    private *Datasource getDatasource() {
 %ifdef NoSqlite3
-        testSkip("no sqlite3 module");
+        skip_reason = "no sqlite3 module";
+        return;
 %endif
         string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_SQLITE3 ?? "";
         if (!connstr.val()) {
-            testSkip("no DB connection");
+            skip_reason = "no DB connection";
+            return;
         }
         hash<auto> config = parse_datasource(connstr);
         if (config.type == "sqlite3" && config.db && config.db != ":memory:") {
@@ -285,7 +289,8 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
         }
         Datasource ds(connstr);
         if (ds.getDriverName() != "sqlite3") {
-            testSkip("not a sqlite3 connection");
+            skip_reason = "not a sqlite3 connection";
+            return;
         }
         ds.open();
         return ds;
@@ -378,7 +383,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testCreateAsSelect() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         cleanupCreateAsSelectTest();
         on_exit {
@@ -412,7 +417,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDropTableOptions() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         cleanupDropOptionsTest();
         on_exit {
@@ -442,21 +447,21 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testStatsPreferencesUnsupported() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         assertThrows("STATS-PREFERENCES-NOT-SUPPORTED", "does not support table statistics preferences",
             \table.getSetStatsPreferencesSql(), {"incremental": True});
     }
 
     testCreateConstraintsSql() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *list<auto> sql = table.getCreateConstraintsSql();
         assertEq(NOTHING, sql);
     }
 
     testDeferrableForeignConstraintsUnsupported() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         Sqlite3Table probe(ds, "sqlite3_dfk_probe");
         probe.setupTable({
@@ -486,7 +491,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     # --- Pattern matching tests ---
 
     testDpOpLike() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-sensitive LIKE
         hash<auto> rows = selectWhere(
@@ -508,7 +513,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpContains() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive contains
         hash<auto> rows = selectWhere(
@@ -530,7 +535,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpStartsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive starts with
         hash<auto> rows = selectWhere(
@@ -552,7 +557,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpEndsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive ends with
         hash<auto> rows = selectWhere(
@@ -574,7 +579,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpReplace() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # simple replace
         *hash<auto> row = selectExprRow("result",
@@ -590,7 +595,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     # --- Type conversion tests ---
 
     testDpOpToString() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_STRING, (fref("amount"),)), 1);
@@ -599,7 +604,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToInt() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_INT, (fref("amount"),)), 1);
@@ -609,7 +614,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToFloat() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_FLOAT, (fref("id"),)), 1);
@@ -618,7 +623,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToNumber() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_NUMBER, (fref("id"),)), 1);
@@ -628,7 +633,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     # --- String manipulation tests ---
 
     testDpOpToLower() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_LOWER, (fref("name"),)), 3);
@@ -636,7 +641,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToUpper() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_UPPER, (fref("name"),)), 1);
@@ -644,7 +649,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpLength() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_LENGTH, (fref("name"),)), 1);
@@ -654,7 +659,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     # --- Control flow / misc tests ---
 
     testDpOpTernary() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # ternary: if is_active then 'yes' else 'no'
         *hash<auto> row = selectExprRow("result",
@@ -667,7 +672,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpHasValue() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # description is null for id=3
         hash<auto> rows = selectWhere(
@@ -703,7 +708,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpIn() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # validated generic form: (field, list); each value must bind to its own placeholder
         hash<DataProviderExpression> num_in = expr(DP_SEARCH_OP_IN, (fref("id"), (1, 3, 4)));
@@ -735,7 +740,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpOpNotIn() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # numeric column: ids not in (1, 2) -> 3, 4
         hash<DataProviderExpression> num_not_in = expr(DP_OP_NOT_IN, (fref("id"), (1, 2)));
@@ -758,7 +763,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     # through the reference<hash<QueryInfo>> (each append copied the whole QueryInfo hash, making the
     # bind step O(n * map-size)); both made large IN clauses spin CPU for seconds.
     testDpOpInLargeAndMixed() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # large scalar IN list: one placeholder + one bind per value, in order
         list<int> ids = map $1, xrange(1, 5001);
@@ -790,7 +795,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     # --- Date/string function tests ---
 
     testDpFuncFormatDate() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_FUNC_FORMAT_DATE, (fref("created_at"), "YYYY-MM-DD")), 1);
@@ -803,7 +808,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpFuncSubstr() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # substring from position (1-based) with length
         *hash<auto> row = selectExprRow("result",
@@ -833,7 +838,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testExpressionMapKeys() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         hash<auto> emap = table.getExpressionMap();
 
@@ -868,7 +873,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpqlSelectExpressions() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         list<auto> columns = table.parseDpqlSelectColumns({
             "name_upper": "upr(@name)",
@@ -933,7 +938,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpqlUpdateAssignmentExpressions() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         cleanupDpqlUpdateAssignmentTest();
         on_exit {
@@ -1008,7 +1013,7 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
     }
 
     testDpFuncDigest() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # SQLite has no built-in cryptographic hash functions, so digest must raise a clear error
         assertThrows("DIGEST-ERROR", sub () {
