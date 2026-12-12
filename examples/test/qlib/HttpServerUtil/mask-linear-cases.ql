@@ -151,5 +151,17 @@ hash<string, string> sub mask_linear_cases() {
         "encoded pair value starts": "a=" + strmul("b(", 384 * 1024) + "%",
         "encoded pairs": strmul("a=b+c&", 160 * 1024),
         "distinct encoded pairs": (map sprintf("k%d=v%%20%d", $1, $1), xrange(64 * 1024)).join("&"),
+        # encoded names without a value, closing brackets in names and values, and the starts after an angle bracket,
+        # a fragment and a backslash
+        "encoded names without a value": strmul("a%41&", 200 * 1024),
+        "distinct encoded names without a value": (map sprintf("k%d%%20", $1), xrange(96 * 1024)).join("&"),
+        "closing brackets in a value": "a=%41" + strmul("]", 1024 * 1024) + "&",
+        "closing brackets in a name": "a%41" + strmul(")", 1024 * 1024) + " ",
+        "closing brackets in values": strmul("a=%41]]b", 128 * 1024),
+        "encoded pairs after angle brackets": strmul("<a=%41>", 144 * 1024),
+        "encoded pairs after a fragment": strmul("#a=%41", 168 * 1024),
+        "encoded pairs after backslashes": strmul("\\n%41", 200 * 1024),
+        "empty names": strmul("&=%41", 200 * 1024),
+        "quoted encoded values": strmul("n=\"%41\" ", 128 * 1024),
     };
 }

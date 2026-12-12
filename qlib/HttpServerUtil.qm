@@ -428,8 +428,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     - @ref HttpServer::http_mask_data() "http_mask_data()" and @ref HttpServer::http_mask_value() "http_mask_value()"
       decode the name and the value of each pair of a form-encoded text or query that has a percent-encoded byte or
       a \c "+" (also when encoded more than once) and mask the pair if it carries a credential once decoded, so that
-      a credential encoded in the value of a pair whose name is not sensitive (\c <tt>note=token%3D...</tt>) is not
-      logged
+      a credential encoded in the value of a pair whose name is not sensitive (\c <tt>note=token%3D...</tt>), in a
+      parameter without a value (\c <tt>?token%3D...</tt>), in quotes, after an element or in a fragment is not
+      logged; @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes every name that ends in a
+      stem that HttpServerUtil 1.6 took as sensitive as sensitive in any mix of case (\c ToKeN)
       (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - added @ref HttpServer::http_get_value_summary() "http_get_value_summary()", which describes a value for a log
       without its data (a hash key in the shape of a credential is given only by its size),
@@ -2815,11 +2817,13 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
       \c Content-Disposition header up to the next boundary line, as the name of the part does not tell whether it
       holds a credential
     - the value of each pair of a form-encoded text or query (\c name=value after white space, a quote, a bracket,
-      a comma, \c "?", \c "&" or \c ";", or at the start of the text) whose name or value has a percent-encoded
+      an angle bracket, a comma, \c "?", \c "&", \c ";", \c "#" or a backslash, or at the start of the text;
+      the name can be empty, and a name can have no \c "=" and value) whose name or value has a percent-encoded
       byte or a \c "+": the pair is decoded (\c "+" as a space, again until no percent-encoded byte is left), and
       its value is masked if the decoded pair is masked by the rules here (\c <tt>note=token%3D...</tt>), with its
-      name if the decoded name is masked alone; a pair that cannot be decoded, or is still encoded after 8
-      passes, is masked, and so is every encoded pair of a text with more than 256 different ones
+      name if the decoded name is masked alone (\c <tt>?token%3D...&b=1</tt>); a pair that cannot be decoded, or is
+      still encoded after 8 passes, is masked, and so is every encoded pair of a text with more than 256 different
+      ones; a closing bracket ends a value or a name unless more of it follows
     - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
     - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
       parameter value of a URL with a scheme, as with @ref http_mask_url()
@@ -2909,23 +2913,52 @@ const HttpMaskDataPairNamePattern = "(?:\\b(?:name|key|id|field|param|parameter|
 const HttpMaskDataNameBatch = 64;
 
 # the start of a pair of a form-encoded text or of a query in http_mask_data(): the start of the text, white space, a
-# quote, a bracket, a comma or a parameter separator
-const HttpMaskDataEncodedPairStart = "(?<![^\\s\"'?&;,(\\[{])";
+# quote, an opening bracket, an angle bracket, a comma, a parameter separator, a fragment ("#") or a backslash (as in
+# a serialized escape such as "\n")
+const HttpMaskDataEncodedPairStart = "(?<![^\\s\"'?&;,(\\[{<>#\\\\])";
 
-# the characters of the name of a pair in http_mask_data(): no "=", white space, quote, angle bracket, backslash,
+# a character of the name of a pair in http_mask_data(): no "=", white space, quote, bracket, angle bracket, backslash,
 # parameter separator or start of a pair, so that a name scanned from one start ends at the next one, and the time
-# taken is linear
-const HttpMaskDataEncodedNameChars = "[^=?&#;,(\\[{\\s\"'<>\\\\]";
+# taken is linear; a closing bracket is part of a name only before another character of the name or "="
+const HttpMaskDataEncodedNameChar = "[^=?&#;,(\\[{)\\]}\\s\"'<>\\\\]";
 
-# the characters of the value of a pair in http_mask_data(): no white space, quote, angle bracket, backslash or
-# parameter separator; a comma or a bracket is part of a value, as a form-encoded value can hold one
-const HttpMaskDataEncodedValueChars = "[^&#;\\s\"'<>\\\\]";
+# a character of the value of a pair in http_mask_data(): no white space, quote, closing bracket, angle bracket,
+# backslash or parameter separator; a comma or an opening bracket is part of a value, as a form-encoded value can hold
+# one, and a closing bracket is part of a value only before another character of the value, so that a masked value
+# does not take the closing bracket of the text around it ("[note=<masked>]")
+const HttpMaskDataEncodedValueChar = "[^&#;)\\]}\\s\"'<>\\\\]";
 
-# the name and the value of a pair of a form-encoded text or of a query in http_mask_data() with "%" or "+" in its
-# name or value; a pair without them is skipped whole ((*SKIP)), so that the time taken is linear
-const HttpMaskDataEncodedPairPattern = HttpMaskDataEncodedPairStart
-    + "(?:[^=?&#;,(\\[{\\s\"'<>\\\\%+]++=[^&#;\\s\"'<>\\\\%+]*+(?![%+])(*SKIP)(*FAIL)|("
-    + HttpMaskDataEncodedNameChars + "++)=(" + HttpMaskDataEncodedValueChars + "*+))";
+# the name of a pair in http_mask_data() (possessive: the time taken is linear)
+const HttpMaskDataEncodedName = "(?:" + HttpMaskDataEncodedNameChar + "++|[)\\]}]++(?="
+    + HttpMaskDataEncodedNameChar + "|=))*+";
+
+# the value of a pair in http_mask_data() (possessive: the time taken is linear)
+const HttpMaskDataEncodedValue = "(?:" + HttpMaskDataEncodedValueChar + "++|[)\\]}]++(?="
+    + HttpMaskDataEncodedValueChar + "))*+";
+
+# what continues the name of a pair in http_mask_data(): a literal pair matches only where its name ends
+const HttpMaskDataEncodedNameMore = "(?:" + HttpMaskDataEncodedNameChar + "|[)\\]}]++(?:"
+    + HttpMaskDataEncodedNameChar + "|=))";
+
+# what continues the value of a pair in http_mask_data(): a literal pair matches only where its value ends
+const HttpMaskDataEncodedValueMore = "(?:" + HttpMaskDataEncodedValueChar + "|[)\\]}]++"
+    + HttpMaskDataEncodedValueChar + ")";
+
+# a pair of a form-encoded text or of a query in http_mask_data() without "%" or "+", which is skipped whole
+# ((*SKIP)), so that the time taken is linear
+const HttpMaskDataEncodedPlainPair = "(?:[^=?&#;,(\\[{)\\]}\\s\"'<>\\\\%+]++|[)\\]}]++(?="
+    + HttpMaskDataEncodedNameChar + "|=))*+(?:=(?:[^&#;)\\]}\\s\"'<>\\\\%+]++|[)\\]}]++(?="
+    + HttpMaskDataEncodedValueChar + "))*+)?+(?![%+])(*SKIP)(*FAIL)";
+
+# the name, "=" and the value of a pair of a form-encoded text or of a query in http_mask_data() with "%" or "+" in
+# its name or value; the "=" and the value are optional, as a parameter can have no value ("?token%3D...&b=1"), and the
+# name can be empty ("&=token%3D..."); a pair without "%" or "+" is skipped whole
+const HttpMaskDataEncodedPairPattern = HttpMaskDataEncodedPairStart + "(?:" + HttpMaskDataEncodedPlainPair + "|("
+    + HttpMaskDataEncodedName + ")(?:(=)(" + HttpMaskDataEncodedValue + "))?+)";
+
+# a pair of HttpMaskDataEncodedPairPattern that has a "=": the name and the value
+const HttpMaskDataEncodedValuePairPattern = HttpMaskDataEncodedPairStart + "(?:" + HttpMaskDataEncodedPlainPair
+    + "|(" + HttpMaskDataEncodedName + ")=(" + HttpMaskDataEncodedValue + "))";
 
 # the most different pairs with an encoded name or value that http_mask_data() decodes; with more, every such pair
 # is masked (fails closed)
@@ -2946,50 +2979,62 @@ const HttpMaskDataDecodeMax = 8;
                 return str;
             }
             str = decode_url(replace(str, "+", " "));
+            # decode_url() refuses a result that is not valid UTF-8 itself (URL-ENCODING-ERROR); this keeps a text
+            # that is not valid out of the regular expressions here and in http_mask_data() whatever it does
             if (!str.isEncodingValid()) {
                 return;
             }
         }
+        # still encoded after the last pass: not given; inside the try, as a regular expression throws on text that
+        # is not valid
+        return str !~ /%[0-9a-f]{2}|\+/i ? str : NOTHING;
     } catch () {
         # a text that cannot be decoded is not given
         return;
     }
-    return str !~ /%[0-9a-f]{2}|\+/i ? str : NOTHING;
 }
 
 # masks the pairs of a form-encoded text or of a query whose name or value is encoded ("%" or "+") and carries a
 # credential once decoded (qore#9192): a credential that is percent-encoded in the value of a pair whose name is not
 # sensitive ("note=token%3D...") is not found in the encoded text; each such pair is decoded and masked as a message,
-# and if the decoded pair is masked, its value is masked, with its name if the decoded name is masked alone; a pair
-# whose name cannot be decoded is masked whole, and one whose value cannot be decoded has its value masked; every
-# encoded pair of a text with more than HttpMaskDataEncodedPairMax different encoded pairs is masked whole (fails
-# closed)
+# and if the decoded pair is masked, its value is masked, with its name if the decoded name is masked alone; a name
+# without "=" and value (a parameter without a value, or a word in quotes or after a pair) is masked if it carries a
+# credential once decoded ("?token%3D..."); a pair whose name cannot be decoded is masked whole, and one whose value
+# cannot be decoded has its value masked; every encoded pair of a text with more than HttpMaskDataEncodedPairMax
+# different encoded pairs is masked whole (fails closed)
 nothing sub http_mask_data_encoded_pairs(reference<string> msg) {
     if (msg !~ /[%+]/) {
         return;
     }
-    # the pairs to mask, as "name=value": True if the value is masked, False if the name and the value are masked
+    # the pairs to mask, as "name=value", or "name" for a name without "=": True if the value is masked, False if the
+    # name and the value are masked
     hash<string, bool> masked = {};
     # the different pairs found
     hash<string, bool> seen = {};
     *list<*string> pairs = regex_extract(msg, HttpMaskDataEncodedPairPattern, RE_Global);
-    for (int i = 0; i < pairs.size(); i += 2) {
+    for (int i = 0; i < pairs.size(); i += 3) {
         string name = pairs[i] ?? "";
-        string value = pairs[i + 1] ?? "";
-        string pair = name + "=" + value;
+        bool has_value = exists pairs[i + 1];
+        string value = pairs[i + 2] ?? "";
+        string pair = has_value ? name + "=" + value : name;
         if (seen{pair}) {
             continue;
         }
         seen{pair} = True;
         if (seen.size() > HttpMaskDataEncodedPairMax) {
-            # too many to decode: every pair with an encoded name or value is masked whole
-            msg = regex_subst(msg, HttpMaskDataEncodedPairPattern, "<masked>=<masked>", RE_Global);
+            # too many to decode: every pair with an encoded name or value is masked whole, with its name, and then
+            # every encoded name without a value
+            msg = regex_subst(msg, HttpMaskDataEncodedValuePairPattern, "<masked>=<masked>", RE_Global);
+            msg = regex_subst(msg, HttpMaskDataEncodedPairPattern, "<masked>", RE_Global);
             return;
         }
         *string dname = http_mask_data_decode(name);
         # a name that cannot be decoded or that carries a credential is masked with its value
         if (!exists dname || http_mask_data_intern(dname, True) != dname) {
             masked{pair} = False;
+            continue;
+        }
+        if (!has_value) {
             continue;
         }
         *string dvalue = http_mask_data_decode(value);
@@ -3006,19 +3051,28 @@ nothing sub http_mask_data_encoded_pairs(reference<string> msg) {
         return;
     }
     # the pairs are matched literally: they cannot contain a backslash, so they cannot contain "\E"; the name of a pair
-    # whose value is masked is kept (\K)
+    # whose value is masked is kept (\K); a pair matches only where its name or value ends, so that a pair that is the
+    # start of a longer one does not mask a part of it
     list<string> values = ();
     list<string> whole = ();
+    list<string> names = ();
     foreach hash<auto> i in (masked.pairIterator()) {
-        (*string name, *string value) = (i.key =~ x/^([^=]*)=(.*)$/s);
+        int eq = i.key.find("=");
+        if (eq < 0) {
+            names += "\\Q" + i.key + "\\E(?!=|" + HttpMaskDataEncodedNameMore + ")";
+            continue;
+        }
+        string name = i.key.substr(0, eq);
+        string value = i.key.substr(eq + 1);
         if (i.value) {
-            values += "\\Q" + name + "\\E=\\K\\Q" + value + "\\E";
+            values += "\\Q" + name + "\\E=\\K\\Q" + value + "\\E(?!" + HttpMaskDataEncodedValueMore + ")";
         } else {
-            whole += "\\Q" + name + "\\E=\\Q" + value + "\\E";
+            whole += "\\Q" + name + "\\E=\\Q" + value + "\\E(?!" + HttpMaskDataEncodedValueMore + ")";
         }
     }
     http_mask_data_literal_pairs(\msg, whole, "<masked>=<masked>");
     http_mask_data_literal_pairs(\msg, values, "<masked>");
+    http_mask_data_literal_pairs(\msg, names, "<masked>");
 }
 
 # replaces the given pairs of a form-encoded text or query in http_mask_data_encoded_pairs(), in batches of
@@ -3026,8 +3080,7 @@ nothing sub http_mask_data_encoded_pairs(reference<string> msg) {
 nothing sub http_mask_data_literal_pairs(reference<string> msg, list<string> pairs, string replacement) {
     for (int i = 0; i < pairs.size(); i += HttpMaskDataNameBatch) {
         msg = regex_subst(msg, HttpMaskDataEncodedPairStart + "(?:"
-            + pairs[i..(i + HttpMaskDataNameBatch - 1)].join("|") + ")(?!" + HttpMaskDataEncodedValueChars + ")",
-            replacement, RE_Global);
+            + pairs[i..(i + HttpMaskDataNameBatch - 1)].join("|") + ")", replacement, RE_Global);
     }
 }
 
@@ -3260,13 +3313,17 @@ public string sub http_mask_request_path(string target, *code mask_data) {
         \c natural, \c surrogate, \c map, \c shard, \c cluster, \c dedup, \c message or \c record), such as
         \c public_key or \c partition_key
       - \c tokens after a word that names a count of tokens (such as \c max, \c total, \c prompt, \c completion,
-        \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num, such as \c max_tokens
-        and \c maxOutputTokens
+        \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num before a word of the
+        form of a value, such as \c max_tokens, \c maxOutputTokens and \c max_token_id
     - its last word is \c code and it is the only word or follows a word that names a kind of credential code
       (such as \c auth, \c oauth, \c device, \c verification, \c recovery or \c otp), such as \c code and
       \c auth_code; with the same words of the form of a value after it
     - its last word ends in \c pass, \c pwd, \c token or \c auth, also with a final \c "s" or digits, such as
       \c mytoken, \c oauth2 and \c dbpass, except a count of tokens as above
+    - it ends in \c pass, \c password, \c passwd, \c passphrase, \c pwd, \c secret, \c token, \c apikey,
+      \c api_key, \c api-key, \c authorization, \c cookie, \c credential, \c credentials, \c privatekey,
+      \c private_key, \c private-key, \c bearer, \c jwt, \c auth, \c sensitive or \c sensitive_data in any mix
+      of case (the names that HttpServerUtil 1.6 took as sensitive), such as \c ToKeN, \c tOKEN and \c max_token
 
     Names like \c max_tokens, \c token_type, \c passenger, \c author, \c public_key and \c status_code describe data
     and are not sensitive.
@@ -3349,6 +3406,13 @@ bool sub http_is_sensitive_key_intern(string key) {
             |(?:access|refresh|id|auth|api|bearer|client|personal|security)[-_. ]?token
             |(?:otp|totp|hotp|mfa|wallet|recovery)[-_. ]?seed|seed[-_. ]?phrase
             |conn(?:ection)?[-_. ]?str(?:ing)?|(?:database|db|jdbc|odbc)[-_. ]?ur[il]/ix) {
+        return True;
+    }
+    # a name that ends in a stem that HttpServerUtil 1.6 took as sensitive, without regard to case: the words below are
+    # split at the case changes of camel case, so that a name in an irregular mixed case ("ToKeN") would not be found
+    # in them (qore#9192)
+    if (key =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?
+            |private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)$/ix) {
         return True;
     }
     # the words of the name, in lower case: a run of lower-case letters and digits with an optional capital first
