@@ -62,6 +62,7 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
 | `@return` | Return type and field descriptions | No |
 | `@status` | Explicit three-digit HTTP success status, from 200 through 399 | No |
 | `@error` | Error response codes and descriptions | No |
+| `@error_content` | Error body schema by HTTP status and media type | No |
 | `@perms` | Required permissions | No |
 | `@since` | Version when endpoint was added | No |
 | `@see` | Related endpoints or references | No |
@@ -196,6 +197,17 @@ Whitespace around the code and colon is flexible:
 
 Multiple `@error` lines accumulate; each maps a status code to its description
 in the operation's `responses` section.
+
+For a response with a specific body, declare the media type and one-line JSON OpenAPI Schema
+Object alongside the error. The declarations can be in either order. The generator rejects a
+body without a corresponding error description, a malformed schema, or duplicate media types
+for one status. Without a declaration the generator publishes its default JSON error object.
+
+```
+@error (409): Resource conflict
+@error_content (409 application/json): {"type":"object","required":["reason"],"properties":{"reason":{"type":"string"}}}
+@error_content (409 text/html): {"type":"string"}
+```
 
 ## Command-Line Tool
 
