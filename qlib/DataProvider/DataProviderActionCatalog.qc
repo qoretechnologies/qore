@@ -4358,7 +4358,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         DataProviderActionCatalog::initPending(action.app, InitPendingApp);
 
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-        remove initactionmap{action.app}{action.action};
 
         *hash<DataProviderAppInfo> app = appcache{action.app};
         if (!app) {
@@ -4368,10 +4367,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             throw "ACTION-ERROR", sprintf("Application %y has scheme %y and action has cls %y; it is not allowed to "
                 "provide an action class when the application has a scheme", action.app, app.scheme, action.cls);
         }
-        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
         if (*hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action}) {
             # a lazy registration that runs again replaces what its stopped run registered
             if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
+                DataProviderActionCatalog::removePendingAction(action.app, action.action);
+                appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
                 DataProviderActionCatalog::replaceAction(app, key, action, has_get_output_type);
                 return;
             }
@@ -4385,6 +4385,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             # ignore duplicates to cover injection scenarios
             if (!DataProviderActionCatalog::compareActions(registered, act)) {
+                DataProviderActionCatalog::removePendingAction(action.app, action.action);
                 if (module_path) {
                     bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
                     actionmodmap{action.app}{action.action}{module_path} = True;
@@ -4405,7 +4406,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             throw "ACTION-ERROR", sprintf("Action with application %y, action %y already registered; diff: %y",
                 act.app, act.action, diff);
         }
-        # add to caches
+        # all checks passed; update pending map, capability flag, and caches atomically under the lock
+        DataProviderActionCatalog::removePendingAction(action.app, action.action);
+        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
         ++catalog_revision;
@@ -4427,6 +4430,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(
             action.app, action.action);
+    }
+
+    #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
+    private:internal static removePendingAction(string app, string action) {
+        if (exists initactionmap{app}{action}) {
+            remove initactionmap{app}{action};
+            if (!initactionmap{app}) {
+                remove initactionmap{app};
+            }
+        }
     }
 
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
