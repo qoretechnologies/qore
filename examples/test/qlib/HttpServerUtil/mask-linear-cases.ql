@@ -145,5 +145,11 @@ hash<string, string> sub mask_linear_cases() {
         "multipart header and many newlines": "Content-Disposition: x" + strmul("\n", 1024 * 1024),
         # query parameters
         "query parameter starts": strmul("?a=", 384 * 1024),
+        # encoded pairs of a form-encoded text (a name scanned from each start to a white space was quadratic)
+        "encoded pair starts": strmul("x,", 384 * 1024) + " a%3D=1",
+        "encoded pair name starts": strmul("a%", 384 * 1024) + " =1",
+        "encoded pair value starts": "a=" + strmul("b(", 384 * 1024) + "%",
+        "encoded pairs": strmul("a=b+c&", 160 * 1024),
+        "distinct encoded pairs": (map sprintf("k%d=v%%20%d", $1, $1), xrange(64 * 1024)).join("&"),
     };
 }

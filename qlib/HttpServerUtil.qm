@@ -425,6 +425,12 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       http_is_sensitive_key() takes as sensitive (such as \c code and \c X-Amz-Signature) are masked in the logs of
       the server, as the server masks every log message by default (a mask function set with
       @ref HttpServer::HttpServer::setMaskCode() "HttpServer::setMaskCode()" replaces it)
+    - @ref HttpServer::http_mask_data() "http_mask_data()" and @ref HttpServer::http_mask_value() "http_mask_value()"
+      decode the name and the value of each pair of a form-encoded text or query that has a percent-encoded byte or
+      a \c "+" (also when encoded more than once) and mask the pair if it carries a credential once decoded, so that
+      a credential encoded in the value of a pair whose name is not sensitive (\c <tt>note=token%3D...</tt>) is not
+      logged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - added @ref HttpServer::http_get_value_summary() "http_get_value_summary()", which describes a value for a log
       without its data (a hash key in the shape of a credential is given only by its size),
       @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()", which gives a masked excerpt of a value
@@ -2808,6 +2814,12 @@ public nothing sub http_send_streamed_response(Socket sock, int code, string sta
     - the value of each part of a \c multipart/form-data text, from the empty line after its
       \c Content-Disposition header up to the next boundary line, as the name of the part does not tell whether it
       holds a credential
+    - the value of each pair of a form-encoded text or query (\c name=value after white space, a quote, a bracket,
+      a comma, \c "?", \c "&" or \c ";", or at the start of the text) whose name or value has a percent-encoded
+      byte or a \c "+": the pair is decoded (\c "+" as a space, again until no percent-encoded byte is left), and
+      its value is masked if the decoded pair is masked by the rules here (\c <tt>note=token%3D...</tt>), with its
+      name if the decoded name is masked alone; a pair that cannot be decoded, or is still encoded after 8
+      passes, is masked, and so is every encoded pair of a text with more than 256 different ones
     - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
     - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
       parameter value of a URL with a scheme, as with @ref http_mask_url()
@@ -2896,8 +2908,132 @@ const HttpMaskDataPairNamePattern = "(?:\\b(?:name|key|id|field|param|parameter|
 # the most names in one regular expression in http_mask_data()
 const HttpMaskDataNameBatch = 64;
 
-# masks a message; see http_mask_data()
-string sub http_mask_data_intern(string msg) {
+# the start of a pair of a form-encoded text or of a query in http_mask_data(): the start of the text, white space, a
+# quote, a bracket, a comma or a parameter separator
+const HttpMaskDataEncodedPairStart = "(?<![^\\s\"'?&;,(\\[{])";
+
+# the characters of the name of a pair in http_mask_data(): no "=", white space, quote, angle bracket, backslash,
+# parameter separator or start of a pair, so that a name scanned from one start ends at the next one, and the time
+# taken is linear
+const HttpMaskDataEncodedNameChars = "[^=?&#;,(\\[{\\s\"'<>\\\\]";
+
+# the characters of the value of a pair in http_mask_data(): no white space, quote, angle bracket, backslash or
+# parameter separator; a comma or a bracket is part of a value, as a form-encoded value can hold one
+const HttpMaskDataEncodedValueChars = "[^&#;\\s\"'<>\\\\]";
+
+# the name and the value of a pair of a form-encoded text or of a query in http_mask_data() with "%" or "+" in its
+# name or value; a pair without them is skipped whole ((*SKIP)), so that the time taken is linear
+const HttpMaskDataEncodedPairPattern = HttpMaskDataEncodedPairStart
+    + "(?:[^=?&#;,(\\[{\\s\"'<>\\\\%+]++=[^&#;\\s\"'<>\\\\%+]*+(?![%+])(*SKIP)(*FAIL)|("
+    + HttpMaskDataEncodedNameChars + "++)=(" + HttpMaskDataEncodedValueChars + "*+))";
+
+# the most different pairs with an encoded name or value that http_mask_data() decodes; with more, every such pair
+# is masked (fails closed)
+const HttpMaskDataEncodedPairMax = 256;
+
+# the most decoding passes of a pair in http_mask_data(); a name or a value still encoded after them is masked
+# (fails closed)
+const HttpMaskDataDecodeMax = 8;
+
+# returns the decoded text of a form-encoded name or value for http_mask_data_encoded_pairs(): "+" is a space and a
+# percent-encoded byte is decoded, again until none is left, so that a text encoded more than once ("%253D") is
+# decoded too; returns NOTHING if it cannot be decoded, if it is not valid text, or if it is still encoded after
+# HttpMaskDataDecodeMax passes (fails closed)
+*string sub http_mask_data_decode(string str) {
+    try {
+        for (int i = 0; i < HttpMaskDataDecodeMax; ++i) {
+            if (str !~ /%[0-9a-f]{2}|\+/i) {
+                return str;
+            }
+            str = decode_url(replace(str, "+", " "));
+            if (!str.isEncodingValid()) {
+                return;
+            }
+        }
+    } catch () {
+        # a text that cannot be decoded is not given
+        return;
+    }
+    return str !~ /%[0-9a-f]{2}|\+/i ? str : NOTHING;
+}
+
+# masks the pairs of a form-encoded text or of a query whose name or value is encoded ("%" or "+") and carries a
+# credential once decoded (qore#9192): a credential that is percent-encoded in the value of a pair whose name is not
+# sensitive ("note=token%3D...") is not found in the encoded text; each such pair is decoded and masked as a message,
+# and if the decoded pair is masked, its value is masked, with its name if the decoded name is masked alone; a pair
+# whose name cannot be decoded is masked whole, and one whose value cannot be decoded has its value masked; every
+# encoded pair of a text with more than HttpMaskDataEncodedPairMax different encoded pairs is masked whole (fails
+# closed)
+nothing sub http_mask_data_encoded_pairs(reference<string> msg) {
+    if (msg !~ /[%+]/) {
+        return;
+    }
+    # the pairs to mask, as "name=value": True if the value is masked, False if the name and the value are masked
+    hash<string, bool> masked = {};
+    # the different pairs found
+    hash<string, bool> seen = {};
+    *list<*string> pairs = regex_extract(msg, HttpMaskDataEncodedPairPattern, RE_Global);
+    for (int i = 0; i < pairs.size(); i += 2) {
+        string name = pairs[i] ?? "";
+        string value = pairs[i + 1] ?? "";
+        string pair = name + "=" + value;
+        if (seen{pair}) {
+            continue;
+        }
+        seen{pair} = True;
+        if (seen.size() > HttpMaskDataEncodedPairMax) {
+            # too many to decode: every pair with an encoded name or value is masked whole
+            msg = regex_subst(msg, HttpMaskDataEncodedPairPattern, "<masked>=<masked>", RE_Global);
+            return;
+        }
+        *string dname = http_mask_data_decode(name);
+        # a name that cannot be decoded or that carries a credential is masked with its value
+        if (!exists dname || http_mask_data_intern(dname, True) != dname) {
+            masked{pair} = False;
+            continue;
+        }
+        *string dvalue = http_mask_data_decode(value);
+        if (!exists dvalue) {
+            masked{pair} = True;
+            continue;
+        }
+        string decoded = dname + "=" + dvalue;
+        if (http_mask_data_intern(decoded, True) != decoded) {
+            masked{pair} = True;
+        }
+    }
+    if (!masked) {
+        return;
+    }
+    # the pairs are matched literally: they cannot contain a backslash, so they cannot contain "\E"; the name of a pair
+    # whose value is masked is kept (\K)
+    list<string> values = ();
+    list<string> whole = ();
+    foreach hash<auto> i in (masked.pairIterator()) {
+        (*string name, *string value) = (i.key =~ x/^([^=]*)=(.*)$/s);
+        if (i.value) {
+            values += "\\Q" + name + "\\E=\\K\\Q" + value + "\\E";
+        } else {
+            whole += "\\Q" + name + "\\E=\\Q" + value + "\\E";
+        }
+    }
+    http_mask_data_literal_pairs(\msg, whole, "<masked>=<masked>");
+    http_mask_data_literal_pairs(\msg, values, "<masked>");
+}
+
+# replaces the given pairs of a form-encoded text or query in http_mask_data_encoded_pairs(), in batches of
+# HttpMaskDataNameBatch
+nothing sub http_mask_data_literal_pairs(reference<string> msg, list<string> pairs, string replacement) {
+    for (int i = 0; i < pairs.size(); i += HttpMaskDataNameBatch) {
+        msg = regex_subst(msg, HttpMaskDataEncodedPairStart + "(?:"
+            + pairs[i..(i + HttpMaskDataNameBatch - 1)].join("|") + ")(?!" + HttpMaskDataEncodedValueChars + ")",
+            replacement, RE_Global);
+    }
+}
+
+# masks a message; see http_mask_data(); a decoded pair of a form-encoded text is masked with \a decoded set, so
+# that it is not decoded again
+string sub http_mask_data_intern(string msg, bool decoded = False) {
     # INVARIANT: the time taken is linear in the size of the string: a quantifier is possessive or bounded, or a run
     # that cannot match is skipped whole; the value shapes are masked whatever the names in the text
 
@@ -2906,6 +3042,11 @@ string sub http_mask_data_intern(string msg) {
     # the value of each part of a multipart text, from the empty line after its headers to the next boundary line;
     # a line ends at a newline or at an escaped one ("\r\n" or "\n" in serialized text)
     msg =~ s/(Content-Disposition:(?:[^\r\n\\]++|\\(?![rn]))*+(*SKIP)(?:(?:\r?\n|\\r\\n|\\n)(?!\r?\n|\\r\\n|\\n)(?:[^\r\n\\]++|\\(?![rn]))*+){0,16}+(?:\r?\n|\\r\\n|\\n)(?:\r?\n|\\r\\n|\\n))(?!<masked>)(?:[^\r\n\\]++|\\(?![rn])|(?:\r?\n|\\r\\n|\\n)(?!--))*+/$1<masked>/gi;
+
+    # the pairs of a form-encoded text or query whose decoded name or value carries a credential (qore#9192)
+    if (!decoded) {
+        http_mask_data_encoded_pairs(\msg);
+    }
 
     # the values of pairs with a sensitive name; before the values of sensitive names, as the name of a pair can be
     # a value with a sensitive name itself, as in {"key": "api_key", ...}
