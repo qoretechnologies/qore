@@ -505,8 +505,8 @@
 
     @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
     Aligning a populated date/time column (or PostgreSQL typed-table attribute) across zone semantics, or from a
-    zone-aware type to a session-zone-dependent non-temporal type, now raises @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless
-    @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment
+    zone-aware type to a session-zone-dependent text/character or numeric target, now raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment
     (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>, <a href="https://github.com/qoretechnologies/qore/issues/8729">8729</a>, <a href="https://github.com/qoretechnologies/qore/issues/8739">8739</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
