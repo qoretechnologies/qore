@@ -411,12 +411,14 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "Because a quoted field can contain newlines, a record may span multiple physical lines; "
                     "`source_row` always reports the first physical line on which the record starts, which differs "
                     "from the record's sequence number.\n\n"
-                    "If the input already defines a column or field named `source_row` when this option is enabled, "
+                    "If the input already defines an output field named `source_row` when this option is enabled, "
                     "an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten "
                     "or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from "
-                    "options, and at the first `next()`, `peek()`, `getRecordType()`, or `searchRecords()` call when "
-                    "headers are read from the input via `header_names`. The collision check is case-sensitive "
-                    "unless `tolwr` is `true` (`Source_Row` without `tolwr` is not a collision).",
+                    "options, and at the first `getRecordType()` or `searchRecords()` call on the provider when "
+                    "headers are read from the input via `header_names`. The collision check is case-sensitive on "
+                    "output field names: `tolwr` lowercases headers from `headers` or `header_names` (so "
+                    "`Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are "
+                    "not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
                 "default_value": False,
             },
             "timezone": <DataProviderOptionInfo>{

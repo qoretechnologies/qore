@@ -53,11 +53,17 @@ public namespace CsvUtil {
             which the record starts in the input, counting title, header, blank, and any other physical lines; for \
             a quoted multi-line record this is its first physical line (which differs from the record sequence \
             number returned by @ref AbstractCsvIterator::index() "index()"); raises \c ABSTRACTCSVITERATOR-ERROR \
-            if the input already defines a column/field named \c "source_row" (checked at construction when \
-            \c "headers", \c "fields", or a multi-type spec come from options, and at the first \c next(), \
-            \c peek(), \c getRecordType(), or \c searchRecords() when headers are read from the input via \
-            \c "header_names"; the check is case-sensitive unless \c "tolwr" is @ref True "True", so \
-            \c "Source_Row" without \c "tolwr" is not a collision) (@since %CsvUtil 1.14)
+            if the input already defines an output field named \c "source_row": checked at construction when \
+            \c "headers", \c "fields", or a multi-type spec come from options, and when headers are read from the \
+            input via \c "header_names", at the first @ref AbstractCsvIterator::next() "next()" or \
+            @ref AbstractCsvIterator::peek() "peek()" on the iterator (calling \
+            @ref AbstractCsvIterator::getRecordType() "getRecordType()" on the iterator before the first read does \
+            not read headers or raise; on @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider", \
+            \c getRecordType() and \c searchRecords() read the first record and raise). The collision check is \
+            case-sensitive on output field names: \c "tolwr" lowercases headers from \c "headers" or \
+            \c "header_names" (so \c "Source_Row" there collides when \c "tolwr" is @ref True "True"), whereas \
+            keys of the \c "fields" option are not lowercased by \c "tolwr" (so \c "Source_Row" in \c "fields" is \
+            not a collision even with \c "tolwr") (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
         |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column or field count than other lines, a \c CSVFILEITERATOR-DATA-ERROR exception is thrown

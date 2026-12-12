@@ -43,8 +43,10 @@ class CsvSourceRowTest inherits QUnit::Test {
         addTestCase("blank and comment lines counted in source_row", \blankAndCommentLinesTest());
         addTestCase("quoted multi-line records report starting line", \multilineQuotedRecordsTest());
         addTestCase("fake headers with multi-line first record and repeated getValue", \fakeHeadersMultilineTest());
-        addTestCase("default-mode multi-line split cache regressions (without source_row)",
-            \defaultMultilineRegressionTest());
+        addTestCase("default-mode fake-header multi-line first record regression (without source_row)",
+            \defaultFakeHeaderMultilineRegressionTest());
+        addTestCase("default-mode multi-type getValue then getRecordList regression (without source_row)",
+            \defaultMultiTypeGetRecordListRegressionTest());
         addTestCase("multi-type spec with source_row, extended_record, and later-type collision",
             \multiTypeSourceRowTest());
         addTestCase("consistency with iterator index() and lineNumber()", \iteratorCountersConsistencyTest());
@@ -246,14 +248,16 @@ class CsvSourceRowTest inherits QUnit::Test {
         assertEq(4, it.getValue().source_row);
     }
 
-    defaultMultilineRegressionTest() {
+    defaultFakeHeaderMultilineRegressionTest() {
         # Regression (a) without source_row: fake-header multi-line first record must not be re-split
         string csv_fake = "1,\"first\nsecond\nthird\"\n2,next\n";
         list<hash<auto>> recs = readAll(new CsvReadDataProvider({"data": csv_fake}));
         assertEq(2, recs.size());
         assertEq({"0": "1", "1": "first\nsecond\nthird"}, recs[0]);
         assertEq({"0": "2", "1": "next"}, recs[1]);
+    }
 
+    defaultMultiTypeGetRecordListRegressionTest() {
         # Regression (b) without source_row: multi-type multi-line record read with getValue() then getRecordList()
         hash<auto> spec = {
             "t1": {"kind": {"type": "string", "value": "A"}, "body": "string"},
@@ -322,6 +326,23 @@ class CsvSourceRowTest inherits QUnit::Test {
             "data": "id,Source_Row\n1,orig\n", "header_names": True, "source_row": True,
         }));
         assertEq(({"id": "1", "Source_Row": "orig", "source_row": 2},), mixed);
+
+        # S1 verification: on the iterator with header_names, getRecordType() before first read does NOT raise,
+        # while next() and peek() DO raise ABSTRACTCSVITERATOR-ERROR
+        CsvDataIterator it_hdr_a("id,source_row\n1,x\n", {"header_names": True, "source_row": True});
+        assertTrue(it_hdr_a.getRecordType().hasKey("source_row"));
+        assertThrows("ABSTRACTCSVITERATOR-ERROR", "source_row", sub () { it_hdr_a.next(); });
+        CsvDataIterator it_hdr_b("id,source_row\n1,x\n", {"header_names": True, "source_row": True});
+        assertThrows("ABSTRACTCSVITERATOR-ERROR", "source_row", sub () { it_hdr_b.peek(); });
+
+        # S2 verification: fields option + tolwr does NOT lowercase field key "Source_Row", so no collision
+        list<hash<auto>> fld_tolwr = readAll(new CsvReadDataProvider({
+            "data": "1,orig\n",
+            "fields": {"id": "int", "Source_Row": "string"},
+            "tolwr": True,
+            "source_row": True,
+        }));
+        assertEq(({"id": 1, "Source_Row": "orig", "source_row": 1},), fld_tolwr);
     }
 
     iteratorCountersConsistencyTest() {
