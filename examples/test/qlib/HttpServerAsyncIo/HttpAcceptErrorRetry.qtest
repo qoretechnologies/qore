@@ -136,6 +136,9 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         #! when set, a submission fails
         bool fail_submit = False;
 
+        #! the number of submissions that failed (see fail_submit)
+        Counter failed_submits();
+
         #! the listener information that each accepted connection is handed off with
         Queue handoffs();
 
@@ -143,6 +146,8 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         bool real_complete = False;
         #! the controller wrapper that records and can hold the timers of the accept operations
         TimerGateController gate;
+        #! the hash of each listener that was removed, as it is removed
+        Queue removed();
     }
 
     constructor(TimerGateController ctrl, *LoggerInterface logger, hash<auto> opts)
@@ -206,6 +211,13 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         return stopped_accepting{owner} ?? False;
     }
 
+    #! records the removal of a listener: a stop that the controller decides on its own tells the listener, whose
+    #! server then stops and removes it in a thread of its own (qore#8666), which clears the listener's stop
+    private removeListenerIntern(string listener_hash, *Socket listener) {
+        HttpAsyncSocketIoController::removeListenerIntern(listener_hash, listener);
+        removed.push(listener_hash);
+    }
+
     #! the submission of the controller itself, which this class replaces by a record
     realSubmit(hash<auto> args, int registration) {
         HttpAsyncSocketIoController::submitAcceptOp(args.listener, args.target, args.ssl, args.cert, args.key,
@@ -227,6 +239,7 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
         if (fail_submit) {
+            failed_submits.inc();
             throw "SUBMIT-FAILED", "the submission fails";
         }
         submitted.push({
@@ -977,7 +990,13 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         # the submission fails and so does the logging of the failure: the result is still handled to its end, and
         # the failure stops the listener's accepts, which ends its series of errors (qore#8699)
         feedError(ctrl, s.args);
-        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        # the stop tells the listener, whose server then removes it in a thread of its own (qore#8666), which clears
+        # the record of the stop: the listener's accepts were stopped once it is removed, and the failed submission
+        # is not tried again
+        assertEq(s.args.owner, ctrl.removed.get(HangGuard), "the listener's accepts were stopped, and its server "
+            "removed it");
+        assertEq(0, ctrl.getRegistration(s.args.owner), "the listener is no longer registered");
+        assertEq(1, ctrl.failed_submits.getCount(), "the failed submission is not tried again");
         assertEq(0, ctrl.getBackoffErrors(s.args.owner), "the stop ended the series of errors");
     }
 
@@ -992,7 +1011,13 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
 
         ctrl.fail_submit = True;
         feedError(ctrl, s.args);
-        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        # the stop tells the listener, whose server then removes it in a thread of its own (qore#8666), which clears
+        # the record of the stop: the listener's accepts were stopped once it is removed, and the failed submission
+        # is not tried again
+        assertEq(s.args.owner, ctrl.removed.get(HangGuard), "the listener's accepts were stopped, and its server "
+            "removed it");
+        assertEq(0, ctrl.getRegistration(s.args.owner), "the listener is no longer registered");
+        assertEq(1, ctrl.failed_submits.getCount(), "the failed submission is not tried again");
         assertEq(1, logger.matched.size(), "the failure is logged once");
         assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
             "accepts no new connections", s.args.owner), logger.matched.get(), "the stop is logged with the error");
@@ -1016,7 +1041,13 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
             "accepts no new connections", s.args.owner), logger.matched.get(HangGuard),
             "the timer's failure stops the listener's accepts");
-        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        # the stop tells the listener, whose server then removes it in a thread of its own (qore#8666), which clears
+        # the record of the stop: the listener's accepts were stopped once it is removed, and the failed submission
+        # is not tried again
+        assertEq(s.args.owner, ctrl.removed.get(HangGuard), "the listener's accepts were stopped, and its server "
+            "removed it");
+        assertEq(0, ctrl.getRegistration(s.args.owner), "the listener is no longer registered");
+        assertEq(1, ctrl.failed_submits.getCount(), "the failed submission is not tried again");
         assertEq(0, ctrl.getTimerCount(s.args.owner), "no timer is left");
     }
 
