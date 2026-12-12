@@ -2247,6 +2247,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         stream.setIoTimeout(opts.io_timeout);
         if (from_pool) {
             stream.markConnectionReused();
+            # a pooled connection that is ready has shown that its protocol works (qore#9143)
+            if (conn.isReady()) {
+                stream.markConnectionReady();
+            }
         }
         # the first request submitted on a connection tells the code waiting for the first connection (qore#7274)
         if (first_connection_callback) {
@@ -9378,10 +9382,23 @@ printf("%d connection(s) migrated\n", migrated);
         @ref HttpClientConnection::waitForReady()); the argument of another
         error can have any type (ex: the \c errno of a request refused before
         it was sent), and it is then not used
+        @param stream the stream of the failed attempt, if any
+
+        @note A connection that was ready when the request took it from the pool, or an error that says that the
+        request was not sent (\c request_sent set to @ref False in its argument, as when the connection ended after it
+        was found ready), shows that the protocol works: a server ends working connections to recycle them (an
+        HTTP/2 or HTTP/3 \c GOAWAY, the close of a QUIC session; nginx does so after 1000 requests by default), and
+        the request is sent again on a new connection of the same protocol, which is not changed (qore#9143)
     */
     private handleProtocolFallback(string url, string err, auto err_arg, *HttpClientStreamHandle stream) {
         # Skip during shutdown — see evictDeadConnections() for rationale.
         if (shutdown) {
+            return;
+        }
+        # the recycle of a working connection is not a failure of its protocol (qore#9143)
+        if ((stream && stream.wasConnectionReady())
+                || (err_arg.typeCode() == NT_HASH && err_arg.request_sent === False)) {
+            log(LoggerLevel::DEBUG, "%s: the connection worked; the protocol is kept", err);
             return;
         }
         hash<UrlInfo> url_info = parseRequestUrl(url);

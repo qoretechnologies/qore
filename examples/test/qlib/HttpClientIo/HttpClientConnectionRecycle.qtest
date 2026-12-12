@@ -1,0 +1,768 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - the requests, the hooks and their checks run in the test's own process
+# test-platform: macos - HTTP/2 over TCP and TLS and HTTP/3 over QUIC connections, their GOAWAY and session close, and the retry of a request on a new connection
+
+/*  HttpClientConnectionRecycle.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9143: a server ends working HTTP/2 and HTTP/3 connections to recycle them: it sends GOAWAY
+    and closes the connection (or the QUIC session) once its requests are done; nginx does so after 1000 requests on a
+    connection by default.  A request that took a pooled connection while it was ready, and finds it draining or
+    closed before it sends its request, was not sent: it is sent again on a new connection of the same protocol,
+    whatever its method, and the draining connection is given to no other request.  Before, a request that found its
+    connection draining failed at once with an HTTPCLIENT-TIMEOUT that said that it had waited for the whole time of
+    the request, and an HTTP/3 session that ended right before the submit made an "auto" manager give up HTTP/3 for the
+    host.
+
+    The order is fixed without sleeps: the request calls a test hook right after it took its connection from the pool
+    and before it checks whether the connection is ready, or right before it submits its request (to the QUIC session,
+    for HTTP/3); the hook makes the connection drain or close and waits until it does: the HTTP/2 cleartext server of
+    the test sends a real GOAWAY frame (and closes the connection), and the connections to HttpServer are put into the
+    draining state as the receipt of a GOAWAY frame does, or their QUIC session is ended.  The hooks exist in a debug
+    build of the library only; the cases that need them skip in other builds.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires Util
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientConnectionRecycleTest
+
+#! Answers every request, and counts the POST requests
+class CountingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter posts();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.method == "POST") {
+            posts.inc();
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! Keeps the messages that the connection manager logs
+class CaptureLogger inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    #! Returns the messages that match the pattern
+    list<string> find(string pattern) {
+        AutoLock al(m);
+        return select messages, $1.regex(pattern);
+    }
+}
+
+#! An HTTP/2 server with prior knowledge (h2c)
+/** A request without a body is answered with 204 No Content.  With a recycle armed (see @ref armRecycle()), the server
+    stops reading the first connection after it answered its first request, and when the recycle is released (see
+    @ref recycle()), it sends GOAWAY on it, as a server that ends a connection after a number of requests does, and
+    closes it if asked to.
+*/
+class H2cServer {
+    public {
+        int port;
+        #! The number of connections accepted
+        Counter conns();
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        bool stopping;
+        #! Receives a value when the armed connection is to be recycled: True to close it after its GOAWAY
+        Queue recycle_gate();
+        bool recycle_armed;
+        #! Receives the answer of a request held in the connect phase
+        Queue settings_gate();
+        bool hold_settings;
+    }
+
+    const Preface = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const FrameHeaders = 1;
+    const FrameRstStream = 3;
+    const FrameSettings = 4;
+    const FramePing = 6;
+    const FrameGoaway = 7;
+    const FlagEndStream = 0x1;
+    const FlagAck = 0x1;
+    const FlagEndHeaders = 0x4;
+
+    #! The time the server waits for data
+    const Wait = 30s;
+
+    constructor(bool hold_settings = False) {
+        self.hold_settings = hold_settings;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    #! The first connection will be recycled after its first request (see @ref recycle())
+    armRecycle() {
+        recycle_armed = True;
+    }
+
+    #! Releases the recycle of the armed connection: it sends GOAWAY, and closes the connection if \a close is True
+    recycle(bool close) {
+        recycle_gate.push(close);
+    }
+
+    #! Ends the accept loop and waits until the connections, which the client must have closed, have been served
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        settings_gate.push(True);
+        recycle_gate.push(True);
+        # the accept loop ends with the next connection
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        running.waitForZero();
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket conn;
+            try {
+                conn = listener.accept(60s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            bool recycle_this = False;
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    conn.close();
+                    return;
+                }
+                if (recycle_armed) {
+                    recycle_this = True;
+                    recycle_armed = False;
+                }
+            }
+            conns.inc();
+            running.inc();
+            background serve(conn, recycle_this);
+        }
+    }
+
+    private static binary frame(int type, int flags, int stream, *binary payload) {
+        int len = payload ? payload.size() : 0;
+        binary rv = parse_hex_string(sprintf("%06x%02x%02x%08x", len, type, flags, stream & 0x7fffffff));
+        if (payload) {
+            rv += payload;
+        }
+        return rv;
+    }
+
+    private serve(Socket conn, bool recycle_this) {
+        on_exit {
+            conn.close();
+            running.dec();
+        }
+        try {
+            binary preface = conn.recvBinary(Preface.size(), Wait);
+            if (preface != Preface) {
+                return;
+            }
+            if (hold_settings) {
+                settings_gate.get(Wait);
+                return;
+            }
+            conn.send(frame(FrameSettings, 0, 0));
+            while (True) {
+                binary hdr = conn.recvBinary(9, Wait);
+                int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+                int type = hdr[3];
+                int flags = hdr[4];
+                int stream = ((hdr[5] & 0x7f) << 24) | (hdr[6] << 16) | (hdr[7] << 8) | hdr[8];
+                *binary payload = len ? conn.recvBinary(len, Wait) : NOTHING;
+                switch (type) {
+                    case FrameSettings:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FrameSettings, FlagAck, 0));
+                        }
+                        break;
+                    case FramePing:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FramePing, FlagAck, 0, payload));
+                        }
+                        break;
+                    case FrameHeaders:
+                        if (flags & FlagEndStream) {
+                            # ":status: 204" is entry 9 of the HPACK static table
+                            conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream, <89>));
+                            if (recycle_this) {
+                                recycle_this = False;
+                                bool close = recycle_gate.get(Wait);
+                                # GOAWAY: the last stream that was processed, and NO_ERROR
+                                conn.send(frame(FrameGoaway, 0, 0, parse_hex_string(sprintf("%08x00000000",
+                                    stream))));
+                                if (close) {
+                                    return;
+                                }
+                            }
+                        }
+                        break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+class HttpClientConnectionRecycleTest inherits QUnit::Test {
+    private {
+        *ServiceTlsPki pki;
+        *TmpDir tmp;
+    }
+
+    #! The hook that makes the connection drain or close
+    const BeforeReadyCheck = "before-ready-check";
+    const BeforeSubmit = "before-submit";
+    const BeforeQuicSubmit = "before-quic-submit";
+
+    constructor() : QUnit::Test("HttpClientConnectionRecycle", "1.0") {
+        foreach string proto in ("h2", "h3") {
+            foreach string method in ("GET", "POST") {
+                addTestCase(sprintf("%s %s: the connection drains before the readiness check", proto, method),
+                    \drainingTls(), (proto, method, BeforeReadyCheck));
+                addTestCase(sprintf("%s %s: the connection drains before the submit", proto, method),
+                    \drainingTls(), (proto, method, BeforeSubmit));
+            }
+            addTestCase(proto + ": a draining pooled connection is not given out", \drainingNotGivenOut(), (proto,));
+            addTestCase(proto + ": without retries, the request reports that it was not sent",
+                \drainingNoRetry(), (proto,));
+        }
+        addTestCase("h3 POST: the QUIC session ends before the submit", \closedBeforeQuicSubmit());
+
+        addTestCase("h2c: GOAWAY before the readiness check keeps the protocol", \h2cRecycle(),
+            (BeforeReadyCheck, False));
+        addTestCase("h2c: GOAWAY before the submit keeps the protocol", \h2cRecycle(), (BeforeSubmit, False));
+        addTestCase("h2c: GOAWAY and close before the readiness check keeps the protocol", \h2cRecycle(),
+            (BeforeReadyCheck, True));
+
+        addTestCase("auto with h3 cached: draining before the readiness check keeps HTTP/3", \autoH3Recycle(),
+            (BeforeReadyCheck, False));
+        addTestCase("auto with h3 cached: draining before the submit keeps HTTP/3", \autoH3Recycle(),
+            (BeforeSubmit, False));
+        addTestCase("auto with h3 cached: session ended before the readiness check keeps HTTP/3", \autoH3Recycle(),
+            (BeforeReadyCheck, True));
+        addTestCase("auto with h3 cached: session ended before the QUIC submit keeps HTTP/3", \autoH3Recycle(),
+            (BeforeQuicSubmit, True));
+        addTestCase("auto: the session of a new HTTP/3 connection ends before its first submit",
+            \autoH3NewConnectionSessionEnded());
+        addTestCase("h2c against an HTTP/1.1 server still falls back to HTTP/1.1", \h2cGenuineFailure());
+
+        addTestCase("a connection wait that times out reports the time waited", \connectWaitTimeout());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!ServiceTlsPki::unavailable()) {
+            tmp = new TmpDir("connection-recycle-");
+            pki = new ServiceTlsPki(tmp.path);
+        }
+    }
+
+    globalTearDown() {
+        delete pki;
+        delete tmp;
+    }
+
+    private checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hooks need a debug build of the library");
+        }
+    }
+
+    private checkTls() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! Starts an HttpServer with a TLS listener (HTTP/2, and HTTP/3 if \a h3), or with a QUIC listener only
+    private HttpServer startServer(CountingHandler handler, string mode, reference<int> port) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("connection-recycle", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("counting", handler);
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        };
+        if (mode == "quic-only") {
+            # nothing listens on the TCP port: the HTTP/3 candidate of an "auto" race wins
+            port = server.addQuicListener(lo).port;
+        } else {
+            lo.enable_h3 = mode == "h3";
+            port = server.addListener(lo).port;
+        }
+        return server;
+    }
+
+    private HttpClientConnectionManager getManager(string proto, *CaptureLogger logger, *timeout connect_timeout,
+            *int max_request_retries) {
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+        };
+        if (exists max_request_retries) {
+            opts.max_request_retries = max_request_retries;
+        }
+        if (pki) {
+            opts += {"ssl_verify_mode": SSL_VERIFY_PEER, "ssl_ca_file": pki.ca_file};
+        }
+        if (logger) {
+            Logger l("capture", LoggerLevel::getLevelDebug());
+            l.addAppender(logger);
+            opts.logger = l;
+        }
+        if (connect_timeout) {
+            opts.connect_timeout = connect_timeout;
+        }
+        return new HttpClientConnectionManager(opts);
+    }
+
+    #! Sets the hook given by \a hook_point, or removes it with no \a hook
+    private static setHook(string hook_point, *code hook) {
+        switch (hook_point) {
+            case BeforeReadyCheck:
+                call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeReadyCheckHook", hook);
+                break;
+            case BeforeSubmit:
+                call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook", hook);
+                break;
+            case BeforeQuicSubmit:
+                call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook", hook);
+                break;
+        }
+    }
+
+    #! Makes a request; returns the IDs and protocols of the connections that the request submitted on
+    private list<hash<auto>> runRequest(HttpClientConnectionManager mgr, string url, string method, string label) {
+        list<hash<auto>> conns = ();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            setHook(BeforeSubmit, sub (HttpClientConnection conn) {
+                push conns, {"id": conn.getConnectionId(), "protocol": conn.getProtocol()};
+            });
+        }
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+            setHook(BeforeSubmit);
+        }
+        try {
+            hash<auto> resp = mgr.request(url, method, "/" + label, NOTHING, method == "POST" ? "body" : NOTHING,
+                20s);
+            assertEq(method == "GET" && url =~ /^http:/ ? 204 : 200, resp.status_code, label);
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: the request was not sent again on a new connection: %s: %s (%s:%d)", label, ex.err,
+                ex.desc, ex.file, ex.line));
+        }
+        return conns;
+    }
+
+    #! Waits until the state of the connection is \a state
+    private static waitForState(HttpClientConnection conn, int state) {
+        int cs = conn.getConnectionState();
+        while (cs != state && cs != HttpClientConnectionState::Closed) {
+            cs = conn.waitForStateChange(cs, 30s);
+        }
+    }
+
+    #! The request was sent on a new connection; the drained connection holds no stream and is not usable
+    private checkRetried(HttpClientConnectionManager mgr, HttpClientConnection drained, list<hash<auto>> conns,
+            string protocol) {
+        assertNeq(drained.getConnectionId(), conns.last().id, "the request was sent on another connection");
+        assertEq(protocol, conns.last().protocol, "the request was sent with the same protocol");
+        assertEq(0, drained.getOutstandingStreamCount(), "the draining connection holds no stream of the request");
+        hash<auto> stats = mgr.getStats();
+        assertEq(1, stats.total_usable_connections, sprintf("one usable connection: %y", stats.per_host));
+    }
+
+    #! The pooled connection drains after the request took it (as when a GOAWAY arrives), before the request checks
+    #! whether it is ready or before it submits its request
+    drainingTls(string proto, string method, string hook_point) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, proto, \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        int first_id = runRequest(mgr, url, "GET", "first")[0].id;
+
+        *HttpClientConnection drained;
+        list<hash<auto>> conns = ();
+        setHook(hook_point, sub (HttpClientConnection conn) {
+            if (!drained) {
+                drained = conn;
+                conn.setDraining();
+            }
+            if (hook_point == BeforeSubmit) {
+                push conns, {"id": conn.getConnectionId(), "protocol": conn.getProtocol()};
+            }
+        });
+        on_exit setHook(hook_point);
+
+        if (hook_point == BeforeSubmit) {
+            try {
+                hash<auto> resp = mgr.request(url, method, "/second", NOTHING, method == "POST" ? "body" : NOTHING,
+                    20s);
+                assertEq(200, resp.status_code);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("the request was not sent again on a new connection: %s: %s (%s:%d)", ex.err, ex.desc,
+                    ex.file, ex.line));
+            }
+        } else {
+            conns = runRequest(mgr, url, method, "second");
+        }
+        assertEq(first_id, drained.getConnectionId(), "the request took the pooled connection");
+        checkRetried(mgr, drained, conns, proto);
+        if (method == "POST") {
+            assertEq(1, handler.posts.getCount(), "the POST request reached the server once");
+        }
+    }
+
+    #! With retries disabled, a request whose pooled connection drains before the readiness check fails with the
+    #! error of a request that was not sent, which is not a connection error
+    drainingNoRetry(string proto) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, proto, \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager(proto, NOTHING, NOTHING, 0);
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        runRequest(mgr, url, "GET", "first");
+
+        setHook(BeforeReadyCheck, sub (HttpClientConnection conn) {
+            conn.setDraining();
+        });
+        on_exit setHook(BeforeReadyCheck);
+
+        try {
+            mgr.request(url, "POST", "/second", NOTHING, "body", 20s);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-STATE-ERROR", ex.err, ex.desc);
+            assertEq(False, ex.arg.request_sent, "the error says that the request was not sent");
+            assertTrue(ex.desc =~ /draining/, ex.desc);
+        }
+        assertEq(0, handler.posts.getCount(), "the POST request did not reach the server");
+    }
+
+    #! A pooled connection that drains between two requests is given to no request
+    drainingNotGivenOut(string proto) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, proto, \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        list<HttpClientConnection> taken = ();
+        setHook(BeforeReadyCheck, sub (HttpClientConnection conn) {
+            push taken, conn;
+        });
+        on_exit setHook(BeforeReadyCheck);
+
+        runRequest(mgr, url, "GET", "first");
+        assertEq(1, taken.size());
+        HttpClientConnection first = taken[0];
+        first.setDraining();
+
+        runRequest(mgr, url, "GET", "second");
+        assertEq(2, taken.size(), "each request took one connection");
+        assertNeq(first.getConnectionId(), taken[1].getConnectionId(), "the draining connection was not given out");
+    }
+
+    #! The QUIC session of the pooled connection ends (here with the connection's operation) after the request found
+    #! the connection ready and right before it submits the request to the session
+    closedBeforeQuicSubmit() {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "h3", \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager("h3");
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        int first_id = runRequest(mgr, url, "GET", "first")[0].id;
+
+        bool fired;
+        setHook(BeforeQuicSubmit, sub (Http3ClientPollOperation op) {
+            if (!fired) {
+                fired = True;
+                op.abort();
+            }
+        });
+        on_exit setHook(BeforeQuicSubmit);
+
+        list<hash<auto>> conns = runRequest(mgr, url, "POST", "second");
+        assertTrue(fired, "the session ended right before the submit");
+        assertEq(first_id, conns[0].id, "the request took the pooled connection");
+        assertNeq(first_id, conns.last().id, "the request was sent on another connection");
+        assertEq(1, handler.posts.getCount(), "the POST request reached the server once");
+    }
+
+    #! An h2c connection that the server ends with GOAWAY (and closes) after the request took it: the request is sent
+    #! on a new HTTP/2 connection, and HTTP/1.1 is not taken for the host
+    h2cRecycle(string hook_point, bool close) {
+        checkHooks();
+        H2cServer server();
+        on_exit server.stop();
+        CaptureLogger logger();
+        HttpClientConnectionManager mgr = getManager("h2", logger);
+        on_exit mgr.closeAll();
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+
+        server.armRecycle();
+        int first_id = runRequest(mgr, url, "GET", "first")[0].id;
+
+        *HttpClientConnection recycled;
+        list<hash<auto>> conns = ();
+        setHook(hook_point, sub (HttpClientConnection conn) {
+            if (!recycled) {
+                recycled = conn;
+                server.recycle(close);
+                waitForState(conn, close ? HttpClientConnectionState::Closed : HttpClientConnectionState::Draining);
+            }
+            if (hook_point == BeforeSubmit) {
+                push conns, {"id": conn.getConnectionId(), "protocol": conn.getProtocol()};
+            }
+        });
+        on_exit setHook(hook_point);
+
+        if (hook_point == BeforeSubmit) {
+            try {
+                hash<auto> resp = mgr.request(url, "GET", "/second", NOTHING, NOTHING, 20s);
+                assertEq(204, resp.status_code);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("the request was not sent again on a new connection: %s: %s (%s:%d)", ex.err, ex.desc,
+                    ex.file, ex.line));
+            }
+        } else {
+            conns = runRequest(mgr, url, "GET", "second");
+        }
+        assertEq(first_id, recycled.getConnectionId(), "the request took the pooled connection");
+        if (close) {
+            assertEq(HttpClientConnectionState::Closed, recycled.getConnectionState(), "the server closed it");
+        } else {
+            assertTrue(recycled.getConnectionState() == HttpClientConnectionState::Draining
+                || recycled.getConnectionState() == HttpClientConnectionState::Closed, "the server sent GOAWAY");
+        }
+        assertNeq(first_id, conns.last().id, "the request was sent on another connection");
+        assertEq("h2", conns.last().protocol, "the request was sent with HTTP/2");
+        assertEq(2, server.conns.getCount(), "the server got a second connection");
+        assertEq((), logger.find("falling back to HTTP/1.1"), "the recycle is not a failure of h2c");
+    }
+
+    #! Returns an "auto" manager that has HTTP/3 cached for the QUIC-only server, and its first connection
+    private HttpClientConnectionManager getAutoH3Manager(string url, CaptureLogger logger, reference<int> first_id) {
+        HttpClientConnectionManager mgr = getManager("auto", logger, 5s);
+        list<hash<auto>> conns = runRequest(mgr, url, "GET", "first");
+        first_id = conns[0].id;
+        assertEq("h3", conns[0].protocol, "HTTP/3 won the race");
+        return mgr;
+    }
+
+    #! An "auto" manager with HTTP/3 cached: a connection that drains or whose session ends after the request took it
+    #! is not a failure of HTTP/3; the request is sent on a new HTTP/3 connection, and HTTP/3 stays cached
+    autoH3Recycle(string hook_point, bool close) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "quic-only", \port);
+        on_exit server.stop();
+        CaptureLogger logger();
+        string url = sprintf("https://127.0.0.1:%d", port);
+        int first_id;
+        HttpClientConnectionManager mgr = getAutoH3Manager(url, logger, \first_id);
+        on_exit mgr.closeAll();
+
+        bool fired;
+        list<hash<auto>> conns = ();
+        if (hook_point == BeforeQuicSubmit) {
+            setHook(hook_point, sub (Http3ClientPollOperation op) {
+                if (!fired) {
+                    fired = True;
+                    op.abort();
+                }
+            });
+        } else {
+            setHook(hook_point, sub (HttpClientConnection conn) {
+                if (!fired) {
+                    fired = True;
+                    if (close) {
+                        cast<Http3ClientPollOperation>(conn.getPollOperation()).abort();
+                        waitForState(conn, HttpClientConnectionState::Closed);
+                    } else {
+                        conn.setDraining();
+                    }
+                }
+                if (hook_point == BeforeSubmit) {
+                    push conns, {"id": conn.getConnectionId(), "protocol": conn.getProtocol()};
+                }
+            });
+        }
+        on_exit setHook(hook_point);
+
+        if (hook_point == BeforeSubmit) {
+            try {
+                hash<auto> resp = mgr.request(url, "POST", "/second", NOTHING, "body", 20s);
+                assertEq(200, resp.status_code);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("the request was not sent again on a new connection: %s: %s (%s:%d)", ex.err, ex.desc,
+                    ex.file, ex.line));
+            }
+        } else {
+            conns = runRequest(mgr, url, "POST", "second");
+        }
+        assertTrue(fired, "the hook ran");
+        assertNeq(first_id, conns.last().id, "the request was sent on another connection");
+        assertEq("h3", conns.last().protocol, "the request was sent with HTTP/3");
+        assertEq(1, handler.posts.getCount(), "the POST request reached the server once");
+        # the server has no TCP listener: a fallback to HTTP/2 would have failed the request
+        assertEq((), logger.find("falling back to HTTP/2"), "the recycle is not a failure of HTTP/3");
+    }
+
+    #! An "auto" manager: the QUIC session of the new HTTP/3 connection that won the race ends right before the first
+    #! request is submitted to it; the request was not sent, the session ended after the connection was ready, and
+    #! the request is sent on another HTTP/3 connection
+    autoH3NewConnectionSessionEnded() {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "quic-only", \port);
+        on_exit server.stop();
+        CaptureLogger logger();
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientConnectionManager mgr = getManager("auto", logger, 5s);
+        on_exit mgr.closeAll();
+
+        bool fired;
+        setHook(BeforeQuicSubmit, sub (Http3ClientPollOperation op) {
+            if (!fired) {
+                fired = True;
+                op.abort();
+            }
+        });
+        on_exit setHook(BeforeQuicSubmit);
+
+        list<hash<auto>> conns = runRequest(mgr, url, "POST", "first");
+        assertTrue(fired, "the session ended right before the submit");
+        assertEq(2, conns.size(), "the request was submitted on two connections");
+        assertNeq(conns[0].id, conns[1].id, "the request was sent on another connection");
+        assertEq("h3", conns[1].protocol, "the request was sent with HTTP/3");
+        assertEq(1, handler.posts.getCount(), "the POST request reached the server once");
+        assertEq((), logger.find("falling back to HTTP/2"), "the end of the session is not a failure of HTTP/3");
+    }
+
+    #! h2c against a server that speaks HTTP/1.1 only: the connection never becomes ready, which is a failure of
+    #! h2c, and the manager still takes HTTP/1.1 for the host
+    h2cGenuineFailure() {
+        CountingHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("connection-recycle", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("counting", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        CaptureLogger logger();
+        HttpClientConnectionManager mgr = getManager("h2", logger, 5s);
+        on_exit mgr.closeAll();
+        try {
+            mgr.request(sprintf("http://127.0.0.1:%d", port), "GET", "/", NOTHING, NOTHING, 20s);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertNeq((), logger.find("h2c failed .*falling back to HTTP/1.1"), "a server without h2c is a failure of "
+            "h2c");
+    }
+
+    #! The wait for a connection that does not become ready ends with the request's time; the error gives the time
+    #! waited
+    connectWaitTimeout() {
+        H2cServer server(True);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager("h2", NOTHING, 30s);
+        on_exit mgr.closeAll();
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+        try {
+            mgr.request(url, "GET", "/", NOTHING, NOTHING, 300ms);
+            fail("the request succeeded on a connection that never became ready");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-TIMEOUT", ex.err, sprintf("%s: %s", ex.err, ex.desc));
+            assertEq(Type::Int, ex.arg.waited_ms.type(), "the time waited is given");
+            assertGe(ex.arg.timeout_ms, ex.arg.waited_ms, "the wait lasted until its limit");
+            assertRegex(sprintf("after a wait of %d ms", ex.arg.waited_ms), ex.desc);
+        }
+    }
+}

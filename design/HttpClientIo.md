@@ -461,6 +461,23 @@ ready or a draining connection (`HttpClientConnection::canSendOnStreams()`).  A 
 (`QuicSession::submitShutdown()`): a later one would carry a larger identifier once a request arrived after the first
 one, which the client must treat as a connection error.
 
+A server recycles its connections in the ordinary course of its work (nginx sends GOAWAY after `keepalive_requests`
+requests), so a request can take a pooled connection that drains or ends before the request is sent.  Such a request
+is sent again on a new connection of the same protocol, whatever its method (qore#9143):
+- `HttpClientConnection::waitForReady()` raises `HTTPCLIENT-STATE-ERROR` with `request_sent` `False` for a connection
+  that is draining; the end of a QUIC session found at the submit (`Http3ClientConnection::raiseIfEndedOnSubmit()`)
+  raises `HTTPCLIENT-CONNECT-ERROR` with `request_sent` `False`;
+- the manager's `handleProtocolFallback()` keeps the protocol of the host when the connection had been ready (the
+  stream handle records it: `HttpClientStreamHandle::wasConnectionReady()`) or when the request was not sent: only a
+  connection that never worked is a failure of the protocol that makes an `"auto"` pool fall back from HTTP/3 to
+  HTTP/2, or an h2c pool to HTTP/1.1;
+- pool selection gives out no draining connection (`pickPooledConnectionLocked()`, `reserveAtLimitLocked()`,
+  `tryReserveStreamIntern()`), so the window is only the time between the lease and the request's readiness check
+  or submit.
+
+A readiness wait that expires without an error raises `HTTPCLIENT-TIMEOUT` with the time actually waited
+(`waited_ms`) besides the limit of the wait (`timeout_ms`).
+
 ### Address Family Race (HTTP/3)
 
 An HTTP/3 connection's poll operation (`SocketQuicClientPollOperation`, given an unbound UDP socket) resolves the host

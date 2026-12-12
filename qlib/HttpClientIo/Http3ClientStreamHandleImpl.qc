@@ -333,6 +333,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                     "connection is not ready for async streaming request";
             }
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 AutoLock al(lock);
@@ -353,7 +354,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -431,6 +432,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready if not already
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 AutoLock al(lock);
@@ -449,7 +451,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
