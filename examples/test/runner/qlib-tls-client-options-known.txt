@@ -32,18 +32,5 @@ qlib/SmtpClient.qm:getImpl
 # the Qore debug MCP server's remote session connects to the caller's ws:// or wss:// URL (not a fixed target),
 # and its constructor takes no TLS options (qore#9124 review)
 qlib/DebugMcpServer/DebugMcpRemoteSession.qc:constructor
-qlib/AwsTextractDataProvider/AwsTextractDataProviderCommon.qc:constructor
-qlib/AzureDocumentIntelligenceDataProvider/AzureDocumentIntelligenceDataProviderCommon.qc:constructor
-qlib/BedrockDataProvider/BedrockDataProviderCommon.qc:constructor
-qlib/ChromaDataProvider/ChromaDataProviderCommon.qc:constructor
-qlib/ExaDataProvider/ExaDataProvider.qc:constructor
-qlib/LlamaParseDataProvider/LlamaParseDataProvider.qc:constructor
-qlib/A2aClientDataProvider/A2aClientDataProviderBase.qc:getA2aClient
-qlib/McpClientDataProvider/McpClientDataProviderBase.qc:getMcpClient
-qlib/MilvusDataProvider/MilvusDataProvider.qc:constructor
 qlib/OneRecordClient/OneRecordClient.qc:constructor
-qlib/PineconeDataProvider/PineconeDataProvider.qc:getRestClient
-qlib/UnstructuredDataProvider/UnstructuredDataProvider.qc:constructor
 qlib/UrlDownloader/UrlDownloader.qc:getManager
-qlib/VertexAiDataProvider/VertexAiDataProviderCommon.qc:constructor
-qlib/WeaviateDataProvider/WeaviateDataProvider.qc:constructor

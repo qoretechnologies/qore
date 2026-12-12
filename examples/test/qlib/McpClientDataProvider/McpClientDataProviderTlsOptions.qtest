@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The MCP client data providers created their McpClient from the url option alone, so that a private CA, a trust
+    store, a pinned certificate, a verification mode or a client certificate could not be given (qore#9130).  They
+    now take the TLS client options of the tls_options option, checked with http_client_tls_client_options().
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires Mime
+%requires McpServerHandler
+%requires McpClient
+%requires McpClientDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class McpClientDataProviderTlsOptionsTest
+
+class TestMcpHandler inherits McpServerHandler {
+    constructor() : McpServerHandler(new Logger("mcp-tls", LoggerLevel::getLevelError()),
+            new PermissiveAuthenticator()) {
+        registerTool("echo", "echoes its arguments", NOTHING, \echo());
+    }
+
+    hash<auto> echo(*hash<auto> params) {
+        return params ?? {};
+    }
+}
+
+public class McpClientDataProviderTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("McpClientDataProviderTlsOptionsTest", "1.0") {
+        addTestCase("MCP client of the url option", \urlClient());
+        addTestCase("MCP data provider", \dataProvider());
+        addTestCase("option value types", \valueTypes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TestMcpHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static tools(McpClient mcp) {
+        mcp.initialize(<McpClientInfo>{"name": "tls-test", "version": "1.0"});
+        list<auto> tools = mcp.listTools();
+        if (tools[0].name != "echo") {
+            throw "TEST-ERROR", sprintf("unexpected tools: %y", tools);
+        }
+    }
+
+    private matrix(string label, code make) {
+        TlsClientOptionsMatrix m(self, s, label, sub (string url, hash<auto> opts) {
+            McpClientDataProviderTlsOptionsTest::tools(make(url, opts));
+        });
+        m.invalid_err = "HTTPCLIENT-OPTION-ERROR";
+        m.verify_mode = True;
+        m.run();
+    }
+
+    urlClient() {
+        checkPki();
+        matrix("McpClientDataProviderBase::getMcpClient()", McpClient sub (string url, hash<auto> opts) {
+            return McpClientDataProviderBase::getMcpClient({"url": url, "tls_options": opts});
+        });
+    }
+
+    dataProvider() {
+        checkPki();
+        matrix("McpClientDataProvider", McpClient sub (string url, hash<auto> opts) {
+            return new McpClientDataProvider({"url": url, "tls_options": opts}).getMcpClient();
+        });
+    }
+
+    #! The tls_options option takes a hash, or no value; TLS options of the wrong type are refused with the option's
+    #! name, without the value
+    valueTypes() {
+        assertEq(True, McpClientDataProviderBase::ConstructorOptions.tls_options.sensitive, "tls_options is sensitive");
+        foreach auto v in (NOTHING, {}, {"ssl_ca_file": NOTHING}, {"ssl_verify_cert": True}) {
+            assertEq("https://127.0.0.1:1", McpClientDataProviderBase::getMcpClient({"url": "https://127.0.0.1:1",
+                "client_name": "n", "tls_options": v}).getUrl());
+        }
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_key_password": 1}) {
+            string opt = tls.firstKey();
+            bool reached = False;
+            try {
+                McpClientDataProviderBase::getMcpClient({"url": "https://127.0.0.1:1", "tls_options": tls});
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = sprintf("%s: %s", ex.err, ex.desc);
+                assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                assertRegex(opt, msg, opt + ": named");
+                assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+            }
+            assertFalse(reached, opt + ": accepted");
+        }
+    }
+}
