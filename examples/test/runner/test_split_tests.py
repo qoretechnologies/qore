@@ -20,14 +20,9 @@ PART_CASE = re.compile(r"\baddPartCase\(\s*(\d+)\s*,")
 KEYWORDS = {"if", "while", "for", "foreach", "switch", "catch", "return", "sub", "in", "do", "try", "else", "case"}
 # the methods that QUnit or Qore calls by their name
 HOOKS = {"constructor", "destructor", "copy", "setUp", "tearDown", "globalSetUp", "globalTearDown"}
-# cases that no addPartCase() line has added since they were written (none was ever in git; issue #9285): they are
-# listed, so that the check applies to every other case; the list only shrinks (a listed case that is added fails)
-NEVER_ADDED = {
-    # and hexToInt(), a helper that nothing calls
-    "examples/test/ir/AOTSmoke.qc": {"testCompileV1Binary", "testExecuteV1Binary", "testV1HeaderWithMethodCalls",
-                                     "testV1HeaderArithmetic", "testV1BinaryRegressionPrevious", "hexToInt"},
-    "examples/test/ir/JITSmoke.qc": {"testReferenceAssignment"},
-}
+# cases that no addPartCase() line adds, by file: none now (the last ones were added or removed for issue #9285); a
+# case listed here is one that is known not to be added, and the list only shrinks (a listed case that is added fails)
+NEVER_ADDED = {}
 
 
 def code_only(text):
