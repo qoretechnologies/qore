@@ -2630,7 +2630,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
     - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug"
-      (<a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>); their expressions cannot
+      declare local variables, so with @ref assume-local "%assume-local" an untyped <tt>$x</tt> in them is an error
+      (see @ref enable-debug; <a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
