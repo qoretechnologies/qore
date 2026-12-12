@@ -696,6 +696,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 
 
     @section sqlutilv3_12_0 SqlUtil v3.12.0
+    - added @ref SqlUtil::AbstractDatabase::tablespaceExists() "AbstractDatabase::tablespaceExists()" and
+      @ref SqlUtil::AbstractDatabase::listTablespaces() "AbstractDatabase::listTablespaces()" (forwarded by
+      @ref SqlUtil::Database "Database") to check tablespace existence and list tablespaces using read-only
+      parameterized catalog queries matching each database's DDL identifier-folding rules, returning @ref nothing
+      ("not applicable") on databases without tablespaces
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
     - guarded populated zone-aware timestamp alignments to non-temporal types whose formatted or numeric
       representation depends on the session time zone (see @ref sqlutil_timestamp_alignment;
       <a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)

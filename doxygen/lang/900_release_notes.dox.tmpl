@@ -3817,7 +3817,11 @@
         @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
         @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
         on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
-      - see @ref sqlutilv3_11_0 for all changes
+      - added @ref SqlUtil::AbstractDatabase::tablespaceExists() "AbstractDatabase::tablespaceExists()" and
+        @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
+        (filegroups), returning @ref nothing on databases without tablespaces
+        (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - see @ref tablemapperv1_3_1 for all changes

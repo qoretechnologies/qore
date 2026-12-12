@@ -189,6 +189,10 @@ hash<auto> desc = {
     schema alignment.
 
     @subsection MssqlSqlUtilBasev12 MssqlSqlUtilBase v1.2
+    - implemented @ref SqlUtil::AbstractDatabase::listTablespaces() "MssqlDatabase::listTablespaces()" and
+      @ref SqlUtil::AbstractDatabase::tablespaceExists() "MssqlDatabase::tablespaceExists()" on SQL Server querying
+      \c sys.filegroups (SQL Server's equivalent of tablespaces); Sybase ASE returns @ref nothing
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
     - guarded populated @c datetimeoffset alignments to non-temporal targets such as numeric types while continuing
       to allow deterministic @c datetimeoffset conversions to character/text types, which preserve the stored offset
       (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
@@ -460,6 +464,23 @@ string sub mssql_get_filegroup_sql(string fg) {
             "[", "]", "MS SQL Server");
     }
     return mssql_get_sql_identifier(fg);
+}
+
+# resolves a SQL Server filegroup name (bracketed, double-quoted, or unquoted) to its sys.filegroups catalog name
+string sub mssql_resolve_filegroup_name(string fg) {
+    *string bracketed = (fg =~ x/\A\[((?:[^\]]|\]\])*+)\]\z/s)[0];
+    if (exists bracketed) {
+        string target = replace(bracketed, "]]", "]");
+        AbstractSqlUtilBase::checkIdentifier(target, "MS SQL Server");
+        return target;
+    }
+    *string dquoted = (fg =~ x/\A"((?:[^"]|"")*+)"\z/s)[0];
+    if (exists dquoted) {
+        string target = replace(dquoted, "\"\"", "\"");
+        AbstractSqlUtilBase::checkIdentifier(target, "MS SQL Server");
+        return target;
+    }
+    return fg;
 }
 
 # checks a name with the rules of mssql_get_sql_identifier() and returns it as given
@@ -1971,6 +1992,33 @@ public class MssqlDatabase inherits SqlUtil::AbstractDatabase {
     private list<string> listViewsImpl() {
         return ds.select("select name from sysobjects where type = %v", "V").name;
         #return ds.select("select table_name from information_schema.views").table_name;
+    }
+
+    #! returns a list of SQL Server filegroup names from \c sys.filegroups, or @ref nothing on Sybase ASE
+    /** SQL Server filegroups are the equivalent of tablespaces and are used by filegroup placement options in DDL.
+        Sybase ASE has no \c sys.filegroups catalog and returns @ref nothing ("not applicable").
+
+        @since MssqlSqlUtilBase 1.2
+    */
+    private *list<string> listTablespacesImpl() {
+        if (is_sybase) {
+            return NOTHING;
+        }
+        return ds.select("select name from sys.filegroups order by name").name ?? ();
+    }
+
+    #! returns @ref True if the named filegroup exists in \c sys.filegroups on SQL Server, or @ref nothing on Sybase ASE
+    /** Unwraps <tt>[...]</tt> and <tt>"..."</tt> delimiters matching \c mssql_get_filegroup_sql() and queries
+        \c sys.filegroups using the database's collation.
+
+        @since MssqlSqlUtilBase 1.2
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        if (is_sybase) {
+            return NOTHING;
+        }
+        string target = mssql_resolve_filegroup_name(name);
+        return exists ds.selectRow("select 1 as found from sys.filegroups where name = %v", target);
     }
 
     #! returns a string that can be used to create the schema in the database

@@ -2129,6 +2129,106 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
         return sort(listViewsImpl()).iterator();
     }
 
+    #! returns a sorted list of tablespace names in the database, or @ref nothing if tablespaces do not apply
+    /** @par Example:
+        @code{.py}
+*list<string> spaces = db.listTablespaces();
+if (exists spaces) {
+    printf("tablespaces: %y\n", spaces);
+}
+        @endcode
+
+        Returns the tablespace names visible to the connection (or the database's equivalent storage unit).
+        Note that visibility differs by engine: Oracle reports tablespaces usable by the connected user
+        (\c user_tablespaces), PostgreSQL reports every cluster tablespace in \c pg_catalog.pg_tablespace
+        (including \c pg_global and tablespaces without \c CREATE privilege), and SQL Server reports every
+        filegroup of the current database (\c sys.filegroups):
+        - PostgreSQL: all cluster tablespace names from \c pg_catalog.pg_tablespace (including \c pg_global
+          and tablespaces on which the connected role has no \c CREATE privilege)
+        - Oracle: tablespace names usable by the connected user from \c user_tablespaces (matching
+          \c dba_tablespaces for DBA users without requiring extra dictionary privileges; honors the
+          \c native_case option like @ref listTables())
+        - SQL Server: database filegroup names from \c sys.filegroups (SQL Server's equivalent of tablespaces)
+        - SQLite3, Firebird, and Sybase ASE: returns @ref nothing ("not applicable") so callers can skip
+          tablespace validation instead of failing
+        - MySQL/MariaDB: returns @ref nothing ("not applicable") as a current limitation because
+          @ref mysqlsqlutilintro "MysqlSqlUtil" DDL does not place tables in tablespaces (even on MySQL 8
+          instances that support InnoDB general tablespaces)
+
+        @return a sorted list of tablespace names, or @ref nothing if tablespaces are not applicable to this database
+
+        @see tablespaceExists()
+
+        @since SqlUtil 3.12.0
+    */
+    *list<string> listTablespaces() {
+        # enforce DOM_DATABASE consistently even on drivers whose implementation returns NOTHING without querying
+        ds.getDriverName();
+        *list<string> l = listTablespacesImpl();
+        return exists l ? sort(l) : NOTHING;
+    }
+
+    #! returns @ref True if the named tablespace exists, @ref False if it does not, or @ref nothing if tablespaces do not apply
+    /** @par Example:
+        @code{.py}
+*bool ok = db.tablespaceExists(opt.data_tablespace);
+if (ok === False) {
+    throw "TABLESPACE-ERROR", sprintf("tablespace %y does not exist", opt.data_tablespace);
+}
+# ok === NOTHING means tablespaces do not apply to this database; skip validation
+        @endcode
+
+        Performs a read-only, parameterized catalog check using the database's DDL identifier-folding and quoting
+        rules so the result matches what DDL such as <tt>CREATE TABLE ... TABLESPACE</tt> resolves.
+        Note that "exists" reflects each engine's catalog scope: Oracle checks tablespaces usable by the connected
+        user (\c user_tablespaces), PostgreSQL checks all cluster tablespaces in \c pg_catalog.pg_tablespace
+        (including \c pg_global and tablespaces without \c CREATE privilege), and SQL Server checks database
+        filegroups in \c sys.filegroups:
+        - PostgreSQL: queries \c pg_catalog.pg_tablespace (all cluster tablespaces, including \c pg_global and
+          tablespaces without \c CREATE privilege); a double-quoted name (<tt>"MyTs"</tt>, with doubled
+          inner quotes unescaped) is matched case-sensitively as given; an unquoted regular non-reserved identifier
+          folds ASCII <tt>A-Z</tt> to lowercase; an unquoted reserved word or name containing special characters is
+          matched case-sensitively as \c PgsqlSqlUtilBase quotes it in DDL
+        - Oracle: queries \c user_tablespaces (accessible to every role without extra privileges and scoped to
+          tablespaces usable by the connected user); a double-quoted name (<tt>"USERS"</tt>) is matched
+          case-sensitively as given (inner double quotes are rejected); an unquoted name folds to uppercase
+        - SQL Server: queries \c sys.filegroups using the database's collation; <tt>[...]</tt> and <tt>"..."</tt>
+          delimiters are unwrapped matching filegroup DDL
+        - SQLite3, Firebird, and Sybase ASE: returns @ref nothing ("not applicable") so callers can skip validation
+        - MySQL/MariaDB: returns @ref nothing ("not applicable") as a current limitation because
+          @ref mysqlsqlutilintro "MysqlSqlUtil" DDL does not place tables in tablespaces (even on MySQL 8
+          instances that support InnoDB general tablespaces)
+
+        @param name the tablespace name as it would be used in DDL (quoted or unquoted)
+
+        @return @ref True if the tablespace exists, @ref False if it does not, or @ref nothing if tablespaces are
+        not applicable to this database
+
+        @throw IDENTIFIER-ERROR the name is empty, contains a NUL character, is invalid in its encoding, or uses
+        invalid identifier quoting for the target database
+
+        @see listTablespaces()
+
+        @since SqlUtil 3.12.0
+    */
+    *bool tablespaceExists(string name) {
+        AbstractDatabase::checkTablespaceName(name, ds.getDriverName());
+        return tablespaceExistsImpl(name);
+    }
+
+    #! validates that a tablespace name is valid in its encoding, non-empty, and has no NUL character
+    private:internal static checkTablespaceName(string name, string driver) {
+        try {
+            # convert to another encoding so invalid byte sequences / lone surrogates are always detected
+            string check = convert_encoding(name, name.encoding() == "UTF-8" ? "UTF-16BE" : "UTF-8");
+            remove check;
+        } catch (hash<ExceptionInfo> ex) {
+            throw "IDENTIFIER-ERROR", sprintf("%s: tablespace name %s is not valid in its encoding (%s): %s: %s",
+                driver, DataProvider::AbstractDataProvider::getErrorName(name), name.encoding(), ex.err, ex.desc);
+        }
+        AbstractSqlUtilBase::checkIdentifier(name, driver);
+    }
+
     #! Rebuild an index in the DB
     /** See @ref dba_indexes
         @param name an index name
@@ -2546,6 +2646,26 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     private abstract list<string> listProceduresImpl();
     private abstract list<string> listSequencesImpl();
     private abstract list<string> listViewsImpl();
+
+    #! returns a list of tablespace names or @ref nothing if tablespaces are not applicable to this database
+    /** This base implementation returns @ref nothing; drivers that support tablespaces (or an equivalent such as
+        SQL Server filegroups) override it.
+
+        @since SqlUtil 3.12.0
+    */
+    private *list<string> listTablespacesImpl() {
+        return NOTHING;
+    }
+
+    #! returns @ref True if the named tablespace exists, @ref False if not, or @ref nothing if not applicable
+    /** This base implementation returns @ref nothing; drivers that support tablespaces (or an equivalent such as
+        SQL Server filegroups) override it.
+
+        @since SqlUtil 3.12.0
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        return NOTHING;
+    }
 
     #! returns the next value in the given sequence
     private abstract int getNextSequenceValueImpl(string name);

@@ -297,6 +297,10 @@ $function$
 
 
     @section pgsqlsqlutilbasev120 PgsqlSqlUtilBase v1.20
+    - implemented @ref SqlUtil::AbstractDatabase::listTablespaces() "PgsqlDatabase::listTablespaces()" and
+      @ref SqlUtil::AbstractDatabase::tablespaceExists() "PgsqlDatabase::tablespaceExists()" querying
+      \c pg_catalog.pg_tablespace with PostgreSQL identifier-folding and quoting rules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
     - guarded populated zone-aware timestamp alignments to non-temporal targets whose formatting depends on the session
       @c TimeZone (executing @c timestamptz and @c timestamptz[] to built-in character/text targets under
       <tt>SET LOCAL TIME ZONE</tt> and restoring @c TimeZone, while allowing deterministic @c timetz to character/text
@@ -842,6 +846,35 @@ string sub pgsql_get_sql_identifier(string name) {
 # returns True if the argument is one double-quoted identifier, in which each double quote is doubled
 bool sub pgsql_is_quoted_identifier(string id) {
     return id =~ /\A"(?:[^"]|"")*+"\z/ ? True : False;
+}
+
+# folds ASCII uppercase A-Z to a-z without modifying non-ASCII letters, matching PostgreSQL's downcase_identifier()
+string sub pgsql_fold_ascii_lower(string s) {
+    string u = convert_encoding(s, "UTF-8");
+    if (u !~ /[A-Z]/) {
+        return u;
+    }
+    string out = "";
+    for (int i = 0; i < u.length(); ++i) {
+        string ch = u[i];
+        int c = ord(ch);
+        out += (c >= 0x41 && c <= 0x5a) ? chr(c + 0x20) : ch;
+    }
+    return out;
+}
+
+# resolves a tablespace name (quoted or unquoted) to its PostgreSQL catalog spcname matching CREATE TABLE ... TABLESPACE
+string sub pgsql_resolve_tablespace_name(string name) {
+    if (pgsql_is_quoted_identifier(name)) {
+        string target = pgsql_unquote_identifier(name);
+        AbstractSqlUtilBase::checkIdentifier(target, "PostgreSQL");
+        return target;
+    }
+    if (name =~ /\A[A-Za-z_\x{80}-\x{10ffff}][A-Za-z0-9_$\x{80}-\x{10ffff}]*\z/
+        && !PgsqlDatabase::PgsqlReservedWords{name.lwr()}) {
+        return pgsql_fold_ascii_lower(name);
+    }
+    return name;
 }
 
 # returns a name in the form "name" or "schema.name" for SQL, in which a part given as a double-quoted identifier is
@@ -4564,6 +4597,26 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         return ds.select(sprintf("select %s as name from information_schema.views v "
             "where v.table_schema = any (current_schemas(false)) order by 1",
             pgsql_relation_name_expr("v.table_schema", "v.table_name"))).name ?? ();
+    }
+
+    #! returns a list of PostgreSQL tablespace names from \c pg_catalog.pg_tablespace
+    /** @since PgsqlSqlUtilBase 1.20
+    */
+    private *list<string> listTablespacesImpl() {
+        return ds.select("select spcname from pg_catalog.pg_tablespace order by spcname").spcname ?? ();
+    }
+
+    #! returns @ref True if the named tablespace exists in \c pg_catalog.pg_tablespace
+    /** Resolves \a name using PostgreSQL identifier-folding and quoting rules so it matches
+        <tt>CREATE TABLE ... TABLESPACE</tt>: double-quoted names preserve case (with doubled inner quotes unescaped),
+        unquoted regular non-reserved names fold ASCII <tt>A-Z</tt> to lowercase, and unquoted reserved or special
+        names preserve case as \c pgsql_get_sql_identifier() quotes them.
+
+        @since PgsqlSqlUtilBase 1.20
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        string target = pgsql_resolve_tablespace_name(name);
+        return exists ds.selectRow("select 1 as found from pg_catalog.pg_tablespace where spcname = %v", target);
     }
 
     #! returns a list of string materialized view names in the schemas of the connection's \c search_path

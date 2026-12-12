@@ -412,6 +412,10 @@ hash schema = (
 /** @page ora_relnotes Release Notes
 
     @section oracle18 OracleSqlUtilBase v1.8
+    - implemented @ref SqlUtil::AbstractDatabase::listTablespaces() "OracleDatabase::listTablespaces()" and
+      @ref SqlUtil::AbstractDatabase::tablespaceExists() "OracleDatabase::tablespaceExists()" querying
+      \c user_tablespaces with Oracle identifier-folding and quoting rules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
     - wrapped Oracle \c ROWNUM-limited queries containing \c DISTINCT, aggregate functions without \c GROUP BY, or
       window functions in an inline view so \c ROWNUM is applied after aggregation/deduplication, and moved user
       optimizer hints to the inner select while combining hints before plain comments on unwrapped queries
@@ -695,6 +699,25 @@ string sub oracle_get_sql_identifier(string name) {
             "an identifier", name);
     }
     return AbstractSqlUtilBase::getDelimitedIdentifier(name.upr(), "\"", "\"", "Oracle");
+}
+
+# resolves a tablespace name (quoted or unquoted) to its Oracle catalog tablespace_name matching CREATE TABLE ... TABLESPACE
+string sub oracle_resolve_tablespace_name(string name) {
+    if (name =~ /\A"(.*)"\z/s) {
+        string inner = name.substr(1, name.length() - 2);
+        AbstractSqlUtilBase::checkIdentifier(inner, "Oracle");
+        if (inner.find("\"") >= 0) {
+            throw "IDENTIFIER-ERROR", sprintf("Oracle: the tablespace name %s has a double quote inside quotes, "
+                "which Oracle does not allow in an identifier",
+                DataProvider::AbstractDataProvider::getErrorName(name));
+        }
+        return inner;
+    }
+    if (name.find("\"") >= 0) {
+        throw "IDENTIFIER-ERROR", sprintf("Oracle: the tablespace name %s has a double quote, which Oracle does not "
+            "allow in an identifier", DataProvider::AbstractDataProvider::getErrorName(name));
+    }
+    return name.upr();
 }
 
 # returns a name in the form "name" or "schema.name", where the schema is a name of word characters, for SQL, each part
@@ -2793,6 +2816,31 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
 
     private list<string> listViewsImpl() {
         return getListIntern("VIEW");
+    }
+
+    #! returns a list of Oracle tablespace names from \c user_tablespaces
+    /** Queries \c user_tablespaces rather than \c dba_tablespaces because \c user_tablespaces is accessible to every
+        Oracle role without extra dictionary privileges, reports the tablespaces actually usable by the connected
+        user, and returns the same tablespaces as \c dba_tablespaces for DBA users with unlimited tablespace access.
+        Honors the \c native_case option like @ref listTables().
+
+        @since OracleSqlUtilBase 1.8
+    */
+    private *list<string> listTablespacesImpl() {
+        return getListIntern(ds.select("select tablespace_name from user_tablespaces order by tablespace_name").tablespace_name ?? ());
+    }
+
+    #! returns @ref True if the named tablespace exists in \c user_tablespaces
+    /** Queries \c user_tablespaces (see @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for
+        rationale) using Oracle identifier-folding
+        and quoting rules: double-quoted names preserve case as given (inner double quotes are refused with
+        \c IDENTIFIER-ERROR), and unquoted names fold to uppercase.
+
+        @since OracleSqlUtilBase 1.8
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        string target = oracle_resolve_tablespace_name(name);
+        return exists ds.selectRow("select 1 as found from user_tablespaces where tablespace_name = %v", target);
     }
 
     private list<string> getListIntern(string type) {
