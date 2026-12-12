@@ -7930,8 +7930,15 @@ string sql = table.getSelectSql(sh, \args);
             if (info.query_hash.comment) {
                 comment += sprintf("/* %s */ ", AbstractTable::checkCommentText("comment", info.query_hash.comment));
             }
-            # every query starts with the select keyword here; any other query would have the comment at its start
-            splice sql, (sql =~ /^select /) ? 7 : 0, 0, comment;
+            # every query starts with the select keyword here; any other query would have the comment at its start;
+            # keep any driver-inserted leading optimizer hint (ex: Oracle /*+ first_rows(n) */) before a plain comment
+            int offset = (sql =~ /^select /) ? 7 : 0;
+            if (!info.query_hash.hint && offset == 7) {
+                if (*list<string> m = (sql =~ x/^(select (?:\/\*\+.*?\*\/ )+)/s)) {
+                    offset = m[0].length();
+                }
+            }
+            splice sql, offset, 0, comment;
         }
 
         if (setop_keys) {
@@ -9406,14 +9413,6 @@ string sql = table.getSelectSql(sh, \args);
         };
         on_success args = info.args;
         return getWhereClauseIntern(\info, info.query_hash."where", cprefix);
-    }
-
-    private *string getWhereExpressionIntern(reference<hash<QueryInfo>> info, hash<DataProviderExpression> cond,
-            *string cprefix) {
-        *string sql = getWhereExpressionConditionIntern(\info, cond, cprefix);
-        if (sql) {
-            return " where " + sql;
-        }
     }
 
     #! Returns the SQL of the condition of a where expression, without the \c where keyword
