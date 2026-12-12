@@ -869,20 +869,47 @@ class LiveProviderOptInTest inherits QUnit::Test {
         # <p_skip_debug_block> (lib/scanner.lpp:2711-2736): '\'' has backslash escapes, and backquotes/regexes do not mask '{'
         assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", "    string s = '\\'}'; # '", helper, "}")));
         assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", "    string s = `{`;", "}", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"}\"; # \"", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { # }", helper, "}")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug { /* } */", helper, "}")));
+        # unterminated @debug { stays strict (helper never counts)
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug {", helper)));
         # <p_skip_assert> (lib/scanner.lpp:2675-2710, 3988-4003): multi-line @assert(...) and @debug(...) are skipped without --enable-debug
         assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(True ==", helper, "True);")));
         assertFalse(LiveProviderOptInTest::loadsHelper(("@debug(True ==", helper, "True);")));
         assertFalse(LiveProviderOptInTest::loadsHelper(("@assert((a == b) &&", helper, "True);")));
         assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == '\\')' &&", helper, "True);")));
         assertFalse(LiveProviderOptInTest::loadsHelper(("@debug(s == \")\" &&", helper, "True);")));
+        # ', ", #, and /* inside @assert(...): each fails if its <p_skip_assert> alternative is dropped
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == '\\')' # '", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(s == \")\" # \"", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 # )", helper, ");")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 /* ) */ ==", helper, "1);")));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(1 /* )", "*/ &&", helper, "True);")));
+        # unterminated @assert( / @debug( stays strict (helper never counts)
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@assert(True", helper)));
+        assertFalse(LiveProviderOptInTest::loadsHelper(("@debug(True", helper)));
         # unconditional helper after the conditional block closes still counts
         assertTrue(LiveProviderOptInTest::loadsHelper(("%ifdef NoSuchDefine", "int x = 1;", "%endif", helper)));
         assertTrue(LiveProviderOptInTest::loadsHelper(("%try-module (ex) NoSuchMod", "int x = 1;", "%endtry",
             helper)));
         assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { int x = 1; }", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"}\";", "}", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { string s = \"{\"; }", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { # {", "}", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@debug { /* { */", "}", helper)));
         assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(True == 1);", helper)));
         assertTrue(LiveProviderOptInTest::loadsHelper(("@debug(True == 1);", helper)));
         assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == '\\'');", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == '(');", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == ')' ==", "True);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == \")\" ==", "True);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == \"a\\\")\" ==", "True);", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(s == \"(\");", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(1 # (", ");", helper)));
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(1 /* ( */ ==", "1);", helper)));
+        # closing delimiter on a directive-looking line inside @assert(...) still closes <p_skip_assert>
+        assertTrue(LiveProviderOptInTest::loadsHelper(("@assert(True", "%define X )", helper)));
 
         # SF3 (N4): conditional %include of a helper file never loads the helper, but still adds members
         hash<string, list<string>> cond_files = {
@@ -895,9 +922,11 @@ class LiveProviderOptInTest inherits QUnit::Test {
             # @debug block include of a helper file
             "examples/test/a/n4_dbg.qtest": (amb, "@debug {", "%include h_dbg.qc", "}"),
             "examples/test/a/h_dbg.qc": (helper,),
-            # @assert(...) and @debug(...) include of a helper file
+            # @assert(...) and @debug(...) include of a helper file (including unterminated @assert(...))
             "examples/test/a/n4_assert.qtest": (amb, "@assert(True ==", "%include h_assert.qc", "True);"),
             "examples/test/a/h_assert.qc": (helper,),
+            "examples/test/a/n4_assert_unterm.qtest": (amb, "@assert(True", "%include h_assert_unterm.qc"),
+            "examples/test/a/h_assert_unterm.qc": (helper,),
             "examples/test/a/n4_dbg_paren.qtest": (amb, "@debug(True ==", "%include h_dbg_paren.qc", "True);"),
             "examples/test/a/h_dbg_paren.qc": (helper,),
             # conditional %include in a non-helper test still adds the included file to its Program (strict)
@@ -907,8 +936,9 @@ class LiveProviderOptInTest inherits QUnit::Test {
         };
         hash<string, bool> cond_opted = LiveProviderOptInTest::getOptedIn(cond_files);
         assertEq(("examples/test/a/m_shared.qc:1", "examples/test/a/n4_assert.qtest:1",
-            "examples/test/a/n4_dbg.qtest:1", "examples/test/a/n4_dbg_paren.qtest:1",
-            "examples/test/a/n4_ifdef.qtest:1", "examples/test/a/n4_try.qtest:1"),
+            "examples/test/a/n4_assert_unterm.qtest:1", "examples/test/a/n4_dbg.qtest:1",
+            "examples/test/a/n4_dbg_paren.qtest:1", "examples/test/a/n4_ifdef.qtest:1",
+            "examples/test/a/n4_try.qtest:1"),
             getFlagged(cond_files, cond_opted));
 
         # N10/N11: files reached through %append-include-path, QORE_INCLUDE_DIR, $VAR or absolute paths
