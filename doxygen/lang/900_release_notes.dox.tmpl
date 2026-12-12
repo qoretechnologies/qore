@@ -4157,6 +4157,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
+      returning @ref nothing and leaking the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
       (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
