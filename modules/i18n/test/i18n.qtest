@@ -23,6 +23,8 @@ class I18nTest inherits QUnit::Test {
         addTestCase("locale data availability", \localeDataInfoTest());
         addTestCase("locale data fallbacks are recorded", \localeDataFallbackTest());
         addTestCase("locale data fallback record is bounded", \localeDataFallbackBoundTest());
+        addTestCase("locale data fallback child stdout is isolated from stderr (qore#9352)",
+            \localeDataFallbackStderrIsolationTest());
         addTestCase("sandboxed code cannot read the locale data fallbacks", \localeDataFallbackSandboxTest());
         addTestCase("cardinal plural categories", \cardinalPluralCategoryTest());
         addTestCase("visible fraction digits", \visibleFractionDigitsTest());
@@ -175,7 +177,29 @@ class I18nTest inherits QUnit::Test {
         # the record is process-wide, so the bound is tested in a separate process
         string qore = TestInterpreter::qore_interpreter();
         TmpDir tmp("i18n-locale-fallback-bound-");
-        string script = tmp.path + DirSep + "bound.qr";
+        string script = writeFallbackBoundScript(tmp.path);
+        hash<auto> res = runChildScript(qore, script, tmp.path);
+        # 256 distinct locales are recorded, the first 256 in sorted order
+        assertEq("256 qaa qjv\n", res.stdout);
+    }
+
+    localeDataFallbackStderrIsolationTest() {
+        string qore = TestInterpreter::qore_interpreter();
+        TmpDir tmp("i18n-locale-fallback-stderr-");
+        string script = writeFallbackBoundScript(tmp.path);
+        string wrapper = tmp.path + DirSep + "qore-stderr-wrapper.sh";
+        File wf();
+        wf.open2(wrapper, O_CREAT | O_TRUNC | O_WRONLY);
+        wf.write(sprintf("printf 'warning: stale AOT module\\n' >&2\nexec %s \"$@\"\n", shellQuote(qore)));
+        wf.close();
+        hash<auto> res = runChildScript(wrapper, script, tmp.path, True, dirname(qore));
+        assertTrue(res.stderr.find("warning: stale AOT module") >= 0,
+            "stderr from child wrapper is captured separately");
+        assertEq("256 qaa qjv\n", res.stdout);
+    }
+
+    private string writeFallbackBoundScript(string dir_path) {
+        string script = dir_path + DirSep + "bound.qr";
         File f();
         f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
         f.write(sprintf("%%requires i18n\n"
@@ -185,12 +209,29 @@ class I18nTest inherits QUnit::Test {
             + "list<string> l = I18n::get_locale_data_fallbacks();\n"
             + "printf(\"%%d %%s %%s\\n\", l.size(), l[0], l.last());\n"));
         f.close();
-        string libdir = dirname(qore);
+        return script;
+    }
+
+    private hash<auto> runChildScript(string qore_cmd, string script, string dir_path, bool via_sh = False,
+            *string libdir_override) {
+        string libdir = libdir_override ?? dirname(qore_cmd);
         string module_dir = ENV.QORE_MODULE_DIR ?? "";
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s %s 2>&1", libdir, module_dir,
-            qore, script));
-        # 256 distinct locales are recorded, the first 256 in sorted order
-        assertEq("256 qaa qjv\n", out);
+        string stderr_file = dir_path + DirSep + "stderr.txt";
+        string runner = via_sh ? "sh " + shellQuote(qore_cmd) : shellQuote(qore_cmd);
+        int rc;
+        string stdout = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s %s 2>%s",
+            shellQuote(libdir), shellQuote(module_dir), runner, shellQuote(script), shellQuote(stderr_file)), \rc);
+        string stderr = is_file(stderr_file) ? ReadOnlyFile::readTextFile(stderr_file) : "";
+        assertEq(0, rc, sprintf("child script %s exit status (stderr: %y)", script, stderr));
+        return {
+            "stdout": stdout,
+            "stderr": stderr,
+            "rc": rc,
+        };
+    }
+
+    private string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
     cardinalPluralCategoryTest() {
