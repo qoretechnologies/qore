@@ -274,18 +274,22 @@ class Sqlite3ExpressionTest inherits QUnit::Test {
 %endif
         string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_SQLITE3 ?? "";
         if (!connstr.val()) {
-            skip_reason = "no DB connection";
-            return;
-        }
-        hash<auto> config = parse_datasource(connstr);
-        if (config.type == "sqlite3" && config.db && config.db != ":memory:") {
-            # the run's own database file, in a directory of the run's own: tests that run at the same time do not
-            # share its tables
+            # default to a database file in a temp directory of this run's own (qore#9353)
             if (!tmp_dir) {
                 tmp_dir = make_tmp_dir("qore-sqlite3-expr-");
             }
-            config.db = tmp_dir + "/" + basename(config.db);
-            connstr = make_datasource_string(config);
+            connstr = "sqlite3:@" + tmp_dir + "/test.db";
+        } else {
+            hash<auto> config = parse_datasource(connstr);
+            if (config.type == "sqlite3" && config.db && config.db != ":memory:") {
+                # the run's own database file, in a directory of the run's own: tests that run at the same time do not
+                # share its tables
+                if (!tmp_dir) {
+                    tmp_dir = make_tmp_dir("qore-sqlite3-expr-");
+                }
+                config.db = tmp_dir + "/" + basename(config.db);
+                connstr = make_datasource_string(config);
+            }
         }
         Datasource ds(connstr);
         if (ds.getDriverName() != "sqlite3") {
