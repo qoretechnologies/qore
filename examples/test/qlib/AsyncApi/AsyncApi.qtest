@@ -679,6 +679,9 @@ public class AsyncApiTest inherits QUnit::Test {
 
                 anyPassed = True;
             } catch (hash<ExceptionInfo> ex) {
+                if (ex.err =~ /^TEST-/) {
+                    rethrow;
+                }
                 if (AsyncApiTest::isExternalDependencyError(ex)) {
                     testSkip("External public AsyncAPI schema dependency unavailable while fetching %s: %s: %s",
                         schemaInfo.name, ex.err, ex.desc);
