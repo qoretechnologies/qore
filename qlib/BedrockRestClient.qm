@@ -2164,7 +2164,7 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 }
             }
             if (texts) {
-                return texts.join("");
+                return texts.join("\n");
             }
         }
         return msg.content ?? "";

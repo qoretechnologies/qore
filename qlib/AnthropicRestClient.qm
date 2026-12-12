@@ -1869,7 +1869,7 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
                 }
             }
             if (texts) {
-                return texts.join("");
+                return texts.join("\n");
             }
         }
         return msg.content ?? "";

@@ -178,6 +178,21 @@ public class ToolResultCacheBreakpointTest inherits QUnit::Test {
         assertFalse(exists b.messages[2].content[0].cache_control, "first unmarked tool_result has no cache_control");
         assertEq({"type": "ephemeral"}, b.messages[2].content[1].cache_control,
             "second marked tool_result has cache_control");
+
+        # 5. Multiple text parts in one tool_result are joined with "\n" (consistent with Bedrock and Cohere)
+        b = anthropic_probe.body((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content_parts": (
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "r1-a"},
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "r1-b"},
+                ),
+            },
+        ));
+        assertEq("r1-a\nr1-b", b.messages[2].content[0].content);
     }
 
     bedrockToolCacheTest() {
@@ -368,5 +383,71 @@ public class ToolResultCacheBreakpointTest inherits QUnit::Test {
         ));
         assertEq(("toolResult", "toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
         assertEq({"type": "default", "ttl": "1h"}, b.messages[2].content[2].cachePoint);
+
+        # 11. 5m + default TTL (no ttl key) in both orders: deduplicated to ONE cachePoint keeping 5m over default
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1", "c2")),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "r1",
+                    "cache_control": {"type": "ephemeral", "ttl": "5m"},
+                },),
+            },
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c2",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "r2",
+                    "cache_control": {"type": "ephemeral"},
+                },),
+            },
+        ));
+        assertEq(("toolResult", "toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq({"type": "default", "ttl": "5m"}, b.messages[2].content[2].cachePoint);
+
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1", "c2")),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "r1",
+                    "cache_control": {"type": "ephemeral"},
+                },),
+            },
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c2",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "r2",
+                    "cache_control": {"type": "ephemeral", "ttl": "5m"},
+                },),
+            },
+        ));
+        assertEq(("toolResult", "toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq({"type": "default", "ttl": "5m"}, b.messages[2].content[2].cachePoint);
+
+        # 12. Multiple text parts in one tool_result are joined with "\n" (consistent with Anthropic and Cohere)
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content_parts": (
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "r1-a"},
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "r1-b"},
+                ),
+            },
+        ));
+        assertEq("r1-a\nr1-b", b.messages[2].content[0].toolResult.content[0].text);
     }
 }
