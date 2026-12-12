@@ -107,7 +107,7 @@ class LoggerArgSummaryTest inherits QUnit::Test {
         # Reserve top slots: up to 16 groups of 20 (each group is a list of 19 items? Even simpler:
         # 1 container of 20 lists of 1 scalar = 1 + 20 + 20 = 41).
         # Build greedily with 3-level blocks of 20-element lists:
-        # A 2-level block [ [0..18] ] has size 1 (in parent) + 19 = 20? Wait:
+        # Element cost accounting (each container stays <= 20 elements and depth <= 3):
         # - A leaf scalar in a list costs 1.
         # - A sub-list of m scalars costs 1 (slot in parent) + m (its elements) = m + 1.
         # - A mid-list of 5 sub-lists of 19 scalars costs 1 + 5 * (1 + 19) = 101.
@@ -273,6 +273,37 @@ class LoggerArgSummaryTest inherits QUnit::Test {
         auto r_empty_l = LoggerUtil::getArgSummary(t500_empty_l);
         assertEq((), r_empty_l.last(), "empty list at budget 0 passes through unchanged");
 
+        # Non-empty hash and list reached at budget EXACTLY 0 must return entry-point placeholder (kills F and G)
+        list<auto> t_zero_h = (buildExactElements(498), {"a": 1, "b": 2});
+        auto r_zero_h = LoggerUtil::getArgSummary(t_zero_h);
+        assertEq("<hash of 2 elements: summary budget exceeded>", r_zero_h[1],
+            "non-empty hash reached at budget 0 must return entry placeholder");
+
+        list<auto> t_zero_l = (buildExactElements(498), (1, 2));
+        auto r_zero_l = LoggerUtil::getArgSummary(t_zero_l);
+        assertEq("<list of 2 elements: summary budget exceeded>", r_zero_l[1],
+            "non-empty list reached at budget 0 must return entry placeholder");
+
+        # Exact omitted counts in "(summary budget exceeded)" messages where count > 0 (kills S and T)
+        list<auto> t_partial_l = (buildExactElements(495), (10, 20, 30, 40, 50));
+        auto r_partial_l = LoggerUtil::getArgSummary(t_partial_l);
+        assertEq((10, 20, 30, "remaining 2 elements omitted (summary budget exceeded)"), r_partial_l[1],
+            "list budget truncation must report exact sz - count omitted elements");
+
+        list<auto> t_partial_h = (buildExactElements(495), {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5});
+        auto r_partial_h = LoggerUtil::getArgSummary(t_partial_h);
+        assertEq("2 hash keys omitted (summary budget exceeded)", r_partial_h[1]._info_,
+            "<=40-key hash budget truncation must report exact sz - count omitted keys");
+
+        hash<auto> h45_budget = {};
+        for (int i = 0; i < 45; ++i) {
+            h45_budget{sprintf("k%02d", i)} = i;
+        }
+        list<auto> t_partial_h45 = (buildExactElements(495), h45_budget);
+        auto r_partial_h45 = LoggerUtil::getArgSummary(t_partial_h45);
+        assertEq("42 hash keys omitted (summary budget exceeded)", r_partial_h45[1]._info_,
+            ">40-key hash budget truncation must report exact sz - count omitted keys");
+
         # Plain 30-key response (~260 elements: 20 kept keys x 12 nested fields + 20 top keys): uncut by budget
         hash<auto> resp30 = {};
         for (int i = 0; i < 30; ++i) {
@@ -394,25 +425,36 @@ class LoggerArgSummaryTest inherits QUnit::Test {
         assertEq(exp_b, sh_small.b, "small hash summarizes nested binary");
         assertEq(exp_o, sh_small.o, "small hash describes nested object");
 
-        # 2. 21..40-key hash (25 keys)
-        hash<auto> h_med = {"s": long_s, "b": long_b, "o": obj};
-        for (int i = 0; i < 22; ++i) {
+        # 2. 21..40-key hash (25 keys), including a long kept key and a long omitted key (kills X and Z)
+        string long_k = strmul("K", 150);
+        string exp_k = long_k[0..100] + "...";
+        string long_ok = strmul("O", 150);
+        string exp_ok = long_ok[0..100] + "...";
+        hash<auto> h_med = {"s": long_s, "b": long_b, "o": obj, long_k: 1};
+        for (int i = 0; i < 20; ++i) {
             h_med{sprintf("pad%02d", i)} = i;
         }
+        h_med{long_ok} = 99;
         hash<auto> sh_med = LoggerUtil::getArgSummary(h_med);
         assertEq(exp_s, sh_med.s, "medium hash truncates nested string");
         assertEq(exp_b, sh_med.b, "medium hash summarizes nested binary");
         assertEq(exp_o, sh_med.o, "medium hash describes nested object");
+        assertTrue(sh_med.hasKey(exp_k), "medium hash truncates long kept key");
+        assertFalse(sh_med.hasKey(long_k), "medium hash does not keep untruncated long key");
+        assertGe(0, sh_med._info_.find(exp_ok), "21..40-key hash truncates long omitted key in _info_");
+        assertEq(-1, sh_med._info_.find(long_ok), "21..40-key hash does not include untruncated omitted key");
 
-        # 3. >40-key hash (50 keys) + budget write-back check (M13)
-        hash<auto> h_big = {"s": long_s, "b": long_b, "o": obj};
-        for (int i = 0; i < 47; ++i) {
+        # 3. >40-key hash (50 keys), including a long kept key (kills Y) + budget write-back check (M13)
+        hash<auto> h_big = {"s": long_s, "b": long_b, "o": obj, long_k: 1};
+        for (int i = 0; i < 46; ++i) {
             h_big{sprintf("pad%02d", i)} = i;
         }
         hash<auto> sh_big = LoggerUtil::getArgSummary(h_big);
         assertEq(exp_s, sh_big.s, "large hash truncates nested string");
         assertEq(exp_b, sh_big.b, "large hash summarizes nested binary");
         assertEq(exp_o, sh_big.o, "large hash describes nested object");
+        assertTrue(sh_big.hasKey(exp_k), ">40-key hash truncates long kept key");
+        assertFalse(sh_big.hasKey(long_k), ">40-key hash does not keep untruncated long key");
 
         # >40-key hash budget write-back (M8/M13): a 50-key scalar hash consumes 20 budget units (no nested containers
         # to write back mid-loop), followed by a 485-element sibling (2 + 20 + 485 = 507 > 500); without the post-loop
