@@ -2001,6 +2001,9 @@ Program::destructor() {
     committed to the Program object.
     This method is equivalent to calling Program::parsePending() and Program::parseCommit() in one atomic call.
 
+    Empty code adds no code, but commits the code that Program::parsePending() added and that is pending, as
+    Program::parseCommit() does; if no code is pending, the method does nothing (it is not a parse action).
+
     If an exception occurs in this method, all pending code is backed out, not just code parsed by this method (for
     example, in case uncommitted code added by Program::parsePending() also exists in the Program object before
     calling this method).
@@ -2050,6 +2053,7 @@ while (wh) {
     - %Qore 0.8.7 the \a source, \a offset, and \a format_label arguments were added
     - %Qore 0.9 parsing can only be executed once per %Program object
     - %Qore 0.9 the \a format_label is obsolete / ignored
+    - %Qore 3.0 empty code commits the code that is pending
 
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the code would run as this %Program's code (see @ref sandbox_lent_program_information)
