@@ -4460,10 +4460,6 @@
       without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
       the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
-    - a closure created in the code of a class no longer reads the class after it is freed when the closure outlives
-      the @ref Qore::Program "Program" that defines the class (ex: a callback that Java keeps until the JVM is
-      destroyed): releasing or calling such a closure that sandboxed code created crashed the process; the closure now
-      references the class (<a href="https://github.com/qoretechnologies/qore/issues/8894">issue 8894</a>)
     - a class copied with its namespace into another @ref Qore::Program "Program" no longer uses that Program's
       namespace once it is destroyed, the static methods of a class of a destroyed Program are no longer found, and its
       code is restricted for @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram()"
