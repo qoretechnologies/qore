@@ -73,6 +73,8 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         addTestCase("credential shapes in free text", \credentialShapes());
         addTestCase("the masking fails closed", \failClosed());
         addTestCase("linear time", \linearTime());
+        addTestCase("encoded pairs that the masking before #9192 hid", \encodedPairDifferential());
+        addTestCase("names in irregular mixed case", \irregularCaseNames());
         set_return_value(main());
     }
 
@@ -193,6 +195,113 @@ class HttpServerUtilMaskCorpusTest inherits QUnit::Test {
         # and a value already masked is kept
         assertEq("sk-<masked>", http_mask_data("sk-<masked>"));
         assertEq("invalid client secret <masked>", http_mask_data("invalid client secret <masked>"));
+    }
+
+    # the shapes of a pair whose credential is percent-encoded that the masking before #9192 hid after a sensitive pair
+    # (it masked the line from the first sensitive value to its end), and that the pair-by-pair masking of #9192 must
+    # mask too; "%s" is the fake credential
+    private list<list<string>> getEncodedPairShapes() {
+        return (
+            ("encoded value", "note=token%3D%s"),
+            ("encoded value, lower case", "note=token%3d%s"),
+            ("encoded value, twice", "note=token%253D%s"),
+            ("encoded name", "%70assword=%s"),
+            ("credential in a name", "token%3D%s=1"),
+            ("name without a value", "token%3D%s"),
+            ("name without a value, then a pair", "token%3D%s&b=2"),
+            ("empty name", "=token%3D%s"),
+            ("empty name, then a pair", "=token%3D%s&b=2"),
+            ("value in double quotes", "note=\"token%3D%s\""),
+            ("value in single quotes", "note='token%3D%s'"),
+            ("quote in a value", "note=x\"token%3D%s"),
+            ("in angle brackets", "<note=token%3D%s>"),
+            ("after an element", "<x>note=token%3D%s"),
+            ("after \">\"", "x>note=token%3D%s"),
+            ("after a serialized newline", "\"foo\\nnote=token%3D%s\""),
+            ("after a serialized carriage return", "\"foo\\r\\nnote=token%3D%s\""),
+            ("after a serialized tab", "\"foo\\tnote=token%3D%s\""),
+            ("fragment", "/a?x=1#note=token%3D%s"),
+            ("fragment without a query", "/p#note=token%3D%s"),
+            ("after \";\"", "a=1;note=token%3D%s"),
+            ("in square brackets", "[note=token%3D%s]"),
+            ("in parentheses", "(note=token%3D%s)"),
+            ("query without a value", "/a?token%3D%s&b=1"),
+            ("name in irregular case", "ToKeN=%s"),
+            ("name in irregular case, colon", "tOKEN: %s"),
+            ("name in irregular case, JSON", "{\"ToKeN\": \"%s\"}"),
+            ("name in irregular case, pair", "a=1&ToKeN=%s&b=2"),
+            ("name in irregular case, encoded", "note=ToKeN%3D%s"),
+        );
+    }
+
+    # every shape that the masking before #9192 hid after a sensitive pair is masked, alone, after a sensitive pair
+    # and after a pair that is not sensitive, and the text around it that holds no credential stays readable
+    encodedPairDifferential() {
+        int n = 0;
+        foreach list<string> shape in (getEncodedPairShapes()) {
+            string secret = sprintf("%sE%d", Tag, ++n);
+            string text = replace(shape[1], "%s", secret);
+            foreach string prefix in ("", "user=u&password=" + Tag + "E0&", "user=u&x=1&", "GET /a?b=1&") {
+                string out = http_mask_data(prefix + text + "\nkeep=visible9192 page=2");
+                string label = sprintf("%s (%y)", shape[0], prefix);
+                assertEq(-1, out.find(secret), label + ": " + out);
+                assertEq(-1, out.find(Tag + "E0"), label + ": " + out);
+                # what holds no credential stays readable: the text before the shape and the next line
+                assertTrue(out =~ /\nkeep=visible9192 page=2$/, label + ": " + out);
+                if (prefix) {
+                    assertEq(prefix.substr(0, prefix.find("&") + 1), out.substr(0, prefix.find("&") + 1),
+                        label + ": " + out);
+                }
+            }
+            # as the value of a hash
+            string out = sprintf("%y", http_mask_value({"body": text}));
+            assertEq(-1, out.find(secret), shape[0] + " (value): " + out);
+        }
+        # every shape of the corpus, percent-encoded in the value of a pair whose name is not sensitive, after a
+        # sensitive pair, without quotes and in quotes
+        foreach hash<auto> shape in (getShapes()) {
+            string encoded = encode_url(shape.value, True);
+            foreach string text in ("note=" + encoded, "note=\"" + encoded + "\"", "a=1&" + encoded) {
+                string out = http_mask_data("user=u&password=" + Tag + "E0&" + text + "\nkeep=visible9192");
+                assertEq(-1, out.find(shape.secret), shape.label + " (encoded): " + out);
+                assertTrue(out =~ /^user=u&password=<masked>&/, shape.label + " (encoded): " + out);
+                assertTrue(out =~ /\nkeep=visible9192$/, shape.label + " (encoded): " + out);
+            }
+        }
+        # pairs without a credential stay readable, encoded or not
+        foreach string text in ("q=a+b", "e=caf%C3%A9", "x=50%25", "redirect_uri=https%3A%2F%2Fh%2Fcb",
+                "next=%2Fa%3Fb%3D1", "email=a%40b.c", "fields=id%2Cname%2Ctoken_count", "data=SGVsbG8+V29ybGQ%3D",
+                "[note=a%20b]", "/a?b%20c&d=1", "=a%20b", "note=\"a%20b\"", "<x>n=a%20b", "/p#n=a%20b") {
+            assertEq("user=u&" + text, http_mask_data("user=u&" + text), text);
+        }
+    }
+
+    # a name in any mix of case is sensitive if its name ends in a stem that the masking before #9192 took as
+    # sensitive
+    irregularCaseNames() {
+        int n = 0;
+        foreach string stem in ("pass", "password", "passwd", "passphrase", "pwd", "secret", "token", "apikey",
+                "api_key", "api-key", "authorization", "cookie", "credential", "credentials", "privatekey",
+                "private_key", "private-key", "bearer", "jwt", "auth", "sensitive", "sensitive_data") {
+            # alternating case from either end, and after other words
+            string up;
+            string down;
+            for (int i = 0; i < stem.size(); ++i) {
+                string c = stem[i];
+                up += (i % 2) ? c.lwr() : c.upr();
+                down += (i % 2) ? c.upr() : c.lwr();
+            }
+            foreach string key in (up, down, "my" + up, "X-" + down, "max_" + up, "user." + down) {
+                assertTrue(http_is_sensitive_key(key), key);
+                string secret = sprintf("%sC%d", Tag, ++n);
+                foreach string text in (key + "=" + secret, key + ": " + secret, "{\"" + key + "\": \"" + secret
+                        + "\"}", "a=1&" + key + "=" + secret + "&b=2") {
+                    string out = http_mask_data(text);
+                    assertEq(-1, out.find(secret), text + ": " + out);
+                }
+                assertEq({key: "<masked>"}, http_mask_value({key: secret}), key);
+            }
+        }
     }
 
     failClosed() {

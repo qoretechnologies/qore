@@ -365,6 +365,44 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq(once, http_mask_data(once));
         # the value of a hash is masked as a string
         assertEq({"body": "a=1&note=<masked>"}, http_mask_value({"body": "a=1&note=token%3Ddummy9192"}));
+        # a name without "=" and a value, and an empty name
+        assertEq("x=1&<masked>&b=2", http_mask_data("x=1&token%3Ddummy9192&b=2"));
+        assertEq("GET /a?<masked>&b=1", http_mask_data("GET /a?token%3Ddummy9192&b=1"));
+        assertEq("a=1&=<masked>&b=2", http_mask_data("a=1&=token%3Ddummy9192&b=2"));
+        # a value in quotes, after a quote in a value, after "<", ">", "#", ";" and a serialized escape
+        assertEq("note=\"<masked>\" b=2", http_mask_data("note=\"token%3Ddummy9192\" b=2"));
+        assertEq("note=x\"<masked>", http_mask_data("note=x\"token%3Ddummy9192"));
+        assertEq("<note=<masked>>", http_mask_data("<note=token%3Ddummy9192>"));
+        assertEq("<x>note=<masked>", http_mask_data("<x>note=token%3Ddummy9192"));
+        assertEq("/a?x=1#note=<masked>", http_mask_data("/a?x=1#note=token%3Ddummy9192"));
+        assertEq("a=1;note=<masked>;b=2", http_mask_data("a=1;note=token%3Ddummy9192;b=2"));
+        assertEq("\"foo\\nnote=<masked>\"", http_mask_data("\"foo\\nnote=token%3Ddummy9192\""));
+        # a masked value or name does not take a closing bracket of the text around it, but a value keeps one that
+        # more of it follows
+        assertEq("[note=<masked>]", http_mask_data("[note=token%3Ddummy9192]"));
+        assertEq("{note=<masked>}", http_mask_data("{note=token%3Ddummy9192}"));
+        assertEq("(<masked>)", http_mask_data("(token%3Ddummy9192)"));
+        assertEq("[note=<masked>]", http_mask_data("[note=token%3Ddummy]9192]"));
+        assertEq("[n=a%20b]", http_mask_data("[n=a%20b]"));
+        # a masked pair that is the start of a longer pair does not mask a part of the longer one
+        assertEq("n=<masked>&n=<masked>", http_mask_data("n=token%3Ddummy&n=token%3Ddummy9192"));
+        assertEq("<masked>&<masked>", http_mask_data("token%3Ddummy&token%3Ddummy9192"));
+        assertEq("<masked>=<masked>&<masked>=<masked>", http_mask_data("token%3Ddummy=1&token%3Ddummy=12"));
+        # an invalid byte that only the last decoding pass gives fails closed, and nothing is thrown
+        # (8 passes at most: 7 that remove a "%25" and an 8th that gives byte 0xC3, which is not valid UTF-8)
+        string late = "%" + strmul("25", 7) + "C3";
+        assertEq("x=1&note=<masked>&b=2", http_mask_data("x=1&note=" + late + "&b=2"));
+        assertEq("x=1&<masked>=<masked>&b=2", http_mask_data("x=1&" + late + "=1&b=2"));
+        assertEq("x=1&<masked>&b=2", http_mask_data("x=1&" + late + "&b=2"));
+        # a valid byte that only the last decoding pass gives is kept
+        string late_ok = "%" + strmul("25", 7) + "41";
+        assertEq("x=1&note=" + late_ok + "&b=2", http_mask_data("x=1&note=" + late_ok + "&b=2"));
+        # with more than 256 different encoded pairs, every encoded name without a value is masked too
+        string many_names = (map sprintf("k%d%%20", $1), xrange(300)).join("&");
+        string masked_names = http_mask_data(many_names + "&a=b%201&plain=1");
+        assertEq(-1, masked_names.find("%20"), masked_names);
+        assertEq(True, masked_names =~ /^<masked>&<masked>&/);
+        assertEq(True, masked_names =~ /&<masked>=<masked>&plain=1$/);
     }
 
     maskValueTest() {
