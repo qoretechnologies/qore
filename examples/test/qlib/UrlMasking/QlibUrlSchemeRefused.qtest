@@ -83,8 +83,8 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         Socket listener();
         #! the host and port of the listener
         string host;
-        #! ConnectionProvider Program reinjected without QORE_CONNECTION_PROVIDERS
-        Program cp_pgm;
+        #! set by ensureCleanConnectionProvider() once ConnectionProvider has been reinjected without QORE_CONNECTION_PROVIDERS
+        bool cp_isolated = False;
     }
 
     constructor() : QUnit::Test("user module URL scheme refusal test", "1.0") {
@@ -116,6 +116,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         addTestCase("HttpClientIoPollOperation::splitUrl() refused port", \splitUrlPortTest());
         addTestCase("get_file_from_ftp() and get_file_from_sftp()", \getFileFromFtpTest());
         addTestCase("get_masked_url() of a refused URL", \getMaskedUrlTest());
+        addTestCase("ambient QORE_CONNECTION_PROVIDERS isolation", \ambientProviderIsolationTest());
 
         listener.bind("127.0.0.1:0", True);
         listener.listen();
@@ -129,11 +130,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
 
     #! Returns the path to a module in the local qlib directory
     private string getQlibPath(string name) {
-        string path = normalize_dir(get_script_dir() + "../../../../qlib/" + name);
-        if (!is_dir(path) && !is_file(path + ".qm")) {
-            path = normalize_dir(get_script_dir() + "../../../../../qlib/" + name);
-        }
-        return path;
+        return normalize_dir(get_script_dir() + "../../../../qlib/" + name);
     }
 
     #! Reinjects ConnectionProvider without QORE_CONNECTION_PROVIDERS so get_connection() consults no ambient provider
@@ -141,11 +138,15 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         snapshot (not the caller's ENV), so clearing QORE_CONNECTION_PROVIDERS in the test script has no effect on
         ConnectionProvider.  Reinjecting ConnectionProvider with an ENV that omits QORE_CONNECTION_PROVIDERS isolates
         both getConnectionTest() and urlDownloaderTest() from ambient connection providers.
+
+        Program::loadApplyToUserModule() transfers the Program to the module and deletes the Qore Program object, so a
+        local variable is used.
     */
     private ensureCleanConnectionProvider() {
-        cp_pgm = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        Program cp_pgm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
         cp_pgm.setGlobalVarValue("ENV", ENV - "QORE_CONNECTION_PROVIDERS");
         cp_pgm.loadApplyToUserModule(getQlibPath("ConnectionProvider"), True);
+        cp_isolated = True;
     }
 
     #! returns the URLs to refuse, each with user information and the host of the listener; the host is after the
@@ -354,6 +355,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
 
     #! the error of a connection identifier that parse_url() refuses gives no part of it
     getConnectionTest() {
+        assertTrue(cp_isolated, "ConnectionProvider must be reinjected before getConnectionTest()");
         Program p();
         p.loadModule("ConnectionProvider");
         # live-provider-optin: ConnectionProvider was reinjected without QORE_CONNECTION_PROVIDERS, so no ambient provider is consulted and no connection is opened
@@ -399,13 +401,34 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         }
     }
 
+    #! Reinjects UrlDownloader so it binds to the current ConnectionProvider module
+    private reinjectUrlDownloader() {
+        Program ud_pgm(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        ud_pgm.loadApplyToUserModule(getQlibPath("UrlDownloader"), True);
+    }
+
     #! neither the message nor the result in the argument of a download of a URL that parse_url() refuses gives
     #! any part of it
     urlDownloaderTest() {
+        assertTrue(cp_isolated, "ConnectionProvider must be reinjected before urlDownloaderTest()");
         Program p();
         p.loadModule("ConnectionProvider");
-        p.loadModule(getQlibPath("UrlDownloader"));
+        # load UrlDownloader by name so the compiled qlib-qmod module is exercised when built, while still binding
+        # to the ConnectionProvider reinjected above without QORE_CONNECTION_PROVIDERS
+        p.loadModule("UrlDownloader");
         p.parse("sub run_download(string url) { UrlDownloader dl(); dl.download(url); }", "");
+        # assert the isolation premise directly through UrlDownloader's own bound ConnectionProvider
+        try {
+            p.callFunction("run_download", "nonexistent-isolation-check");
+            fail("urlDownloaderTest isolation premise: expected DOWNLOAD-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DOWNLOAD-URL-ERROR", ex.err, "urlDownloaderTest isolation premise: " + ex.desc);
+            assertEq("nonexistent-isolation-check: \"nonexistent-isolation-check\" is not a URL, and no connection "
+                "with this name can be found: connection identifier \"nonexistent-isolation-check\" could not be "
+                "matched to a known connection; no connection provider modules are set in the "
+                "QORE_CONNECTION_PROVIDERS environment variable",
+                ex.desc, "urlDownloaderTest isolation premise");
+        }
         foreach string url in (getBadUrls()) {
             string label = sprintf("UrlDownloader case %d", $#);
             try {
@@ -555,6 +578,96 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         }
         assertEq("http" + Sep + user + ":<masked>@" + host + "/" + path,
             get_masked_url("http" + Sep + user + ":" + secret + "@" + host + "/" + path));
+    }
+
+    #! Verifies even in a clean CI environment (with QORE_CONNECTION_PROVIDERS unset) that ensureCleanConnectionProvider()
+    #! isolates both getConnectionTest() and urlDownloaderTest() from an ambient connection provider module
+    ambientProviderIsolationTest() {
+        TmpDir tmp("conn-prov-probe");
+        string probe_log = tmp.path + DirSep + "calls.log";
+        string probe_mod = tmp.path + DirSep + "ProbeConnProvider.qm";
+        {
+            File f();
+            f.open2(probe_mod, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf(
+                "%%modern\n"
+                "module ProbeConnProvider {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"local probe provider\";\n"
+                "    author = \"Qore\";\n"
+                "    url = \"http://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%%requires ConnectionProvider\n"
+                "public *AbstractConnection sub get_mod_connection(string name, bool load_all = False) {\n"
+                "    File f();\n"
+                "    f.open2(%y, O_CREAT | O_WRONLY | O_APPEND);\n"
+                "    f.write(name + \"\\n\");\n"
+                "    f.close();\n"
+                "    return NOTHING;\n"
+                "}\n",
+                probe_log
+            ));
+            f.close();
+        }
+
+        # live-provider-optin: saved and restored around temporary local probe provider isolation control
+        *string saved_providers = ENV.QORE_CONNECTION_PROVIDERS;
+        on_exit {
+            if (exists saved_providers) {
+                ENV.QORE_CONNECTION_PROVIDERS = saved_providers;
+            } else {
+                remove ENV{"QORE_CONNECTION_PROVIDERS"};
+            }
+            ensureCleanConnectionProvider();
+            reinjectUrlDownloader();
+        }
+        ENV.QORE_CONNECTION_PROVIDERS = probe_mod;
+
+        # Negative control: reinjecting ConnectionProvider with dirty ENV causes both get_connection() and
+        # UrlDownloader::download() to consult the probe provider
+        {
+            Program dirty_cp(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+            dirty_cp.setGlobalVarValue("ENV", ENV);
+            dirty_cp.loadApplyToUserModule(getQlibPath("ConnectionProvider"), True);
+            reinjectUrlDownloader();
+
+            Program dp();
+            dp.loadModule("ConnectionProvider");
+            dp.loadModule("UrlDownloader");
+            dp.parse(
+                # live-provider-optin: negative control against temporary local ProbeConnProvider.qm
+                "AbstractConnection sub get_obj(string str) { return get_connection(str); }\n"
+                "sub run_download(string url) { UrlDownloader dl(); dl.download(url); }\n",
+                ""
+            );
+            try {
+                dp.callFunction("get_obj", "probe-control");
+                fail("dirty negative control (get_connection): expected CONNECTION-ERROR");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECTION-ERROR", ex.err, "dirty negative control (get_connection): " + ex.desc);
+                assertRegex("tried the following connection provider modules:.*ProbeConnProvider\\.qm", ex.desc,
+                    "dirty negative control: ConnectionProvider must consult the probe provider");
+            }
+            try {
+                dp.callFunction("run_download", "probe-control-ud");
+                fail("dirty negative control (UrlDownloader): expected DOWNLOAD-URL-ERROR");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DOWNLOAD-URL-ERROR", ex.err, "dirty negative control (UrlDownloader): " + ex.desc);
+                assertRegex("tried the following connection provider modules:.*ProbeConnProvider\\.qm", ex.desc,
+                    "dirty negative control: UrlDownloader must consult the probe provider");
+            }
+            assertEq("probe-control\nprobe-control-ud\n", File::readTextFile(probe_log),
+                "dirty negative control: probe provider must record both get_connection and UrlDownloader calls");
+        }
+
+        # Positive test: ensureCleanConnectionProvider() strips QORE_CONNECTION_PROVIDERS even while ENV still has it
+        ensureCleanConnectionProvider();
+        reinjectUrlDownloader();
+        getConnectionTest();
+        urlDownloaderTest();
+        assertEq("probe-control\nprobe-control-ud\n", File::readTextFile(probe_log),
+            "isolated getConnectionTest() and urlDownloaderTest() must make 0 additional probe provider calls");
     }
 
     #! Checks that the call raises the error with the message exactly, which gives no user information, host or path
