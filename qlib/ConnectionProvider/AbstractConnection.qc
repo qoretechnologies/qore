@@ -1048,6 +1048,11 @@ class MyDataProvider inherits AbstractDataProvider {
     /** @param opts connection information options; options are connection-specific; the only universal option is
         \c with_passwords: if @ref True, then passwords are returned in the info hash
 
+        Without \c with_passwords, the options that the connection scheme declares sensitive are left out of the
+        \c opts of the result, the credentials in its header options are redacted, and the URLs that the option
+        values hold are given with their passwords masked (\c "http://user:<masked>@host"), as the URL of the
+        connection is (qore#9299)
+
         @return a @ref ConnectionInfo hash of information about the connection
 
         @note Some of the information in this hash may be non-serializable objects, for a method that returns only
@@ -1948,7 +1953,9 @@ class MyDataProvider inherits AbstractDataProvider {
         characters that introduce escapes and encodings (or a boolean, integer, float or date, or a list of such
         values) that holds no form of a sensitive value, and only as far as a fixed budget of work covers it; every
         other value is redacted (see redactHeaderOptions()); the forms are built when the sensitive values of the
-        connection change, not on every call (see getHeaderRedactionContext()); a
+        connection change, not on every call (see getHeaderRedactionContext()); then the password of every URL that
+        an option value is, or that a list or hash in it holds, is masked (see maskOptionUrls(); qore#9299), as
+        the password of the connection's own URL is; a
         connection whose options can hold credentials that its scheme does not declare reimplements it, and calls
         the base implementation to remove the declared ones
 
@@ -1971,7 +1978,7 @@ class MyDataProvider inherits AbstractDataProvider {
         # a scheme may have no options
         list<string> sensitive = (select keys scheme.options, scheme.options{$1}.sensitive) ?? ();
         if (!present_hdr_opts) {
-            return opts ? opts - sensitive : opts;
+            return opts ? AbstractConnection::maskOptionUrls(opts - sensitive) : opts;
         }
         hash<auto> hdr_in = opts{present_hdr_opts};
         *hash<auto> red;
@@ -1982,13 +1989,92 @@ class MyDataProvider inherits AbstractDataProvider {
         }
         opts -= sensitive;
         if (red.out) {
-            return opts + red.out;
+            return AbstractConnection::maskOptionUrls(opts + red.out);
         }
         opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, red.ctx);
         if (red.ctx) {
             storeRedactedHeaderOptions(red.sources, hdr_in, opts{present_hdr_opts});
         }
-        return opts;
+        # a header value that holds no form of a sensitive value is shown, and can be a URL with a password
+        return AbstractConnection::maskOptionUrls(opts);
+    }
+
+    #! Returns the options given with the password of every URL in their values masked
+    /** A string that can be a URL with a password (one with a \c ":" before an \c "@", as
+        \c "scheme://user:password@host..." and \c "user:password@host..." have) is returned as
+        @ref Qore::get_masked_url() "get_masked_url()" gives it: \c "http://user:<masked>@host" for a URL, as the URL
+        of the connection is shown, and \c "<masked>" for a value that it cannot read as one; the strings and hash keys
+        of the lists and hashes of an option value are masked in the same way, and a list or hash nested more than 15
+        levels inside an option value is replaced by \c "<masked>", as is a string that cannot be searched because it
+        is not valid in its encoding, and a binary value that holds a \c ":" before an \c "@"; other values, objects
+        among them, are returned as they are
+
+        Only passwords are masked, as in the URL of the connection: a URL with a user name and no password (as
+        \c "http://token@host") is shown as it is; text that is no URL but has a \c ":" before an \c "@" (as
+        \c "mailto:user@example.com") is masked as well (qore#9299)
+
+        @param opts the options to mask
+
+        @return the options given with the password of every URL in their values masked
+
+        @since ConnectionProvider 3.2
+    */
+    private:internal static hash<auto> maskOptionUrls(hash<auto> opts) {
+        return map {$1.key: AbstractConnection::maskUrlUserInfo($1.value, 0)}, opts.pairIterator();
+    }
+
+    #! Returns the string given with the password of the URL that it can be masked, see maskOptionUrls()
+    /** @param str the string to mask
+
+        @return the string given with the password of the URL that it can be masked
+
+        @since ConnectionProvider 3.2
+    */
+    private:internal static string maskUrlString(string str) {
+        try {
+            int colon = str.find(":");
+            return (colon >= 0 && str.find("@", colon + 1) > colon) ? get_masked_url(str) : str;
+        } catch () {
+            # fail closed: a string that cannot be searched (one that is not valid in its encoding) is not shown
+            return "<masked>";
+        }
+    }
+
+    #! Returns the value given with the password of every URL in it masked
+    /** See maskOptionUrls()
+
+        @param v the value to mask
+        @param depth the number of lists and hashes that hold the value inside its option value
+
+        @return the value given with the password of every URL in it masked
+
+        @since ConnectionProvider 3.2
+    */
+    private:internal static auto maskUrlUserInfo(auto v, int depth) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return AbstractConnection::maskUrlString(v);
+            case NT_BINARY:
+                {
+                    # every byte is a character in ISO-8859-1; a binary value that can hold a URL with a password is
+                    # not shown
+                    string str = binary_to_string(v, "ISO-8859-1");
+                    int colon = str.find(":");
+                    return (colon >= 0 && str.find("@", colon + 1) > colon) ? "<masked>" : v;
+                }
+            case NT_LIST:
+                if (depth >= 16) {
+                    return "<masked>";
+                }
+                return map AbstractConnection::maskUrlUserInfo($1, depth + 1), v;
+            case NT_HASH:
+                if (depth >= 16) {
+                    return "<masked>";
+                }
+                return map {AbstractConnection::maskUrlString($1.key): AbstractConnection::maskUrlUserInfo($1.value,
+                    depth + 1)}, v.pairIterator();
+        }
+        return v;
     }
 
     #! Returns a @ref ConnectionDataInfo hash of information about the connection
