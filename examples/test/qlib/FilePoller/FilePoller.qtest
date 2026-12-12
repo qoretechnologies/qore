@@ -154,6 +154,11 @@ public class FilePollerTest inherits QUnit::Test {
             ("a?.csv", ("a1.csv", "a2.csv")),
             ("a[!2].csv", ("a1.csv",)),
             ("open[.csv", ("open[.csv",)),
+            ("[:alpha:]*.csv", ("a(1).csv", "a+b.csv", "a1.csv", "a2.csv")),
+            ("[[:foo:]]*.csv", ()),
+            ("[[:Digit:]]*.csv", ()),
+            ("[[.a.]]*.csv", ()),
+            ("[[=a=]]*.csv", ()),
         )) {
             MaskFilePoller p(dir.path, row[0], False);
             assertEq(row[1], p.names(), row[0]);

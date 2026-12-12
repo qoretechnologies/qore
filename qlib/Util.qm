@@ -118,7 +118,10 @@ module Util {
     @section util_3_2 Util 3.2
     - @ref Util::glob_to_regex() now treats an unmatched opening bracket as a literal and converts
       the rest of the glob. This also applies to glob patterns used by module-zip. Bracket expressions
-      can contain POSIX character classes such as <tt>[[:digit:]]</tt>.
+      can contain POSIX character classes such as <tt>[[:digit:]]</tt>; invalid or unsupported bracket
+      constructs (such as bare <tt>[:alpha:]</tt>, unknown <tt>[[:foo:]]</tt>, <tt>[[.a.]]</tt>,
+      <tt>[[=a=]]</tt>, and out-of-order or class-adjacent ranges) are translated safely so
+      @ref Util::glob_to_regex() never emits an invalid regular expression.
     - added @ref Util::filename_glob_to_regex() for whole-filename matching (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
     @section util_3_1 Util 3.1
@@ -2738,8 +2741,57 @@ public string sub regex_escape(string text) {
     return rv;
 }
 
+const hash<string, bool> GlobPosixCharClasses = {
+    "alnum": True,
+    "alpha": True,
+    "ascii": True,
+    "blank": True,
+    "cntrl": True,
+    "digit": True,
+    "graph": True,
+    "lower": True,
+    "print": True,
+    "punct": True,
+    "space": True,
+    "upper": True,
+    "word": True,
+    "xdigit": True,
+};
+
+string sub escape_glob_class_char(int cp, string ch, bool is_first, bool negated) {
+    if (cp == 0) {
+        return '\x00';
+    }
+    if (cp == ord('\') || cp == ord('[') || cp == ord(']') || cp == ord('-')) {
+        return '\' + ch;
+    }
+    if (is_first && !negated && (cp == ord('^') || cp == ord(':') || cp == ord('.') || cp == ord('='))) {
+        return '\' + ch;
+    }
+    return ch;
+}
+
 #! Translates a shell pattern to a regular expression.
 /** Returns the shell-style pattern converted to a regular expression.
+
+    Bracket expressions support <tt>[!...]</tt> negation, character ranges, and case-sensitive POSIX character
+    classes (<tt>[:alnum:]</tt>, <tt>[:alpha:]</tt>, <tt>[:ascii:]</tt>, <tt>[:blank:]</tt>, <tt>[:cntrl:]</tt>,
+    <tt>[:digit:]</tt>, <tt>[:graph:]</tt>, <tt>[:lower:]</tt>, <tt>[:print:]</tt>, <tt>[:punct:]</tt>,
+    <tt>[:space:]</tt>, <tt>[:upper:]</tt>, <tt>[:word:]</tt>, <tt>[:xdigit:]</tt>).
+
+    Differences from shell <tt>fnmatch</tt> / <tt>bash [[ == ]]</tt>:
+    - A backslash (<tt>\\</tt>) is literal (not an escape character).
+    - A leading caret in a bracket expression (<tt>[^a]</tt>) is a literal <tt>^</tt>, not negation (use
+      <tt>[!a]</tt> to negate).
+    - Inside a bracket expression, a <tt>[</tt> that does not begin a valid lowercase POSIX character class
+      (including unknown names like <tt>[[:foo:]]</tt>, wrong-case names like <tt>[[:Digit:]]</tt>, and collating
+      or equivalence forms like <tt>[[.a.]]</tt> or <tt>[[=a=]]</tt>) is treated as a literal <tt>[</tt>.
+    - An unmatched opening <tt>[</tt> is treated as literal and the rest of the pattern is still translated; in
+      an unterminated pattern containing a valid POSIX class such as <tt>[[:digit:]</tt> (with no outer closing
+      <tt>]</tt>), the outer <tt>[</tt> and any subsequent <tt>[</tt> (including <tt>[:digit:]</tt>) are matched
+      literally rather than as bracket expressions, while <tt>*</tt> and <tt>?</tt> are still translated.
+
+    This function always produces a syntactically valid regular expression for any input string.
 
     @param  pat the pattern to convert
     @return a converted pattern
@@ -2765,21 +2817,36 @@ public string sub glob_to_regex(string pat) {
             r += '.*';
         } else if (c == c'[' && !no_closing_bracket) {
             Scanner after_open = s.copy();
-            int class_start = s.getBytePos();
+            bool negated = False;
             if (!s.atEnd() && s.peek() == ord("!")) {
+                negated = True;
                 s.advance();
             }
+            list<hash<auto>> tokens = ();
             if (!s.atEnd() && s.peek() == ord("]")) {
+                tokens += {"cp": ord("]"), "ch": "]"};
                 s.advance();
             }
             while (!s.atEnd() && s.peek() != ord("]")) {
-                if (s.match("[:")) {
-                    # A POSIX class ends at ":]"; its closing bracket belongs to the class name.
-                    while (s.peekByte() >= ord("a") && s.peekByte() <= ord("z")) {
-                        s.advanceByte();
+                int tcp = s.peek();
+                if (tcp == ord("[")) {
+                    Scanner saved = s.copy();
+                    if (s.match("[:")) {
+                        int name_start = s.getBytePos();
+                        while (!s.atEnd() && s.peekByte() >= ord("a") && s.peekByte() <= ord("z")) {
+                            s.advanceByte();
+                        }
+                        string name = s.extractRange(name_start, s.getBytePos() - name_start);
+                        if (GlobPosixCharClasses{name} && s.match(":]")) {
+                            tokens += {"posix": "[:" + name + ":]"};
+                            continue;
+                        }
                     }
-                    s.match(":]");
+                    s = saved;
+                    s.advance();
+                    tokens += {"cp": ord("["), "ch": "["};
                 } else {
+                    tokens += {"cp": tcp, "ch": cast<char>(tcp).toString()};
                     s.advance();
                 }
             }
@@ -2789,15 +2856,37 @@ public string sub glob_to_regex(string pat) {
                 s = after_open;
                 no_closing_bracket = True;
             } else {
-                string cls = replace(s.extractRange(class_start, s.getBytePos() - class_start), '\', '\\');
                 s.advance();
-                if (cls[0] == c'!') {
-                    cls = '^' + cls.substr(1);
-                } else if (cls[0] == c'^') {
-                    cls = '\' + cls;
+                string body = "";
+                int i = 0;
+                int n = tokens.size();
+                while (i < n) {
+                    hash<auto> tok = tokens[i];
+                    if (exists tok.posix) {
+                        body += tok.posix;
+                        ++i;
+                    } else if (i + 2 < n && !exists tokens[i + 1].posix && tokens[i + 1].cp == ord("-")
+                            && !exists tokens[i + 2].posix) {
+                        hash<auto> hi = tokens[i + 2];
+                        if (tok.cp <= hi.cp) {
+                            body += escape_glob_class_char(tok.cp, tok.ch, !body.val(), negated)
+                                + "-"
+                                + escape_glob_class_char(hi.cp, hi.ch, False, negated);
+                        }
+                        i += 3;
+                    } else {
+                        body += escape_glob_class_char(tok.cp, tok.ch, !body.val(), negated);
+                        ++i;
+                    }
                 }
-                r += '[' + cls + ']';
+                if (!body.val()) {
+                    r += negated ? '[\s\S]' : '(?!)';
+                } else {
+                    r += "[" + (negated ? "^" : "") + body + "]";
+                }
             }
+        } else if (cp == 0) {
+            r += '\x00';
         } else {
             r += Util::regex_escape(c.toString());
         }
@@ -2806,8 +2895,10 @@ public string sub glob_to_regex(string pat) {
 }
 
 #! Converts a shell glob to a regex matching one entire filename, including any newline characters.
-/** A backslash is literal. A leading dot is an ordinary filename character, so <tt>*</tt>
-    matches dotfiles as well.
+/** A backslash is literal, a leading <tt>^</tt> inside brackets (<tt>[^a]</tt>) is a literal <tt>^</tt>
+    (negation uses <tt>[!a]</tt>), and a leading dot is an ordinary filename character, so <tt>*</tt>
+    matches dotfiles as well. See @ref Util::glob_to_regex() for bracket-expression details, including
+    POSIX character classes and unmatched opening brackets such as <tt>[[:digit:]</tt>.
 
     @param pat a shell pattern with <tt>*</tt>, <tt>?</tt> and bracket classes
     @return a regex suitable for matching a directory entry's name
