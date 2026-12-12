@@ -32,6 +32,7 @@ public class ShellGlobToRegexTest inherits QUnit::Test {
             ('p': 'a?c', 'r': 'a.c', 'f': 'abc'),
             ('p': 'a*d', 'r': 'a.*d', 'f': 'abcd'),
             ('p': '*.*', 'r': '.*\..*', 'f': 'ab.cd'),
+            ('p': '[!x[:digit:][:upper:]]', 'r': '[^x[:digit:][:upper:]]', 'f': 'a'),
             ('p': '[CB]at!', 'r': '[CB]at\!', 'f': 'Bat!'),
             ('p': 'Book-[0-9]', 'r': 'Book\-[0-9]', 'f': 'Book-1'),
             ('p': 'Book-[!3-5]', 'r': 'Book\-[^3-5]', 'f': 'Book-1'),

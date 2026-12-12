@@ -91,10 +91,10 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
     @par File Polling Globs Match Whole Filenames
-    When upgrading from 2.x, check file and FTP polling masks that relied on partial matches or embedded regex
-    syntax. For example, <tt>*.csv</tt> selects <tt>report.csv</tt> and excludes <tt>report.csv.part</tt>.
-    Matching is case-sensitive by default. Globs support <tt>*</tt>, <tt>?</tt> and bracket classes. Use an
-    explicit regex mask for regular expression syntax (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
+    File and FTP polling globs now match the whole name: <tt>*.csv</tt> excludes <tt>report.csv.part</tt>.
+    Matching is case-sensitive by default. Globs accept bracket classes such as <tt>[[:digit:]]</tt>;
+    backslash is literal and <tt>*</tt> matches dotfiles. Use an explicit regex mask for regular expressions
+    (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
 
     @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed

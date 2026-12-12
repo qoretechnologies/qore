@@ -2305,8 +2305,8 @@ public class FtpPollerDataProviderBase inherits DataProvider::AbstractDataProvid
                 "display_name": "Glob mask",
                 "short_desc": "The glob mask to use to match files to poll",
                 "type": AbstractDataProviderTypeMap."string",
-                "desc": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is "
-                    "`true`",
+                "desc": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. "
+                    "Set `regex` to `true` for a regular expression.",
                 "default_value": "*",
             },
 

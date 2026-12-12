@@ -1365,7 +1365,7 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
                 "short_desc": "The polling mask to use to match files to poll",
                 "type": AbstractDataProviderTypeMap."string",
                 "desc": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the "
-                    "value is a glob mask",
+                    "value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
                 "default_value": "*",
             },
 
