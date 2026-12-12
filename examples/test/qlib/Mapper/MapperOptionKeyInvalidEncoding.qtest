@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mapper
+%exec-class MapperOptionKeyInvalidEncodingTest
+
+#! The unknown option key error of the Mapper constructor with a name that is not valid in its encoding (qore#9006)
+/** The name was written with "%y", which put its invalid bytes in the message (a UTF-16 name cannot exist as a
+    hash key: creating it raises ENCODING-CONVERSION-ERROR) */
+class MapperOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MapperOptionKeyInvalidEncodingTest", "1.0") {
+        addTestCase("names that are not valid in their encodings", \invalidNames());
+        addTestCase("the output option errors", \invalidOutputOptions());
+        addTestCase("the unknown keys of a field's map hash", \invalidMapHashKeys());
+        addTestCase("the names of the output and input fields", \invalidFieldNames());
+        addTestCase("the input rows and values", \invalidInput());
+        addTestCase("the errors of a named mapper", \namedMapper());
+        set_return_value(main());
+    }
+
+    invalidNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("MAP-ERROR", "unknown key: invalid", getError(sub () { new Mapper({"a": "b"}, {key: 1}); }),
+            "^unknown option key \\[a name that is not valid in its encoding\\] passed to "
+            "Mapper::constructor\\(\\); recognized option keys: ");
+        checkException("MAP-ERROR", "unknown key: valid", getError(sub () { new Mapper({"a": "b"}, {"zz": 1}); }),
+            "^unknown option key \\[\"zz\"\\] passed to Mapper::constructor\\(\\); recognized option keys: ");
+    }
+
+    invalidOutputOptions() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        foreach string str in (invalidStrings()) {
+            checkException("OUTPUT-OPTION-ERROR", "output value " + str.encoding(), getError(sub () {
+                Mapper::getOutputFromHash({"a": (str,)});
+            }), "^\"output\" key \"a\" value has type \"list\" \\(value a list that holds a string that is not "
+                "valid in its encoding\\); expecting \"hash\"");
+        }
+        checkException("OUTPUT-OPTION-ERROR", "output unknown key: invalid", getError(sub () {
+            Mapper::getOutputFromHash({"a": {key: 1}});
+        }), "^\"output\" key \"a\" hash has unknown key a name that is not valid in its encoding \\(valid keys: ");
+        checkException("OUTPUT-OPTION-ERROR", "output unknown key: valid", getError(sub () {
+            Mapper::getOutputFromHash({"a": {"zz": 1}});
+        }), "^\"output\" key \"a\" hash has unknown key \"zz\" \\(valid keys: ");
+    }
+
+    #! the unknown keys of a field's map hash and the name of the field were written with "%y"
+    invalidMapHashKeys() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("MAP-ERROR", "map hash key: invalid", getError(sub () {
+            new Mapper({"out": {"name": "in", key: 1}});
+        }), "^output field \"out\" in map hash contains unknown key \\[a name that is not valid in its encoding\\] "
+            "\\(valid keys: ");
+        checkException("MAP-ERROR", "map hash field: invalid", getError(sub () {
+            new Mapper({key: {"name": "in", "zz": 1}});
+        }), "^output field a name that is not valid in its encoding in map hash contains unknown key \\[\"zz\"\\] "
+            "\\(valid keys: ");
+        checkException("MAP-ERROR", "map hash key: valid", getError(sub () {
+            new Mapper({"out": {"name": "in", "zz": 1, "yy": 2}});
+        }), "^output field \"out\" in map hash contains unknown keys \\[\"zz\", \"yy\"\\] \\(valid keys: ");
+    }
+
+    #! the names of the output and input fields of the mapper's definition were written with "%y"
+    invalidFieldNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("MAP-ERROR", "unknown input field: output name", getError(sub () {
+            new Mapper({key: "in"}, {"input": {"a": {}}});
+        }), "^output field a name that is not valid in its encoding requires unknown input field \"in\"; valid input "
+            "fields are: \\[\"a\"\\]$");
+        checkException("MAP-ERROR", "unknown input field: output name valid", getError(sub () {
+            new Mapper({"zz": "in"}, {"input": {"a": {}}});
+        }), "^output field \"zz\" requires unknown input field \"in\"; valid input fields are: \\[\"a\"\\]$");
+        checkException("MAP-ERROR", "name and struct", getError(sub () {
+            new Mapper({key: {"name": "a", "struct": ("a", "b")}});
+        }), "^output field a name that is not valid in its encoding has both 'name' \\(\"a\"\\) and 'struct' "
+            "\\(\\[\"a\", \"b\"\\]\\) values");
+        checkException("MAP-ERROR", "empty struct", getError(sub () {
+            new Mapper({key: {"struct": ()}});
+        }), "^output field a name that is not valid in its encoding has an empty 'struct' key$");
+        # an unknown input field given with a dot ("allow_dot"), which is not checked as an input field name
+        checkException("MAP-ERROR", "unknown input field with a dot", getError(sub () {
+            new Mapper({"out": key + ".x"}, {"input": {"a": {}}, "allow_dot": True});
+        }), "^output field \"out\" requires unknown input field a name that is not valid in its encoding; valid "
+            "input fields are: \\[\"a\"\\]$");
+        checkException("MAP-ERROR", "unknown input field with a dot: valid", getError(sub () {
+            new Mapper({"out": "zz.x"}, {"input": {"a": {}}, "allow_dot": True});
+        }), "^output field \"out\" requires unknown input field \"zz.x\"; valid input fields are: \\[\"a\"\\]$");
+    }
+
+    #! the input rows and values of the runtime errors were written with "%y"
+    invalidInput() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("STRING-TOO-LONG", "string too long " + e, getError(sub () {
+                Mapper m({"out": {"name": "a", "maxlen": 1}});
+                m.mapData({"a": str + "xxxxxxxx"});
+            }), "^field \"out\" = a string that is not valid in its encoding, input length [0-9]+ exceeds maximum "
+                "byte length 1 for input row: a hash that holds a string that is not valid in its encoding$");
+            checkException("TYPE-VALUE-ERROR", "missing value " + e, getError(sub () {
+                Mapper m({"out": {"name": "a", "mand": True}});
+                m.mapData({"a": NOTHING, "b": str});
+            }), "^error in field \"out\" with value null; .*; rec: a hash that holds a string that is not valid in "
+                "its encoding; output value derived from input record key \"a\" \\(v: null\\)$");
+            # the list of a bulk field with another length than the batch
+            checkException("MAPPER-FIELD-LIST-ERROR", "field list " + e, getError(sub () {
+                Mapper m({"out": "a"});
+                m.mapBulk({"x": (1, 2), "a": (str,)});
+            }), "^field \"out\" value passed is the list a list that holds a string that is not valid in its encoding "
+                "with length 1 - the input batch length expected is 2$");
+            # the list of values of a bulk field whose type refuses a value
+            checkException("TYPE-VALUE-ERROR", "type error list " + e, getError(sub () {
+                Mapper m({"out": {"name": "a"}}, {"output": {"out": {"type": "date"}}});
+                m.mapBulk({"a": ("x", str)});
+            }), "^error in field \"out\" with value \"x\"; .*; rec: \\{a: \"x\"\\}; output value derived from input "
+                "record key \"a\" \\(v: a list that holds a string that is not valid in its encoding\\)$");
+        }
+        string key = binary_to_string(<61ff>, "UTF-8");
+        # a value that the field's type refuses: the error of the type is rethrown with the value
+        checkException("INVALID-ENCODING", "type error value", getError(sub () {
+            Mapper m({"out": {"name": "a"}}, {"output": {"out": {"type": "int"}}});
+            m.mapData({"a": key});
+        }), "^error in field \"out\" with value a string that is not valid in its encoding; .*; rec: a hash that "
+            "holds a string that is not valid in its encoding; output value derived from input record key \"a\" "
+            "\\(v: null\\)$");
+        checkException("TYPE-VALUE-ERROR", "type value", getError(sub () {
+            Mapper m({"out": {"name": "a", "mand": True}});
+            m.mapData({key: 1});
+        }), "^error in field \"out\" with value null; .*; rec: a hash that holds a string that is not valid in its "
+            "encoding; output value derived from input record key \"a\" \\(v: null\\)$");
+        # valid values are written as before
+        checkException("STRING-TOO-LONG", "string too long valid", getError(sub () {
+            Mapper m({"out": {"name": "a", "maxlen": 1}});
+            m.mapData({"a": "xx"});
+        }), "^field \"out\" = \"xx\", input length 2 exceeds maximum byte length 1 for input row: \\{a: \"xx\"\\}$");
+    }
+
+    #! the errors of a named mapper for valid input are as before: the type error and the list error name the
+    #! field by its key, the length error by its qualified name, and the list error has the mapper's prefix
+    namedMapper() {
+        checkException("TYPE-VALUE-ERROR", "named: type error", getError(sub () {
+            Mapper m({"out": {"name": "a"}}, {"name": "nm", "output": {"out": {"type": "date"}}});
+            m.mapData({"a": "x"});
+        }), "^error in field \"out\" with value \"x\"; .*; rec: \\{a: \"x\"\\}; output value derived from input record "
+            "key \"a\" \\(v: null\\)$");
+        checkException("MAPPER-FIELD-LIST-ERROR", "named: field list", getError(sub () {
+            Mapper m({"out": "a"}, {"name": "nm"});
+            m.mapBulk({"x": (1, 2), "a": ("x",)});
+        }), "^\"nm\" mapper: field \"out\" value passed is the list \\[\"x\"\\] with length 1 - the input batch length "
+            "expected is 2$");
+        checkException("STRING-TOO-LONG", "named: string too long", getError(sub () {
+            Mapper m({"out": {"name": "a", "maxlen": 1}}, {"name": "nm"});
+            m.mapData({"a": "xx"});
+        }), "^\"nm\" mapper: field \"nm.out\" = \"xx\", input length 2 exceeds maximum byte length 1 for input row: "
+            "\\{a: \"xx\"\\}$");
+        checkException("MAP-ERROR", "named: unknown input field", getError(sub () {
+            new Mapper({"zz": "in"}, {"name": "nm", "input": {"a": {}}});
+        }), "^mapper \"nm\": output field \"nm.zz\" requires unknown input field \"in\"; valid input fields are: "
+            "\\[\"a\"\\]$");
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

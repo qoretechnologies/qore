@@ -163,6 +163,78 @@ class SuiteHelperTest(unittest.TestCase):
             self.assertIn("FAILED: two (exit code 77)", summary, shell)
             self.assertIn("2 suites, 1 failed, 1 skipped", summary, shell)
 
+    def test_suite_that_did_not_end_normally_fails_with_255(self):
+        # under set -e, with sh and bash: a suite whose group subshell is killed never writes its status file; reading
+        # the missing file must not end the script, the suite is FAILED with 255, the next suite runs, and the summary
+        # is printed and fails the job (also with dash, the sh of Debian and Ubuntu, where it is installed)
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-ci-suites-test-") as tmp:
+                # the parent of the suite's command is the group subshell of the pipe, which writes the status
+                script = (f'set -e; . "{SUITES}"; '
+                          "qore_ci_suite one sh -c 'echo one-started; kill -9 $PPID'; "
+                          "qore_ci_suite two sh -c 'echo two-ran'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": tmp})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("one-started", r.stdout, shell)
+                self.assertIn("suite 1: one FAILED (exit code 255)", r.stdout, shell)
+                self.assertIn("two-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                self.assertIn("CI suite summary", r.stdout, shell + ": " + r.stdout + r.stderr)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 255)", summary, shell)
+                self.assertIn("passed: two", summary, shell)
+                self.assertIn("2 suites, 1 failed, 0 skipped", summary, shell)
+                # the summary removed the suites' directory
+                self.assertEqual([], os.listdir(tmp), shell)
+
+    def test_suite_status_is_not_tee_s(self):
+        # under set -e, with sh, bash and dash (no pipefail): the status of a suite is its command's, never that of the
+        # tee that shows and logs its output; a tee that fails (here a stand-in that tees and exits 1) does not end the
+        # script, a failing suite is FAILED with its own status and a passing one passed
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-ci-suites-test-") as tmp:
+                stub = Path(tmp) / "bin"
+                stub.mkdir()
+                (stub / "tee").write_text('#!/bin/sh\n%s "$@"\nexit 1\n' % shutil.which("tee"))
+                (stub / "tee").chmod(0o755)
+                suites = Path(tmp) / "suites"
+                suites.mkdir()
+                script = (f'set -e; . "{SUITES}"; '
+                          "qore_ci_suite one sh -c 'echo FAIL: test_a \\(m.T\\); exit 3'; "
+                          "qore_ci_suite two sh -c 'echo two-ran'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": str(suites),
+                                        "PATH": str(stub) + os.pathsep + os.environ.get("PATH", "")})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("suite 1: one FAILED (exit code 3)", r.stdout, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("two-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 3)", summary, shell)
+                self.assertIn("FAIL: test_a (m.T)", summary, shell)
+                self.assertIn("passed: two", summary, shell)
+                self.assertIn("2 suites, 1 failed, 0 skipped", summary, shell)
+                self.assertEqual([], os.listdir(suites), shell)
+                # a log that the real tee cannot open (a directory in its place): the suite's status still counts, and
+                # the summary says that its output was not logged
+                logs = Path(tmp) / "logs"
+                (logs / "1.log").mkdir(parents=True)
+                script = (f'set -e; . "{SUITES}"; qore_ci_suites_dir="{logs}"; '
+                          "qore_ci_suite one sh -c 'echo one-ran; exit 4'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": str(suites)})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("one-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 4)\n    (its output was not logged: see the output of the suite "
+                              "above)\n", summary, shell)
+                self.assertIn("1 suites, 1 failed, 0 skipped", summary, shell)
+
     def test_suite_output_is_shown(self):
         r = run_shell("sh", f'. "{SUITES}"; qore_ci_suite one sh -c "echo shown; echo err >&2; exit 3"; '
                             "qore_ci_suites_summary || echo summary-failed")

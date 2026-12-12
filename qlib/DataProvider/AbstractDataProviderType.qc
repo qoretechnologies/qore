@@ -1281,8 +1281,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 if (i.value.type == "list" && value_type != "list") {
                     value = (value,);
                 } else if (i.value.type != value_type) {
+                    # the value of an option can be a credential, so a value that can hold one is not given, and a
+                    # string that is not valid in its encoding is described; the message had a place for the value
+                    # but was given none (qore#9006)
+                    string value_desc = (value.typeCode() == NT_HASH || value.typeCode() == NT_LIST
+                            || value.typeCode() == NT_OBJECT)
+                        ? "the value is not given"
+                        : "value: " + AbstractDataProvider::getErrorValue(value);
                     throw "TYPE-OPTION-ERROR", sprintf("type %y expects type %y for option %y; got type %y instead "
-                        "(value: %y)", getName(), i.value.type, i.key, value.type());
+                        "(%s)", getName(), i.value.type, i.key, value.type(), value_desc);
                 }
                 setOptionIntern(i.key, value);
             }

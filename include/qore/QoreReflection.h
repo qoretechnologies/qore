@@ -174,15 +174,22 @@ public:
     //! evaluates the initialization expression for the member and returns the referenced value
     /** The expression is code of the Program that declared the member, which must not have been deleted; use the
         variant that takes the class or hashdecl of the member to have that checked
+
+        The expression is evaluated without an object, in the context of the class that declares a normal member; a
+        \c MEMBER-INITIALIZER-ERROR exception is raised for one that needs an object (see
+        getDefaultValue(const QoreClass&, ExceptionSink*) const)
     */
     DLLEXPORT QoreValue getDefaultValue(ExceptionSink* xsink) const;
 
     //! evaluates the initialization expression for a member of the given class and returns the referenced value
     /** @param cls the class that declares the member
         @param xsink Qore-language exception info is stored here; \c PROGRAM-ERROR is raised if the Program that
-        defined the class has been deleted
+        defined the class has been deleted, \c MEMBER-INITIALIZER-ERROR if the initialization expression of a normal
+        member needs an object (it refers to \c self, to a member or a method of the object, or uses the
+        \c background operator, also in a closure that it creates); such an expression is not evaluated
 
-        The Program that defined the class is kept while the expression is evaluated
+        The Program that defined the class is kept while the expression is evaluated; it is evaluated without an
+        object, in the context of the class that declares the member, and outside of any closure of the caller
 
         @since %Qore 3.0
     */
@@ -1123,7 +1130,10 @@ public:
     //! Returns true if the caller may see a class
     /** The class is checked against the Program that declares it (a class imported into another Program keeps
         its declaring Program and namespace), or against \a target if it has none; builtin classes are always
-        visible.  See canSeeDeclaration().
+        visible.  See canSeeDeclaration().  The Program that declares the class is read under the lock of the class,
+        and its namespace is walked while that Program cannot destroy it, as another thread can delete them: a
+        Program that is being deleted decides as it did while alive.  A public class whose namespace has been cleared
+        is visible; one whose namespace the calling thread cannot enter is not.
 
         @param target the Program of the reflection handle
         @param cls the class; nullptr is always visible

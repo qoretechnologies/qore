@@ -112,8 +112,9 @@ on_error ds.rollback();
             if (opts.upsert_strategy) {
                 upsert_strategy = opts.upsert_strategy.toInt();
                 if (!AbstractTable::UpsertStrategyMap{upsert_strategy}) {
-                    throw "BULK-UPSERT-ERROR", sprintf("invalid upsert strategy code %y, expecting one of: %y",
-                        opts.upsert_strategy, AbstractTable::UpsertStrategyDescriptionMap.values());
+                    throw "BULK-UPSERT-ERROR", sprintf("invalid upsert strategy code %s, expecting one of: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(opts.upsert_strategy),
+                        AbstractTable::UpsertStrategyDescriptionMap.values());
                 }
             } else {
                 upsert_strategy = AbstractTable::UpsertAuto;

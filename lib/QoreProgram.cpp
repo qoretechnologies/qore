@@ -4434,8 +4434,7 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         qore_root_ns_private::runtimeImportClass(*RootNS, xsink, *tns, c, src_pgm, set_pub, nscope.getIdentifier(),
             inject, injectedClass, reexport);
     } else {
-        tns = vns->root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns,
-            !c->isSystem(), reexport);
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns, !c->isSystem(), reexport);
         printd(5, "qore_program_private::importClass() this: %p pgm: %p path: '%s' tns: %p '%s' RootNS: %p '%s' " \
             "(fp: %p p: %p)\n", this, pgm, path, tns, tns->getName(), RootNS, RootNS->getName(), from_pgm.pgm,
             src_pgm);
@@ -4489,8 +4488,7 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         qore_root_ns_private::runtimeImportHashDecl(*RootNS, xsink, *tns, hd, from_pgm.pgm, set_pub,
             nscope.getIdentifier(), reexport);
     } else {
-        tns = vns->root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns,
-            !hd->isSystem(), reexport);
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns, !hd->isSystem(), reexport);
         //printd(5, "qore_program_private::importHashDecl() this: %p path: %s nspath: %s tns: %p %s RootNS: %p %s\n",
         //  this, path, nspath.c_str(), tns, tns->getName(), RootNS, RootNS->getName());
         qore_root_ns_private::runtimeImportHashDecl(*RootNS, xsink, *tns, hd, from_pgm.pgm, set_pub, new_name,
@@ -4694,7 +4692,7 @@ void qore_program_private::importFunction(ExceptionSink* xsink, QoreFunction* u,
     }
 
     // find/create target namespace based on source namespace
-    QoreNamespace* tns = oldns.root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, oldns, u->hasUser());
+    QoreNamespace* tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, oldns, u->hasUser());
     //printd(5, "qore_program_private::importFunction() this: %p tns: %p '%s' oldns: '%s' RootNS: %p %s\n", this, tns, tns->getName(), oldns.name.c_str(), RootNS, RootNS->getName());
     assert(oldns.name == tns->getName());
     qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, new_name, inject);
@@ -4747,13 +4745,11 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
             tns = qore_root_ns_private::get(*tpgm.RootNS)->runtimeFindCreateNamespacePath(ns, false, !v->isBuiltin());
         } else {
             // import into the equivalent namespace as the source variable
-            tns = vns->root ? tpgm.RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS,
-                *vns, !v->isBuiltin());
+            tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS, *vns, !v->isBuiltin());
         }
     } else {
         // import into the equivalent namespace as the source variable
-        tns = vns->root ? tpgm.RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS,
-            *vns, !v->isBuiltin());
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS, *vns, !v->isBuiltin());
     }
     //printd(5, "qore_program_private::exportGlobalVariable() this: %p vname: '%s' ro: %d vns: %p '%s::' RootNS: %p "
     //    "'%s::'\n", this, vname, readonly, vns, vns->name.c_str(), RootNS, RootNS->getName());

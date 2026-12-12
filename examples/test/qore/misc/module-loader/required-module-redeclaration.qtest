@@ -1,0 +1,278 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class RequiredModuleRedeclarationTest
+
+#! A module declares again a public declaration of a module that it requires (qore#9136)
+/** A module that requires another module, with or without \c reexport or through a module that reexports it, gets
+    the public declarations of the other module in its Program.  When its source declares one of the public classes,
+    constants or enums again as public, the module loads: the other module's declaration is kept and used by the
+    module's code, the parsed one is dropped without an error, also when it differs, and the module does not export
+    it, as it is not its own declaration (qore#8948).  A hashdecl, typedef or function declared again is a duplicate,
+    and the module does not load.  A class, constant or enum that a Program's own code declares twice in a namespace
+    that is not imported is a duplicate as well.
+
+    Every case uses modules of its own, and the cases do not depend on their order.
+*/
+class RequiredModuleRedeclarationTest inherits QUnit::Test {
+    public {
+        #! the kinds of declarations that are kept: the declaration (a format string that takes the value), the
+        #! expression in the namespace that reads the value, the parse error of a duplicate in a namespace that is not
+        #! imported (the error of the declaration itself: the error of an enum is not the one of its member constants)
+        const Kept = {
+            "Constant": ("decl": "public const X = %d;", "expr": "X",
+                "error": "constant \"X\" has already been defined"),
+            "Class": ("decl": "public class X {\n        public {\n            const V = %d;\n        }\n    }",
+                "expr": "X::V", "error": "class 'X' has already been defined"),
+            "Enum": ("decl": "public enum X : int {\n        A = %d,\n    }", "expr": "X::A",
+                "error": "enum 'X' has already been defined"),
+        };
+
+        #! the kinds of declarations that are duplicates: the declaration (a format string that takes the value),
+        #! the expected parse error
+        const Duplicates = {
+            "HashDecl": ("decl": "public hashdecl X {\n        int v = %d;\n    }",
+                "error": "hashdecl 'X' has already been defined"),
+            "Typedef": ("decl": "# %d\n    public typedef X = list<int>;",
+                "error": "typedef 'X' has already been defined"),
+            "Function": ("decl": "public int sub x() {\n        return %d;\n    }",
+                "error": "cannot be added to an existing function"),
+        };
+
+        #! how the redeclaring module gets the declarations of the module that declares them first
+        const Shapes = ("Reexport", "Plain", "Chain");
+    }
+
+    private {
+        TmpDir tmp("required-module-redeclaration-");
+    }
+
+    constructor() : QUnit::Test("RequiredModuleRedeclarationTest", "1.0") {
+        # the cases are added by methods that take the kind and the shape as arguments, as a closure created in a
+        # loop would see the values of the loop variables at the time that it runs
+        foreach string kind in (keys Kept) {
+            foreach string shape in (Shapes) {
+                addKeptCases(kind, shape);
+            }
+        }
+        foreach string kind in (keys Duplicates) {
+            foreach string shape in (Shapes) {
+                addDuplicateCases(kind, shape);
+            }
+        }
+        addTestCase("the members of a dropped enum are not added to the kept enum", \droppedEnumMembers());
+        foreach string kind in (keys Kept) {
+            addOwnDuplicateCases(kind);
+        }
+        set_return_value(main());
+    }
+
+    #! Adds the cases of a kept declaration
+    private addKeptCases(string kind, string shape) {
+        addTestCase(sprintf("an identical %s redeclared with %s requires loads", kind, shape), sub () {
+            keptRedeclaration(kind, shape, 1);
+        });
+        addTestCase(sprintf("a different %s redeclared with %s requires loads with the required one", kind, shape),
+                sub () {
+            keptRedeclaration(kind, shape, 2);
+        });
+    }
+
+    #! Adds the cases of a declaration that a Program's own code makes twice in a namespace that is not imported
+    private addOwnDuplicateCases(string kind) {
+        addTestCase(sprintf("a %s declared twice in one parse in a namespace that is not imported is a duplicate",
+                kind), sub () {
+            ownDuplicateOneParse(kind);
+        });
+        addTestCase(sprintf("a %s declared again by a later parse in a namespace that is not imported is a duplicate",
+                kind), sub () {
+            ownDuplicateLaterParse(kind);
+        });
+    }
+
+    #! Adds the cases of a duplicate declaration
+    private addDuplicateCases(string kind, string shape) {
+        addTestCase(sprintf("an identical %s redeclared with %s requires is a duplicate", kind, shape), sub () {
+            duplicateRedeclaration(kind, shape, 1);
+        });
+        addTestCase(sprintf("a different %s redeclared with %s requires is a duplicate", kind, shape), sub () {
+            duplicateRedeclaration(kind, shape, 2);
+        });
+    }
+
+    #! A module declares a kept declaration of a module that it requires again
+    /** @param kind the kind of the declaration (a key of \c Kept)
+        @param shape how the module requires the module that declares it first (an element of \c Shapes)
+        @param value the value of the redeclaration; the first declaration has 1
+    */
+    private keptRedeclaration(string kind, string shape, int value) {
+        hash<auto> info = Kept{kind};
+        string prefix = sprintf("Kept%s%s%d", kind, shape, value);
+        string ns = prefix + "Ns";
+        string mod = writeModules(prefix, ns, info.decl, shape, value);
+
+        # the module loads, and its code uses the declaration of the required module, whose value is 1
+        load_module(mod);
+        assertEq(1, call_function(prefix + "Mod::value"));
+
+        # a Program that loads the module: the declaration is the required module's, which a reexport exports; the
+        # module does not export it as its own
+        Program check(PO_NEW_STYLE | PO_NO_USER_API);
+        check.loadModule(mod);
+        string probe = sprintf("int sub value() { int v = %s::%s; return v; }", ns, info.expr);
+        if (shape == "Plain") {
+            assertThrows("PARSE-EXCEPTION", "cannot find any namespace or class", \check.parse(), (probe, "probe"));
+        } else {
+            check.parse(probe, "probe");
+            assertEq(1, check.callFunction("value"));
+        }
+    }
+
+    #! A module declares an enum of a module that it requires again, with another member
+    /** The enum of the required module is kept; the namespace of the values of the dropped enum is dropped with it,
+        so its other member is not added to the kept enum, and the module's code that reads it does not load
+    */
+    private droppedEnumMembers() {
+        string prefix = "DroppedEnumMembers";
+        string ns = prefix + "Ns";
+        string base = prefix + "Base";
+        string base_path = writeModule(base, moduleHeader(base)
+            + sprintf("public namespace %s {\n    public enum X : int {\n        A = 1,\n    }\n}\n", ns));
+        string decl = sprintf("public namespace %s {\n"
+            "    public enum X : int {\n"
+            "        A = 2,\n"
+            "        B = 3,\n"
+            "    }\n"
+            "}\n", ns);
+
+        # the module that reads the kept member loads
+        string kept = prefix + "Kept";
+        load_module(writeModule(kept, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(kept) + decl
+            + sprintf("public namespace %s {\n    public int sub value() {\n        int v = %s::X::A;\n"
+                "        return v;\n    }\n}\n", kept, ns)));
+        assertEq(1, call_function(kept + "::value"));
+
+        # the module that reads the other member does not
+        string other = prefix + "Other";
+        string other_path = writeModule(other, sprintf("%%requires(reexport) %s\n", base_path) + moduleHeader(other)
+            + decl + sprintf("public namespace %s {\n    public int sub value() {\n        int v = %s::X::B;\n"
+                "        return v;\n    }\n}\n", other, ns));
+        assertThrows("PARSE-EXCEPTION", "cannot resolve bareword .B.", \load_module(), other_path);
+        assertNothing(get_module_hash(){other});
+    }
+
+    #! A Program's own code declares a class, a constant or an enum twice in one parse
+    /** The namespace is the Program's own, not one copied from a module or from the parent Program, so the second
+        declaration is a duplicate, whatever its value (the keep rule applies only to an imported namespace)
+    */
+    private ownDuplicateOneParse(string kind) {
+        string decl = Kept{kind}.decl;
+        string ns = "OwnDuplicateOneParse" + kind + "Ns";
+        Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+        assertThrows("PARSE-EXCEPTION", Kept{kind}.error, \pgm.parse(),
+            (sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1))
+            + sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 2)), "own-duplicate"));
+    }
+
+    #! A Program's own code declares a class, a constant or an enum that an earlier parse of it declared
+    /** The namespace is the Program's own: the declaration of the later parse is a duplicate, also with the same
+        value
+    */
+    private ownDuplicateLaterParse(string kind) {
+        string decl = Kept{kind}.decl;
+        string ns = "OwnDuplicateLaterParse" + kind + "Ns";
+        Program pgm(PO_NEW_STYLE | PO_NO_USER_API);
+        # a Program can be parsed only once; parsePending() adds the first declaration to the namespace, and the
+        # second call parses against it
+        pgm.parsePending(sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)), "first");
+        assertThrows("PARSE-EXCEPTION", Kept{kind}.error, \pgm.parsePending(),
+            (sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)), "second"));
+    }
+
+    #! A module declares a duplicate declaration of a module that it requires again
+    /** @param kind the kind of the declaration (a key of \c Duplicates)
+        @param shape how the module requires the module that declares it first (an element of \c Shapes)
+        @param value the value of the redeclaration; the first declaration has 1
+    */
+    private duplicateRedeclaration(string kind, string shape, int value) {
+        hash<auto> info = Duplicates{kind};
+        string prefix = sprintf("Duplicate%s%s%d", kind, shape, value);
+        string mod = writeModules(prefix, prefix + "Ns", info.decl, shape, value);
+        assertThrows("PARSE-EXCEPTION", info.error, \load_module(), mod);
+        assertNothing(get_module_hash(){prefix + "Mod"});
+    }
+
+    #! Writes the modules of a case and returns the path of the module that declares the declaration again
+    /** The base module declares the declaration with the value 1; the redeclaring module requires it as given by
+        \a shape and declares it with \a value; its \c value() function returns the value that its code reads, for a
+        kept declaration
+    */
+    private string writeModules(string prefix, string ns, string decl, string shape, int value) {
+        string base = prefix + "Base";
+        string base_path = writeModule(base, moduleHeader(base)
+            + sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, 1)));
+        string requires;
+        switch (shape) {
+            case "Reexport":
+                requires = sprintf("%%requires(reexport) %s\n", base_path);
+                break;
+            case "Plain":
+                requires = sprintf("%%requires %s\n", base_path);
+                break;
+            case "Chain": {
+                string mid = prefix + "Mid";
+                string mid_path = writeModule(mid, sprintf("%%requires(reexport) %s\n", base_path)
+                    + moduleHeader(mid));
+                requires = sprintf("%%requires(reexport) %s\n", mid_path);
+                break;
+            }
+        }
+        @assert(requires);
+        string mod = prefix + "Mod";
+        string reader = "";
+        foreach hash<auto> i in (Kept.pairIterator()) {
+            if (decl == i.value.decl) {
+                reader = sprintf("public namespace %s {\n"
+                    "    public int sub value() {\n"
+                    "        int v = %s::%s;\n"
+                    "        return v;\n"
+                    "    }\n"
+                    "}\n", mod, ns, i.value.expr);
+                break;
+            }
+        }
+        return writeModule(mod, requires + moduleHeader(mod)
+            + sprintf("public namespace %s {\n    %s\n}\n", ns, sprintf(decl, value)) + reader);
+    }
+
+    #! The header of a module
+    private static string moduleHeader(string name) {
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"required module redeclaration test\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "\n", name);
+    }
+
+    #! Writes a module file in the temporary directory and returns its path
+    private string writeModule(string name, string source) {
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+        return path;
+    }
+}

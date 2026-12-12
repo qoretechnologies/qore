@@ -176,8 +176,8 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
         serialization = opts.serialization ?? DefaultSerialization;
         if (!SupportedSerializations.contains(serialization)) {
             throw "SSE-BRIDGE-OPTION-ERROR",
-                sprintf("unsupported serialization %y; valid values: %y",
-                    serialization, SupportedSerializations);
+                sprintf("unsupported serialization %s; valid values: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(serialization), SupportedSerializations);
         }
 
         # Push an optional priming event before we attach to the Observable
@@ -480,7 +480,8 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
             }
             default:
                 throw "SSE-BRIDGE-STATE-ERROR",
-                    sprintf("unknown serialization %y", serialization);
+                    sprintf("unknown serialization %s",
+                        DataProvider::AbstractDataProvider::getErrorValue(serialization));
         }
     }
 

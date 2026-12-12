@@ -383,10 +383,10 @@ public class RestSchemaActionOperation {
         @since RestSchemaActions 1.0
     */
     checkOptionValue(string option, auto value) {
-        *hash<RestSchemaFlatFieldInfo> fi = flat_map{option};
+        *hash<RestSchemaFlatFieldInfo> fi = DataProvider::AbstractDataProvider::isEncodingInvalid(option) ? NOTHING : flat_map{option};
         if (!fi) {
-            throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %y; options: %y", info.action, option,
-                sort(keys flat_map));
+            throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %s; options: %y", info.action,
+                DataProvider::AbstractDataProvider::getErrorName(option), sort(keys flat_map));
         }
         if (!fi.lift_into.val() && (fi.loc == RSAL_PATH || fi.loc == RSAL_QUERY || fi.loc == RSAL_HEADER)) {
             # a parameter is checked as the request validator checks it, including a query argument's conversion
@@ -454,8 +454,8 @@ public class RestSchemaActionOperation {
         # options below are placed in this hash and would otherwise be indistinguishable from supplied ones
         foreach string name in (keys options) {
             if (!exists flat_map{name}) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %y; known options: %y",
-                    info.action, name, sort(keys flat_map));
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("action %y has no option %s; known options: %y",
+                    info.action, DataProvider::AbstractDataProvider::getErrorName(name), sort(keys flat_map));
             }
         }
         validateOptionGroups(options);
@@ -2112,13 +2112,13 @@ public class RestSchemaActionOperation {
         }
         hash<string, AbstractDataField> rv = {};
         foreach string name in (info.field_order) {
-            if (!exists fields{name}) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("\"field_order\" names option %y, which the action "
-                    "does not have; options: %y", name, sort(keys fields));
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(name) || !exists fields{name}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("\"field_order\" names option %s, which the action "
+                    "does not have; options: %y", DataProvider::AbstractDataProvider::getErrorName(name), sort(keys fields));
             }
             if (exists rv{name}) {
-                throw "REST-SCHEMA-ACTION-ERROR", sprintf("\"field_order\" names option %y more than once",
-                    name);
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("\"field_order\" names option %s more than once",
+                    DataProvider::AbstractDataProvider::getErrorName(name));
             }
             rv{name} = fields{name};
         }

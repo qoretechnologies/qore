@@ -543,6 +543,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("a collection with no record type", \noRecordTypeTest());
         addTestCase("the paths a record is read through resolve", \recordPathTest());
         addTestCase("the tables container", \containerTest());
+        addTestCase("option names that are not valid in their encodings (#9006)", \invalidEncodingTest());
 
         set_return_value(main());
     }
@@ -1236,6 +1237,47 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
                         "write_field_map": {"status": "no_such_option"},
                     }));
             });
+    }
+
+    #! a table option that is not valid in its encoding was written with "%y" (raw bytes, or ENCODING-CONVERSION-ERROR
+    #! for a UTF-16 string with a lone surrogate, also at the lookup of the option)
+    invalidEncodingTest() {
+        string Name = "a name that is not valid in its encoding";
+        foreach string str in (binary_to_string(<61ff>, "UTF-8"),
+                binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE")) {
+            string enc = str.encoding();
+            foreach hash<auto> c in (
+                    ({"changes": {"create_scope_options": (str,)},
+                        "regex": "create scope " + Name + " is not an option of"},
+                    {"changes": {"action_id_options": {"get-item": str}},
+                        "regex": "invalid identity option a string that is not valid in its encoding for action"},
+                    {"changes": {"write_field_map": {"status": str}},
+                        "regex": "as option a string that is not valid in its encoding, which neither"},
+                    # the lookup of the mode raised ENCODING-CONVERSION-ERROR for a UTF-16 string
+                    {"changes": {"paging": <RestSchemaRecordPagingInfo>{"mode": str}},
+                        "regex": "^paging mode a string that is not valid in its encoding is unknown; known modes: "},
+                    )) {
+                try {
+                    RestSchemaTableDataProvider::check(aset, cast<hash<RestSchemaRecordTableInfo>>(ItemTable
+                        + c.changes));
+                    assertTrue(False, enc + ": no error");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("REST-SCHEMA-RECORD-ERROR", ex.err, enc + " " + c.regex);
+                    assertTrue(ex.desc.isEncodingValid(), enc + ": the message is valid in its encoding");
+                    if (ex.desc.isEncodingValid()) {
+                        assertRegex(c.regex, ex.desc, enc);
+                    }
+                }
+            }
+        }
+        assertThrows("REST-SCHEMA-RECORD-ERROR", "invalid identity option \"zz\" for action", sub () {
+            RestSchemaTableDataProvider::check(aset, cast<hash<RestSchemaRecordTableInfo>>(ItemTable
+                + {"action_id_options": {"get-item": "zz"}}));
+        });
+        assertThrows("REST-SCHEMA-RECORD-ERROR", "paging mode \"zz\" is unknown; known modes: ", sub () {
+            RestSchemaTableDataProvider::check(aset, cast<hash<RestSchemaRecordTableInfo>>(ItemTable
+                + {"paging": <RestSchemaRecordPagingInfo>{"mode": "zz"}}));
+        });
     }
 
     expressionInfoTest() {

@@ -30,6 +30,7 @@
 %requires Util
 %requires AsyncSocketIo
 %requires AsyncApi >= 1.0
+%requires DataProvider >= 3.14
 %requires(reexport) Logger
 
 %modern
@@ -150,6 +151,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       @ref WebSocketHandler::WebSocketHandler::upgradeAbandoned() "upgradeAbandoned()"); they were kept for a
       connection that never started
       (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
+    - the \c WEBSOCKETHANDLER-OPTION-ERROR for an unknown option or an invalid option value describes an option name
+      or a value that is not valid in its encoding instead of giving its invalid bytes or raising
+      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
       ping, pong, and close control frames as well as data messages on HTTP/1.1, HTTP/2, and HTTP/3 (including the
       client's close answer when the server initiates the close via @ref WebSocketHandler::WebSocketConnection::stop()
@@ -3041,8 +3045,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             switch (h.key) {
                 case "heartbeat": {
                     if (!h.value.intp()) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %y cannot be converted to an "
-                            "integer giving the number of seconds in the heartbeat interval", h.key, h.value);
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s cannot be converted to an "
+                            "integer giving the number of seconds in the heartbeat interval", h.key,
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     setHeartbeat(h.value);
                     break;
@@ -3106,9 +3111,13 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                     break;
                 }
                 case "send_min_rate": {
-                    if (h.value.typeCode() != NT_INT && (h.value.typeCode() != NT_STRING || h.value !~ /^-?[0-9]+$/)) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %y cannot be converted to an "
-                            "integer giving the minimum rate in bytes per second", h.key, h.value);
+                    # a string that is not valid in its encoding is refused before the match, which would raise
+                    if (h.value.typeCode() != NT_INT && (h.value.typeCode() != NT_STRING
+                            || DataProvider::AbstractDataProvider::isEncodingInvalid(h.value)
+                            || h.value !~ /^-?[0-9]+$/)) {
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s cannot be converted to an "
+                            "integer giving the minimum rate in bytes per second", h.key,
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     setSendMinRate(int(h.value), send_min_rate_window);
                     break;
@@ -3125,8 +3134,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                 }
                 case "max_message_size": {
                     if (!h.value.intp()) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %y cannot be converted to an "
-                            "integer giving the maximum message size in bytes", h.key, h.value);
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s cannot be converted to an "
+                            "integer giving the maximum message size in bytes", h.key,
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     max_message_size = int(h.value);
                     if (max_message_size < 0) {
@@ -3137,25 +3147,27 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                 }
                 case "max_queue_size": {
                     if (!h.value.intp() || int(h.value) < 0) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %y is not a non-negative "
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s is not a non-negative "
                             "integer giving the maximum per-connection outbound frame queue size (0 = unlimited)",
-                            h.key, h.value);
+                            h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     max_queue_size = int(h.value);
                     break;
                 }
                 case "idle_timeout": {
                     if (!h.value.intp() || int(h.value) < 0) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %y is not a non-negative "
-                            "integer giving the idle timeout in seconds (0 = disabled)", h.key, h.value);
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y value %s is not a non-negative "
+                            "integer giving the idle timeout in seconds (0 = disabled)", h.key,
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     idle_timeout = int(h.value);
                     break;
                 }
                 case "asyncapi": {
                     if (h.value.typeCode() != NT_STRING || !h.value.val()) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y has type %y and value %y; "
-                            "expecting a non-empty string URL or file path", h.key, h.value.fullType(), h.value);
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y has type %y and value %s; "
+                            "expecting a non-empty string URL or file path", h.key, h.value.fullType(),
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     asyncapi_url = h.value;
                     break;
@@ -3170,15 +3182,16 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
                 }
                 case "asyncapi_channel": {
                     if (h.value.typeCode() != NT_STRING || !h.value.val()) {
-                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y has type %y and value %y; "
-                            "expecting a non-empty string channel name", h.key, h.value.fullType(), h.value);
+                        throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y has type %y and value %s; "
+                            "expecting a non-empty string channel name", h.key, h.value.fullType(),
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     asyncapi_channel = h.value;
                     break;
                 }
                 default:
-                    throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %y is unknown; known options: %y", h.key,
-                        Options);
+                    throw "WEBSOCKETHANDLER-OPTION-ERROR", sprintf("Option %s is unknown; known options: %y",
+                        DataProvider::AbstractDataProvider::getErrorName(h.key), Options);
             }
         }
         if (!asyncapi_validator && asyncapi_url) {

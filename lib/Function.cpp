@@ -3793,6 +3793,14 @@ int UserSignature::resolve() {
     int err = resolveTypes();
     UserSignatureTypeParamContextHelper type_param_context(this);
 
+    // the default values of a function or method run with its call, not with the code that makes it parse them on
+    // demand, such as a member initialization expression, whose use of an object they are not; those of a closure are
+    // parsed with its code (qore#8987)
+    std::optional<QoreParseObjectUseRecorderHide> object_use_hide;
+    if (!closure) {
+        object_use_hide.emplace();
+    }
+
     // now resolve default args
     for (unsigned i = 0; i < parseTypeList.size(); ++i) {
         // initialize default arguments
@@ -4469,11 +4477,6 @@ struct qore_no_named_positions {
         return false;
     }
 };
-
-// true for a call with positional arguments, whose arguments are at their own positions
-static constexpr bool qore_named_position_filled(const qore_no_named_positions&, size_t) {
-    return true;
-}
 
 // true if an argument of a named call is bound to the parameter position
 static bool qore_named_position_filled(const std::vector<size_t>& source_to_param, size_t pi) {

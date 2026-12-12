@@ -205,11 +205,21 @@ of `TypedHashDecl` is unchanged, and a module built with the previous headers do
 
 `qore_ascii_tolower()`, `qore_ascii_toupper()`, `qore_ascii_strcasecmp()`, `qore_ascii_strncasecmp()` and
 `qore_ascii_casecmp_sized()` (qore/common.h) add inline functions under API 2.4 (#9175), and the inline comparators
-`ltcstrcase` and `ltstrcase` there compare with them (`qore_ascii_strcasecmp()`, and `qore_ascii_casecmp_sized()` for
-`ltstrcase`) instead of the C library's `strcasecmp()`: protocol tokens are compared without regard to ASCII case
-whatever the locale of the process.  No exported symbol or layout changes; in the C locale both comparisons order
-strings without NUL bytes alike, so a module built with the previous headers (which keeps its own inline copy of the
-old comparators) agrees with the library except under a locale that folds ASCII letters otherwise.
+`ltcstrcase`, `ltstrcase` and `eqstrcase` there compare with them (`qore_ascii_strcasecmp()`, and
+`qore_ascii_casecmp_sized()` for `ltstrcase`) instead of the C library's `strcasecmp()`: protocol tokens are compared
+without regard to ASCII case whatever the locale of the process.  No exported symbol or layout changes; in the C
+locale both comparisons order strings without NUL bytes alike, so a module built with the previous headers (which
+keeps its own inline copy of the old comparators) agrees with the library except under a locale that folds ASCII
+letters otherwise.
+
+`QoreClass::setConstructorRunsBaseClassConstructors()`, `QoreClass::constructorRunsBaseClassConstructors()` (qore/QoreClass.h)
+and `QoreObject::execBaseClassConstructors()` (qore/QoreObject.h), with the feature macro
+`_QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS` (qore/Qore.h), add nonvirtual exported member functions under API 2.4
+(#8874): a builtin constructor runs the constructors of the base classes of its class itself, with arguments it
+chooses; the flag is kept in the private part of the class, so no layout changes, and a module built with the previous
+headers does not set it (the base classes are constructed before its builtin constructors, as before).  As with every
+additive 2.4 export, a module built with the macro loads into an earlier 2.4 library (modules are opened with lazy
+binding) and fails with a symbol lookup error at its first call of the new functions (in its initialization).
 
 ## Guard
 

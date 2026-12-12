@@ -16,8 +16,9 @@ level, the other compiler flags, the hardening options that the compiler enables
 headers: the budgets are calibrated for the compiler and its major version, the build type and its flags, the other
 compiler flags (CMAKE_CXX_FLAGS), the hardening macros that the compiler predefines with them, link-time optimization
 and the target (the compiler's -dumpmachine triple, which names the C library) named in the budget file, and are only
-checked for a build that matches them all (any other build, such as one made with a multi-config generator, is
-reported, not checked, unless --force is given).
+checked for a build that matches them all (unless --force is given: any other build is skipped if it is not a Release
+build, such as one made with a multi-config generator, or one of a target or of a compiler and major version without
+budgets, and fails as MISCALIBRATED otherwise).
 
 Budgets exist for Release builds only (a budget file for another build type is an error): CI checks them in the
 build-perf job (x86_64 Release), and the frames of debug builds, whose code is not what users run, are not budgeted.
@@ -38,7 +39,9 @@ Overloads of a function are charged the largest of their frames, not the sum: th
 call another, which the check verifies for direct calls (OVERLOAD-CALL: from an overload, its clones or its .cold
 fragments to another overload or its clone, found by name, also in another object file; a tail call reuses the frame
 and is allowed; a call through a pointer or another function is not found).
-The check needs the object files (an error without them, unless --allow-no-symbols is given).
+The check needs the object files (an error without them, unless --allow-no-symbols is given).  A function with
+records but none in the symbol tables that were read fails as NO-SYMBOL, and one whose code cannot be disassembled as
+NO-CODE, as the checks of its code would otherwise pass without examining any.
 
 Clang (Apple clang on macOS) writes "file:line:mangled-name" records, which are demangled with c++filt, and makes no
 .part clones, so SPLIT never applies to it; the object files of macOS are Mach-O, read with llvm-objdump (macOS's
@@ -50,17 +53,20 @@ A target can have a budget file for each compiler and major version (tools/stack
 and major version>.txt, ex: stack-usage-budgets-arm64-apple-darwin-clang21.txt); the file of the build's compiler and
 major version is chosen, or else the first file of its target, which is then reported as not calibrated for it.  The
 target is the compiler's -dumpmachine triple without the version of Darwin (arm64-apple-darwin27.2.0 is
-arm64-apple-darwin).  When the build is a Release build that its budgets are not calibrated for, the check is
-SKIPPED, and the frames of the budgeted functions in this build are printed as "stack-usage-frame: " lines (also with
---frames): "check-stack-usage.py --make-budgets <log>" turns them, from a CI job's log, into a budget file of that
-build's compiler, flags and target, with the margin rule of margin(): max(32, the frame's 5% rounded up to a multiple
-of 16) bytes, 160 bytes for QoreIRInterpreter::execute.
+arm64-apple-darwin).  When the build is a Release build of a target without a budget file (UNCALIBRATED-TARGET; the
+default file, of another target, is not checked) or of a compiler and major version without budgets
+(UNCALIBRATED-COMPILER), the check is SKIPPED, and the frames of the budgeted functions in this build are printed
+as "stack-usage-frame: " lines (also with --frames): "check-stack-usage.py --make-budgets <log>" turns them, from a
+CI job's log, into a budget file of that build's compiler, flags and target, with the margin rule of margin(): max(32,
+the frame's 5% rounded up to a multiple of 16) bytes, 160 bytes for QoreIRInterpreter::execute.  A Release build of
+the budgets' compiler and major version that differs from them in any other way fails as MISCALIBRATED, with its
+frames, as a change of its flags must not turn the check off.
 
 usage: check-stack-usage.py [--budgets FILE] [--force] [--verbose] [--frames] [--skip-exit-code CODE] BUILD_DIR
        check-stack-usage.py --make-budgets LOG
 exit status: 0 when every budget is met, the --skip-exit-code (default 0) when the build is not one the budgets are
-for (skipped), 1 when a budget is exceeded or a function is missing, SPLIT, FOLDED, DYNAMIC or has an OVERLOAD-CALL,
-2 for a usage or input error
+for (skipped), 1 when a budget is exceeded or a function is missing, SPLIT, FOLDED, DYNAMIC, NO-SYMBOL, NO-CODE or has
+an OVERLOAD-CALL, or the build is MISCALIBRATED, 2 for a usage or input error
 """
 
 import argparse
@@ -717,9 +723,20 @@ def check(budgets, frames):
             if worst is None or size > worst:
                 worst = size
                 worst_sig = signature
+        # a function with records must have a symbol with code when the symbol tables of its records' object files
+        # were read (with --allow-no-symbols, one that cannot be read leaves only its records to check): else the
+        # checks of its code would pass without examining any (a symbol table that was not understood, an empty
+        # disassembly)
+        tables = [object_functions(path, sym_cache) for path in set(f[2] for f in frames
+            if not is_part_clone(f[0]) and matches(func, f[0]))]
+        found = 0
         for path in paths:
             symbols = (object_functions(path, sym_cache) or {}).get(func, ())
+            found += len(symbols)
             for sym in symbols:
+                if not problem and not sym.is_part and not disassemble(sym, sym_cache):
+                    problem = ("NO-CODE", "the code of %s (%s in %s) cannot be disassembled, so it cannot be checked "
+                        "for being folded or calling an overload" % (func, sym.name, sym.obj))
                 if split_function(func, sym):
                     split = split or sym.name
                 elif not problem and not sym.is_cold and "[clone " not in sym.name:
@@ -735,6 +752,9 @@ def check(budgets, frames):
             if call:
                 problem = ("OVERLOAD-CALL", "%s calls %s: both frames are on the stack, while the budget is checked "
                     "against the larger; budget the sum or avoid the call" % call)
+        if worst is not None and not found and not problem and tables and None not in tables:
+            problem = ("NO-SYMBOL", "%s has frame records but no function in the symbol tables of the object files, "
+                "so its code cannot be checked for being split, folded or calling an overload" % func)
         results.append((func, budget, worst, worst_sig, split, problem))
     return results
 
@@ -752,8 +772,10 @@ def flags_match(calibrated, actual):
     return sorted(calibrated.split()) == sorted(actual.split())
 
 
-def calibration_mismatch(settings, config):
-    """Returns why the budgets do not apply to the build that config describes, or None if they do."""
+def compiler_mismatch(settings, config):
+    """Returns why the budgets are not those of the compiler and major version of the build that config describes,
+    or None if they are.  As select_budgets() chooses the budget file of the build's compiler and major version when
+    its target has one, this is a build that no budget file is calibrated for yet (UNCALIBRATED-COMPILER)."""
     compiler = config.get("compiler", "?")
     if compiler.lower() != settings["compiler"].lower():
         return "compiler %s, budgets for %s" % (compiler, settings["compiler"])
@@ -762,6 +784,14 @@ def calibration_mismatch(settings, config):
     if calibrated_version and compiler_major(version) != compiler_major(calibrated_version):
         return "the budgets are for %s %s (%s), the build's compiler is %s %s" % (settings["compiler"],
             compiler_major(calibrated_version), calibrated_version, compiler, version)
+    return None
+
+
+def calibration_mismatch(settings, config):
+    """Returns why the budgets do not apply to the build that config describes, or None if they do."""
+    mismatch = compiler_mismatch(settings, config)
+    if mismatch:
+        return mismatch
     build_type = config.get("build-type", "?")
     if build_type.lower() != settings["build-type"].lower():
         return "build type %s, budgets for %s" % (build_type, settings["build-type"])
@@ -780,19 +810,29 @@ def calibration_mismatch(settings, config):
     return None
 
 
-def select_budgets(target, directory=None, compiler=None, version=None):
-    """Returns the budget file of a target: of the stack-usage-budgets*.txt files in directory (tools/) whose @target
-    is target (without the version of Darwin), the one of the compiler and its major version if there is one, else the
-    first (which the build is then reported to be not calibrated for); or the default file if the target has none."""
+def target_budgets(target, directory=None):
+    """Returns (path, settings) of the stack-usage-budgets*.txt files in directory (tools/) whose @target is target
+    (without the version of Darwin), in the order of their names.  Raises InputError if one of the files cannot be
+    read or parsed: it may be the file of the target, whose build would otherwise be skipped as UNCALIBRATED-TARGET."""
     directory = Path(directory) if directory else DEFAULT_BUDGETS.parent
     found = []
     for path in sorted(directory.glob("stack-usage-budgets*.txt")):
         try:
-            settings, _ = parse_budgets(path.read_text(), str(path))
-        except (OSError, InputError):
-            continue
+            text = path.read_text()
+        except OSError as e:
+            raise InputError("cannot read %s: %s" % (path, e))
+        settings, _ = parse_budgets(text, str(path))
         if normalize_target(settings.get("target")) == normalize_target(target):
             found.append((path, settings))
+    return found
+
+
+def select_budgets(target, directory=None, compiler=None, version=None):
+    """Returns the budget file of a target: of the stack-usage-budgets*.txt files in directory (tools/) whose @target
+    is target (without the version of Darwin), the one of the compiler and its major version if there is one, else the
+    first (which the build is then reported to be not calibrated for); or the default file if the target has none
+    (which a build for it is not calibrated for: UNCALIBRATED-TARGET)."""
+    found = target_budgets(target, directory)
     for path, settings in found:
         if compiler is not None and settings["compiler"].lower() == compiler.lower() \
                 and compiler_major(settings.get("compiler-version", version)) == compiler_major(version):
@@ -940,8 +980,21 @@ def main(argv=None):
             config = parse_config(config_path.read_text())
         except OSError:
             raise InputError("%s not found: configure the build with -DQORE_STACK_USAGE_REPORT=ON" % config_path)
+        # the target is the compiler's -dumpmachine triple, which CMake runs without failing the configuration: an
+        # empty one would match no budget file and skip the build as UNCALIBRATED-TARGET
+        if not config.get("target"):
+            raise InputError("%s has no target (the compiler's -dumpmachine triple, which CMake writes): check that "
+                "the compiler runs with -dumpmachine and reconfigure the build" % config_path)
+        # an empty compiler or compiler version would match no budget file and skip the build as UNCALIBRATED-COMPILER
+        for key in ("compiler", "compiler-version"):
+            if not config.get(key):
+                raise InputError("%s has no %s (CMake's CMAKE_CXX_COMPILER_ID and CMAKE_CXX_COMPILER_VERSION): "
+                    "reconfigure the build" % (config_path, key))
         budget_path = Path(args.budgets) if args.budgets else select_budgets(config.get("target", ""),
             compiler=config.get("compiler"), version=config.get("compiler-version"))
+        # a target without a budget file of its own is checked against none (the default file, of another target, is
+        # only reported); a budget file given with --budgets is the build's
+        uncalibrated_target = not args.budgets and not target_budgets(config.get("target", ""))
         try:
             settings, budgets = parse_budgets(budget_path.read_text(), str(budget_path))
         except OSError as e:
@@ -962,13 +1015,25 @@ def main(argv=None):
                     "Release builds only; per-level growth in debug builds is covered by recursion-frame-budget.qtest"
                     % build_type)
                 return args.skip_exit_code
-            if not args.force:
-                # the frames of this build, for a budget file of its own
-                print("stack usage: SKIPPED: the budgets are not calibrated for this build: %s (%s; use --force to "
-                    "check them anyway)" % (mismatch, budget_path))
-                print_frames = True
-            else:
+            # only a build of a target, or of a compiler and major version, that has no budget file yet is skipped (its
+            # frames make one); one that has, but differs in its flags, hardening, link-time optimization, target or
+            # compilation units, is MISCALIBRATED and fails: a change of the build must not turn the check off
+            miscalibrated = not uncalibrated_target and compiler_mismatch(settings, config) is None
+            if args.force:
                 print("stack usage: note: the budgets are not calibrated for this build: %s" % mismatch)
+            elif uncalibrated_target:
+                print("stack usage: SKIPPED: UNCALIBRATED-TARGET: no budget file for the build's target %s (the "
+                    "default budgets, %s, are for %s; use --force to check them anyway)" % (target, budget_path,
+                    settings["target"]))
+            elif miscalibrated:
+                print("stack usage: FAILED: MISCALIBRATED: the budgets of this build's compiler and major version are "
+                    "not calibrated for this build: %s (%s): restore the build's settings, or if the change is "
+                    "intended, make its budget file from the frames below (--make-budgets)" % (mismatch, budget_path))
+            else:
+                print("stack usage: SKIPPED: UNCALIBRATED-COMPILER: no budgets for this build's compiler and major "
+                    "version: %s (%s; use --force to check them anyway)" % (mismatch, budget_path))
+            # a failure or skip returns below, with the frames of this build
+            exit_code = 1 if miscalibrated else args.skip_exit_code
 
         if mismatch and not args.force:
             # the frames of a build that is skipped are printed when they can be computed; when they cannot (no .su
@@ -984,9 +1049,9 @@ def main(argv=None):
                 results = check(budgets, frames)
             except InputError as e:
                 print("stack usage: note: the frames of this build are not printed: %s" % e)
-                return args.skip_exit_code
+                return exit_code
             print_skipped_frames(config, results, compiler, version, target)
-            return args.skip_exit_code
+            return exit_code
 
         frames = collect_frames(args.build_dir)
         if not frames:
@@ -1030,9 +1095,10 @@ def main(argv=None):
         if args.verbose:
             print("         %s" % signature)
     if failed:
-        print("stack usage: FAILED: %d function(s) over budget, missing, split, folded, dynamic or calling an "
-            "overload; a frame on the per-call path of interpreted code costs its size at every level of a recursion: "
-            "shrink it, or if the growth is justified, raise the budget in %s and explain why in the commit"
+        print("stack usage: FAILED: %d function(s) over budget, missing, split, folded, dynamic, without symbol or "
+            "code, or calling an overload; a frame on the per-call path of interpreted code costs its size at every "
+            "level of a recursion: shrink it, or if the growth is justified, raise the budget in %s and explain why in "
+            "the commit"
             % (failed, args.budgets))
         return 1
     print("stack usage: OK: %d function(s) within budget" % len(budgets))

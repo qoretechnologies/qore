@@ -91,7 +91,8 @@ public class CsvProfiler {
             throw "CSV-PROFILE-ERROR", sprintf("max_rows must be positive; got %d", max_rows);
         }
         if (exists opts.quote && opts.quote.length() != 1) {
-            throw "CSV-PROFILE-ERROR", sprintf("quote must be one character; got %y", opts.quote);
+            throw "CSV-PROFILE-ERROR", sprintf("quote must be one character; got %s",
+                DataProvider::AbstractDataProvider::getErrorValue(opts.quote));
         }
         hash<TabularTextFormat> format = sniffTextFormat(data, opts.quote);
         if (opts.encoding) {
