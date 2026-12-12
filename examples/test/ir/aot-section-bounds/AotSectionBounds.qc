@@ -23,7 +23,9 @@ hashdecl AotSection {
     with uncompressed metadata, and loads patched copies of it, each in a child process:
     - hand-picked cases, in every execution mode: a namespace, class, hashdecl, enum, typedef and constant whose name
       reference gives an empty string, and a namespace whose name reference gives the path of a nested namespace or
-      whose path reference gives a string that is not a path (qore#7358), which must be refused; a namespace and an
+      whose path reference gives a string that is not a path (qore#7358), and a member of a hashdecl, an enum or a
+      class, a static variable or a class constant whose name reference gives the name of another (qore#9129), which
+      must be refused; a namespace and an
       embedded source section cut short, their counts set to 0xFFFFFFFF and a string pool without its terminator,
       which must give their errors;
     - the required sections cut in half, in every execution mode, which must be refused;
@@ -60,6 +62,9 @@ class AotSectionBoundsBase inherits QUnit::Test {
         const SectionEntrySize = 12;
         #! the section types of the hand-picked cases
         const NamespacesSection = 2;
+        const ClassesSection = 3;
+        const HashdeclsSection = 4;
+        const EnumsSection = 5;
         const FuncSourcesSection = 13;
         #! the required sections that are cut in half: CLASSES, HASHDECLS, ENUMS, FUNCTIONS, METHODS
         const RequiredSections = (3, 4, 5, 9, 10);
@@ -248,6 +253,33 @@ class AotSectionBoundsBase inherits QUnit::Test {
         return qmod.substr(start, end - start).toString();
     }
 
+    #! returns the positions in the module of the 4-byte values of the section that refer to the string of the pool
+    private list<int> poolRefs(hash<AotSection> sec, string str) {
+        list<int> rv = ();
+        for (int off = 0; off + 4 <= sec.size; ++off) {
+            int ref = u32(sec.data_pos + off);
+            if (ref < pool_size && poolString(ref) == str) {
+                rv += sec.data_pos + off;
+            }
+        }
+        return rv;
+    }
+
+    #! returns a copy of the module in which the reference to the name of a member, the only one in the section of
+    #! the given type, refers to the name of another member instead (qore#9129)
+    private binary repeatName(int type, string name, string other) {
+        hash<AotSection> sec = section(type);
+        list<int> pos = poolRefs(sec, name);
+        if (pos.size() != 1) {
+            throw "NAME-ERROR", sprintf("section %d has %d references to %y instead of 1", type, pos.size(), name);
+        }
+        list<int> other_pos = poolRefs(sec, other);
+        if (!other_pos) {
+            throw "NAME-ERROR", sprintf("section %d has no reference to %y", type, other);
+        }
+        return patch32(qmod, pos[0], u32(other_pos[0]));
+    }
+
     #! returns the position of the record of the first namespace of the section whose path has two names or more
     private int nestedNamespaceRecord(hash<AotSection> ns) {
         int count = u32(ns.data_pos);
@@ -383,6 +415,20 @@ class AotSectionBoundsBase inherits QUnit::Test {
                 "err": "has no name",
             };
         }
+        # a member whose name another member of the hashdecl, enum or class has: the declaration adds the members
+        # under their names, and the reader refuses the second one instead of adding it (qore#9129)
+        cases += {
+            "hashdecl member with the name of another": {"data": repeatName(HashdeclsSection, "y", "x"),
+                "err": "hashdecl 'Point' has more than one member 'x'"},
+            "enum member with the name of another": {"data": repeatName(EnumsSection, "Green", "Red"),
+                "err": "enum 'Color' has more than one member 'Red'"},
+            "class member with the name of another": {"data": repeatName(ClassesSection, "corners", "name"),
+                "err": "class 'Shape' has more than one member 'name'"},
+            "static variable with the name of another": {"data": repeatName(ClassesSection, "made", "count"),
+                "err": "class 'Shape' has more than one static variable 'count'"},
+            "class constant with the name of another": {"data": repeatName(ClassesSection, "Corners", "Sides"),
+                "err": "class 'Shape' has more than one constant 'Sides'"},
+        };
         # metadata patched without its checksum set again is refused at the checksum, before it is read (qore#6451)
         foreach string mode in (ExecModeHarness::ExecModes) {
             string label = sprintf("patched without its checksum (%s)", mode);
