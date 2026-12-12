@@ -58,7 +58,8 @@ before any other code runs.  The default `copy()` would give an object with the 
 ## Trust rule: code identity
 
 A marker can pass only if the immediate caller of `enter()` (`SandboxManager::getImmediateCaller()`) is library code
-of one of `ServerFrameMarker::ServerModules` (HttpServer, WebSocketHandler, HttpServerAsyncIo, ServerSentEventHandler):
+of one of `ServerFrameMarker::ServerModules` (HttpServer, WebSocketHandler, HttpServerAsyncIo: the modules that
+enter frames around a handler's code; ServerSentEventHandler has none and is not listed):
 the code of a module of that name loaded from a trusted module directory (the directories of `QORE_MODULE_DIR` and the
 standard module directories; not one that a script adds with `%prepend-module-path`).  For any other caller `enter()`
 still calls the save, with a marker that never passes, so that a server whose modules are loaded from another
@@ -70,6 +71,21 @@ directory serves its handlers as before; it only cannot give them a frame that t
 | code that is not a module's (the host's too) | it is not a server module's |
 | a call reference to `enter()`, also one that trusted code created | a call reference runs its target: the code that calls it is the immediate caller |
 | an override of a method of a server class | the override is the code of its class's Program |
+
+The guarantee holds against restricted code and against code that a sandbox isolates as a tenant only:
+
+| Code that forges a kept marker by reflection | Result | Rule |
+|---|---|---|
+| its Program restricts a functional domain, or a restricting sandbox governs it | `REFLECTION-ACCESS-ERROR` | reflection's member access (`QoreReflectionCaller`, `lib/QoreReflection.cpp`) |
+| otherwise (not restricted), a trusted (governed) sandbox at `QSEL_TENANT_ISOLATION` (the default) governs it | `SANDBOX-OBJECT-ACCESS-ERROR` | the owner rules: no sandbox owns a marker that the server creates, as `enter()`, a static method of library code, creates it outside any governed call |
+| no sandbox governs it and it is not restricted, or only a trusted sandbox at `QSEL_CODE_SAFETY` governs it | the forged marker passes | trusted code, as elsewhere in Qore |
+
+The rows are checked in this order: restricted code gets the first error whatever the enforcement level of its sandbox
+(reflection's member access is checked before the owner rules).  A marker that host code creates by calling `enter()`
+itself inside `SandboxManager::callGoverned()` is owned by the governed sandbox, as every object that such a call
+creates; the server modules never do that.  Such trusted code can set the `private:internal` state (`active`, `claimed`, `tid`) of a marker that it keeps, which
+then passes `isServerFrame()`; a passing marker is no proof against plugin code in the same process that runs that
+way.  `HttpServerFrameMarker.qtest` ("reflection on a marker") checks every row.
 
 `HttpWebSocketPollOperation` is a public class whose `setConnection()` attaches a connection and a handler, so code
 that has a socket could have the server module's code run frames around a connection of its own.  The server reaches

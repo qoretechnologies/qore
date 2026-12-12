@@ -400,7 +400,7 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     @subsection hsu_handler_context_boundary The Handler Context Boundary
 
     The HTTP server modules (@ref HttpServer::ServerFrameMarker::ServerModules "the server modules": HttpServer,
-    WebSocketHandler, HttpServerAsyncIo and ServerSentEventHandler) run a handler's code in a frame: before the
+    WebSocketHandler and HttpServerAsyncIo) run a handler's code in a frame: before the
     handler's code runs, the server saves the thread-local data of the handler with
     @ref HttpServer::AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)
     "AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker)", and afterwards it restores it with
@@ -425,8 +425,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     marker of the frame that the server is entering for that handler on the current thread, only while the handler's
     data is being saved, and only once per marker, so a marker that is kept, replayed later, given to another handler
     or given to another thread does not pass; a marker cannot be copied.  The handler checks the marker first in its
-    save, before it runs any other code.  Only a marker that the code of the server modules created with
-    @ref HttpServer::ServerFrameMarker::enter() "ServerFrameMarker::enter()" can pass:
+    save, before it runs any other code.  Against restricted code (see @ref sandbox_manager_classes) and code that a
+    sandbox isolates as a tenant (see @ref sandbox_enforcement_level), only a marker that the code of the server
+    modules created with @ref HttpServer::ServerFrameMarker::enter() "ServerFrameMarker::enter()" can pass (other code
+    is trusted: it can set the internal state of a marker with reflection, so a passing marker is no proof against
+    such code in the same process; see @ref HttpServer::ServerFrameMarker "ServerFrameMarker"):
     - its immediate caller must be library code of a server module, that is, the code of a module of that name loaded
       from a trusted module directory (see @ref Qore::SandboxManager::getImmediateCaller()
       "SandboxManager::getImmediateCaller()"); for a module of the same name loaded from another directory, code that
@@ -7257,8 +7260,9 @@ class HttpRequestAuthScope {
     The restore of the frame gets the same marker object, so that the application can match it with the save; the
     marker is not valid there anymore.
 
-    The code of the HTTP server modules enters frames with enter().  Only a marker that their code created can pass:
-    the trust rule is code identity, the immediate caller of enter() (see
+    The code of the HTTP server modules enters frames with enter().  Against restricted code and code that a sandbox
+    isolates as a tenant (see below), only a marker that their code created can pass: the trust rule is code identity,
+    the immediate caller of enter() (see
     @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()") must be library code of
     one of the @ref ServerModules, that is, code of a module of that name loaded from a trusted module directory.  For
     any other caller (code that is not a module's, a module of a server module's name loaded from another directory,
@@ -7266,6 +7270,22 @@ class HttpRequestAuthScope {
     immediate caller, or an override of a method of a server class) enter() still calls the handler's save, with a
     marker that never passes, so that a server whose modules are loaded from another directory serves its handlers as
     before, without a frame that a handler can verify.
+
+    The guarantee holds against restricted code and against code that a sandbox isolates as a tenant only:
+    - code whose %Program restricts a functional domain, and restricted code (a restricting sandbox governs it, see
+      @ref sandbox_manager_classes), gets \c REFLECTION-ACCESS-ERROR when it reads or writes the members of a marker
+      with reflection
+    - other code that a sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION"
+      (the default) governs, that is, a trusted (governed) one, gets \c SANDBOX-OBJECT-ACCESS-ERROR: no sandbox owns a
+      marker that the server creates, as the code of the server modules creates it outside any governed call (see
+      @ref sandbox_object_ownership; a marker that host code creates with enter() itself in
+      @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" is owned by the governed sandbox)
+
+    Other code is trusted, as everywhere in %Qore: code that no sandbox governs and that is not restricted, and code
+    that only a trusted sandbox at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" governs, can set
+    the \c private:internal state of a marker that it keeps with the reflection module (for example
+    \c NormalMember::setValue()), and such a marker then passes isServerFrame().  An application that loads plugin code
+    into such a %Program cannot treat a passing marker as proof against that code.
 
     A marker therefore attests that the server's code entered the frame around the handler's code; it does not attest
     whom that code serves (provenance): when the server dispatches into a handler that restricted or sandboxed code
@@ -7281,8 +7301,8 @@ class HttpRequestAuthScope {
 */
 public final class ServerFrameMarker {
     public {
-        #! the modules whose code may create a server frame
-        const ServerModules = ("HttpServer", "WebSocketHandler", "HttpServerAsyncIo", "ServerSentEventHandler");
+        #! the modules whose code may create a server frame: only those that enter frames around a handler's code
+        const ServerModules = ("HttpServer", "WebSocketHandler", "HttpServerAsyncIo");
     }
 
     private:internal {

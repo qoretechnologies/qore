@@ -116,7 +116,7 @@ BRACKET_RE = re.compile(r"(\\\s*)?(?:\b\w+\s*(?:::|\.)\s*)*\b(saveThreadLocalDat
 FRAME_RESTORE_ARG_RE = re.compile(r"\s*tld_marker\s*,")
 
 #! the sources of the server modules (ServerFrameMarker::ServerModules), whose code can enter a frame
-SERVER_SOURCE_RE = re.compile(r"^qlib/(HttpServer\.qm|WebSocketHandler\.qm|HttpServerAsyncIo/|ServerSentEventHandler/)")
+SERVER_SOURCE_RE = re.compile(r"^qlib/(HttpServer\.qm|WebSocketHandler\.qm|HttpServerAsyncIo/)")
 
 #! dynamic calls of static methods
 DYNAMIC_CALL_RE = re.compile(r"\b(call_static_method(?:_args)?|callStaticMethod(?:Args)?)\s*\(")
@@ -522,8 +522,18 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         self.assertRegex(text, r"private:internal constructor\(\)")
         m = re.search(r"const ServerModules = \(([^)]*)\);", text)
         self.assertIsNotNone(m)
-        self.assertEqual(["HttpServer", "WebSocketHandler", "HttpServerAsyncIo", "ServerSentEventHandler"],
+        self.assertEqual(["HttpServer", "WebSocketHandler", "HttpServerAsyncIo"],
                          re.findall(r'"(\w+)"', m.group(1)))
+        # the static checks scan the sources of exactly these modules
+        for mod in re.findall(r'"(\w+)"', m.group(1)):
+            self.assertTrue(SERVER_SOURCE_RE.match("qlib/%s.qm" % mod) or SERVER_SOURCE_RE.match("qlib/%s/x.qc" % mod),
+                            mod)
+        self.assertIsNone(SERVER_SOURCE_RE.match("qlib/ServerSentEventHandler/ServerSentEventHandler.qm"))
+        # and the sources that the static checks scan are those of exactly these modules
+        alts = re.fullmatch(r"\^qlib/\((.*)\)", SERVER_SOURCE_RE.pattern)
+        self.assertIsNotNone(alts)
+        scanned = [re.match(r"\w+", a).group(0) for a in alts.group(1).split("|")]
+        self.assertEqual(sorted(re.findall(r'"(\w+)"', m.group(1))), sorted(scanned))
 
     def test_flags_a_call_in_the_defining_source(self):
         src = expected_sources()

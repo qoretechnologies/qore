@@ -738,10 +738,64 @@ string sub enter_by_override() {
 }
 ";
 
+        #! code that forges the internal state of a marker with reflection (the documented limit of the guarantee)
+        const ReflectionSource = "%modern
+%requires HttpServerUtil
+%requires reflection
+class Keeper inherits AbstractHttpRequestHandler {
+    public {
+        *ServerFrameMarker kept;
+        bool passed;
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        if (!kept) {
+            kept = marker;
+        } else {
+            passed = ServerFrameMarker::isServerFrame(marker, self);
+        }
+        return NOTHING;
+    }
+}
+
+# a marker of a frame that the server did not enter, which never passes as it is; enter() binds it to the handler
+ServerFrameMarker sub kept(Keeper k) {
+    *hash<auto> d;
+    ServerFrameMarker::enter(k, \\d);
+    return k.kept;
+}
+
+# reads the internal state of a marker
+bool sub read() {
+    Keeper k();
+    Class c = Class::forName(\"ServerFrameMarker\");
+    return c.getMember(\"active\").getValue(kept(k));
+}
+
+# writes the internal state of a marker
+sub write() {
+    Keeper k();
+    Class c = Class::forName(\"ServerFrameMarker\");
+    c.getMember(\"claimed\").setValue(kept(k), False);
+}
+
+# forges a kept marker into one that passes
+string sub forge() {
+    Keeper k();
+    ServerFrameMarker m = kept(k);
+    Class c = Class::forName(\"ServerFrameMarker\");
+    c.getMember(\"active\").setValue(m, True);
+    c.getMember(\"claimed\").setValue(m, False);
+    c.getMember(\"tid\").setValue(m, gettid());
+    k.saveThreadLocalData(m);
+    return k.passed ? \"passed\" : \"refused\";
+}
+";
+
         #! the source of a module that has the name of a server module, for the child process
         const FakeModuleSource = "%modern
 %requires HttpServerUtil
-module ServerSentEventHandler {
+module HttpServerAsyncIo {
     version = \"9.9\";
     desc = \"a module with the name of a server module\";
     author = \"test\";
@@ -864,7 +918,7 @@ print(h.result);
         #! the script of the child process
         const ChildScript = "%modern
 %prepend-module-path \"${SCRIPT_DIR}/mods\"
-%requires ServerSentEventHandler
+%requires HttpServerAsyncIo
 print(FakeServerModule::try_enter());
 ";
 
@@ -957,6 +1011,19 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
         mLogger.addAppender(new StdoutAppender());
         # the Programs that the test creates run in the test's execution mode
         exec_mode = Modes{TestInterpreter::exec_mode(get_script_path()) ?? "ir"};
+        # the markers of the server's frames pass only if the server modules are library code: loaded from a trusted
+        # module directory, as run_tests.sh gives them; with %prepend-module-path only, no marker can pass, and the
+        # test fails with one message that says so (qore#9079)
+        *list<string> untrusted = map $1, ServerFrameMarker::ServerModules, !get_module_hash(){$1}.library;
+        if (untrusted) {
+            addTestCase("the server modules are library code", sub () {
+                fail(sprintf("the server modules %y are not library code (not loaded from a trusted module "
+                    "directory), so no marker of a server frame can pass: run this test with "
+                    "QORE_MODULE_DIR=<repo>/qlib (as run_tests.sh does)", untrusted));
+            });
+            set_return_value(main());
+            return;
+        }
         addTestCase("frames of an unrestricted Program's handlers", \unrestrictedFramesTest());
         addTestCase("frames of a sandboxed, restricted Program's handlers", \restrictedFramesTest());
         addTestCase("handlers overriding only the methods without a marker", \legacyHandlerTest());
@@ -971,6 +1038,8 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
         addTestCase("a server's start context passed to another handler's start", \startContextTest());
         addTestCase("a connection that other code starts", \otherCodeStartTest());
         addTestCase("the poll operation's and the connection's internal members", \internalMembersTest());
+        addTestCase("reflection on a marker: refused for restricted and tenant-isolated code, trusted otherwise",
+            \reflectionTest());
         set_return_value(main());
     }
 
@@ -1105,12 +1174,63 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
             "%requires HttpServerUtil\nServerFrameMarker sub make() { return new ServerFrameMarker(); }", "marker"));
     }
 
+    reflectionTest() {
+        # restricted code (a restricted functional domain, a restricting sandbox) cannot read or write the members of a
+        # marker by reflection
+        hash<string, Program> restricted = {
+            "restricted by parse options": new Program(PO_NEW_STYLE | PO_NO_FILESYSTEM),
+            "restricting sandbox": new Program(PO_NEW_STYLE),
+        };
+        restricted."restricting sandbox".setSandboxManager(new SandboxManager());
+        checkReflectionRefused(restricted, "REFLECTION-ACCESS-ERROR");
+
+        # code that a trusted (governed) sandbox at the enforcement level of tenant isolation (the default) governs
+        # cannot either: no sandbox owns a marker, which the server modules' code creates (the owner rules)
+        SandboxManager isolating_sm();
+        isolating_sm.setUncontrolledApiPolicy(True);
+        Program ip(PO_NEW_STYLE);
+        ip.setSandboxManager(isolating_sm);
+        checkReflectionRefused({"trusted sandbox, tenant isolation": ip}, "SANDBOX-OBJECT-ACCESS-ERROR");
+
+        # code that no sandbox governs and that is not restricted is trusted, and so is code that only a trusted sandbox
+        # at the enforcement level of code safety governs: it can set the state of a marker that it keeps, which then
+        # passes (the documented limit of the guarantee)
+        SandboxManager safety_sm();
+        safety_sm.setUncontrolledApiPolicy(True);
+        safety_sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        hash<string, Program> trusted = {
+            "unrestricted": new Program(PO_NEW_STYLE),
+            "trusted sandbox, code safety": new Program(PO_NEW_STYLE),
+        };
+        trusted."trusted sandbox, code safety".setSandboxManager(safety_sm);
+        foreach hash<auto> i in (trusted.pairIterator()) {
+            Program p = i.value;
+            p.setExecMode(exec_mode);
+            p.parse(ReflectionSource, "reflection-" + i.key);
+            assertFalse(p.callFunction("read"), i.key + ": read");
+            p.callFunction("write");
+            assertEq("passed", p.callFunction("forge"), i.key + ": a forged marker passes");
+        }
+    }
+
+    #! asserts that each Program's code can neither read, nor write, nor forge a marker by reflection
+    private checkReflectionRefused(hash<string, Program> pgms, string err) {
+        foreach hash<auto> i in (pgms.pairIterator()) {
+            Program p = i.value;
+            p.setExecMode(exec_mode);
+            p.parse(ReflectionSource, "reflection-" + i.key);
+            foreach string f in ("read", "write", "forge") {
+                assertThrows(err, \p.callFunction(), f, sprintf("%s: %s", i.key, f));
+            }
+        }
+    }
+
     untrustedModuleTest() {
         TmpDir tmp("frame-marker-");
         string mods = tmp.path + DirSep + "mods";
         mkdir(mods);
         File f();
-        f.open2(mods + DirSep + "ServerSentEventHandler.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.open2(mods + DirSep + "HttpServerAsyncIo.qm", O_CREAT | O_WRONLY | O_TRUNC);
         f.write(FakeModuleSource);
         f.close();
         string script = tmp.path + DirSep + "child.q";
@@ -1134,15 +1254,28 @@ printf(\"%s %d %d %s %d %d\\n\", body, h.results.size(), (select h.results, $1).
         # (b) the library code of a module that is not a server module never passes, even from a trusted module
         # directory
         f.open2(mods + DirSep + "FrameProbeModule.qm", O_CREAT | O_WRONLY | O_TRUNC);
-        f.write(replace(FakeModuleSource, "module ServerSentEventHandler {", "module FrameProbeModule {"));
+        f.write(replace(FakeModuleSource, "module HttpServerAsyncIo {", "module FrameProbeModule {"));
         f.close();
         string other_script = tmp.path + DirSep + "other.q";
         f.open2(other_script, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write(replace(ChildScript, "%requires ServerSentEventHandler", "%requires FrameProbeModule"));
+        f.write(replace(ChildScript, "%requires HttpServerAsyncIo", "%requires FrameProbeModule"));
         f.close();
         out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' 2>&1", trusted, TestInterpreter::qore_interpreter(),
             TestInterpreter::quoted_child_interpreter_options(get_script_path()), other_script));
         assertEq("refused", trim(out), "a module that is not a server module from a trusted module directory");
+
+        # (c) ServerSentEventHandler enters no frame around a handler's code, so it is not a server module: a module
+        # of its name never passes, even from a trusted module directory
+        f.open2(mods + DirSep + "ServerSentEventHandler.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(FakeModuleSource, "module HttpServerAsyncIo {", "module ServerSentEventHandler {"));
+        f.close();
+        string sse_script = tmp.path + DirSep + "sse.q";
+        f.open2(sse_script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(ChildScript, "%requires HttpServerAsyncIo", "%requires ServerSentEventHandler"));
+        f.close();
+        out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' 2>&1", trusted, TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), sse_script));
+        assertEq("refused", trim(out), "a module of the name of ServerSentEventHandler from a trusted module directory");
     }
 
     untrustedServerTest() {

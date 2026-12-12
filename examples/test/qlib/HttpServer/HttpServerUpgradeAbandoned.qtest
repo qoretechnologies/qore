@@ -456,12 +456,23 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
     private {
         #! True if the server's test hook is compiled (debugging)
         bool have_hook;
+        #! True if the markers of the server frames pass: the server modules are library code (qore#9079)
+        bool server_frames_pass;
         #! the messages of the servers of the current case (see serverOptions())
         Capture cap();
     }
 
     constructor() : QUnit::Test("upgradeAbandoned()", "1.0", \ARGV) {
         have_hook = HttpServerUpgradeAbandonedTest::probeHook();
+        # a server frame's marker passes only if the server modules are library code (loaded from a trusted module
+        # directory, as run_tests.sh gives them); with %prepend-module-path only, the frames are entered with markers
+        # that never pass, which the checks of the frames then expect (qore#9079)
+        server_frames_pass = HttpServerUpgradeAbandonedTest::serverModulesAreLibraryCode();
+        if (!server_frames_pass) {
+            printf("NOTE: the server modules are not library code (not loaded from a trusted module directory): the "
+                "markers of the server frames are checked to be refused; run with QORE_MODULE_DIR=<repo>/qlib to "
+                "check that they pass\n");
+        }
 
         # rows of the exit table of qore#9111
         addTestCase("1: a refused handoff of a stopping server (h1)", \stoppingTest(), "h1");
@@ -512,6 +523,18 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
             "hdr": {"Upgrade": "websocket", "Connection": "Upgrade"},
             "close": close,
         };
+    }
+
+    #! Returns True if the server modules (ServerFrameMarker::ServerModules) are library code, whose frames' markers
+    #! can pass
+    static bool serverModulesAreLibraryCode() {
+        hash<string, hash<auto>> mods = get_module_hash();
+        foreach string name in (ServerFrameMarker::ServerModules) {
+            if (!mods{name}.library) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Returns True if the server's test hook is compiled
@@ -892,7 +915,8 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
             server.stop();
             assertEq(2, rec.getCounts().size(), proto + ": one call for each request");
             assertEq((1, 1), rec.getCounts().values(), proto + ": once each");
-            assertEq((True, True), rec.getAbandonFrames(), proto + ": each call runs in a server frame (qore#9079)");
+            assertEq((server_frames_pass, server_frames_pass), rec.getAbandonFrames(),
+                proto + ": each call runs in a server frame (qore#9079)");
             # the error is logged and ignored: the server's handling of the request does not see it
             assertEq(2, cap.get("upgradeAbandoned\\(\\) of handler .* raised an error, which is ignored: .*"
                 "TEST-CALLBACK-ERROR").size(), proto + ": the errors are logged");
@@ -959,9 +983,10 @@ AbstractHttpSocketHandler sub get_handler(code rec) {
         assertEq((1,), counts.values(), "it is reported once");
         list<string> reasons = rec.getAllReasons();
         assertTrue(regex(reasons[0] ?? "", pattern), sprintf("the reason %y matches %y", reasons[0], pattern));
-        # the handler's code runs in a server frame, whose marker passes (qore#9079)
+        # the handler's code runs in a server frame, whose marker passes if the server modules are library code
+        # (qore#9079)
         if (frames) {
-            assertEq((True,), rec.getAbandonFrames(), "the call runs in a server frame whose marker passes");
+            assertEq((server_frames_pass,), rec.getAbandonFrames(), "the call runs in a server frame");
         }
         assertEq((), cap.get("raised an error"), "the call raises no error");
     }
