@@ -44,6 +44,10 @@ class I18nFailClosedTest inherits QUnit::Test {
             \transitiveDependencyFailureAborts());
         addTestCase("rekey-source-tree seeds the closure from source-only errored owners without catalogs (qore#9250)",
             \rekeySourceOnlyOwnerSeedsClosure());
+        addTestCase("rekey-source-tree fails closed on extraction error of source-only owner without catalog (qore#9250)",
+            \rekeySourceOnlyOwnerExtractionErrorFailsClosed());
+        addTestCase("a failure path matching an unrelated loaded module only by name fails closed (qore#9250)",
+            \sameNamedModulePathFailsClosed());
         set_return_value(main());
     }
 
@@ -238,8 +242,10 @@ class I18nFailClosedTest inherits QUnit::Test {
 
         foreach hash<auto> fx in ((
                 {"mod": "I18nFailingDeferredOwner", "pattern": "QoreTestI18nFailingDeferred.*FILE-OPEN2-ERROR"},
-                {"mod": "I18nFailingEagerOwner", "pattern": "QoreTestI18nFailingEager \\(I18nFailingEagerOwner\\): FILE-OPEN2-ERROR"},
-                {"mod": "I18nInventoryFailingHelper", "pattern": "discovery inventory source i18n-inventory-failing-helper.*FIXTURE-INVENTORY-SOURCE-ERROR"},
+                {"mod": "I18nFailingEagerOwner",
+                    "pattern": "QoreTestI18nFailingEager \\(I18nFailingEagerOwner\\): FILE-OPEN2-ERROR"},
+                {"mod": "I18nInventoryFailingHelper",
+                    "pattern": "discovery inventory source i18n-inventory-failing-helper.*FIXTURE-INVENTORY-SOURCE-ERROR"},
             )) {
             # --check-source-tree for PresentationRekeyOwner must succeed with a WARNING diagnostic
             string out;
@@ -461,6 +467,8 @@ class I18nFailClosedTest inherits QUnit::Test {
             f.write(fixture_src);
             f.close();
         }
+        assertFalse(is_dir(join_paths(src_only_dir, "i18n")),
+            "source-only owner I18nRekeyErrorWithFail has no i18n/ catalog directory");
 
         string out;
         int rc = runI18nTool(sprintf("--rekey-source-tree -o %s", shellQuote(tree)), \out);
@@ -470,6 +478,88 @@ class I18nFailClosedTest inherits QUnit::Test {
         checkFailure(out, "rekey source-only checked_owners seed");
         assertFalse(out =~ /WARNING: unrelated/,
             "source-only errored owner's dependency failure must not downgrade to WARNING: " + out);
+    }
+
+    rekeySourceOnlyOwnerExtractionErrorFailsClosed() {
+        # Canonical tree with PresentationRekeyOwner (has catalog + .qm) and I18nRekeySourceOnlyError (source .qm
+        # ONLY, no i18n/ catalog): I18nRekeySourceOnlyError's moduleCatalogs() throws with NO registration failure;
+        # --rekey-source-tree must report the extraction error, write nothing, and exit non-zero (2).
+        TmpDir dir("i18n-rekey-src-err-");
+        string tree = join_paths(dir.path, "qlib");
+        string good_i18n = join_paths(tree, "PresentationRekeyOwner", "i18n");
+        mkdir(good_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(good_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+        {
+            File f();
+            f.open2(join_paths(tree, "PresentationRekeyOwner", "PresentationRekeyOwner.qm"),
+                O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("# canonical owner marker\n");
+            f.close();
+        }
+        string src_only_dir = join_paths(tree, "I18nRekeySourceOnlyError");
+        mkdir(src_only_dir, 0755, True);
+        string fixture_src = ReadOnlyFile::readTextFile(join_paths(get_script_dir(), "I18nRekeySourceOnlyError.qm"));
+        {
+            File f();
+            f.open2(join_paths(src_only_dir, "I18nRekeySourceOnlyError.qm"), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(fixture_src);
+            f.close();
+        }
+        assertFalse(is_dir(join_paths(src_only_dir, "i18n")),
+            "source-only owner I18nRekeySourceOnlyError has no i18n/ catalog directory");
+
+        string out;
+        int rc = runI18nTool(sprintf("--rekey-source-tree -o %s", shellQuote(tree)), \out);
+        assertEq(2, rc, "rekey exits 2 on extraction error of source-only owner without root catalog: " + out);
+        assertRegex("CONFLICT: owner module \"I18nRekeySourceOnlyError\": DATA-PROVIDER-I18N-ERROR:.*"
+            "invalid_source_locale", out, "rekey reports extraction error of source-only owner: " + out);
+        assertRegex("conflicts: nothing written", out, "rekey writes nothing on source-only extraction error: " + out);
+    }
+
+    sameNamedModulePathFailsClosed() {
+        # An unrelated loaded module (I18nEmptyOwner, loaded from get_script_dir()) must NOT absorb a failure whose
+        # module_context points to a different file or directory that merely shares the name "I18nEmptyOwner".
+        TmpDir tree_dir("i18n-same-name-");
+        string owner_i18n = join_paths(tree_dir.path, "qlib", "PresentationRekeyOwner", "i18n");
+        mkdir(owner_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(owner_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+
+        string shadow_dir = join_paths(tree_dir.path, "other");
+        string shadow_qm = join_paths(shadow_dir, "I18nEmptyOwner.qm");
+        string shadow_sub_dir = join_paths(shadow_dir, "I18nEmptyOwner");
+        string shadow_qc = join_paths(shadow_sub_dir, "ShadowPart.qc");
+        mkdir(shadow_sub_dir, 0755, True);
+        foreach string p in ((shadow_qm, shadow_qc)) {
+            File f();
+            f.open2(p, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("# same-named unrelated shadow file\n");
+            f.close();
+        }
+        assertNeq(realpath(join_paths(get_script_dir(), "I18nEmptyOwner.qm")), realpath(shadow_qm),
+            "shadow module file is distinct from loaded I18nEmptyOwner.qm");
+
+        foreach hash<auto> tc in ((
+                {"label": "same-named .qm at different path", "path": shadow_qm},
+                {"label": "file under same-named parent dir at different path", "path": shadow_qc},
+            )) {
+            string out;
+            int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner "
+                "--module I18nEmptyOwner --module I18nUnknownContextFailure",
+                shellQuote(tree_dir.path + DirSep + "qlib")), \out, {
+                    "QORE_I18N_TEST_UNKNOWN_CTX": "path",
+                    "QORE_I18N_TEST_UNKNOWN_CTX_PATH": tc.path,
+                });
+            assertEq(1, rc, sprintf("%s must fail closed: %s", tc.label, out));
+            assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+                "were loaded: QoreTestI18nUnknownCtx \\(.*I18nEmptyOwner.*\\): UNKNOWN-CTX-ERROR", out,
+                sprintf("%s reports DATA-PROVIDER-I18N-ERROR: %s", tc.label, out));
+            assertFalse(out =~ /WARNING: unrelated/,
+                sprintf("%s must not downgrade to WARNING: %s", tc.label, out));
+        }
     }
 
 }
