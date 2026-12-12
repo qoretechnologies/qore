@@ -29,6 +29,8 @@
 */
 
 %modern
+# required for Program::loadApplyToUserModule(), used to reinject ConnectionProvider without QORE_CONNECTION_PROVIDERS
+%allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
@@ -47,7 +49,6 @@
 %requires DiscordWebSocketClient
 %requires OpenApi3
 %requires FileLocationHandler
-%requires UrlDownloader
 %requires AwsRestClient
 %requires RestSchemaActions
 
@@ -82,6 +83,8 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         Socket listener();
         #! the host and port of the listener
         string host;
+        #! ConnectionProvider Program reinjected without QORE_CONNECTION_PROVIDERS
+        Program cp_pgm;
     }
 
     constructor() : QUnit::Test("user module URL scheme refusal test", "1.0") {
@@ -100,7 +103,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         addTestCase("Discord gateway discovery", \discordDiscoveryTest());
         addTestCase("OpenApi3 schema location", \openApi3LocationTest());
         addTestCase("FileLocationHandler location options", \fileLocationOptionsTest());
-        # live-provider-optin: the name of a test case; the case opens no connection
+        # live-provider-optin: the name of a test case; the case reinjects ConnectionProvider without QORE_CONNECTION_PROVIDERS and opens no connection
         addTestCase("get_connection()", \getConnectionTest());
         addTestCase("HttpClientIoPollOperation::splitUrl()", \splitUrlTest());
         addTestCase("connection URL with control characters", \connectionControlCharTest());
@@ -119,7 +122,30 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         host = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
         on_exit listener.close();
 
+        ensureCleanConnectionProvider();
+
         set_return_value(main());
+    }
+
+    #! Returns the path to a module in the local qlib directory
+    private string getQlibPath(string name) {
+        string path = normalize_dir(get_script_dir() + "../../../../qlib/" + name);
+        if (!is_dir(path) && !is_file(path + ".qm")) {
+            path = normalize_dir(get_script_dir() + "../../../../../qlib/" + name);
+        }
+        return path;
+    }
+
+    #! Reinjects ConnectionProvider without QORE_CONNECTION_PROVIDERS so get_connection() consults no ambient provider
+    /** ConnectionProvider::get_connection() reads ENV.QORE_CONNECTION_PROVIDERS from its own module Program's ENV
+        snapshot (not the caller's ENV), so clearing QORE_CONNECTION_PROVIDERS in the test script has no effect on
+        ConnectionProvider.  Reinjecting ConnectionProvider with an ENV that omits QORE_CONNECTION_PROVIDERS isolates
+        both getConnectionTest() and urlDownloaderTest() from ambient connection providers.
+    */
+    private ensureCleanConnectionProvider() {
+        cp_pgm = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        cp_pgm.setGlobalVarValue("ENV", ENV - "QORE_CONNECTION_PROVIDERS");
+        cp_pgm.loadApplyToUserModule(getQlibPath("ConnectionProvider"), True);
     }
 
     #! returns the URLs to refuse, each with user information and the host of the listener; the host is after the
@@ -328,16 +354,21 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
 
     #! the error of a connection identifier that parse_url() refuses gives no part of it
     getConnectionTest() {
+        Program p();
+        p.loadModule("ConnectionProvider");
+        # live-provider-optin: ConnectionProvider was reinjected without QORE_CONNECTION_PROVIDERS, so no ambient provider is consulted and no connection is opened
+        p.parse("AbstractConnection sub get_obj(string str) { return get_connection(str); }", "");
         foreach string url in (getBadUrls()) {
             # live-provider-optin: the label of a case; the identifiers are URLs that parse_url() refuses
             string label = sprintf("get_connection() case %d", $#);
             try {
-                # live-provider-optin: an identifier that parse_url() refuses opens no connection
-                get_connection(url);
+                p.callFunction("get_obj", url);
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("CONNECTION-ERROR", ex.err, label + ": " + ex.desc);
-                assertRegex("^connection identifier \"<masked>\" could not be matched", ex.desc, label);
+                assertEq("connection identifier \"<masked>\" could not be matched to a known connection; "
+                    "no connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable",
+                    ex.desc, label);
                 checkNoLocation(label, ex);
             }
         }
@@ -371,11 +402,14 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
     #! neither the message nor the result in the argument of a download of a URL that parse_url() refuses gives
     #! any part of it
     urlDownloaderTest() {
-        UrlDownloader dl();
+        Program p();
+        p.loadModule("ConnectionProvider");
+        p.loadModule(getQlibPath("UrlDownloader"));
+        p.parse("sub run_download(string url) { UrlDownloader dl(); dl.download(url); }", "");
         foreach string url in (getBadUrls()) {
             string label = sprintf("UrlDownloader case %d", $#);
             try {
-                dl.download(url);
+                p.callFunction("run_download", url);
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("DOWNLOAD-URL-ERROR", ex.err, label + ": " + ex.desc);
