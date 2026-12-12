@@ -30,7 +30,7 @@
 
 %requires Mime >= 1.3
 %requires(reexport) DataProvider
-%requires AwsRestClient >= 1.4
+%requires AwsRestClient >= 1.5
 %requires FileLocationHandler
 
 # NOTE: the Amazon S3 API speaks XML, so this module needs the xml module to function.  It is declared with

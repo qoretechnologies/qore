@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) DataProvider
-%requires(reexport) AwsRestClient >= 1.4
+%requires(reexport) AwsRestClient >= 1.5
 %requires(reexport) BedrockRestClient
 %requires RestClientIo
 %requires RestSchemaActions
