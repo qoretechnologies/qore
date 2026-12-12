@@ -548,10 +548,15 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   its caller an object of a class of the domain that the module creates (rule 6: returned, also inside a value or as
   the value of a call of another definition of the same file of any visibility, in a member that a subclass can see,
   passed to a method that a subclass can override or to a callable that the caller gives, or assigned to a reference
-  parameter), unless the definition or the class's constructors declare the domain (a definition that gives the value
-  of one that declares it counts, as a caller's missing `PO_ALLOW_DEBUGGER` is not checked through module code;
-  `DOMAIN_OBJECT_ALLOWED`: empty); it does not follow values through other files, closures, globals, containers read
-  back, parameters passed on to other definitions, or `create_object()` with a class name that is not a literal.
+  parameter), unless the definition or the class's constructors declare the domain or the definition is a method of a
+  class of the domain (a definition that gives the value of one of those counts, as a caller's missing
+  `PO_ALLOW_DEBUGGER` is not checked through module code and the class domain of an object that the module creates is
+  checked against the module; `DOMAIN_OBJECT_ALLOWED`: empty).  A call's value that is only the receiver of a call,
+  member access or index does not count; `Class::name()` is the method of that class and a bare `name()` in a method
+  is the class's own or inherited method before a function.  It does not follow values through other files, closures,
+  globals, containers read back (also a local container that the definition returns), parameters passed on to other
+  definitions, calls through an object or a call reference, or `create_object()` with a class name that is not a
+  literal.
 
 ## Performance
 
