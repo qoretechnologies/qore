@@ -45,6 +45,13 @@ module ServiceTlsTestPki {
 
     The fixed self-signed certificate of @ref TestCertificates is the certificate of an unknown issuer.
 
+    The subjects of the CA and of the server certificates name the PKI (an organization with a tag of its directory),
+    so the CAs of the PKIs of a process have distinct names, and the server certificates name the key identifier of
+    their CA: a certificate of one PKI is never taken for one of another PKI's CA, whose signature it does not have
+    (verify error 7, "certificate signature failure"), but has no trusted issuer (verify error 20 or 21, "certificate
+    verify failed") on every OpenSSL, whichever openssl executable created the certificates (LibreSSL's adds no
+    authority key identifier).
+
     The certificates are created with @ref Qore::system() "system()", so that no binary module is needed; when the
     openssl executable is not available, @ref ServiceTlsTestPki::ServiceTlsPki::unavailable() returns the reason, and
     the test skips its TLS cases.
@@ -79,6 +86,11 @@ public class ServiceTlsPki {
         string rsa_key;
     }
 
+    private {
+        #! The organization of the subjects of the certificates: distinct for each PKI of a process
+        string org;
+    }
+
     #! Returns why no PKI can be created, or @ref nothing if it can
     static *string unavailable() {
         if (system("command -v openssl >/dev/null 2>&1")) {
@@ -91,10 +103,12 @@ public class ServiceTlsPki {
     */
     constructor(string dir) {
         self.dir = dir;
-        writeFile("ca.cnf", "[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n"
-            "[dn]\nCN = Qore Service TLS Test CA\n"
+        # the PKIs of a process have distinct directories, so their names are distinct
+        org = "Qore Service TLS Test " + SHA256(dir)[0..15];
+        writeFile("ca.cnf", sprintf("[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n"
+            "[dn]\nO = %s\nCN = Qore Service TLS Test CA\n"
             "[v3_ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\n"
-            "subjectKeyIdentifier = hash\n");
+            "subjectKeyIdentifier = hash\n", org));
         run(sprintf("openssl req -config %s -new -x509 -newkey rsa:2048 -nodes -keyout %s -out %s -days 2",
             q("ca.cnf"), q("ca.key"), q("ca.pem")));
         leaf("localhost", "DNS:localhost,IP:127.0.0.1", 1);
@@ -128,11 +142,11 @@ public class ServiceTlsPki {
 
     #! Creates a server certificate signed by the CA
     private leaf(string name, string san, int serial) {
-        writeFile(name + ".cnf", sprintf("[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = %s\n",
-            name == "localhost" ? "localhost" : "other.invalid"));
+        writeFile(name + ".cnf", sprintf("[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nO = %s\nCN = %s\n",
+            org, name == "localhost" ? "localhost" : "other.invalid"));
         writeFile(name + ".ext", sprintf("[v3_leaf]\nbasicConstraints = critical,CA:FALSE\n"
             "keyUsage = critical,digitalSignature,keyEncipherment\nextendedKeyUsage = serverAuth\n"
-            "subjectAltName = %s\n", san));
+            "subjectAltName = %s\nauthorityKeyIdentifier = keyid:always\n", san));
         run(sprintf("openssl req -config %s -new -newkey rsa:2048 -nodes -keyout %s -out %s", q(name + ".cnf"),
             q(name + ".key"), q(name + ".csr")));
         run(sprintf("openssl x509 -req -in %s -CA %s -CAkey %s -set_serial %d -out %s -days 2 -extfile %s "
