@@ -6890,7 +6890,7 @@ static void ut_closure_var_deferred_scan_real_ref_taken(UnitTestCounters& c) {
     qore_dbg_closure_var_decide_hook.store(nullptr);
 
     UT_ASSERT(c, ut_cvv_defer_real_taken, "the real reference is taken while the frame's dereference decides");
-    UT_ASSERT_EQ(c, 0, ut_cvv_defer_scans, "the frame's dereference stops when its scan is deferred");
+    UT_ASSERT_EQ(c, 0, ut_cvv_defer_scans, "no completed rescan while the frame's dereference is deferred");
     UT_ASSERT(c, cvv->deferred_scan.load(), "the deferred scan is recorded on the variable");
     if (ut_cvv_defer_real_taken) {
         // the release of the real reference makes the deferred scan
@@ -8717,6 +8717,68 @@ static void ut_deferred_scan_real_ref_taken(UnitTestCounters& c) {
         obj->deref(&xsink);
     }
     UT_ASSERT(c, !xsink, "releasing the Queue raises no exception");
+    xsink.clear();
+    obj->tDeref();
+}
+
+//! Stale-set variant of ut_deferred_scan_real_ref_taken() (qore#8951 fu1)
+/** Unlike ut_deferred_scan_real_ref_taken(), the object's recursive set is kept valid (not invalidated) and made stale
+    by a graph change (a second self-reference pushed to the Queue, leaving rcount == 1 while the Queue holds 2
+    references) and by the deferral itself.  When the real reference is released, only the deferred-scan check
+    (rs->isStale() && qodh.deferredScan()) triggers the rescan that updates rcount and collects the cycle; dropping the
+    "release makes the deferred scan" half leaves ut_defer_scans == 1 and leaks the Queue.
+*/
+static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    Queue* q = new Queue;
+    QoreObject* obj = new QoreObject(QC_QUEUE, getProgram(), q);
+    // weak reference so the test can observe collection
+    obj->tRef();
+    // the other holder's reference
+    obj->ref();
+    // first self-reference: initial scan creates a valid RSet with rcount == 1
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "stale-set: the Queue takes the first value");
+    obj->ref();
+    obj->deref(&xsink);
+    qore_object_private* priv = qore_object_private::get(*obj);
+    RSet* rs = priv->rset.load(std::memory_order_acquire);
+    UT_ASSERT(c, rs != nullptr && RSet::isValid(rs), "stale-set: initial scan gives a valid recursive set");
+    // second self-reference: graph now has 2 internal references while rs still records rcount == 1;
+    // rs stays valid (not invalidated) and is marked stale with a deferred scan due
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "stale-set: the Queue takes the second value");
+    UT_ASSERT(c, RSet::isValid(rs), "stale-set: recursive set remains valid after second push");
+
+    ut_defer_scans = 0;
+    ut_defer_real_released = false;
+    ut_defer_obj = obj;
+    RObject::dbg_before_deref_scan.store(ut_real_ref_before_scan);
+    // release the constructor reference: triggers scan, hook takes a real ref and defers it
+    obj->deref(&xsink);
+
+    UT_ASSERT_EQ(c, 1, ut_defer_scans, "stale-set: dereference stops when its scan is deferred");
+    UT_ASSERT(c, obj->isValid() || ut_defer_real_released, "stale-set: object is held by the real reference");
+    if (!ut_defer_real_released) {
+        RSet* rs_after = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_after == rs && RSet::isValid(rs_after) && rs_after->isStale(),
+            "stale-set: recursive set stays valid and stale after deferral");
+        UT_ASSERT(c, priv->deferred_scan.load(), "stale-set: deferred scan is recorded on the object");
+        UT_ASSERT_EQ(c, 1, priv->rrefs.load(), "stale-set: object has the real reference that deferred the scan");
+        // releasing the last real reference must consume deferred_scan, rescan the stale valid set,
+        // update rcount to 2, and collect the Queue
+        obj->realDeref(&xsink);
+        UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-set: release of real reference makes the deferred scan");
+    }
+    RObject::dbg_before_deref_scan.store(nullptr);
+    ut_defer_obj = nullptr;
+    UT_ASSERT(c, !obj->isValid(), "stale-set: Queue is collected when the real reference goes");
+    if (obj->isValid()) {
+        obj->ref();
+        q->clear(&xsink, obj);
+        obj->deref(&xsink);
+    }
+    UT_ASSERT(c, !xsink, "stale-set: releasing the Queue raises no exception");
     xsink.clear();
     obj->tDeref();
 }
@@ -44166,6 +44228,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fast_real_deref_releases_last(c);
     ut_superseded_snapshot_lock_free_release(c);
     ut_deferred_scan_real_ref_taken(c);
+    ut_deferred_scan_real_ref_taken_stale_set(c);
     ut_contended_queue_scan(c);
     ut_contended_queue_scan_window(c);
     ut_fast_release_during_member_scan(c);
