@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with private CAs, trust stores, pins and client certificates
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  DebugMcpRemoteSession connected to the caller's wss:// debug server URL with no TLS client options, so that a
+    private CA, a trust store, a pinned certificate, a verification mode or a client certificate could not be given
+    (qore#9130).  Its constructor now takes the TLS client options of HttpClientIo::HttpClientTlsOptions, checked with
+    http_client_tls_client_options(), for its WebSocket client.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires DebugMcpServer
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class DebugMcpRemoteSessionTlsOptionsTest
+
+#! exposes the WebSocket client of the session
+class TestRemoteSession inherits DebugMcpRemoteSession {
+    constructor(string url, *hash<auto> tls) : DebugMcpRemoteSession(url, NOTHING, NOTHING, 10s, tls) {
+    }
+
+    WebSocketClient client() {
+        return wsc;
+    }
+}
+
+public class DebugMcpRemoteSessionTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("DebugMcpRemoteSessionTlsOptionsTest", "1.0") {
+        addTestCase("WebSocket client", \client());
+        addTestCase("option value types", \valueTypes());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new WebSocketHandler());
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    client() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "DebugMcpRemoteSession", sub (string url, hash<auto> opts) {
+            TestRemoteSession session(replace(url, "https://", "wss://"), opts);
+            WebSocketClient wsc = session.client();
+            wsc.connect();
+            wsc.disconnect();
+        });
+        m.invalid_err = "HTTPCLIENT-OPTION-ERROR";
+        m.verify_mode = True;
+        m.run();
+    }
+
+    #! A session without TLS options is still created; TLS options of the wrong type are refused with the option's
+    #! name, without the value
+    valueTypes() {
+        foreach auto v in (NOTHING, {}, {"ssl_ca_file": NOTHING}, {"ssl_verify_cert": True}) {
+            new TestRemoteSession("ws://127.0.0.1:1", v);
+        }
+        string secret = "value-not-shown-9130";
+        foreach hash<auto> tls in ({"ssl_ca_file": 1}, {"ssl_ca_file": True}, {"ssl_pinned_cert": {"x": secret}},
+                {"ssl_pinned_cert": (secret,)}, {"ssl_verify_cert": secret}, {"ssl_key_password": 1}) {
+            string opt = tls.firstKey();
+            bool reached = False;
+            try {
+                new TestRemoteSession("wss://127.0.0.1:1", tls);
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = sprintf("%s: %s", ex.err, ex.desc);
+                assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, opt);
+                assertRegex(opt, msg, opt + ": named");
+                assertFalse(msg.find(secret) >= 0, opt + ": the value is not shown");
+            }
+            assertFalse(reached, opt + ": accepted");
+        }
+    }
+}

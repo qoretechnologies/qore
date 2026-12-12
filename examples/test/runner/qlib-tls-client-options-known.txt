@@ -27,8 +27,3 @@ qlib/AssemblyAiRestClient.qm:openWebSocket
 # smtp connection offers (pre-existing; new options of SmtpClient).  The ftp connection drops them too, for the same
 # reason (FtpClient takes ssl_verify_cert only), but the check does not see FtpClient, a builtin class.
 qlib/SmtpClient.qm:getImpl
-
-# #9130: the sites whose option types have no TLS options (new options of each module)
-# the Qore debug MCP server's remote session connects to the caller's ws:// or wss:// URL (not a fixed target),
-# and its constructor takes no TLS options (qore#9124 review)
-qlib/DebugMcpServer/DebugMcpRemoteSession.qc:constructor
