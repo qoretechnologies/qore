@@ -41,7 +41,7 @@
 %requires QoreLlmTypes
 
 module AnthropicRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,13 @@ stream.close();
     certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section AnthropicRestClientRelnotes Release Notes
+
+    @subsection AnthropicRestClientv1_1 AnthropicRestClient v1.1
+    - assistant turns with tool calls or reasoning blocks send their
+      @ref QoreLlmUtils::ChatMessage::content_parts "content_parts" blocks (including \c cache_control markers) and
+      fall back to \c content when \c content_parts yields no blocks; empty system messages are omitted instead of
+      sending \c system: ""
+      (<a href="https://github.com/qoretechnologies/qore/issues/9075">issue 9075</a>)
 
     @subsection AnthropicRestClientv1_0 AnthropicRestClient v1.0
     - initial release

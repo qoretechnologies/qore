@@ -33,7 +33,7 @@
 %requires QoreRagTypes
 
 module CohereRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,12 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_1 CohereRestClient v1.1
+    - @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider" extracts text from
+      @ref QoreLlmUtils::ChatMessage::content_parts "ChatMessage::content_parts" and falls back to
+      @ref QoreLlmUtils::ChatMessage::content "ChatMessage::content" when \c content_parts yields no text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9075">issue 9075</a>)
 
     @subsection CohereRestClientv1_0 CohereRestClient v1.0
     - initial release
@@ -523,7 +529,19 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         list<hash<auto>> rv = ();
         foreach hash<QoreLlmUtils::ChatMessage> m in (messages) {
             hash<auto> wire = {"role": m.role};
-            if (exists m.content) {
+            if (m.content_parts) {
+                list<string> text_parts = ();
+                foreach hash<QoreLlmUtils::ContentPart> part in (m.content_parts) {
+                    if (part.type == "text" && part.text.val()) {
+                        push text_parts, part.text;
+                    }
+                }
+                if (text_parts) {
+                    wire.content = text_parts.join("\n");
+                } else if (exists m.content) {
+                    wire.content = m.content;
+                }
+            } else if (exists m.content) {
                 wire.content = m.content;
             }
             if (exists m.tool_call_id) {

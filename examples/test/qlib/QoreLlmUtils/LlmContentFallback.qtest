@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Content fallback across Anthropic, OpenAI, and CallbackLlmProvider body shapers (qore#9075 fu3):
+# Content fallback across Anthropic, OpenAI, CallbackLlmProvider, and Cohere body shapers (qore#9075):
 # when a message carries content_parts that yield no provider content block (e.g. audio or an
 # image/file without data), the message's text content is preserved rather than dropped.
 
@@ -13,6 +13,7 @@
 %requires QoreLlmUtils
 %requires AnthropicRestClient
 %requires OpenAiRestClient
+%requires CohereRestClient
 %exec-class LlmContentFallbackTest
 
 class AnthropicFallbackProbe inherits AnthropicRestClient::AnthropicLlmProvider {
@@ -59,17 +60,34 @@ class CallbackFallbackProbe inherits QoreLlmUtils::CallbackLlmProvider {
     }
 }
 
+class CohereFallbackProbe inherits CohereRestClient::CohereLlmProvider {
+    constructor() : CohereLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "cohere",
+        "url": "https://api.cohere.com",
+        "model": "command-a-03-2025",
+        "api_key": "test-key",
+    }) {
+    }
+
+    list<hash<auto>> messages(list<hash<QoreLlmUtils::ChatMessage>> msgs) {
+        return buildCohereMessages(msgs);
+    }
+}
+
 public class LlmContentFallbackTest inherits QUnit::Test {
     private {
         AnthropicFallbackProbe anthropic_probe();
         OpenAiFallbackProbe openai_probe();
         CallbackFallbackProbe callback_probe();
+        CohereFallbackProbe cohere_probe();
     }
 
     constructor() : Test("LlmContentFallback", "1.0", \ARGV) {
         addTestCase("Anthropic preserves text when content_parts gives no block", \anthropicFallbackTest());
         addTestCase("OpenAI preserves text when content_parts gives no block", \openaiFallbackTest());
         addTestCase("CallbackLlmProvider preserves text when content_parts gives no block", \callbackFallbackTest());
+        addTestCase("Cohere uses content_parts and falls back to content when parts yield no text",
+            \cohereFallbackTest());
         set_return_value(main());
     }
 
@@ -125,6 +143,26 @@ public class LlmContentFallbackTest inherits QUnit::Test {
         ));
         assertEq("sys fallback", b.system);
 
+        # file part without data falls back to content
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", b.messages[0].content);
+
+        # empty system message (no content and unsupported content_parts) is omitted instead of system: ""
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "system",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+        ));
+        assertFalse(exists b.system);
+
         # no text content keeps empty list
         b = anthropic_probe.body((
             <QoreLlmUtils::ChatMessage>{
@@ -159,6 +197,16 @@ public class LlmContentFallbackTest inherits QUnit::Test {
         ));
         assertEq("calling tool", b.messages[1].content);
         assertEq("tc1", b.messages[1].tool_calls[0].id);
+
+        # file part without data falls back to content
+        b = openai_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", b.messages[0].content);
 
         # valid content_parts does not duplicate content
         b = openai_probe.body((
@@ -205,6 +253,16 @@ public class LlmContentFallbackTest inherits QUnit::Test {
         assertEq("calling tool", b.messages[1].content);
         assertEq("tc1", b.messages[1].tool_calls[0].id);
 
+        # file part without data falls back to content
+        b = callback_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", b.messages[0].content);
+
         # no text content keeps empty list
         b = callback_probe.body((
             <QoreLlmUtils::ChatMessage>{
@@ -213,5 +271,58 @@ public class LlmContentFallbackTest inherits QUnit::Test {
             },
         ));
         assertEq((), b.messages[0].content);
+    }
+
+    cohereFallbackTest() {
+        # parts-only user message preserves its text (not dropped as empty)
+        list<hash<auto>> msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+            },
+        ));
+        assertEq("from part", msgs[0].content);
+
+        # multiple text parts are joined; unsupported parts alongside text are skipped
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "part one"},
+                    <QoreLlmUtils::ContentPart>{"type": "audio"},
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "part two"},
+                ),
+            },
+        ));
+        assertEq("part one\npart two", msgs[0].content);
+
+        # valid text content_parts wins without duplicating content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+            },
+        ));
+        assertEq("from part", msgs[0].content);
+
+        # unsupported content_parts (audio / file without data) falls back to content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", msgs[0].content);
+
+        # unsupported content_parts with no content omits content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertFalse(exists msgs[0].content);
     }
 }
