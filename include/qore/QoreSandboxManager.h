@@ -536,7 +536,9 @@ public:
     /** @param addr The address to bind
         @param len Length of the address structure
         @param proto Protocol (QSEC_NET_TCP, QSEC_NET_UDP, QSEC_NET_UNIX)
-        @param kind what the bind is for
+        @param kind what the bind is for; the rules of a QoreSandboxManager at the enforcement level
+        @ref QSEL_TENANT_ISOLATION apply @ref BK_LISTENER_TENANT whatever kind is passed (the stricter of the kind and
+        the level of the owner applies, so a caller cannot skip the default of a tenant manager)
         @param xsink Exception sink for error reporting
 
         @return true if the bind is allowed, false if denied (exception raised)

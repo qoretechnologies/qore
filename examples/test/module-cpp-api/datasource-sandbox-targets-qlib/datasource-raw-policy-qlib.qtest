@@ -208,10 +208,12 @@ bool sub provider_ds(string dsn) {
         return p;
     }
 
-    #! a sandbox that allows every network and filesystem access, so that only the raw policy decides
+    #! a sandbox that allows every network (connections and binds: a bind policy that was not set counts as a network
+    #! restriction) and filesystem access, so that only the raw policy decides
     static SandboxManager open(*bool raw) {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         if (exists raw) {
             sm.setRawDatasourcePolicy(raw);

@@ -278,6 +278,7 @@ hash<auto> sub nested(string child_source) {
     hash<auto> rv;
     SandboxManager sm();
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     sm.setFilesystemDefaultPolicy(True);
     try {
         sm.setRawDatasourcePolicy(True);
@@ -343,10 +344,12 @@ hash<auto> sub probe_context() {
         return p;
     }
 
-    #! a sandbox that allows every network and filesystem access, so that only the raw policy decides
+    #! a sandbox that allows every network (connections and binds: a bind policy that was not set counts as a network
+    #! restriction) and filesystem access, so that only the raw policy decides
     static SandboxManager open(*bool raw) {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         if (exists raw) {
             sm.setRawDatasourcePolicy(raw);

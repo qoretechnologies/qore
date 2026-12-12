@@ -9520,6 +9520,22 @@ static void ut_network_security_rules(UnitTestCounters& c) {
             UT_ASSERT(c, !ut_sm_bind_allowed(*sm, via_manager, AF_INET6, "::", 0),
                 (std::string(path) + ": a tenant manager with no bind policy denies the IPv6 wildcard bind").c_str());
         }
+        // a module that passes the kind BK_LISTENER cannot skip the default of a tenant manager: the stricter of the
+        // kind and the level of the owner of the rules applies
+        {
+            struct sockaddr_storage ss;
+            socklen_t len = ut_net_addr(ss, AF_INET, "192.0.2.1", 0);
+            const struct sockaddr* sa = reinterpret_cast<const struct sockaddr*>(&ss);
+            ExceptionSink kind_xsink;
+            bool b = sm->network().checkBind(sa, len, QSEC_NET_TCP, QoreNetworkSecurityManager::BK_LISTENER,
+                &kind_xsink);
+            kind_xsink.clear();
+            UT_ASSERT(c, !b, "BK_LISTENER does not skip the default of a tenant manager");
+            b = sm->network().checkBind(sa, len, QSEC_NET_TCP, QoreNetworkSecurityManager::BK_LISTENER_TENANT,
+                &kind_xsink);
+            kind_xsink.clear();
+            UT_ASSERT(c, !b, "BK_LISTENER_TENANT denies at a tenant manager");
+        }
         // a copy keeps the level, and asks its own
         QoreSandboxManager* cp = sm->copy();
         UT_ASSERT(c, !ut_sm_bind_allowed(*cp, false, AF_INET, "192.0.2.1", 0),

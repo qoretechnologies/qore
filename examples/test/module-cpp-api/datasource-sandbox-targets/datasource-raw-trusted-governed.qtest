@@ -91,6 +91,7 @@ hash<auto> sub run_deferred() {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         return sm;
     }

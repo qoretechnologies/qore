@@ -3081,8 +3081,8 @@
     @par SandboxManager Default Policy for Binding and Listening
     @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()" sets a
     default policy for binds separate from the one for connections, denied by default for tenant isolation and the
-    lockdown and web-safe presets, and a wildcard bind is refused beside a denied range; see @ref sandbox_net_rules
-    (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
+    lockdown and web-safe presets; it counts as network restriction, and a wildcard bind is refused beside a denied
+    range; see @ref sandbox_net_rules (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
 
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of

@@ -2246,7 +2246,11 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
     struct sockaddr_storage storage;
     const struct sockaddr* orig = addr;
     addr = qore_net_security_private::normalizeAddr(addr, storage, false);
-    bool unset_denies = kind == BK_LISTENER_TENANT;
+    // the stricter of the kind that the caller names and the level of the owner of these rules: a caller (a binary
+    // module can call this overload) cannot pass BK_LISTENER to skip the default of a tenant manager (qore#9158)
+    const std::atomic<int>* owner_level = priv->owner_level;
+    bool unset_denies = kind == BK_LISTENER_TENANT
+        || (owner_level && owner_level->load(std::memory_order_acquire) == QSEL_TENANT_ISOLATION);
 
     // denied ranges keep code from reaching networks; a socket bound to a loopback address can only be reached from
     // the local host, which is less than a bind on all interfaces exposes, so denied ranges do not apply to it: only a
