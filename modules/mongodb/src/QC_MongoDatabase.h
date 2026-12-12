@@ -56,6 +56,9 @@ public:
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoDatabase() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         if (database) {
             QoreMongoDriverCall driver_call(driverLock(), nullptr);
             // a nested take of the lock (never made by the module) is refused: the driver's object is left then
@@ -102,13 +105,17 @@ public:
             xsink->raiseException("MONGODB-DATABASE-ERROR", "database not initialized");
             return nullptr;
         }
-        QoreMongoDriverCall driver_call(driverLock(), xsink);
-        if (!driver_call) {
-            return nullptr;
-        }
         bson_error_t error;
         QoreMongoLogScope log_scope(logMask());
-        char** names = mongoc_database_get_collection_names_with_opts(database, nullptr, &error);
+        char** names;
+        {
+            QoreMongoDriverCall driver_call(driverLock(), xsink);
+            if (!driver_call) {
+                return nullptr;
+            }
+            names = mongoc_database_get_collection_names_with_opts(database, nullptr, &error);
+        }
+        // the names and the error are made into Qore values after the lock is released (see QoreMongoClientLock)
         if (!names) {
             client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to list collections", error);
             return nullptr;
@@ -126,13 +133,17 @@ public:
             xsink->raiseException("MONGODB-DATABASE-ERROR", "database not initialized");
             return nullptr;
         }
-        QoreMongoDriverCall driver_call(driverLock(), xsink);
-        if (!driver_call) {
-            return nullptr;
-        }
         bson_error_t error;
         QoreMongoLogScope log_scope(logMask());
-        mongoc_collection_t* coll = mongoc_database_create_collection(database, name, nullptr, &error);
+        mongoc_collection_t* coll;
+        {
+            QoreMongoDriverCall driver_call(driverLock(), xsink);
+            if (!driver_call) {
+                return nullptr;
+            }
+            coll = mongoc_database_create_collection(database, name, nullptr, &error);
+        }
+        // the error is raised after the lock is released (see QoreMongoClientLock)
         if (!coll) {
             QoreStringMaker what("failed to create collection '%s'", name);
             client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", what.c_str(), error);
@@ -146,13 +157,18 @@ public:
             xsink->raiseException("MONGODB-DATABASE-ERROR", "database not initialized");
             return false;
         }
-        QoreMongoDriverCall driver_call(driverLock(), xsink);
-        if (!driver_call) {
-            return false;
-        }
         bson_error_t error;
         QoreMongoLogScope log_scope(logMask());
-        if (!mongoc_database_drop(database, &error)) {
+        bool dropped;
+        {
+            QoreMongoDriverCall driver_call(driverLock(), xsink);
+            if (!driver_call) {
+                return false;
+            }
+            dropped = mongoc_database_drop(database, &error);
+        }
+        // the error is raised after the lock is released (see QoreMongoClientLock)
+        if (!dropped) {
             client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to drop database", error);
             return false;
         }

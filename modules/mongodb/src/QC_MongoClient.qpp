@@ -181,7 +181,17 @@ MongoDatabase MongoClient::getDatabase(string name) {
         xsink->raiseException("MONGODB-CLIENT-ERROR", desc);
         return QoreValue();
     }
-    return new QoreObject(QC_MONGODATABASE, getProgram(), new QoreMongoDatabase(db, client->refSelf()));
+    // the handle is destroyed if the objects that take it cannot be made (qoretechnologies/qore#9298); the
+    // allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
+    // client is taken if it fails
+    QoreMongoHandleHolder<mongoc_database_t, mongoc_database_destroy> handle(db, &client->getDriverLock(),
+        client->getErrorMask().get());
+    ReferenceHolder<QoreMongoDatabase> priv(new QoreMongoDatabase(handle.get(), client->refSelf()), xsink);
+    handle.release();
+    qore_mongo_dbg_object_allocation();
+    QoreObject* rv = new QoreObject(QC_MONGODATABASE, getProgram(), *priv);
+    priv.release();
+    return rv;
 }
 
 //! Returns the connection URI string with its credentials masked
@@ -344,5 +354,56 @@ static list<string> MongoClient::dbgTakeDestructions() {
     xsink->raiseException("MONGODB-DEBUG-ERROR",
         "MongoClient::dbgTakeDestructions() is only available in debug builds");
     return QoreValue();
+#endif
+}
+
+//! Makes the next conversions of the targets of weak references to BSON pause (debug builds only, for tests)
+/** Each of the next \a n conversions of the target of a weak reference (in a document or another argument given to
+    the module) pauses after it has read the target, while the converting thread holds a reference to it, until
+    dbgResumeWeakRefConversions() is called; a test releases the other references of the target meanwhile, so that
+    the target is freed in the converting thread (qoretechnologies/qore#9298)
+
+    @param n the number of conversions to pause
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgPauseWeakRefConversions(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_pause_weakref_conversions((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgPauseWeakRefConversions() is only available in debug builds");
+#endif
+}
+
+//! Waits until a number of conversions paused by dbgPauseWeakRefConversions() are paused (debug builds only)
+/** @param n the number of paused conversions
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgWaitWeakRefConversionsPaused(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_wait_weakref_conversions_paused((int)n, xsink);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgWaitWeakRefConversionsPaused() is only available in debug builds");
+#endif
+}
+
+//! Resumes the conversions paused by dbgPauseWeakRefConversions(), and pauses no others (debug builds only)
+/** @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgResumeWeakRefConversions() {
+#ifdef DEBUG
+    qore_mongo_dbg_resume_weakref_conversions();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgResumeWeakRefConversions() is only available in debug builds");
 #endif
 }

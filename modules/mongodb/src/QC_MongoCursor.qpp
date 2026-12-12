@@ -123,8 +123,9 @@ foreach hash<auto> doc in (docs) {
 
     @throw MONGODB-CURSOR-ERROR the cursor is closed
 
-    @note This method exhausts the cursor. After calling toList(),
-    subsequent calls to next() will return @ref nothing.
+    @note This method exhausts the cursor: the driver then takes it as complete, and a later call of next() raises a
+    \c MONGODB-CURSOR-ERROR exception with the driver's error <tt>Cannot advance a completed or failed cursor</tt>
+    (see @ref mongodbthreads)
 */
 list<DocT> MongoCursor::toList() {
     return cursor->toList(xsink);

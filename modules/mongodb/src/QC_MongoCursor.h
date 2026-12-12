@@ -71,6 +71,9 @@ public:
     //! Destructor: the driver's cursor is destroyed before the reference to the collection (and so to the client) is
     //! released
     DLLLOCAL virtual ~QoreMongoCursor() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         if (cursor) {
             // the lock of the client (qoretechnologies/qore#9298); the wait cannot be interrupted here
             QoreMongoDriverCall driver_call(driverLock(), nullptr);

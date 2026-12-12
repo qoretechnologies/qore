@@ -76,16 +76,22 @@ DLLLOCAL QoreListNode* qore_mongo_dbg_take_destructions();
     the client's lock (QoreMongoDriverCall), so that the calls of several threads on one client are made one after the
     other, and a cursor is never destroyed under a call that uses it.
 
+    No Qore value is released, and so no Qore code runs, while the lock is held (qoretechnologies/qore#9298): the
+    Qore arguments of a call are converted to BSON before the lock is taken (the conversion can release the target of
+    a weak reference, whose destructor can be Qore code that calls the module), a reply of the driver is converted to
+    Qore values after the lock is released, and the documents of a cursor, which the driver's cursor holds, are
+    converted under the lock to new values only (bson_to_qore_hash() creates every value that it releases on an
+    error, and an ObjectId object has no Qore destructor); every destructor of the module releases the lock before it
+    releases its reference to the next object (a cursor's collection, a collection's or database's client).  Debug
+    builds assert both (qore_mongo_dbg_driver_calls).
+
     The lock is not recursive: a call of the driver on a client inside another call of the driver on it in the same
-    thread would use the driver's objects in the middle of a call, which is not safe; no path of the module makes
-    one (a call holds the lock only around its own driver calls, which call no Qore code and destroy no object of the
-    module, and a destructor releases the lock before it releases its reference to the next object: a cursor's
-    collection, a collection's or database's client), and a nested take of the lock is refused (acquire()).  A
+    thread would use the driver's objects in the middle of a call, which is not safe; as no Qore code runs in a call,
+    no path of the module makes one, and a nested take of the lock is refused (acquire()).  A
     thread that waits for it can be cancelled or interrupted (QoreCondition::waitWithInterrupt()): the wait ends with the
     exception, and the lock is not taken.  The holder of the lock can be blocked in the driver's network I/O, which
     a cancellation or interrupt ends (the module's streams wait with qore_cancellable_poll()), and the call releases
-    the lock when it returns, also with an exception.  No Qore code is called while the lock is held, and no other lock
-    is held while it is taken (the driver's log handlers take the error-mask registry's lock in a call, not the
+    the lock when it returns, also with an exception.  No other lock is held while it is taken (the driver's log handlers take the error-mask registry's lock in a call, not the
     other way round), so there is no lock-order inversion.
 */
 class QoreMongoClientLock {
@@ -96,8 +102,9 @@ public:
 
         A thread that holds the lock cannot take it again: -1 is returned, with a \c MONGODB-LOCK-ERROR exception in
         \a xsink (the call is not made, and the thread does not deadlock waiting for itself); a destructor (no
-        \a xsink) asserts in a debug build, and in a release build leaves the driver's object to be freed with the
-        client rather than destroying it in the middle of a call (QoreMongoDriverCall)
+        \a xsink) asserts in a debug build, and in a release build does not destroy the driver's object, which is
+        leaked, rather than destroying it in the middle of a call (QoreMongoDriverCall).  No path reaches a nested
+        take: no Qore code runs while the lock is held (see the class)
     */
     DLLLOCAL int acquire(ExceptionSink* xsink) {
         int tid = q_gettid();
@@ -207,11 +214,19 @@ public:
             this->lock = nullptr;
             failed = true;
         }
+#ifdef DEBUG
+        if (this->lock) {
+            ++qore_mongo_dbg_driver_calls;
+        }
+#endif
     }
 
     //! Releases the lock
     DLLLOCAL ~QoreMongoDriverCall() {
         if (lock) {
+#ifdef DEBUG
+            --qore_mongo_dbg_driver_calls;
+#endif
             lock->release();
         }
     }
@@ -319,6 +334,9 @@ public:
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoClient() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         // no object taken from the client exists any more (each holds a reference to it), but the lock is taken as for
         // every call of the driver
         QoreMongoDriverCall driver_call(&driver_lock, nullptr);
@@ -367,13 +385,18 @@ public:
             xsink->raiseException("MONGODB-CLIENT-ERROR", "client not connected");
             return nullptr;
         }
-        QoreMongoDriverCall driver_call(&driver_lock, xsink);
-        if (!driver_call) {
-            return nullptr;
-        }
         QoreMongoLogScope log_scope(mask.get());
         bson_error_t error;
-        char** names = mongoc_client_get_database_names_with_opts(client, nullptr, &error);
+        char** names;
+        {
+            QoreMongoDriverCall driver_call(&driver_lock, xsink);
+            if (!driver_call) {
+                return nullptr;
+            }
+            names = mongoc_client_get_database_names_with_opts(client, nullptr, &error);
+        }
+        // the names (which the call returned to the caller) and the error are made into Qore values after the lock is
+        // released (see QoreMongoClientLock)
         if (!names) {
             mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to list databases", error);
             return nullptr;
@@ -391,17 +414,19 @@ public:
             xsink->raiseException("MONGODB-CLIENT-ERROR", "client not connected");
             return false;
         }
-        QoreMongoDriverCall driver_call(&driver_lock, xsink);
-        if (!driver_call) {
-            return false;
-        }
         QoreMongoLogScope log_scope(mask.get());
-        bson_t* cmd = BCON_NEW("ping", BCON_INT32(1));
-        bson_t reply;
+        QoreBsonHolder cmd(BCON_NEW("ping", BCON_INT32(1)));
+        QoreBsonReply reply;
         bson_error_t error;
-        bool result = mongoc_client_command_simple(client, "admin", cmd, nullptr, &reply, &error);
-        bson_destroy(cmd);
-        bson_destroy(&reply);
+        bool result;
+        {
+            QoreMongoDriverCall driver_call(&driver_lock, xsink);
+            if (!driver_call) {
+                return false;
+            }
+            result = mongoc_client_command_simple(client, "admin", cmd.get(), nullptr, reply.get(), &error);
+        }
+        // the error is raised after the lock is released (see QoreMongoClientLock)
         if (!result) {
             mask->raise(xsink, "MONGODB-CLIENT-ERROR", "ping failed", error);
         }

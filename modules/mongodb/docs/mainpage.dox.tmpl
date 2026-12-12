@@ -221,7 +221,7 @@ list<hash<auto>> docs = users.aggregate((
     reaches it, and the driver then takes the cursor as complete, so every later call of
     @ref mongodb::MongoCursor::next() "MongoCursor::next()", in the thread that reached the end or in any other (so
     in every thread after the first to reach the end), raises a \c MONGODB-CURSOR-ERROR exception with the driver's
-    error <tt>Cannot advance a completed or failed cursor</tt>, and does not return no value.  An object exists as
+    error <tt>Cannot advance a completed or failed cursor</tt> instead of returning no value.  An object exists as
     long as a call of it is in progress, and a cursor, collection or database keeps its client (see
     @ref mongodb::MongoCursor "MongoCursor").
 

@@ -29,6 +29,23 @@
 #include "QC_MongoDatabase.h"
 #include "QC_MongoCollection.h"
 
+// Returns a new MongoCollection object for a collection handle of a database, which it takes; the handle is destroyed
+// if the object cannot be made (qoretechnologies/qore#9298)
+static QoreObject* qore_mongo_new_collection_object(QoreProgram* pgm, QoreMongoDatabase* database,
+        mongoc_collection_t* coll, ExceptionSink* xsink) {
+    QoreMongoHandleHolder<mongoc_collection_t, mongoc_collection_destroy> handle(coll, database->driverLock(),
+        database->logMask());
+    // the allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
+    // client is taken if it fails
+    ReferenceHolder<QoreMongoCollection> priv(new QoreMongoCollection(handle.get(), database->getClient()->refSelf()),
+        xsink);
+    handle.release();
+    qore_mongo_dbg_object_allocation();
+    QoreObject* rv = new QoreObject(QC_MONGOCOLLECTION, pgm, *priv);
+    priv.release();
+    return rv;
+}
+
 //! The MongoDatabase class provides MongoDB database operations
 /** This class represents a MongoDB database and provides methods for
     collection management and database-level operations.
@@ -115,8 +132,7 @@ MongoCollection MongoDatabase::getCollection(string name) {
         xsink->raiseException("MONGODB-DATABASE-ERROR", desc);
         return QoreValue();
     }
-    return new QoreObject(QC_MONGOCOLLECTION, getProgram(),
-        new QoreMongoCollection(coll, database->getClient()->refSelf()));
+    return qore_mongo_new_collection_object(getProgram(), database, coll, xsink);
 }
 
 //! Creates a new collection in this database
@@ -146,8 +162,7 @@ MongoCollection MongoDatabase::createCollection(string name) {
     if (*xsink) {
         return QoreValue();
     }
-    return new QoreObject(QC_MONGOCOLLECTION, getProgram(),
-        new QoreMongoCollection(coll, database->getClient()->refSelf()));
+    return qore_mongo_new_collection_object(getProgram(), database, coll, xsink);
 }
 
 //! Drops this database

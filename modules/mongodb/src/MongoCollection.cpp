@@ -34,6 +34,23 @@
 
 // CID_MONGOCOLLECTION and QC_MONGOCOLLECTION are defined in QC_MongoCollection.cpp (generated from .qpp)
 
+// The Qore arguments of a call are converted to BSON before the client's lock is taken, and the driver's reply is
+// converted to Qore values (and its error raised) after the lock is released: a conversion can release a Qore value
+// (the target of a weak reference) and so run Qore code, which must never run while the lock is held (see
+// QoreMongoClientLock; qoretechnologies/qore#9298)
+
+namespace {
+//! Converts an optional hash argument: an empty document for no hash; nullptr with an exception on an error
+bson_t* qore_mongo_opt_hash_to_bson(const QoreHashNode* h, ExceptionSink* xsink) {
+    return h ? qore_hash_to_bson(h, xsink) : bson_new();
+}
+
+//! Converts an optional options hash: nullptr for no hash (and on an error, with an exception)
+bson_t* qore_mongo_opts_to_bson(const QoreHashNode* h, ExceptionSink* xsink) {
+    return h ? qore_hash_to_bson(h, xsink) : nullptr;
+}
+}
+
 QoreHashNode* QoreMongoCollection::insertOne(const QoreHashNode* document, ExceptionSink* xsink) const {
     // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
     QoreMongoLogScope log_scope(logMask());
@@ -41,13 +58,8 @@ QoreHashNode* QoreMongoCollection::insertOne(const QoreHashNode* document, Excep
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
 
-    bson_t* doc = qore_hash_to_bson(document, xsink);
+    QoreBsonHolder doc(qore_hash_to_bson(document, xsink));
     if (*xsink) {
         return nullptr;
     }
@@ -56,30 +68,35 @@ QoreHashNode* QoreMongoCollection::insertOne(const QoreHashNode* document, Excep
     bson_iter_t iter;
     bson_oid_t oid;
     bool have_oid = false;
-    bool had_id = bson_iter_init_find(&iter, doc, "_id");
+    bool had_id = bson_iter_init_find(&iter, doc.get(), "_id");
     if (!had_id) {
         bson_oid_init(&oid, nullptr);
         have_oid = true;
-        bson_append_oid(doc, "_id", 3, &oid);
+        bson_append_oid(doc.get(), "_id", 3, &oid);
     } else if (BSON_ITER_HOLDS_OID(&iter)) {
         // Copy existing OID if it's an OID type
         bson_oid_copy(bson_iter_oid(&iter), &oid);
         have_oid = true;
     }
 
-    bson_t reply;
+    QoreBsonReply reply;
     bson_error_t error;
-    bool result = mongoc_collection_insert_one(collection, doc, nullptr, &reply, &error);
-    bson_destroy(doc);
+    bool result;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return nullptr;
+        }
+        result = mongoc_collection_insert_one(collection, doc.get(), nullptr, reply.get(), &error);
+    }
 
     if (!result) {
-        bson_destroy(&reply);
         client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "insertOne failed", error);
         return nullptr;
     }
 
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
+    QoreHashNode* rv = bson_to_qore_hash(reply.get(), xsink);
 
     // Add insertedId to the result
     if (rv && have_oid) {
@@ -96,11 +113,6 @@ QoreHashNode* QoreMongoCollection::insertMany(const QoreListNode* documents, Exc
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
 
     size_t n_documents = documents->size();
     if (n_documents == 0) {
@@ -109,53 +121,43 @@ QoreHashNode* QoreMongoCollection::insertMany(const QoreListNode* documents, Exc
     }
 
     // Convert all documents to BSON
-    std::vector<void*> docs(n_documents);
-    std::unique_ptr<void, decltype(&free)> doc_ptrs(std::malloc(n_documents * sizeof(const bson_t*)), &free);
-    if (!doc_ptrs) {
-        xsink->raiseException("MONGODB-COLLECTION-ERROR", "insertMany failed: out of memory");
-        return nullptr;
-    }
-    const bson_t** bson_docs = static_cast<const bson_t**>(doc_ptrs.get());
+    std::vector<QoreBsonHolder> docs;
+    docs.reserve(n_documents);
+    // the pointers as void* (bson_t has an alignment attribute, which is ignored in a template argument)
+    std::vector<const void*> bson_docs;
+    bson_docs.reserve(n_documents);
     for (size_t i = 0; i < n_documents; i++) {
         QoreValue v = documents->retrieveEntry(i);
         if (v.getType() != NT_HASH) {
-            // Clean up already converted docs
-            for (size_t j = 0; j < i; j++) {
-                bson_destroy(static_cast<bson_t*>(docs[j]));
-            }
             xsink->raiseException("MONGODB-COLLECTION-ERROR", "document at index %zd is not a hash", i);
             return nullptr;
         }
-        bson_t* bson = qore_hash_to_bson(v.get<const QoreHashNode>(), xsink);
-        docs[i] = bson;
-        bson_docs[i] = bson;
+        docs.emplace_back(qore_hash_to_bson(v.get<const QoreHashNode>(), xsink));
         if (*xsink) {
-            // Clean up already converted docs
-            for (size_t j = 0; j < i; j++) {
-                bson_destroy(static_cast<bson_t*>(docs[j]));
-            }
             return nullptr;
         }
+        bson_docs.push_back(docs.back().get());
     }
 
-    bson_t reply;
+    QoreBsonReply reply;
     bson_error_t error;
-    bool result = mongoc_collection_insert_many(collection, bson_docs, n_documents, nullptr, &reply, &error);
-
-    // Clean up BSON documents
-    for (size_t i = 0; i < n_documents; i++) {
-        bson_destroy(static_cast<bson_t*>(docs[i]));
+    bool result;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return nullptr;
+        }
+        result = mongoc_collection_insert_many(collection, reinterpret_cast<const bson_t**>(bson_docs.data()),
+            n_documents, nullptr, reply.get(), &error);
     }
 
     if (!result) {
-        bson_destroy(&reply);
         client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "insertMany failed", error);
         return nullptr;
     }
 
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return bson_to_qore_hash(reply.get(), xsink);
 }
 
 mongoc_cursor_t* QoreMongoCollection::find(const QoreHashNode* filter, const QoreHashNode* opts,
@@ -166,33 +168,22 @@ mongoc_cursor_t* QoreMongoCollection::find(const QoreHashNode* filter, const Qor
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
+
+    QoreBsonHolder query(qore_mongo_opt_hash_to_bson(filter, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    QoreBsonHolder options(qore_mongo_opts_to_bson(opts, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+
     // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
     QoreMongoDriverCall driver_call(driverLock(), xsink);
     if (!driver_call) {
         return nullptr;
     }
-
-    bson_t* query = filter ? qore_hash_to_bson(filter, xsink) : bson_new();
-    if (*xsink) {
-        return nullptr;
-    }
-
-    bson_t* options = nullptr;
-    if (opts) {
-        options = qore_hash_to_bson(opts, xsink);
-        if (*xsink) {
-            bson_destroy(query);
-            return nullptr;
-        }
-    }
-
-    mongoc_cursor_t* cursor = mongoc_collection_find_with_opts(collection, query, options, nullptr);
-    bson_destroy(query);
-    if (options) {
-        bson_destroy(options);
-    }
-
-    return cursor;
+    return mongoc_collection_find_with_opts(collection, query.get(), options.get(), nullptr);
 }
 
 QoreHashNode* QoreMongoCollection::findOne(const QoreHashNode* filter, ExceptionSink* xsink) const {
@@ -202,42 +193,86 @@ QoreHashNode* QoreMongoCollection::findOne(const QoreHashNode* filter, Exception
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
 
-    bson_t* query = filter ? qore_hash_to_bson(filter, xsink) : bson_new();
+    QoreBsonHolder query(qore_mongo_opt_hash_to_bson(filter, xsink));
     if (*xsink) {
         return nullptr;
     }
 
     // Set limit to 1
-    bson_t opts = BSON_INITIALIZER;
-    BSON_APPEND_INT64(&opts, "limit", 1);
+    QoreBsonHolder opts(bson_new());
+    BSON_APPEND_INT64(opts.get(), "limit", 1);
 
-    mongoc_cursor_t* cursor = mongoc_collection_find_with_opts(collection, query, &opts, nullptr);
-    bson_destroy(query);
-    bson_destroy(&opts);
-
-    const bson_t* doc;
-    QoreHashNode* result = nullptr;
-    if (mongoc_cursor_next(cursor, &doc)) {
-        result = bson_to_qore_hash(doc, xsink);
-    }
-
+    // the document found, copied from the driver's cursor (which is destroyed under the lock), so that it is
+    // converted after the lock is released
+    QoreBsonHolder found;
     bson_error_t error;
-    if (mongoc_cursor_error(cursor, &error)) {
-        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "findOne failed", error);
-        if (result) {
-            result->deref(xsink);
-            result = nullptr;
+    bool failed;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return nullptr;
         }
+        mongoc_cursor_t* cursor = mongoc_collection_find_with_opts(collection, query.get(), opts.get(), nullptr);
+        const bson_t* doc;
+        if (mongoc_cursor_next(cursor, &doc)) {
+            found.reset(bson_copy(doc));
+        }
+        failed = mongoc_cursor_error(cursor, &error);
+        mongoc_cursor_destroy(cursor);
     }
 
-    mongoc_cursor_destroy(cursor);
-    return result;
+    if (failed) {
+        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "findOne failed", error);
+        return nullptr;
+    }
+
+    return found ? bson_to_qore_hash(found.get(), xsink) : nullptr;
+}
+
+namespace {
+//! the driver's update calls (update_one, update_many, replace_one)
+typedef bool (*qore_mongo_update_func_t)(mongoc_collection_t*, const bson_t*, const bson_t*, const bson_t*, bson_t*,
+    bson_error_t*);
+}
+
+//! an update of documents: \a filter, \a update and \a opts are converted before the lock is taken
+static QoreHashNode* qore_mongo_update(const QoreMongoCollection& coll, mongoc_collection_t* collection,
+        qore_mongo_update_func_t func, const char* what, const QoreHashNode* filter, const QoreHashNode* update,
+        const QoreHashNode* opts, ExceptionSink* xsink) {
+    QoreBsonHolder selector(qore_hash_to_bson(filter, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    QoreBsonHolder upd(qore_hash_to_bson(update, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    QoreBsonHolder options(qore_mongo_opts_to_bson(opts, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+
+    QoreBsonReply reply;
+    bson_error_t error;
+    bool result;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(coll.driverLock(), xsink);
+        if (!driver_call) {
+            return nullptr;
+        }
+        result = func(collection, selector.get(), upd.get(), options.get(), reply.get(), &error);
+    }
+
+    if (!result) {
+        QoreStringMaker desc("%s failed", what);
+        coll.getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", desc.c_str(), error);
+        return nullptr;
+    }
+
+    return bson_to_qore_hash(reply.get(), xsink);
 }
 
 QoreHashNode* QoreMongoCollection::updateOne(const QoreHashNode* filter, const QoreHashNode* update,
@@ -248,51 +283,8 @@ QoreHashNode* QoreMongoCollection::updateOne(const QoreHashNode* filter, const Q
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
-
-    bson_t* selector = qore_hash_to_bson(filter, xsink);
-    if (*xsink) {
-        return nullptr;
-    }
-
-    bson_t* upd = qore_hash_to_bson(update, xsink);
-    if (*xsink) {
-        bson_destroy(selector);
-        return nullptr;
-    }
-
-    bson_t* options = nullptr;
-    if (opts) {
-        options = qore_hash_to_bson(opts, xsink);
-        if (*xsink) {
-            bson_destroy(selector);
-            bson_destroy(upd);
-            return nullptr;
-        }
-    }
-
-    bson_t reply;
-    bson_error_t error;
-    bool result = mongoc_collection_update_one(collection, selector, upd, options, &reply, &error);
-    bson_destroy(selector);
-    bson_destroy(upd);
-    if (options) {
-        bson_destroy(options);
-    }
-
-    if (!result) {
-        bson_destroy(&reply);
-        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "updateOne failed", error);
-        return nullptr;
-    }
-
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return qore_mongo_update(*this, collection, mongoc_collection_update_one, "updateOne", filter, update, opts,
+        xsink);
 }
 
 QoreHashNode* QoreMongoCollection::updateMany(const QoreHashNode* filter, const QoreHashNode* update,
@@ -303,51 +295,8 @@ QoreHashNode* QoreMongoCollection::updateMany(const QoreHashNode* filter, const 
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
-
-    bson_t* selector = qore_hash_to_bson(filter, xsink);
-    if (*xsink) {
-        return nullptr;
-    }
-
-    bson_t* upd = qore_hash_to_bson(update, xsink);
-    if (*xsink) {
-        bson_destroy(selector);
-        return nullptr;
-    }
-
-    bson_t* options = nullptr;
-    if (opts) {
-        options = qore_hash_to_bson(opts, xsink);
-        if (*xsink) {
-            bson_destroy(selector);
-            bson_destroy(upd);
-            return nullptr;
-        }
-    }
-
-    bson_t reply;
-    bson_error_t error;
-    bool result = mongoc_collection_update_many(collection, selector, upd, options, &reply, &error);
-    bson_destroy(selector);
-    bson_destroy(upd);
-    if (options) {
-        bson_destroy(options);
-    }
-
-    if (!result) {
-        bson_destroy(&reply);
-        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "updateMany failed", error);
-        return nullptr;
-    }
-
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return qore_mongo_update(*this, collection, mongoc_collection_update_many, "updateMany", filter, update, opts,
+        xsink);
 }
 
 QoreHashNode* QoreMongoCollection::replaceOne(const QoreHashNode* filter, const QoreHashNode* replacement,
@@ -358,51 +307,43 @@ QoreHashNode* QoreMongoCollection::replaceOne(const QoreHashNode* filter, const 
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
+    return qore_mongo_update(*this, collection, mongoc_collection_replace_one, "replaceOne", filter, replacement,
+        opts, xsink);
+}
 
-    bson_t* selector = qore_hash_to_bson(filter, xsink);
+namespace {
+//! the driver's delete calls (delete_one, delete_many)
+typedef bool (*qore_mongo_delete_func_t)(mongoc_collection_t*, const bson_t*, const bson_t*, bson_t*,
+    bson_error_t*);
+}
+
+//! a delete of documents: \a filter is converted before the lock is taken
+static QoreHashNode* qore_mongo_delete(const QoreMongoCollection& coll, mongoc_collection_t* collection,
+        qore_mongo_delete_func_t func, const char* what, const QoreHashNode* filter, ExceptionSink* xsink) {
+    QoreBsonHolder selector(qore_hash_to_bson(filter, xsink));
     if (*xsink) {
         return nullptr;
     }
 
-    bson_t* repl = qore_hash_to_bson(replacement, xsink);
-    if (*xsink) {
-        bson_destroy(selector);
-        return nullptr;
-    }
-
-    bson_t* options = nullptr;
-    if (opts) {
-        options = qore_hash_to_bson(opts, xsink);
-        if (*xsink) {
-            bson_destroy(selector);
-            bson_destroy(repl);
+    QoreBsonReply reply;
+    bson_error_t error;
+    bool result;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(coll.driverLock(), xsink);
+        if (!driver_call) {
             return nullptr;
         }
-    }
-
-    bson_t reply;
-    bson_error_t error;
-    bool result = mongoc_collection_replace_one(collection, selector, repl, options, &reply, &error);
-    bson_destroy(selector);
-    bson_destroy(repl);
-    if (options) {
-        bson_destroy(options);
+        result = func(collection, selector.get(), nullptr, reply.get(), &error);
     }
 
     if (!result) {
-        bson_destroy(&reply);
-        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "replaceOne failed", error);
+        QoreStringMaker desc("%s failed", what);
+        coll.getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", desc.c_str(), error);
         return nullptr;
     }
 
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return bson_to_qore_hash(reply.get(), xsink);
 }
 
 QoreHashNode* QoreMongoCollection::deleteOne(const QoreHashNode* filter, ExceptionSink* xsink) const {
@@ -412,31 +353,7 @@ QoreHashNode* QoreMongoCollection::deleteOne(const QoreHashNode* filter, Excepti
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
-
-    bson_t* selector = qore_hash_to_bson(filter, xsink);
-    if (*xsink) {
-        return nullptr;
-    }
-
-    bson_t reply;
-    bson_error_t error;
-    bool result = mongoc_collection_delete_one(collection, selector, nullptr, &reply, &error);
-    bson_destroy(selector);
-
-    if (!result) {
-        bson_destroy(&reply);
-        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "deleteOne failed", error);
-        return nullptr;
-    }
-
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return qore_mongo_delete(*this, collection, mongoc_collection_delete_one, "deleteOne", filter, xsink);
 }
 
 QoreHashNode* QoreMongoCollection::deleteMany(const QoreHashNode* filter, ExceptionSink* xsink) const {
@@ -446,31 +363,7 @@ QoreHashNode* QoreMongoCollection::deleteMany(const QoreHashNode* filter, Except
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
-
-    bson_t* selector = qore_hash_to_bson(filter, xsink);
-    if (*xsink) {
-        return nullptr;
-    }
-
-    bson_t reply;
-    bson_error_t error;
-    bool result = mongoc_collection_delete_many(collection, selector, nullptr, &reply, &error);
-    bson_destroy(selector);
-
-    if (!result) {
-        bson_destroy(&reply);
-        client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "deleteMany failed", error);
-        return nullptr;
-    }
-
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return qore_mongo_delete(*this, collection, mongoc_collection_delete_many, "deleteMany", filter, xsink);
 }
 
 int64_t QoreMongoCollection::countDocuments(const QoreHashNode* filter, ExceptionSink* xsink) const {
@@ -480,20 +373,22 @@ int64_t QoreMongoCollection::countDocuments(const QoreHashNode* filter, Exceptio
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return -1;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return -1;
-    }
 
-    bson_t* query = filter ? qore_hash_to_bson(filter, xsink) : bson_new();
+    QoreBsonHolder query(qore_mongo_opt_hash_to_bson(filter, xsink));
     if (*xsink) {
         return -1;
     }
 
     bson_error_t error;
-    int64_t count = mongoc_collection_count_documents(collection, query, nullptr, nullptr, nullptr, &error);
-    bson_destroy(query);
+    int64_t count;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return -1;
+        }
+        count = mongoc_collection_count_documents(collection, query.get(), nullptr, nullptr, nullptr, &error);
+    }
 
     if (count < 0) {
         client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "countDocuments failed", error);
@@ -509,14 +404,19 @@ bool QoreMongoCollection::drop(ExceptionSink* xsink) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return false;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return false;
-    }
 
     bson_error_t error;
-    if (!mongoc_collection_drop(collection, &error)) {
+    bool dropped;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return false;
+        }
+        dropped = mongoc_collection_drop(collection, &error);
+    }
+
+    if (!dropped) {
         client->getErrorMask()->raise(xsink, "MONGODB-COLLECTION-ERROR", "drop failed", error);
         return false;
     }
@@ -531,34 +431,28 @@ mongoc_cursor_t* QoreMongoCollection::aggregate(const QoreListNode* pipeline, Ex
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
     }
+
+    // Build pipeline array
+    QoreBsonHolder pipe(bson_new());
+    size_t n = pipeline->size();
+    for (size_t i = 0; i < n; i++) {
+        QoreValue v = pipeline->retrieveEntry(i);
+        if (v.getType() != NT_HASH) {
+            xsink->raiseException("MONGODB-COLLECTION-ERROR", "pipeline stage at index %zd is not a hash", i);
+            return nullptr;
+        }
+        QoreBsonHolder stage(qore_hash_to_bson(v.get<const QoreHashNode>(), xsink));
+        if (*xsink) {
+            return nullptr;
+        }
+        QoreStringMaker idx("%zd", i);
+        bson_append_document(pipe.get(), idx.c_str(), -1, stage.get());
+    }
+
     // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
     QoreMongoDriverCall driver_call(driverLock(), xsink);
     if (!driver_call) {
         return nullptr;
     }
-
-    // Build pipeline array
-    bson_t pipe = BSON_INITIALIZER;
-    size_t n = pipeline->size();
-    for (size_t i = 0; i < n; i++) {
-        QoreValue v = pipeline->retrieveEntry(i);
-        if (v.getType() != NT_HASH) {
-            bson_destroy(&pipe);
-            xsink->raiseException("MONGODB-COLLECTION-ERROR", "pipeline stage at index %zd is not a hash", i);
-            return nullptr;
-        }
-        bson_t* stage = qore_hash_to_bson(v.get<const QoreHashNode>(), xsink);
-        if (*xsink) {
-            bson_destroy(&pipe);
-            return nullptr;
-        }
-        QoreStringMaker idx("%zd", i);
-        bson_append_document(&pipe, idx.c_str(), -1, stage);
-        bson_destroy(stage);
-    }
-
-    mongoc_cursor_t* cursor = mongoc_collection_aggregate(collection, MONGOC_QUERY_NONE, &pipe, nullptr, nullptr);
-    bson_destroy(&pipe);
-
-    return cursor;
+    return mongoc_collection_aggregate(collection, MONGOC_QUERY_NONE, pipe.get(), nullptr, nullptr);
 }

@@ -155,27 +155,31 @@ class MongoLifetimeTest inherits QUnit::Test {
         }
         {
             MongoClient client(Url);
-            MongoCollection coll = client.getDatabase("d").getCollection("c");
-            check({"client": 1, "collection": 1}, ("database",), "the collection");
-            hash<string, code> calls = {
-                "MongoCollection::find()": sub () { coll.find(); },
-                "MongoCollection::aggregate()": sub () { coll.aggregate(({"$match": {"a": 1}},)); },
+            MongoDatabase db = client.getDatabase("d");
+            MongoCollection coll = db.getCollection("c");
+            check({"client": 1, "database": 1, "collection": 1}, (), "the objects");
+            # each call, and the kind of the handle that its object would take
+            hash<string, list<auto>> calls = {
+                "MongoClient::getDatabase()": (sub () { client.getDatabase("x"); }, "database"),
+                "MongoDatabase::getCollection()": (sub () { db.getCollection("x"); }, "collection"),
+                "MongoCollection::find()": (sub () { coll.find(); }, "cursor"),
+                "MongoCollection::aggregate()": (sub () { coll.aggregate(({"$match": {"a": 1}},)); }, "cursor"),
             };
             foreach hash<auto> i in (calls.pairIterator()) {
                 MongoClient::dbgFailObjectAllocations(1);
                 string err;
                 try {
-                    i.value();
+                    i.value[0]();
                     err = "no exception";
                 } catch (hash<ExceptionInfo> ex) {
                     err = ex.err;
                 }
                 MongoClient::dbgFailObjectAllocations(0);
                 assertEq("MEMORY-ALLOCATION-ERROR", err, i.key + ": the allocation failure");
-                # the driver's cursor was destroyed, and the collection's reference released
-                check({"client": 1, "collection": 1}, ("cursor",), i.key + ": after the failure");
+                # the driver's handle was destroyed, and the private data's reference released
+                check({"client": 1, "database": 1, "collection": 1}, (i.value[1],), i.key + ": after the failure");
             }
         }
-        check({}, ("collection", "client"), "the objects deleted");
+        check({}, ("collection", "database", "client"), "the objects deleted");
     }
 }

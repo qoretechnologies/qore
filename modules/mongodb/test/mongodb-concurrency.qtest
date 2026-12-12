@@ -5,6 +5,8 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+# the tests free the target of a weak reference in a document while the module converts it (qoretechnologies/qore#9298)
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
@@ -30,6 +32,37 @@ class MongoConcurrencyTest inherits QUnit::Test {
         const Guard = 60s;
         #! the timeout of the wait for a thread to wait for a client's lock, which a thread that takes it does at once
         const WaitGuard = 20s;
+
+        #! the calls that convert a Qore argument to BSON, each with the argument given in every position that is
+        #! converted (a document, a filter, an update, a replacement, options, a pipeline stage, a command)
+        const ArgumentCalls = {
+            "MongoCollection::insertOne()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.insertOne(d); },
+            "MongoCollection::insertMany()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.insertMany((d,)); },
+            "MongoCollection::find() filter": sub (MongoDatabase db, MongoCollection c, hash<auto> d) { c.find(d); },
+            "MongoCollection::find() options": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.find({}, d); },
+            "MongoCollection::findOne()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) { c.findOne(d); },
+            "MongoCollection::updateOne() filter": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.updateOne(d, {"$set": {"b": 1}}); },
+            "MongoCollection::updateOne() options": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.updateOne({"a": 1}, {"$set": {"b": 1}}, d); },
+            "MongoCollection::updateMany() update": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.updateMany({"a": 1}, {"$set": d}); },
+            "MongoCollection::replaceOne() replacement": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.replaceOne({"a": 1}, d); },
+            "MongoCollection::deleteOne()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.deleteOne(d); },
+            "MongoCollection::deleteMany()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.deleteMany(d); },
+            "MongoCollection::countDocuments()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.countDocuments(d); },
+            "MongoCollection::aggregate()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.aggregate(({"$match": d},)); },
+            "MongoDatabase::runCommand()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                db.runCommand(d); },
+        };
     }
 
     constructor() : QUnit::Test("MongoConcurrencyTest", "1.0") {
@@ -42,6 +75,12 @@ class MongoConcurrencyTest inherits QUnit::Test {
         addTestCase("a wakeup that a cancelled waiter took is passed on", \lostWakeupTest());
         addTestCase("a nested call of the driver on a client is refused", \nestedCallTest());
         addTestCase("every call of the driver waits for a call of another thread on the client", \waitsForCallTest());
+        addTestCase("a destructor that runs in the conversion of an argument calls the client",
+            \argumentDestructorCallTest());
+        addTestCase("a destructor that runs in the conversion of an argument destroys a cursor",
+            \argumentDestructorCursorTest());
+        addTestCase("destructors in the conversions of two clients' calls destroy each other's cursors",
+            \crossClientDestructorTest());
         set_return_value(main());
     }
 
@@ -347,6 +386,122 @@ class MongoConcurrencyTest inherits QUnit::Test {
         # a refusal is not a cancellation: a nested call refused again
         assertThrows("MONGODB-LOCK-ERROR", \client.dbgNestedDriverCall());
     }
+    #! each call of the module that converts a Qore argument to BSON, with a weak reference in the argument whose
+    #! target is freed in the conversion: the target's destructor calls the same client, and the call is made (no
+    #! server: it fails with the server's error), as no client lock is held while arguments are converted (debug
+    #! builds: the hook pauses the conversion while the test releases the target; qoretechnologies/qore#9298)
+    argumentDestructorCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        foreach hash<auto> i in (ArgumentCalls.pairIterator()) {
+            argumentDestructor(i.key, i.value, True);
+        }
+    }
+
+    #! as argumentDestructorCallTest(), and the target's destructor destroys a cursor of the same client
+    argumentDestructorCursorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        foreach hash<auto> i in (ArgumentCalls.pairIterator()) {
+            argumentDestructor(i.key, i.value, False);
+        }
+    }
+
+    #! the call \a call converts a document with a weak reference whose target is freed in the conversion; the target's
+    #! destructor calls the collection (\a call_client) or destroys a cursor of it
+    private argumentDestructor(string what, code call, bool call_client) {
+        Counter ended();
+        on_exit endThreads(ended);
+        # no server: a call fails at once
+        MongoClient client("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoDatabase db = client.getDatabase("d");
+        MongoCollection coll = db.getCollection("c");
+        Queue results();
+        MongoClient::dbgPauseWeakRefConversions(1);
+        on_exit MongoClient::dbgResumeWeakRefConversions();
+        # the target, a hash held by this thread only, and the document, with a weak reference to it; the target holds
+        # the object whose destructor runs when the target is freed (the object is not converted: the call raises
+        # MONGODB-BSON-ERROR after the conversion has freed the target; a destructor runs with an exception sink of its
+        # own)
+        *hash<auto> target = {"o": new ArgumentDestructor(coll, results, call_client)};
+        hash<auto!> doc = {"a": 1};
+        doc.w := target;
+        startThread(ended, sub (MongoDatabase d, MongoCollection c, hash<auto> arg) {
+            try {
+                call(d, c, arg);
+                results.push("the call returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push("the call raised " + ex.err);
+            }
+        }, (db, coll, doc));
+        remove doc;
+        # the conversion holds a reference of its own to the target: the target is freed in the conversion
+        MongoClient::dbgWaitWeakRefConversionsPaused(1);
+        remove target;
+        MongoClient::dbgResumeWeakRefConversions();
+        # the destructor runs in the conversion, before the call ends
+        string rv = results.get(Guard);
+        if (call_client) {
+            # the destructor's call is made: it fails with the error of the server, which does not exist
+            assertEq("MONGODB-COLLECTION-ERROR", rv, what + ": the destructor's call of the client was not made");
+        } else {
+            assertEq("the cursor was destroyed", rv, what + ": the destructor did not destroy the cursor");
+        }
+        # the call ends with the error of the conversion of the target's object
+        assertEq("the call raised MONGODB-BSON-ERROR", results.get(Guard), what + ": the call");
+    }
+
+    #! two threads call two clients, and the conversion of each frees an object that destroys a cursor of the other
+    #! client: as no client lock is held while arguments are converted, neither waits for the other's lock (with the
+    #! lock held in the conversions, each thread would hold its client's lock and wait for the other's: a deadlock that
+    #! no cancellation ends)
+    crossClientDestructorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        Counter ended();
+        on_exit endThreads(ended);
+        MongoClient c1("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoClient c2("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoCollection coll1 = c1.getDatabase("d").getCollection("c");
+        MongoCollection coll2 = c2.getDatabase("d").getCollection("c");
+        Queue results();
+        MongoClient::dbgPauseWeakRefConversions(2);
+        on_exit MongoClient::dbgResumeWeakRefConversions();
+        # the target of client 1's call holds a cursor of client 2, and the other way round
+        *hash<auto> target1 = {"o": new CursorOwner(coll2.find(), results, "client 2's cursor")};
+        *hash<auto> target2 = {"o": new CursorOwner(coll1.find(), results, "client 1's cursor")};
+        hash<auto!> doc1 = {"a": 1};
+        doc1.w := target1;
+        hash<auto!> doc2 = {"a": 2};
+        doc2.w := target2;
+        code insert = sub (MongoCollection c, hash<auto> doc, string name) {
+            try {
+                c.insertOne(doc);
+                results.push(name + " returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(name + " raised " + ex.err);
+            }
+        };
+        startThread(ended, insert, (coll1, doc1, "client 1's call"));
+        startThread(ended, insert, (coll2, doc2, "client 2's call"));
+        remove doc1;
+        remove doc2;
+        MongoClient::dbgWaitWeakRefConversionsPaused(2);
+        remove target1;
+        remove target2;
+        MongoClient::dbgResumeWeakRefConversions();
+        list<string> rv = ();
+        for (int i = 0; i < 4; ++i) {
+            push rv, results.get(Guard);
+        }
+        # each call ends with the error of the conversion of the target's object
+        assertEq(("client 1's call raised MONGODB-BSON-ERROR", "client 1's cursor destroyed",
+            "client 2's call raised MONGODB-BSON-ERROR", "client 2's cursor destroyed"), sort(rv));
+    }
+
     #! every call of the module that uses the driver, and every destructor of an object of it, waits for the call of
     #! another thread on the same client (debug builds: the client's hook shows the wait)
     /** For each call (B), a call of another thread (A, ping()) holds the client's lock while it waits for the reply
@@ -481,6 +636,59 @@ class MongoConcurrencyTest inherits QUnit::Test {
         assertEq(("A ended", "B ended"), sort(rest), what + ": a call did not end");
     }
 
+}
+
+#! An object freed in the conversion of an argument: its destructor calls the collection, or destroys a cursor of it
+class ArgumentDestructor {
+    private {
+        MongoCollection coll;
+        Queue results;
+        bool call;
+        *MongoCursor<hash<auto>> cursor;
+    }
+
+    constructor(MongoCollection coll, Queue results, bool call) {
+        self.coll = coll;
+        self.results = results;
+        self.call = call;
+        if (!call) {
+            cursor = coll.find();
+        }
+    }
+
+    destructor() {
+        if (call) {
+            try {
+                coll.countDocuments();
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        } else {
+            remove cursor;
+            results.push("the cursor was destroyed");
+        }
+    }
+}
+
+#! An object that holds a cursor, which its destructor destroys
+class CursorOwner {
+    private {
+        *MongoCursor<hash<auto>> cursor;
+        Queue results;
+        string name;
+    }
+
+    constructor(MongoCursor<hash<auto>> cursor, Queue results, string name) {
+        self.cursor = cursor;
+        self.results = results;
+        self.name = name;
+    }
+
+    destructor() {
+        remove cursor;
+        results.push(name + " destroyed");
+    }
 }
 
 #! A MongoDB server that reads the client's handshake and never answers

@@ -37,29 +37,29 @@ QoreHashNode* QoreMongoDatabase::runCommand(const QoreHashNode* command, Excepti
         xsink->raiseException("MONGODB-DATABASE-ERROR", "database not initialized");
         return nullptr;
     }
-    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
-    QoreMongoDriverCall driver_call(driverLock(), xsink);
-    if (!driver_call) {
-        return nullptr;
-    }
-
-    bson_t* cmd = qore_hash_to_bson(command, xsink);
+    // the argument is converted before the client's lock is taken, and the reply after it is released: no Qore value
+    // is released while the lock is held (see QoreMongoClientLock; qoretechnologies/qore#9298)
+    QoreBsonHolder cmd(qore_hash_to_bson(command, xsink));
     if (*xsink) {
         return nullptr;
     }
 
-    bson_t reply;
+    QoreBsonReply reply;
     bson_error_t error;
-    bool result = mongoc_database_command_simple(database, cmd, nullptr, &reply, &error);
-    bson_destroy(cmd);
+    bool result;
+    {
+        // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return nullptr;
+        }
+        result = mongoc_database_command_simple(database, cmd.get(), nullptr, reply.get(), &error);
+    }
 
     if (!result) {
-        bson_destroy(&reply);
         client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "command failed", error);
         return nullptr;
     }
 
-    QoreHashNode* rv = bson_to_qore_hash(&reply, xsink);
-    bson_destroy(&reply);
-    return rv;
+    return bson_to_qore_hash(reply.get(), xsink);
 }

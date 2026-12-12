@@ -44,6 +44,9 @@ QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
         return nullptr;
     }
 
+    // the document is held by the driver's cursor, so it is converted under the lock: the conversion only creates
+    // values (and releases none but those that it created, on an error), so no Qore code runs (see
+    // QoreMongoClientLock; qoretechnologies/qore#9298)
     const bson_t* doc;
     if (!mongoc_cursor_next(cursor, &doc)) {
         bson_error_t error;
@@ -85,6 +88,8 @@ QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
         return nullptr;
     }
 
+    // the documents are held by the driver's cursor, so they are converted under the lock, to new values only (see
+    // next())
     ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
 
     const bson_t* doc;

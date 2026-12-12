@@ -57,6 +57,9 @@ public:
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoCollection() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         if (collection) {
             QoreMongoDriverCall driver_call(driverLock(), nullptr);
             // a nested take of the lock (never made by the module) is refused: the driver's object is left then
